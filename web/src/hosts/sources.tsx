@@ -1,20 +1,7 @@
-import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { hostGroups, lanesById, useLanes } from "../dashboard/hosts";
-import { LaneKey, Ticks } from "../dashboard/lanes";
-import { count, midnight, plural } from "../format";
-import {
-  Button,
-  ErrorAlert,
-  PageHead,
-  Panel,
-  TextField,
-  messageOf,
-  State,
-  useAction,
-} from "../ui";
+import { Button, ErrorAlert, TextField, messageOf, useAction } from "../ui";
 import {
   ConfirmBox,
   Leftover,
@@ -23,20 +10,8 @@ import {
   refusedFields,
   take,
 } from "../settings/channels";
-import {
-  AGENT_NOT_TOLD,
-  AddHostForm,
-  HOST_KIND,
-  HostRow,
-  useHosts,
-} from "./agents";
-import {
-  HostFrame,
-  knownNetworks,
-  NetworkBox,
-  NetworkField,
-  type RowContext,
-} from "./frame";
+import { NetworkBox, NetworkField } from "./frame";
+import { type HostContext, HostPanel } from "./panel";
 
 export type Source = {
   id: number;
@@ -86,10 +61,7 @@ type Changes = {
 
 const SOURCES = "/api/sources";
 const HOME_ASSISTANT = `${SOURCES}/home-assistant`;
-const HOME_ASSISTANT_KIND = "home_assistant";
-// Every lane on the page is read for the most hours a lane shows; the
-// stylesheet hides the oldest cells on narrower screens.
-const LANE_HOURS = 72;
+export const HOME_ASSISTANT_KIND = "home_assistant";
 
 function sourcePath(id: number): string {
   return `${SOURCES}/${String(id)}`;
@@ -353,18 +325,18 @@ export function HomeAssistantForm(props: {
 
 type Open = "name" | "address" | "token" | "network" | "remove" | null;
 
-function SourceRow(props: {
+// Home Assistant, or the hub's own Docker, as the chosen host.
+export function HomeHost(props: {
   source: Source;
-  context: RowContext;
+  context: HostContext;
   onChange: (id: number, changes: Changes) => Promise<Source>;
   onNetwork: (name: string) => void;
   onReplaceToken: (id: number, token: string) => Promise<void>;
   onRemove: (id: number) => Promise<void>;
   onTest: (id: number) => Promise<Outcome>;
 }) {
-  const { source } = props;
+  const { source, context } = props;
   const home = source.kind === HOME_ASSISTANT_KIND;
-  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   const [name, setName] = useState(source.name);
   const [url, setUrl] = useState("");
@@ -374,7 +346,6 @@ function SourceRow(props: {
   const secret = useRef<HTMLInputElement>(null);
   const testing = useAction();
   const acting = useAction();
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const triggers = {
     name: useRef<HTMLButtonElement>(null),
     address: useRef<HTMLButtonElement>(null),
@@ -403,20 +374,6 @@ function SourceRow(props: {
     setErrors({});
     acting.setError(null);
     if (was !== null) triggers[was].current?.focus();
-  }
-
-  // Closing the row closes its box too, and with it any token typed there.
-  function expand() {
-    if (expanded) {
-      if (secret.current !== null) secret.current.value = "";
-      setOpen(null);
-      setErrors({});
-      setOutcome(null);
-      setDone(null);
-      acting.setError(null);
-      testing.setError(null);
-    }
-    setExpanded(!expanded);
   }
 
   function sendTest() {
@@ -489,7 +446,7 @@ function SourceRow(props: {
     );
   }
 
-  // The row may move under another network, so the page says it is saved.
+  // The host may move under another network, so the page says it is saved.
   async function saveNetwork(network: string | null) {
     await props.onChange(source.id, { network });
     close();
@@ -503,34 +460,112 @@ function SourceRow(props: {
     });
   }
 
-  const details: [string, ComponentChildren][] = home
-    ? [
-        [
-          "Address",
-          source.url === null ? "None" : <span class="mono">{source.url}</span>,
-        ],
-        [
-          "Token",
-          source.token_set === true ? (
-            "Set"
-          ) : (
-            <State mark="new">No token</State>
-          ),
-        ],
-      ]
-    : [];
+  const conn = home ? (
+    source.token_set === true ? (
+      <>
+        {"Read at "}
+        <span class="mono">{source.url ?? "no address"}</span>
+        {
+          " with a long-lived token, stored sealed. Panoptes makes read-only calls."
+        }
+      </>
+    ) : (
+      <>
+        {"No token is stored for "}
+        <span class="mono">{source.url ?? "no address"}</span>
+        {". Type one under Replace token to read Home Assistant."}
+      </>
+    )
+  ) : (
+    "Read from the hub's own Docker, read-only. It is set by the hub's configuration: it can stop being watched, but not be renamed or removed."
+  );
 
   return (
-    <HostFrame
+    <HostPanel
       source={source}
-      context={props.context}
-      open={expanded}
-      toggleRef={toggleRef}
-      onToggle={expand}
-      details={details}
-      actions={
+      view={context.view}
+      lanes={context.lanes}
+      now={context.now}
+      acts={
         <>
           {home && (
+            <RowButton
+              label={`Rename ${source.name}`}
+              expanded={open === "name"}
+              buttonRef={triggers.name}
+              onClick={() => {
+                toggle("name");
+              }}
+            >
+              Rename
+            </RowButton>
+          )}
+          <RowButton
+            label={`Move ${source.name} to another network`}
+            expanded={open === "network"}
+            buttonRef={triggers.network}
+            onClick={() => {
+              toggle("network");
+            }}
+          >
+            Move to another network
+          </RowButton>
+          <RowButton
+            label={
+              source.enabled
+                ? `Stop watching ${source.name}`
+                : `Watch ${source.name} again`
+            }
+            disabled={acting.busy}
+            onClick={() => {
+              turn(!source.enabled);
+            }}
+          >
+            {source.enabled ? "Stop watching" : "Watch again"}
+          </RowButton>
+        </>
+      }
+      boxes={
+        <>
+          <p role="status" aria-live="polite" class="result notice ok">
+            {done}
+          </p>
+          {open === null && <ErrorAlert message={acting.error} />}
+          {open === "name" && (
+            <ConfirmBox title={`Name of ${source.name}`} onCancel={close}>
+              <TextField
+                label="Name"
+                value={name}
+                error={errors.name}
+                onInput={setName}
+              />
+              <ErrorAlert message={acting.error} />
+              <Leftover errors={errors} shown={["name"]} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={saveName}>
+                  Save name
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
+          )}
+          {open === "network" && (
+            <NetworkBox
+              name={source.name}
+              network={source.network}
+              known={context.networks}
+              onSave={saveNetwork}
+              onCancel={close}
+            />
+          )}
+        </>
+      }
+      conn={conn}
+      connActs={
+        home ? (
+          <>
             <RowButton
               label={`Test ${source.name}`}
               disabled={testing.busy}
@@ -538,20 +573,6 @@ function SourceRow(props: {
             >
               Test
             </RowButton>
-          )}
-          {home && (
-            <RowButton
-              label={`Change name of ${source.name}`}
-              expanded={open === "name"}
-              buttonRef={triggers.name}
-              onClick={() => {
-                toggle("name");
-              }}
-            >
-              Change name
-            </RowButton>
-          )}
-          {home && (
             <RowButton
               label={`Replace address of ${source.name}`}
               expanded={open === "address"}
@@ -562,8 +583,6 @@ function SourceRow(props: {
             >
               Replace address
             </RowButton>
-          )}
-          {home && (
             <RowButton
               label={`Replace token of ${source.name}`}
               expanded={open === "token"}
@@ -574,27 +593,6 @@ function SourceRow(props: {
             >
               Replace token
             </RowButton>
-          )}
-          <RowButton
-            label={`Change network of ${source.name}`}
-            expanded={open === "network"}
-            buttonRef={triggers.network}
-            onClick={() => {
-              toggle("network");
-            }}
-          >
-            Change network
-          </RowButton>
-          <RowButton
-            label={`${source.enabled ? "Turn off" : "Turn on"} ${source.name}`}
-            disabled={acting.busy}
-            onClick={() => {
-              turn(!source.enabled);
-            }}
-          >
-            {source.enabled ? "Turn off" : "Turn on"}
-          </RowButton>
-          {home && (
             <RowButton
               label={`Remove ${source.name}`}
               expanded={open === "remove"}
@@ -605,388 +603,92 @@ function SourceRow(props: {
             >
               Remove
             </RowButton>
+          </>
+        ) : undefined
+      }
+      connBoxes={
+        <>
+          <TestResult outcome={outcome} />
+          <ErrorAlert message={testing.error} />
+          {open === "address" && (
+            <ConfirmBox
+              title={`Replace the address of ${source.name}?`}
+              onCancel={close}
+            >
+              <p>
+                Enter the token again with the new address. A token goes only to
+                the address it was entered for, and the two are tested together
+                before either is saved.
+              </p>
+              <TextField
+                label="New address"
+                value={url}
+                placeholder="http://homeassistant.local:8123"
+                error={errors.url}
+                onInput={setUrl}
+              />
+              <SecretField
+                label="Access token"
+                inputRef={secret}
+                error={errors.token}
+              />
+              <ErrorAlert message={acting.error} />
+              <Leftover errors={errors} shown={["url", "token"]} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={replaceAddress}>
+                  Replace address
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
           )}
-          {home && source.token_set !== true && (
-            <p>
-              No token is stored. Type one under Replace token to read Home
-              Assistant.
-            </p>
+          {open === "token" && (
+            <ConfirmBox
+              title={`Replace the token of ${source.name}?`}
+              onCancel={close}
+            >
+              <p>
+                The new token takes the place of the stored one, which cannot be
+                shown. It goes to the address already stored.
+              </p>
+              <SecretField
+                label="New access token"
+                inputRef={secret}
+                error={errors.token}
+              />
+              <ErrorAlert message={acting.error} />
+              <Leftover errors={errors} shown={["token"]} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={replaceToken}>
+                  Replace token
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
           )}
-          {!home && (
-            <p>
-              It is set by the hub's configuration. It can be turned off, but
-              not renamed or removed.
-            </p>
+          {open === "remove" && (
+            <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
+              <p>
+                Its token, its streams and every issue found in them are
+                deleted. To keep them, stop watching it instead.
+              </p>
+              <ErrorAlert message={acting.error} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={remove}>
+                  Remove the host
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
           )}
         </>
       }
-    >
-      <TestResult outcome={outcome} />
-      <ErrorAlert message={testing.error} />
-      <p role="status" aria-live="polite" class="result notice ok">
-        {done}
-      </p>
-      {open === null && <ErrorAlert message={acting.error} />}
-      {open === "name" && (
-        <ConfirmBox title={`Name of ${source.name}`} onCancel={close}>
-          <TextField
-            label="Name"
-            value={name}
-            error={errors.name}
-            onInput={setName}
-          />
-          <ErrorAlert message={acting.error} />
-          <Leftover errors={errors} shown={["name"]} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={saveName}>
-              Save name
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-      {open === "address" && (
-        <ConfirmBox
-          title={`Replace the address of ${source.name}?`}
-          onCancel={close}
-        >
-          <p>
-            Enter the token again with the new address. A token goes only to the
-            address it was entered for, and the two are tested together before
-            either is saved.
-          </p>
-          <TextField
-            label="New address"
-            value={url}
-            placeholder="http://homeassistant.local:8123"
-            error={errors.url}
-            onInput={setUrl}
-          />
-          <SecretField
-            label="Access token"
-            inputRef={secret}
-            error={errors.token}
-          />
-          <ErrorAlert message={acting.error} />
-          <Leftover errors={errors} shown={["url", "token"]} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={replaceAddress}>
-              Replace address
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-      {open === "token" && (
-        <ConfirmBox
-          title={`Replace the token of ${source.name}?`}
-          onCancel={close}
-        >
-          <p>
-            The new token takes the place of the stored one, which cannot be
-            shown. It goes to the address already stored.
-          </p>
-          <SecretField
-            label="New access token"
-            inputRef={secret}
-            error={errors.token}
-          />
-          <ErrorAlert message={acting.error} />
-          <Leftover errors={errors} shown={["token"]} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={replaceToken}>
-              Replace token
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-      {open === "network" && (
-        <NetworkBox
-          name={source.name}
-          network={source.network}
-          known={props.context.networks}
-          onSave={saveNetwork}
-          onCancel={close}
-        />
-      )}
-      {open === "remove" && (
-        <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
-          <p>
-            Its token, its streams and every issue found in them are deleted. To
-            keep them, turn the source off instead.
-          </p>
-          <ErrorAlert message={acting.error} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={remove}>
-              Remove the host
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-    </HostFrame>
-  );
-}
-
-// When each host was last read, which only the dashboard's answer says. The
-// page stands without it: the details then leave the line out.
-function useLastReads(): Map<number, number | null> | null {
-  const [reads, setReads] = useState<Map<number, number | null> | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ sources: { id: number; last_read_ms: number | null }[] }>(
-      "GET",
-      `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (body) => {
-        setReads(new Map(body.sources.map((s) => [s.id, s.last_read_ms])));
-      },
-      () => {
-        // Left out, as above.
-      },
-    );
-    return () => {
-      controller.abort();
-    };
-  }, []);
-  return reads;
-}
-
-function isWaiting(source: Source): boolean {
-  return (
-    source.kind === HOST_KIND &&
-    (source.host === undefined ||
-      source.host === null ||
-      source.host.state === "waiting")
-  );
-}
-
-function summary(sources: Source[], networks: number): string {
-  const waiting = sources.filter(isWaiting).length;
-  const hosts =
-    networks > 0
-      ? `${plural(sources.length, "host")} on ${plural(networks, "network")}.`
-      : `${plural(sources.length, "host")}.`;
-  if (waiting === 0) return hosts;
-  return waiting === 1
-    ? `${hosts} One is waiting for pairing.`
-    : `${hosts} ${count(waiting)} are waiting for pairing.`;
-}
-
-type Adding = "host" | "home" | null;
-
-export function HostsPage() {
-  const found = useSourceList();
-  const hosts = useHosts(found);
-  const { lanes, failed } = useLanes(LANE_HOURS);
-  const reads = useLastReads();
-  const [adding, setAdding] = useState<Adding>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  // A notice the owner must act on reads as attention, not as done.
-  const [warns, setWarns] = useState(false);
-  const status = useRef<HTMLParagraphElement>(null);
-  const { sources } = found;
-  const now = Date.now();
-
-  function tell(text: string, warning = false) {
-    setNotice(text);
-    setWarns(warning);
-    status.current?.focus();
-  }
-  const hasHome = sources?.some((s) => s.kind === HOME_ASSISTANT_KIND) ?? false;
-  const networks = knownNetworks(sources ?? []);
-
-  function choose(which: Exclude<Adding, null>) {
-    setAdding(adding === which ? null : which);
-  }
-
-  async function remove(id: number): Promise<void> {
-    const gone = sources?.find((s) => s.id === id);
-    await found.remove(id);
-    tell(`${gone?.name ?? "The source"} is removed.`);
-  }
-
-  function told(name: string) {
-    tell(`The network of ${name} is saved.`);
-  }
-
-  const byId = lanesById(lanes);
-  const { words, groups, named } = hostGroups(sources ?? [], byId);
-
-  return (
-    <div class="hosts-page stack">
-      <div class="hosts-head">
-        <PageHead
-          title="Hosts"
-          meta={
-            sources === null ? undefined : summary(sources, networks.length)
-          }
-        />
-        {sources !== null && (
-          <div class="hosts-acts">
-            <button
-              type="button"
-              class="btn"
-              aria-expanded={adding === "host" ? "true" : "false"}
-              onClick={() => {
-                choose("host");
-              }}
-            >
-              Add a Docker host
-            </button>
-            {!hasHome && (
-              <button
-                type="button"
-                class="btn"
-                aria-expanded={adding === "home" ? "true" : "false"}
-                onClick={() => {
-                  choose("home");
-                }}
-              >
-                Add Home Assistant
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <p
-        ref={status}
-        tabIndex={-1}
-        role="status"
-        aria-live="polite"
-        class={warns ? "result notice" : "result notice ok"}
-      >
-        {notice}
-      </p>
-      {adding === "host" && (
-        <Panel title="Add a Docker host">
-          <AddHostForm
-            hosts={hosts}
-            network
-            networks={networks}
-            onAdded={(created) => {
-              setAdding(null);
-              tell(`${created.name} is added.`);
-            }}
-            onLeftWaiting={(name) => {
-              setAdding(null);
-              tell(
-                `${name} waits for pairing. Continue from its row when its agent runs.`,
-              );
-            }}
-          />
-        </Panel>
-      )}
-      {adding === "home" && !hasHome && (
-        <Panel title="Add Home Assistant">
-          <HomeAssistantForm
-            add={found.add}
-            network
-            networks={networks}
-            onAdded={(created) => {
-              setAdding(null);
-              tell(`${created.name} is added.`);
-            }}
-          />
-        </Panel>
-      )}
-      {sources === null ? (
-        <div>
-          {found.error === null && (
-            <p role="status" class="muted">
-              Loading the hosts.
-            </p>
-          )}
-          <ErrorAlert message={found.error} />
-        </div>
-      ) : sources.length === 0 ? (
-        <p class="muted">No hosts yet.</p>
-      ) : (
-        <>
-          {failed && (
-            <p class="muted">The hosts' activity could not be read.</p>
-          )}
-          <div class="host-table window">
-            <div class="hrow hrow-h" aria-hidden="true">
-              <span>Host</span>
-              <Ticks lanes={lanes} now={now} />
-              <span>State</span>
-              <span />
-            </div>
-            {groups.map((group) => {
-              const label = group.network ?? (named ? "No network" : "Hosts");
-              return (
-                <div key={group.network ?? ""} class="net-group">
-                  {named && (
-                    <div class="net">
-                      <h2>{label}</h2>
-                      <span>{plural(group.hosts.length, "host")}</span>
-                    </div>
-                  )}
-                  <ul class="rows" aria-label={label}>
-                    {group.hosts.map((source) => {
-                      const waiting = isWaiting(source);
-                      const context: RowContext = {
-                        lane: byId.get(source.id),
-                        words: waiting
-                          ? ["quiet", "Waiting for pairing"]
-                          : (words.get(source.id) ?? ["quiet", ""]),
-                        lastRead: reads?.has(source.id)
-                          ? reads.get(source.id)
-                          : undefined,
-                        networks,
-                        now,
-                      };
-                      return source.kind === HOST_KIND ? (
-                        <HostRow
-                          key={source.id}
-                          source={source}
-                          context={context}
-                          hosts={hosts}
-                          onChange={found.change}
-                          onNetwork={told}
-                          onRemove={remove}
-                          onRevoked={(name, heard) => {
-                            tell(
-                              heard
-                                ? `${name} is revoked.`
-                                : `${name} is revoked. ${AGENT_NOT_TOLD}`,
-                              !heard,
-                            );
-                          }}
-                        />
-                      ) : (
-                        <SourceRow
-                          key={source.id}
-                          source={source}
-                          context={context}
-                          onChange={found.change}
-                          onNetwork={told}
-                          onReplaceToken={found.replaceToken}
-                          onRemove={remove}
-                          onTest={found.test}
-                        />
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-            <LaneKey />
-          </div>
-        </>
-      )}
-    </div>
+    />
   );
 }

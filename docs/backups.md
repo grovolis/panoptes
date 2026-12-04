@@ -180,6 +180,6 @@ Everything that needs a secret comes back turned off, since it cannot work witho
 
 Each one given its secret turns on again if it was on when the file was exported, and stays off if it was off. A channel or Home Assistant cannot be turned on by hand before its secret is typed.
 
-**Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
+**Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue pairing and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
 
 The pins, rules, quiet hours and facts of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.

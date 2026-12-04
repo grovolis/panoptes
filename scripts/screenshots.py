@@ -44,7 +44,7 @@ class Shot:
 
 
 async def _add_host(page: Page) -> None:
-    await page.get_by_role("button", name="Add a Docker host").click()
+    await page.get_by_role("button", name="Add a host").first.click()
     await page.get_by_label("Name").first.fill("mail-1")
 
 

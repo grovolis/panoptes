@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, onSignedOut } from "./api";
 import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
-import { HostPage } from "./hosts/host";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
@@ -24,7 +23,7 @@ import { DryRun } from "./settings/dry-run";
 import { HeartbeatPage } from "./settings/heartbeat";
 import { Notifications } from "./settings/notifications";
 import { RebuildPage } from "./settings/rebuild";
-import { HostsPage } from "./hosts/sources";
+import { HostsPage } from "./hosts/page";
 import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
@@ -225,7 +224,7 @@ function pageFor(
   if (host !== null) {
     return {
       current: "hosts",
-      body: <HostPage key={host.id} id={host.id ?? ""} />,
+      body: <HostsPage id={host.id ?? ""} />,
     };
   }
   if (match("/settings/sources", path) !== null) {

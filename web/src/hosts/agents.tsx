@@ -14,7 +14,8 @@ import {
 } from "../settings/channels";
 import { FactorField, takeFactor } from "../settings/factor";
 import { Button, CopyButton, ErrorAlert, TextField, useAction } from "../ui";
-import { HostFrame, NetworkBox, NetworkField, type RowContext } from "./frame";
+import { NetworkBox, NetworkField } from "./frame";
+import { type HostContext, HostPanel } from "./panel";
 import type { Source } from "./sources";
 
 export const HOST_KIND = "docker_agent";
@@ -411,7 +412,7 @@ export function AddHostForm(props: {
           <p>
             Save this as <code>compose.yaml</code> on {step.name} and start it
             with <code>docker compose up -d</code>. It holds the host's token,
-            so keep it to yourself. Until the host is paired, its row can show
+            so keep it to yourself. Until the host is paired, its page can show
             it again.
           </p>
           <Snippet text={step.text} />
@@ -447,9 +448,12 @@ export function AddHostForm(props: {
 
 type Open = "snippet" | "pair" | "network" | "remove" | "revoke" | null;
 
-export function HostRow(props: {
+// A Docker host read through its agent, as the chosen host. One waiting for
+// pairing offers its snippet and the next step, a paired one its fingerprint
+// and revoking.
+export function AgentHost(props: {
   source: Source;
-  context: RowContext;
+  context: HostContext;
   hosts: Hosts;
   onChange: (
     id: number,
@@ -459,18 +463,16 @@ export function HostRow(props: {
   onRemove: (id: number) => Promise<void>;
   onRevoked: (name: string, told: boolean) => void;
 }) {
-  const { source } = props;
+  const { source, context } = props;
   const host = source.host ?? null;
   const isWaiting = host === null || host.state === "waiting";
-  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   // Held only while it is shown, since the token is inside it.
   const [snippet, setSnippet] = useState<string | null>(null);
-  // Bumped whenever the row opens or closes, so that a snippet answering for
-  // a view that has gone is dropped rather than kept out of sight.
+  // Bumped whenever a box opens or closes, so that a snippet answering for a
+  // view that has gone is dropped rather than kept out of sight.
   const shown = useRef(0);
   const acting = useAction();
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const triggers = {
     snippet: useRef<HTMLButtonElement>(null),
     pair: useRef<HTMLButtonElement>(null),
@@ -479,6 +481,14 @@ export function HostRow(props: {
     revoke: useRef<HTMLButtonElement>(null),
   };
   const changed = source.error === AGENT_CERT_CHANGED;
+
+  // Choosing another host drops whatever this one showed, the snippet too.
+  useEffect(
+    () => () => {
+      shown.current += 1;
+    },
+    [],
+  );
 
   function toggle(which: Exclude<Open, null>) {
     if (open === which) {
@@ -507,21 +517,6 @@ export function HostRow(props: {
     if (was !== null) triggers[was].current?.focus();
   }
 
-  // A waiting host opens at its next step, pairing; closing the row drops
-  // whatever it showed, the snippet included.
-  function expand() {
-    if (expanded) {
-      shown.current += 1;
-      setOpen(null);
-      setSnippet(null);
-      acting.setError(null);
-      setExpanded(false);
-      return;
-    }
-    setExpanded(true);
-    if (isWaiting) toggle("pair");
-  }
-
   function turn(enabled: boolean) {
     if (acting.busy) return;
     void acting.run(async () => {
@@ -529,7 +524,7 @@ export function HostRow(props: {
     });
   }
 
-  // The row may move under another network, so the page says it is saved.
+  // The host may move under another network, so the page says it is saved.
   async function saveNetwork(network: string | null) {
     await props.onChange(source.id, { network });
     close();
@@ -551,54 +546,127 @@ export function HostRow(props: {
     });
   }
 
-  const details: [string, ComponentChildren][] = [];
+  let conn: ComponentChildren;
   if (isWaiting) {
-    if (host !== null && host.port !== null) {
-      details.push(["Port", String(host.port)]);
-    }
+    conn =
+      host?.port == null
+        ? "Waiting for pairing. Start the agent on the host with its snippet, then continue with the host's address."
+        : `Waiting for pairing, on port ${String(host.port)}. Start the agent on the host with its snippet, then continue with the host's address.`;
   } else {
-    if (host.address !== null) {
-      details.push([
-        "Address",
-        host.port === null
-          ? host.address
-          : `${host.address}, port ${String(host.port)}`,
-      ]);
-    }
-    if (host.fingerprint !== null) {
-      details.push([
-        "Fingerprint",
-        <code class="fingerprint">{host.fingerprint}</code>,
-      ]);
-    }
-    if (host.docker_api !== null) {
-      details.push(["Docker", `API ${host.docker_api}`]);
-    }
+    const at =
+      host.address === null
+        ? ""
+        : host.port === null
+          ? ` at ${host.address}`
+          : ` at ${host.address}, port ${String(host.port)}`;
+    conn = (
+      <>
+        {`Paired with its agent${at}.`}
+        {host.fingerprint !== null && (
+          <>
+            {" Fingerprint "}
+            <code class="fingerprint">{host.fingerprint}</code>.
+          </>
+        )}
+        {host.docker_api !== null && ` Docker API ${host.docker_api}.`}
+        {" The agent can only relay logs and health."}
+      </>
+    );
   }
 
-  const networkButton = (
-    <RowButton
-      label={`Change network of ${source.name}`}
-      expanded={open === "network"}
-      buttonRef={triggers.network}
-      onClick={() => {
-        toggle("network");
-      }}
-    >
-      Change network
-    </RowButton>
-  );
-
   return (
-    <HostFrame
+    <HostPanel
       source={source}
-      context={props.context}
-      open={expanded}
+      view={context.view}
+      lanes={context.lanes}
+      now={context.now}
       waiting={isWaiting}
-      toggleRef={toggleRef}
-      onToggle={expand}
-      details={details}
-      actions={
+      acts={
+        <>
+          {isWaiting && (
+            <RowButton
+              label={`Continue pairing ${source.name}`}
+              primary
+              expanded={open === "pair"}
+              buttonRef={triggers.pair}
+              onClick={() => {
+                toggle("pair");
+              }}
+            >
+              Continue pairing
+            </RowButton>
+          )}
+          <RowButton
+            label={`Move ${source.name} to another network`}
+            expanded={open === "network"}
+            buttonRef={triggers.network}
+            onClick={() => {
+              toggle("network");
+            }}
+          >
+            Move to another network
+          </RowButton>
+          {!isWaiting && (
+            <RowButton
+              label={
+                source.enabled
+                  ? `Stop watching ${source.name}`
+                  : `Watch ${source.name} again`
+              }
+              disabled={acting.busy}
+              onClick={() => {
+                turn(!source.enabled);
+              }}
+            >
+              {source.enabled ? "Stop watching" : "Watch again"}
+            </RowButton>
+          )}
+        </>
+      }
+      boxes={
+        <>
+          {(open === null || open === "snippet") && (
+            <ErrorAlert message={acting.error} />
+          )}
+          {open === "pair" && (
+            <ConfirmBox
+              title={
+                isWaiting
+                  ? `Pair ${source.name}`
+                  : `Check the fingerprint of ${source.name}`
+              }
+              onCancel={close}
+            >
+              <PairSteps
+                hosts={props.hosts}
+                id={source.id}
+                name={source.name}
+                port={host?.port ?? null}
+                address={host?.address ?? ""}
+                pairedAt={isWaiting ? null : host.address}
+                confirmLabel={
+                  isWaiting ? "It matches, add" : "It matches, pin it"
+                }
+                onPinned={() => {
+                  close();
+                }}
+                onCancel={close}
+              />
+            </ConfirmBox>
+          )}
+          {open === "network" && (
+            <NetworkBox
+              name={source.name}
+              network={source.network}
+              known={context.networks}
+              onSave={saveNetwork}
+              onCancel={close}
+            />
+          )}
+        </>
+      }
+      conn={conn}
+      connActs={
         isWaiting ? (
           <>
             <RowButton
@@ -612,17 +680,6 @@ export function HostRow(props: {
               Show the snippet again
             </RowButton>
             <RowButton
-              label={`Continue ${source.name}`}
-              expanded={open === "pair"}
-              buttonRef={triggers.pair}
-              onClick={() => {
-                toggle("pair");
-              }}
-            >
-              Continue
-            </RowButton>
-            {networkButton}
-            <RowButton
               label={`Remove ${source.name}`}
               expanded={open === "remove"}
               buttonRef={triggers.remove}
@@ -632,10 +689,6 @@ export function HostRow(props: {
             >
               Remove
             </RowButton>
-            <p>
-              Start the agent on the host with its snippet, then continue with
-              the host's address.
-            </p>
           </>
         ) : (
           <>
@@ -650,16 +703,6 @@ export function HostRow(props: {
             >
               Check the fingerprint again
             </RowButton>
-            {networkButton}
-            <RowButton
-              label={`${source.enabled ? "Turn off" : "Turn on"} ${source.name}`}
-              disabled={acting.busy}
-              onClick={() => {
-                turn(!source.enabled);
-              }}
-            >
-              {source.enabled ? "Turn off" : "Turn on"}
-            </RowButton>
             <RowButton
               label={`Revoke ${source.name}`}
               expanded={open === "revoke"}
@@ -670,95 +713,58 @@ export function HostRow(props: {
             >
               Revoke
             </RowButton>
-            <p>
-              Revoking removes the host with its streams and issues, and tells
-              its agent to refuse this hub.
-            </p>
           </>
         )
       }
-    >
-      {(open === null || open === "snippet") && (
-        <ErrorAlert message={acting.error} />
-      )}
-      {open === "snippet" && snippet !== null && (
-        <ConfirmBox title={`Snippet for ${source.name}`} onCancel={close}>
-          <Snippet text={snippet} />
-          <div class="actions">
-            <Button quiet onClick={close}>
-              Hide the snippet
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-      {open === "pair" && (
-        <ConfirmBox
-          title={
-            isWaiting
-              ? `Pair ${source.name}`
-              : `Check the fingerprint of ${source.name}`
-          }
-          onCancel={close}
-        >
-          <PairSteps
-            hosts={props.hosts}
-            id={source.id}
-            name={source.name}
-            port={host?.port ?? null}
-            address={host?.address ?? ""}
-            pairedAt={isWaiting ? null : host.address}
-            confirmLabel={isWaiting ? "It matches, add" : "It matches, pin it"}
-            onPinned={() => {
-              close();
-            }}
-            onCancel={close}
-          />
-        </ConfirmBox>
-      )}
-      {open === "network" && (
-        <NetworkBox
-          name={source.name}
-          network={source.network}
-          known={props.context.networks}
-          onSave={saveNetwork}
-          onCancel={close}
-        />
-      )}
-      {open === "remove" && (
-        <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
-          <p>
-            Its token is deleted, so an agent started with its snippet can no
-            longer be paired with this hub.
-          </p>
-          <ErrorAlert message={acting.error} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={remove}>
-              Remove the host
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-      {open === "revoke" && (
-        <ConfirmBox title={`Revoke ${source.name}?`} onCancel={close}>
-          <p>
-            The hub forgets the host's token and tells its agent to refuse it
-            from now on. The host is removed with its streams and every issue
-            found in them. To watch it again, add it again.
-          </p>
-          <ErrorAlert message={acting.error} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={revoke}>
-              Revoke the host
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
-        </ConfirmBox>
-      )}
-    </HostFrame>
+      connBoxes={
+        <>
+          {open === "snippet" && snippet !== null && (
+            <ConfirmBox title={`Snippet for ${source.name}`} onCancel={close}>
+              <Snippet text={snippet} />
+              <div class="actions">
+                <Button quiet onClick={close}>
+                  Hide the snippet
+                </Button>
+              </div>
+            </ConfirmBox>
+          )}
+          {open === "remove" && (
+            <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
+              <p>
+                Its token is deleted, so an agent started with its snippet can
+                no longer be paired with this hub.
+              </p>
+              <ErrorAlert message={acting.error} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={remove}>
+                  Remove the host
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
+          )}
+          {open === "revoke" && (
+            <ConfirmBox title={`Revoke ${source.name}?`} onCancel={close}>
+              <p>
+                The hub forgets the host's token and tells its agent to refuse
+                it from now on. The host is removed with its streams and every
+                issue found in them. To watch it again, add it again.
+              </p>
+              <ErrorAlert message={acting.error} />
+              <div class="actions">
+                <Button primary disabled={acting.busy} onClick={revoke}>
+                  Revoke the host
+                </Button>
+                <Button quiet onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </ConfirmBox>
+          )}
+        </>
+      }
+    />
   );
 }

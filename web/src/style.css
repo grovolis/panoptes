@@ -43,10 +43,6 @@
   --amber-wash: #fdf3e1;
   --amber-edge: #e9c98b;
   --red: #b93026;
-  /* The watch window, which holds the lanes. */
-  --win: #ffffff;
-  --win-edge: #e6e7ea;
-  --win-ink2: #6a6f78;
   --type-obs: #2d5b8a;
   --type-obs-wash: #eaf1f8;
   --type-error: #6b3fa0;
@@ -56,10 +52,9 @@
   /* Info's mark, the third ink's grey: never its words, which are in the
      second. */
   --type-info: #868b94;
-  --win-top: rgba(255, 255, 255, 1);
   /* The cells' colour as rgb, taken at 0.05, 0.14, 0.30 and 0.58. */
   --cell: 18, 20, 23;
-  /* Depth, each in two layers: a card, the watch window, what pops up. */
+  /* Depth, each in two layers: a card, a sign-in card, what pops up. */
   --sh-1: 0 1px 1px rgba(16, 18, 22, 0.03), 0 1px 3px rgba(16, 18, 22, 0.04);
   --sh-2:
     0 1px 2px rgba(16, 18, 22, 0.04), 0 10px 30px -12px rgba(16, 18, 22, 0.12),
@@ -117,9 +112,6 @@
     --amber-wash: #2a2010;
     --amber-edge: #5a3d0c;
     --red: #ff6b5e;
-    --win: #0f1013;
-    --win-edge: #1f2125;
-    --win-ink2: #8d929a;
     --type-obs: #8fb4dd;
     --type-obs-wash: #16202b;
     --type-error: #c4a6f0;
@@ -127,7 +119,6 @@
     --type-warning: #7fcfc8;
     --type-warning-wash: #132624;
     --type-info: #80868f;
-    --win-top: rgba(255, 255, 255, 0.06);
     --cell: 232, 235, 240;
     --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
     --sh-2: 0 1px 2px rgba(0, 0, 0, 0.5), 0 20px 50px -20px rgba(0, 0, 0, 0.7);
@@ -1999,34 +1990,6 @@ textarea.input {
   list-style: none;
 }
 
-/* A ruled row that is one link: state, what, where, seen, since. */
-.tr {
-  display: grid;
-  grid-template-columns: 116px minmax(0, 1fr) 150px 64px 96px;
-  align-items: center;
-  gap: var(--s4);
-  min-height: 48px;
-  padding: 6px var(--s4);
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-}
-
-a.tr:hover {
-  background: var(--sunk);
-  text-decoration: none;
-}
-
-.tr.h {
-  min-height: 34px;
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.tr .num {
-  text-align: right;
-}
-
 .what {
   min-width: 0;
 }
@@ -2050,44 +2013,6 @@ a.tr:hover {
   color: var(--ink2);
   font-size: 13px;
   overflow-wrap: anywhere;
-}
-
-.tr .where {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tr .where b {
-  display: block;
-  font-weight: 600;
-}
-
-.tr .where span {
-  display: block;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.net {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s1) 10px;
-  padding: 18px var(--s4) var(--s2);
-  border-bottom: 1px solid var(--line2);
-}
-
-.net h2,
-.net h3 {
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.net span {
-  color: var(--ink2);
-  font-size: 13px;
 }
 
 /* The Lanes / List control: two buttons in a sunk pill, the pressed one
@@ -2883,336 +2808,6 @@ a.tr:hover {
   }
 }
 
-/* The watch window: every host's last three days on a ground of its own. */
-.window {
-  position: relative;
-  min-width: 0;
-  padding: 20px 24px 18px;
-  border: 1px solid var(--win-edge);
-  border-radius: var(--r-window);
-  background: var(--win);
-  color: var(--ink);
-  /* Kept on one line, which the design tests read it as. */
-  /* prettier-ignore */
-  box-shadow: inset 0 1px 0 var(--win-top), var(--sh-2);
-}
-
-.win-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px 24px;
-  padding-bottom: 14px;
-}
-
-.win-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
-}
-
-.win-title h2 {
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.win-title span {
-  color: var(--win-ink2);
-  font-size: 13px;
-}
-
-.window .net {
-  gap: 8px;
-  margin-top: 6px;
-  padding: 14px 0 4px;
-  border-top: 1px solid var(--win-edge);
-  border-bottom: 0;
-}
-
-.window .net h2,
-.window .net h3 {
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.window .net span {
-  color: var(--win-ink2);
-}
-
-/* A dark tag at the end of the strip with the time of the last read. */
-.ticks .read-tag {
-  padding: 1px 7px;
-  border-radius: var(--r-tag);
-  background: var(--ink);
-  color: var(--win);
-  font-weight: 600;
-}
-
-.tile {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--win-edge);
-  border-radius: 8px;
-  background: rgba(var(--cell), 0.06);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.cells {
-  position: relative;
-  display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
-  gap: 2px;
-  height: 22px;
-}
-
-.cells i,
-.lane-key i {
-  height: 100%;
-  border-radius: 2.5px;
-  background: rgba(var(--cell), 0.05);
-}
-
-/* An hour before the host was watched is dotted, unlike a watched hour with
-   no lines, which is the palest cell. */
-.cells i.none {
-  background: radial-gradient(
-    circle,
-    rgba(var(--cell), 0.2) 1px,
-    transparent 1.5px
-  );
-}
-
-.cells i.s1,
-.lane-key i.s1 {
-  background: rgba(var(--cell), 0.14);
-}
-
-.cells i.s2,
-.lane-key i.s2 {
-  background: rgba(var(--cell), 0.3);
-}
-
-.cells i.s3,
-.lane-key i.s3 {
-  background: rgba(var(--cell), 0.58);
-}
-
-.cells i.earlier,
-.lane-key i.earlier {
-  background: color-mix(in srgb, var(--amber-mark) 38%, transparent);
-}
-
-.cells i.now,
-.lane-key i.now {
-  background: var(--amber-mark);
-}
-
-.cells i.down,
-.lane-key i.down {
-  background: var(--red);
-}
-
-.cells i.alerted,
-.lane-key i.alerted {
-  border: 1.5px solid rgba(var(--cell), 0.55);
-  background: transparent;
-}
-
-/* Planned work, not trouble: hatched in the ink rather than amber or red, so
-   that it reads apart from the shades and the needs. */
-.cells i.maintenance,
-.lane-key i.maintenance {
-  background: repeating-linear-gradient(
-    135deg,
-    rgba(var(--cell), 0.58) 0 1.5px,
-    transparent 1.5px 4px
-  );
-}
-
-.lane-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.window .lane-key {
-  color: var(--win-ink2);
-}
-
-.lane-key span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lane-key i {
-  display: inline-block;
-  width: 8px;
-  height: 12px;
-  border-radius: 2px;
-}
-
-.lane-key i + i {
-  margin-left: -4px;
-}
-
-@media (max-width: 1179px) {
-  .cells i:nth-last-child(n + 49) {
-    display: none;
-  }
-
-  .lane-key {
-    display: none;
-  }
-}
-
-/* A host's own page: its line under the title, then its streams. */
-.host-line {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 18px;
-}
-
-.host-error {
-  overflow-wrap: anywhere;
-}
-
-.tr.str {
-  grid-template-columns: minmax(0, 1fr) 130px 110px 120px 60px;
-}
-
-.tr.str .nm {
-  min-width: 0;
-}
-
-.nm .name {
-  display: block;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.nm small {
-  display: block;
-  color: var(--ink2);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-/* The state beside it is coloured; the sentence is read as text. */
-.nm small.problem {
-  color: var(--ink);
-}
-
-/* Said by the column head on a wide screen, read out by a screen reader. */
-.tr .unit {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
-@media (max-width: 719px) {
-  .tr {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 2px;
-    padding: var(--s3) var(--s4);
-  }
-
-  .tr.h,
-  .tr .seen,
-  .tr.str .open {
-    display: none;
-  }
-
-  .tr .st {
-    grid-row: 1;
-    grid-column: 1;
-  }
-
-  .tr .since {
-    grid-row: 1;
-    grid-column: 2;
-    color: var(--ink2);
-    font-size: 13px;
-  }
-
-  .tr .what,
-  .tr .where {
-    grid-column: 1 / -1;
-  }
-
-  .tr .where b,
-  .tr .where span {
-    display: inline;
-  }
-
-  .tr .where span::before {
-    content: " · ";
-  }
-
-  .tr.str {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .tr.str .nm {
-    grid-row: 1;
-    grid-column: 1;
-  }
-
-  .tr.str .st {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .tr.str .rate {
-    grid-row: 2;
-    grid-column: 1;
-    color: var(--ink2);
-    font-size: 13px;
-    text-align: left;
-  }
-
-  .tr.str .last {
-    grid-row: 2;
-    grid-column: 2;
-    color: var(--ink2);
-    font-size: 13px;
-  }
-
-  .tr .unit {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip: auto;
-    white-space: normal;
-  }
-
-  .window {
-    padding: 16px 16px 14px;
-  }
-
-  .cells i:nth-last-child(n + 25) {
-    display: none;
-  }
-}
-
 /* Tables */
 table {
   width: 100%;
@@ -3838,23 +3433,6 @@ td.title a {
     display: inline-flex;
     align-items: center;
   }
-}
-
-/* The host page's rows never name the host, so there is nothing to put a
-   separator after. */
-.host-page .tr.hiss .where span:first-child::before {
-  content: none;
-}
-
-.issue-list .net-group {
-  display: grid;
-  gap: 14px;
-}
-
-.issue-list .net {
-  padding: var(--s3) var(--s1) 0;
-  margin-bottom: -6px;
-  border-bottom: 0;
 }
 
 /* Shapes drawn in colour, which a forced palette would otherwise erase. */
@@ -4633,24 +4211,17 @@ a.btn.quiet:hover {
     background: GrayText;
   }
 
-  /* The cells' shades, the marks and the pulse are colour and nothing else,
-     and the window they are drawn on keeps its own ground to read against.
-     The property is inherited, so what else is inside a window, its links,
-     forms and words, takes the system's palette again; at no weight, so that
-     the rules for the cells and marks still keep theirs. */
-  .window,
-  .window .tile,
+  /* The pulse, the timeline's marks and the reach line's stretches are colour
+     and nothing else. */
   .pulse,
+  .hp-gap,
+  .hp-mnt,
   .tl-key i,
   .tl-bar,
   .tl-pin,
   .tl-mnt,
   .tl-col {
     forced-color-adjust: none;
-  }
-
-  :where(.window) * {
-    forced-color-adjust: auto;
   }
 
   /* The ring's two strokes are all that tells how far off the read is, so a
@@ -4672,10 +4243,8 @@ a.btn.quiet:hover {
     stroke: CanvasText;
   }
 
-  /* Outside the window, the cells, the mini lanes and the bars keep their own
-     colours too, each with a rule round its track so that an empty one shows. */
-  .cells i,
-  .lane-key i,
+  /* The bars keep their own colours too, each with a rule round its track so
+     that an empty one shows. */
   .meter .track,
   .meter .fill,
   .progress span {
@@ -4695,7 +4264,9 @@ a.btn.quiet:hover {
   }
 
   .seg button[aria-pressed="true"],
-  .btn[aria-pressed="true"] {
+  .btn[aria-pressed="true"],
+  .hp-h[aria-pressed="true"],
+  .hp-chip[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
@@ -5256,252 +4827,6 @@ td.act {
   vertical-align: middle;
 }
 
-/* The Hosts page: each host a row of its name, its lane, its state in words
-   and a button that opens it in place to its details and actions. */
-.hosts-head,
-.host-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s3) var(--s4);
-}
-
-.hosts-head .page-head,
-.host-head .page-head {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.hosts-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.hosts-page .hrow {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 190px 96px;
-  align-items: center;
-  gap: var(--s2) 20px;
-  min-height: 52px;
-  margin-inline: -10px;
-  padding: 6px 10px;
-  border-radius: 10px;
-}
-
-.hosts-page .hrow-h {
-  min-height: 0;
-  padding-block: 0 4px;
-  color: var(--win-ink2);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.hosts-page .hrow-h .ticks {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s2);
-}
-
-.hosts-page .hrow-h .from-48,
-.hosts-page .hrow-h .from-24 {
-  display: none;
-}
-
-.hosts-page .hrow .name {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.hosts-page .hrow .who {
-  min-width: 0;
-}
-
-.hosts-page .hrow .name a {
-  display: block;
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hosts-page .hrow .name .k {
-  display: block;
-  color: var(--win-ink2);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.hosts-page .hrow .say {
-  min-width: 0;
-  font-size: 13px;
-}
-
-.hosts-page .hrow .say .state {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.hosts-page .hrow .act {
-  text-align: right;
-}
-
-/* Opened, a host's details are a well inside the window, under its row. */
-.hosts-page .hrow-open {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 14px 40px;
-  margin: 2px -10px 10px;
-  padding: 18px 20px 20px;
-  border: 1px solid var(--win-edge);
-  border-radius: var(--r-card);
-  background: var(--sunk);
-}
-
-.hosts-page .hrow-open dl {
-  display: grid;
-  align-content: start;
-  min-width: 0;
-  margin: 0;
-}
-
-.hosts-page .hrow-open dl > div {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  border-bottom: 1px solid var(--line);
-}
-
-.hosts-page .hrow-open dt,
-.hosts-page .hrow-open dd {
-  margin: 0;
-  padding: var(--s2) 0;
-}
-
-.hosts-page .hrow-open dt {
-  color: var(--ink2);
-}
-
-/* An address or a fingerprint can be one long word. */
-.hosts-page .hrow-open dd {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.hosts-page .hrow-open dd .mono,
-.hosts-page .hrow-open dd .fingerprint {
-  font-family: var(--mono);
-  font-size: 13px;
-}
-
-.hosts-page .hrow-err {
-  grid-column: 1 / -1;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.hosts-page .hrow-err.down {
-  color: var(--red);
-}
-
-.hosts-page .hrow-do {
-  display: grid;
-  align-content: start;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.hosts-page .hrow-do .btn {
-  width: 100%;
-}
-
-.hosts-page .hrow-do p {
-  margin-top: var(--s1);
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.hosts-page .hrow-boxes {
-  display: grid;
-  grid-column: 1 / -1;
-  gap: var(--s3);
-  min-width: 0;
-}
-
-/* With nothing to show, the box leaves the row's grid, so that it adds no
-   gap, and keeps its live regions in the page for the next result. */
-.hosts-page .hrow-boxes:not(:has(> :not(:empty))) {
-  position: absolute;
-}
-
-/* In the well, a box takes the surface's ground. */
-.hosts-page .hrow-open .confirm {
-  background: var(--surface);
-}
-
-/* A host's own page: its lane in a watch window of its own, larger, with the
-   ticks and what it shows. */
-.host-lane .cells {
-  height: 40px;
-}
-
-.host-lane .cells-gap {
-  display: block;
-  height: 40px;
-}
-
-.host-lane .ticks {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s2);
-  margin-top: var(--s2);
-  color: var(--win-ink2);
-  font-size: 13px;
-}
-
-.host-lane .from-48,
-.host-lane .from-24 {
-  display: none;
-}
-
-.host-lane .says {
-  max-width: 68ch;
-  margin-top: var(--s3);
-  color: var(--win-ink2);
-  font-size: 13px;
-}
-
-.host-page {
-  display: contents;
-}
-
-.host-page .tr.hiss {
-  grid-template-columns: 116px minmax(0, 1fr) 120px 64px 96px;
-}
-
-.host-foot {
-  color: var(--ink2);
-}
-
-@media (max-width: 1179px) {
-  .hosts-page .hrow {
-    grid-template-columns: 160px minmax(0, 1fr) 150px 96px;
-  }
-
-  .hosts-page .hrow-h .from-72,
-  .host-lane .from-72 {
-    display: none;
-  }
-
-  .hosts-page .hrow-h .from-48,
-  .host-lane .from-48 {
-    display: inline;
-  }
-}
-
 /* An issue's last 24 hours: one cell an hour, oldest first, shaded as the
    lanes are, or a band while an observation's condition held. */
 .strip {
@@ -5558,77 +4883,6 @@ td.act {
   color: var(--ink2);
   font-size: var(--t-13);
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 719px) {
-  /* On a phone, the host and its button, a day of cells, then its state. */
-  .hosts-page .hrow {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 6px;
-    padding: var(--s3) 10px;
-  }
-
-  .hosts-page .hrow-h {
-    display: none;
-  }
-
-  .hosts-page .hrow .name {
-    grid-row: 1;
-    grid-column: 1;
-  }
-
-  .hosts-page .hrow .act {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .hosts-page .hrow .cells,
-  .hosts-page .hrow .cells-gap {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-
-  .hosts-page .hrow .say {
-    grid-row: 3;
-    grid-column: 1 / -1;
-  }
-
-  .hosts-page .hrow-open {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-    margin-inline: -6px;
-    padding: var(--s4);
-  }
-
-  .hosts-page .hrow-open dl > div {
-    grid-template-columns: 110px minmax(0, 1fr);
-  }
-
-  .host-lane .from-48 {
-    display: none;
-  }
-
-  .host-lane .from-24 {
-    display: inline;
-  }
-
-  .host-page .tr.hiss {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-}
-
-@media (pointer: coarse) {
-  .host-foot a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  /* A block, so that a long name still ends in its ellipsis. */
-  .hosts-page .hrow .name a {
-    min-height: 44px;
-    line-height: 44px;
-  }
 }
 
 /* The period's choice sits beside its sentence and drops under it on a phone. Seven columns are
@@ -6647,5 +5901,649 @@ td.act {
     left: 6px;
     line-height: 1.2;
     white-space: normal;
+  }
+}
+
+/* The Hosts page: the hosts by network at the left, the chosen host beside
+   them with its figures, its reach, its services, what changed there and how
+   it is read. Its measures are the reference page's. */
+.hosts-page {
+  display: block;
+  min-width: 0;
+}
+
+.hp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.hp-head h1 {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.hp-sum {
+  max-width: 80ch;
+  margin-top: 8px;
+  color: var(--ink2);
+  font-size: 16px;
+}
+
+.hp-sum b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hp-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.hp-roster {
+  position: sticky;
+  top: 24px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.hp-roster h2 {
+  padding: 14px 16px 6px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.hp-h {
+  display: block;
+  width: 100%;
+  padding: 11px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hp-roster h2 + .hp-h,
+.hp-group:first-child > .hp-h:first-child {
+  border-top: 0;
+}
+
+.hp-h:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+/* The chosen host is marked at its left edge in ink as well as raised. */
+.hp-h[aria-pressed="true"] {
+  background:
+    linear-gradient(90deg, var(--ink) 0 2px, transparent 2px), var(--raised);
+}
+
+.hp-h-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.hp-h b {
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-kind {
+  display: block;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+/* A state is a mark and a word: a ring, filled amber for what needs the
+   owner and red for a host out of reach. */
+.hp-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* The ring is 8 px inside its stroke, as the reference draws it. */
+.hp-state::before {
+  content: "";
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--ink3);
+  border-radius: 50%;
+}
+
+.hp-state.need {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.hp-state.need::before,
+.hp-state.down::before {
+  width: 8px;
+  height: 8px;
+  border: 0;
+}
+
+.hp-state.need::before {
+  background: var(--amber-mark);
+}
+
+.hp-state.down {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.hp-state.down::before {
+  background: var(--red);
+}
+
+.hp-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hp-note {
+  padding: 0 7px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-note.new {
+  color: var(--link);
+}
+
+.hp-note.silent {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hp-add {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.hp-host {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-window);
+  background: var(--surface);
+}
+
+.hp-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 0;
+}
+
+.hp-top > div:first-child {
+  min-width: 0;
+}
+
+.hp-top h2 {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.hp-top p {
+  margin-top: 4px;
+  color: var(--ink2);
+}
+
+.hp-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hp-err {
+  margin: 12px 24px 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.hp-err.down {
+  color: var(--red);
+}
+
+/* What an action opens, under the buttons that opened it. Empty, it takes
+   no room and keeps its live regions in the page for the next result. */
+.hp-boxes {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  padding: 16px 24px 0;
+}
+
+.hp-boxes:not(:has(> :not(:empty))) {
+  position: absolute;
+  padding: 0;
+}
+
+.hp-adding > form,
+.hp-adding > div:not(.hp-top):not(.hp-sec) {
+  padding: 8px 24px 24px;
+}
+
+.hp-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.hp-facts div {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-facts b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.hp-reach {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 250px;
+  align-items: center;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-track {
+  position: relative;
+  height: 22px;
+}
+
+.hp-track::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(var(--cell), 0.5);
+}
+
+.hp-gap {
+  position: absolute;
+  top: 5px;
+  min-width: 6px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--red);
+}
+
+/* Planned work, not trouble: hatched in the ink rather than amber or red. */
+.hp-mnt {
+  position: absolute;
+  top: 2px;
+  min-width: 8px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--surface)
+    repeating-linear-gradient(
+      135deg,
+      rgba(var(--cell), 0.4) 0 2px,
+      transparent 2px 5px
+    );
+}
+
+.hp-day {
+  position: absolute;
+  top: 24px;
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+
+.hp-tail {
+  color: var(--ink);
+  text-align: right;
+}
+
+.hp-reach.hp-days {
+  margin-top: -1px;
+  padding-top: 0;
+  padding-bottom: 12px;
+  border-top: 0;
+}
+
+.hp-days .hp-track {
+  height: 16px;
+}
+
+.hp-days .hp-track::before {
+  display: none;
+}
+
+.hp-days .hp-day {
+  top: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .hp-track::before {
+    background: rgba(var(--cell), 0.45);
+  }
+}
+
+.hp-sec {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px 10px;
+}
+
+.hp-sec h3 {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.hp-aside {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hp-chip {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hp-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.hp-empty {
+  padding: 4px 24px 16px;
+  color: var(--ink2);
+}
+
+.hp-tablewrap {
+  overflow-x: auto;
+}
+
+.hp-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.hp-table thead th:nth-child(1) {
+  width: 21%;
+}
+
+.hp-table thead th:nth-child(2) {
+  width: 17%;
+}
+
+.hp-table thead th:nth-child(3) {
+  width: 112px;
+}
+
+.hp-table thead th:nth-child(4) {
+  width: 104px;
+}
+
+.hp-table thead th {
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.hp-table thead th button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hp-table thead th button:hover,
+.hp-table thead th[aria-sort] button {
+  color: var(--ink);
+}
+
+.hp-table thead th.hp-num button {
+  justify-content: flex-end;
+}
+
+.hp-table thead th.hp-plain {
+  padding: 8px 12px;
+}
+
+.hp-dir {
+  width: 10px;
+}
+
+.hp-table td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.hp-table td:first-child,
+.hp-table thead th:first-child button {
+  padding-left: 24px;
+}
+
+.hp-table td:last-child,
+.hp-table thead th:last-child {
+  padding-right: 24px;
+}
+
+.hp-table tbody tr:first-child td {
+  border-top: 0;
+}
+
+.hp-table td.hp-num {
+  text-align: right;
+}
+
+.hp-svc {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-svc a {
+  color: inherit;
+}
+
+.hp-svc small {
+  display: block;
+  overflow: hidden;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.hp-gone .hp-svc span {
+  color: var(--ink2);
+  font-weight: 500;
+  text-decoration: line-through;
+}
+
+.hp-last {
+  overflow: hidden;
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.hp-st {
+  color: var(--ink2);
+}
+
+.hp-st.new {
+  color: var(--link);
+  font-weight: 550;
+}
+
+.hp-st.silent {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.hp-changes {
+  border-top: 1px solid var(--line);
+}
+
+.hp-changes ul {
+  margin: 0;
+  padding: 0 24px 16px;
+  list-style: none;
+}
+
+.hp-changes li {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.hp-changes li:first-child {
+  border-top: 0;
+}
+
+.hp-changes time {
+  color: var(--ink2);
+}
+
+.hp-changes small {
+  display: block;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-conn {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-conn p {
+  flex: 1 1 24rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-conn .mono,
+.hp-conn .fingerprint {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.hp-conn + .hp-boxes {
+  padding-bottom: 20px;
+}
+
+@media (max-width: 1180px) {
+  .hp-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hp-roster {
+    position: static;
+  }
+
+  .hp-reach {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+
+  .hp-tail {
+    grid-column: 1 / -1;
+    padding-top: 6px;
+    text-align: left;
+  }
+}
+
+@media (max-width: 860px) {
+  .hp-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

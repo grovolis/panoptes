@@ -60,6 +60,12 @@ export type StreamView = {
   error: string | null;
   pin: Pin | null;
   pin_origin: PinOrigin | null;
+  // What runs: a container's image, or the label of a Home Assistant part.
+  image?: string;
+  // Home Assistant's own version of the part; null for a container.
+  version?: string | null;
+  first_seen_ms?: number;
+  last_listed_ms?: number;
 };
 
 export type SourceView = {
@@ -74,6 +80,9 @@ export type SourceView = {
   last_read_ms: number | null;
   open_issues: number;
   learning_until_ms: number;
+  created_ms?: number;
+  // Docker's and the kernel's, as the host last said them.
+  versions?: Record<string, string>;
   streams: StreamView[];
 };
 

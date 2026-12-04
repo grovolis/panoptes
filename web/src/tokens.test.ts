@@ -28,9 +28,6 @@ const TOKENS = {
   // The edge of what needs the owner where it is a pill.
   "amber-edge": ["#e9c98b", "#5a3d0c"],
   red: ["#b93026", "#ff6b5e"],
-  win: ["#ffffff", "#0f1013"],
-  "win-edge": ["#e6e7ea", "#1f2125"],
-  "win-ink2": ["#6a6f78", "#8d929a"],
   // An issue's type, in soft hues that are neither amber nor red, so that
   // types are told apart without reading as attention.
   "type-obs": ["#2d5b8a", "#8fb4dd"],
@@ -43,9 +40,9 @@ const TOKENS = {
   "type-info": ["#868b94", "#80868f"],
 };
 
-// Defined in both blocks but not as a hex colour: the cells' rgb, the window's
-// top highlight and the three depths.
-const OTHER = ["cell", "win-top", "sh-1", "sh-2", "sh-pop"];
+// Defined in both blocks but not as a hex colour: the cells' rgb and the
+// three depths.
+const OTHER = ["cell", "sh-1", "sh-2", "sh-pop"];
 
 const OLD = [
   "wash",
@@ -139,7 +136,6 @@ const FLOORS: [string, string, number][] = [
     [`type-${type}`, "surface", 4.5],
     [`type-${type}`, `type-${type}-wash`, 4.5],
   ]),
-  ["win-ink2", "win", 4.5],
   // The timeline's bars are marks on the overview's surface.
   ...["type-obs", "type-error", "type-warning", "type-info", "amber-mark"].map(
     (fg): [string, string, number] => [fg, "surface", 3],
@@ -148,7 +144,7 @@ const FLOORS: [string, string, number][] = [
   ...["edge", "ink3", "amber-mark", "red"].flatMap(
     (fg): [string, string, number][] => [
       [fg, "page", 3],
-      [fg, "win", 3],
+      [fg, "surface", 3],
     ],
   ),
 ];
@@ -218,12 +214,12 @@ test("no uppercase labels", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
 });
 
-test("a shadow is a depth token, an inset ring or the window's highlight", () => {
+test("a shadow is a depth token or an inset ring", () => {
   for (const rule of rules(css)) {
     const shadow = /box-shadow:\s*([^;]+);/.exec(rule.body)?.[1]?.trim();
     if (shadow === undefined || shadow === "none") continue;
     expect(shadow, rule.selectors.join(", ")).toMatch(
-      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+|inset 0 1px 0 var\(--win-top\), var\(--sh-2\))$/,
+      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+)$/,
     );
   }
 });
@@ -368,6 +364,8 @@ test("a pressed toggle keeps its state under a forced palette", () => {
   for (const selector of [
     '.seg button[aria-pressed="true"]',
     '.btn[aria-pressed="true"]',
+    '.hp-h[aria-pressed="true"]',
+    '.hp-chip[aria-pressed="true"]',
   ]) {
     const rule = new RegExp(
       `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
@@ -411,15 +409,11 @@ function forcedAdjust(selector: string): string | null {
   return value;
 }
 
-test("a window keeps its own colours for its ground and drawings, not its controls", () => {
-  // The window's ground and what is drawn on it keep their colours ...
-  expect(forcedAdjust(".window")).toBe("none");
-  expect(forcedAdjust(".window .tile")).toBe("none");
-  // ... while what is inside it takes the system's palette, at no weight, so
-  // that the rules for the cells and marks still win.
-  expect(forcedAdjust(":where(.window) *")).toBe("auto");
+test("marks drawn in colour alone keep it under a forced palette", () => {
+  for (const selector of [".pulse", ".tl-bar", ".hp-gap", ".hp-mnt"]) {
+    expect(forcedAdjust(selector), selector).toBe("none");
+  }
   const plain = css.replace(/\s+/g, " ");
-  expect(plain).toMatch(/\.cells i,[^{]*\{ forced-color-adjust: none;/);
   expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
 });
 
