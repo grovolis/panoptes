@@ -923,8 +923,12 @@ test("a bar is drawn to the hour, coloured by its type, dashed while it keeps re
   });
   expect(failed).toHaveClass("t-error");
   expect(failed).not.toHaveClass("rec");
-  expect(failed.style.left).toBe(
-    `${String(Math.round(((20 * H) / (Date.now() - first)) * 100000) / 1000)}%`,
+  // The page took its clock when it drew, a few milliseconds before this one,
+  // which can move the third decimal of the share.
+  expect(failed.style.left).toMatch(/^\d+(\.\d+)?%$/);
+  expect(parseFloat(failed.style.left)).toBeCloseTo(
+    ((20 * H) / (Date.now() - first)) * 100,
+    2,
   );
   const billing = screen.getByRole("button", {
     name: "Timeouts to billing, Can wait",
