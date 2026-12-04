@@ -317,18 +317,14 @@ const SPANS = [
     say: "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks. It is a candidate for an ignore rule.",
     trail: [["104", "lines read today"], ["1", "pattern, known for 30 days"], ["0", "alerts"]],
     lines: [["22:41:55", "bluetooth proxy", "transaction failed: device did not respond in 10 s"]] },
-  { id: "oom", host: "web-1", svc: "app", type: "error", title: "Out of memory, container restarted", segs: [[at("14:10", -3), at("14:40", -3)]], pin: at("14:10", -3), state: "Resolved", tail: "Monday",
+  { id: "oom", host: "web-1", svc: "app", type: "error", title: "Out of memory, container restarted", segs: [[at("14:00", -3), at("15:00", -3)]], pin: at("14:10", -3), state: "Resolved", tail: "Monday",
     say: "The app ran out of memory on Monday afternoon and Docker restarted it twice. You raised its limit at 14:38 and it has been steady since.",
     trail: [["61", "lines read"], ["2", "patterns"], ["14:10", "alert sent"], ["14:40", "resolved"]],
     lines: [["14:10:22", "app", "Killed process 4121 (node) total-vm:2146012kB, out of memory"]] },
-  { id: "cache", host: "build-1", svc: "runner-1", type: "warning", title: "Build cache nearly full", segs: [[at("08:00", -2), at("11:00", -1)]], state: "Resolved", tail: "Resolved Wednesday",
-    say: "The build cache passed 90 % on Tuesday morning and was pruned by its own schedule on Wednesday at 11:00.",
-    trail: [["27", "lines read"], ["1", "pattern"], ["0", "alerts"]],
-    lines: [["08:00:14", "runner-1", "cache volume at 91%, eviction will start at 95%"]] },
-  { id: "logins", host: "files-1", svc: "nextcloud", type: "warning", title: "Login failures from one address", segs: [[at("21:00", -5), at("23:30", -5)]], state: "Resolved", tail: "Saturday",
-    say: "One address failed to sign in 212 times on Saturday evening and was blocked by the rate limiter. It has not returned.",
-    trail: [["212", "lines read"], ["1", "pattern"], ["0", "alerts"]],
-    lines: [["21:14:09", "nextcloud", "Login failed: 'admin' (Remote IP: 192.0.2.44)"]] },
+  { id: "outage", host: "build-1", svc: "The whole host", type: "obs", title: "The host cannot be reached", segs: [[at("09:00", -3), at("10:00", -3)]], pin: at("09:30", -3), state: "Resolved", tail: "Resolved Monday",
+    say: "build-1 could not be reached for half an hour on Monday morning and was back by 10:00.",
+    trail: [["6", "reads missed it"], ["09:30", "alert sent"], ["10:00", "resolved"]],
+    lines: [] },
 ];
 
 const WINDOWS = [
@@ -347,6 +343,9 @@ const WINDOWS = [
 ];
 
 const VOL24 = [1700, 1480, 1350, 2900, 1320, 1340, 1450, 2100, 3600, 4800, 5600, 5900, 6400, 8200, 5800, 5500, 5400, 5150, 4700, 4300, 6300, 6600, 3875, 3017];
+// The week's lines read and sent to the model in each six hours from Friday, as the hub keeps them.
+const VOL168 = [6310, 21307, 24262, 15330, 6719, 22729, 26339, 16338, 6568, 20781, 24049, 15239, 6732, 23285, 26443, 16952, 7099, 24187, 27750, 17818, 7071, 23960, 28159, 18048, 9840, 28400, 34750, 24092];
+const SENT168 = [24, 58, 72, 67, 24, 58, 72, 67, 24, 58, 72, 67, 24, 58, 72, 67, 24, 58, 72, 67, 24, 58, 72, 67, 34, 60, 199, 140];
 const SENT24 = [3, 2, 1, 24, 2, 1, 4, 3, 7, 11, 16, 10, 13, 131, 14, 9, 11, 24, 10, 8, 56, 31, 26, 19];
 
 const state = { range: 24, net: "", quiet: false, sel: null };
@@ -362,13 +361,7 @@ function frame() {
 }
 function volumes(f) {
   if (state.range === 24) return VOL24.map((v, i) => ({ v, sent: SENT24[i] }));
-  const out = [];
-  for (let i = 0; i < f.count; i++) {
-    const slot = i % 4, day = Math.floor(i / 4);
-    const v = [9800, 21400, 36500, 30100][slot] + ((day * 37 + slot * 11) % 9) * 420;
-    out.push({ v, sent: [14, 31, 68, 44][slot] + ((day * 5 + slot * 3) % 7) * 6 + (i === 12 ? 90 : 0) + (i === 26 ? 131 : 0) });
-  }
-  return out;
+  return VOL168.map((v, i) => ({ v, sent: SENT168[i] }));
 }
 const visible = (segs, f) => segs.some(([a, b]) => b > f.start && a <= 0);
 function items() {

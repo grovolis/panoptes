@@ -548,11 +548,12 @@ _ISSUES = (
         "db-1/postgres",
         "Queries slower than 2 seconds",
         Level.WARNING,
+        # An hour longer each day it came back, as Where it hurts counts whole hours.
         (
             ("Sat 14:00", "Sat 14:30"),
-            ("Mon 10:00", "Mon 10:50"),
-            ("Tue 15:00", "Tue 16:20"),
-            ("Wed 09:30", "Wed 11:40"),
+            ("Mon 10:00", "Mon 11:50"),
+            ("Tue 15:00", "Tue 17:20"),
+            ("Wed 09:30", "Wed 12:40"),
             ("14:00", "17:10"),
         ),
         186,
@@ -710,6 +711,68 @@ _ISSUES = (
     ),
 )
 
+# Where it hurts draws 30 days. Earlier in the month some of the named issues' patterns had
+# troubles of their own, each since resolved, which is all that is left of them.
+_EARLIER = (
+    _Issue(
+        "oom-earlier",
+        "web-1/app",
+        "Out of memory, container restarted",
+        Level.ERROR,
+        (("12d 14:00", "12d 15:50"),),
+        48,
+        "The app ran out of memory during the monthly report and Docker restarted it.",
+        lines=(
+            ("12d 14:02:10", "Out of memory during the monthly report: killed process 2875 (node)"),
+        ),
+        resolved="12d 16:00",
+    ),
+    _Issue(
+        "cache-earlier",
+        "build-1/runner-1",
+        "Build cache nearly full",
+        Level.WARNING,
+        (("21d 08:00", "21d 11:40"), ("14d 08:00", "14d 16:50"), ("13d 08:00", "13d 13:40")),
+        71,
+        "The build cache passed 90 % and was pruned by its own schedule.",
+        lines=(("21d 08:00:12", "cache volume nearly full at 92%, pruning at the next schedule"),),
+        resolved="13d 14:00",
+    ),
+    _Issue(
+        "export-earlier",
+        "web-1/worker",
+        "Invoice export gave up after three tries",
+        Level.ERROR,
+        (("16d 16:02", "16d 16:38"), ("15d 16:02", "15d 16:38")),
+        6,
+        "The invoice export job failed on two afternoons and ran the next morning.",
+        lines=(("16d 16:02:41", "job invoice_export failed: retries exhausted (3 of 3) at night"),),
+        resolved="15d 17:00",
+    ),
+    _Issue(
+        "logins-earlier",
+        "files-1/nextcloud",
+        "Login failures from one address",
+        Level.WARNING,
+        (("19d 21:00", "19d 21:50"),),
+        64,
+        "Another address failed to sign in for an hour and was blocked by the rate limiter.",
+        lines=(("19d 21:04:33", "Too many failed logins from 198.51.100.7, address blocked"),),
+        resolved="19d 22:00",
+    ),
+    _Issue(
+        "lag-earlier",
+        "db-1/replica",
+        "Replication lag over 30 seconds",
+        Level.WARNING,
+        (("22d 20:05", "22d 20:30"), ("8d 13:20", "8d 13:45")),
+        9,
+        "The replica fell behind twice and caught up by itself.",
+        lines=(("22d 20:05:12", "replica is 41 s behind the primary, catching up"),),
+        resolved="8d 14:00",
+    ),
+)
+
 # build-1 went out of reach on Monday at 09:20. The hub raises its observation ten minutes on,
 # which is when it alerts, and resolves it when the host is back.
 _OUTAGE = ("build-1", "Mon 09:30", "Mon 10:00")
@@ -803,7 +866,7 @@ async def _event(seed: Seed, issue_id: int, at_ms: int, type_: str, **detail: An
 
 async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
     now = seed.now_ms
-    for spec in _ISSUES:
+    for spec in (*_ISSUES, *_EARLIER):
         host = spec.place.split("/")[0]
         source_id, stream_id = scene.sources[host], scene.streams[spec.place]
         began, seen = _at(now, spec.spans[0][0]), _seen(now, spec)

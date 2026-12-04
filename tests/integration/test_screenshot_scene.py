@@ -324,3 +324,49 @@ async def test_a_stream_draws_its_hours_of_volume(scene_client: tuple[AsyncClien
     by_hour = {(h["hour_ms"] - MIDNIGHT) // H: h["events"] for h in found["hours"]}
     # Tonight's backup from 19:10 on, its first copy adding to the two hours from 19:00.
     assert by_hour[18] == 0 and by_hour[19] > 2_000 and by_hour[20] > 2_000
+
+
+async def test_the_overviews_week_draws_what_was_alerted_in_it_from_fridays_midnight(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    hours = 6 * 24 + 23
+    body = (await client.get(f"/api/timeline?hours={hours}")).json()
+    names = {issue_id: name for name, issue_id in scene.issues.items()}
+    assert body["first_hour_ms"] == MIDNIGHT - 6 * 24 * H
+    assert {names.get(issue["id"]) for issue in body["issues"]} == {
+        "bt",
+        "billing",
+        "cert",
+        "disk",
+        "backup",
+        "oom",
+        "outage",
+    }
+    # Every hour of the week was read and passes sent some of each to the model.
+    assert all(sum(v["events"][i] for v in body["volume"]) > 0 for i in range(hours))
+    assert sum(body["sent"]) > 0 and len(body["sent"]) == hours
+    windows = (await client.get("/api/maintenance?hours=168")).json()["windows"]
+    assert {w["id"] for w in windows} == set(scene.windows.values())
+
+
+async def test_where_it_hurts_holds_the_month_of_the_named_issues(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    body = (await client.get(f"/api/issues/trouble?hours={29 * 24 + 23}")).json()
+    found = {i["id"]: i for i in body["issues"]}
+    assert found[scene.issues["disk"]]["bucket"] == "needs"
+    # The patterns' troubles earlier in the month, each resolved since.
+    for name, back in (("oom-earlier", 12), ("cache-earlier", 21), ("lag-earlier", 22)):
+        seen = found[scene.issues[name]]["seen"]
+        assert {29 - offset // 24 for offset in seen} >= {back}
+    # Slow queries an hour longer each day they came back.
+    slow = found[scene.issues["slow"]]["seen"]
+    by_day: dict[int, int] = {}
+    for offset in slow:
+        by_day[29 - offset // 24] = by_day.get(29 - offset // 24, 0) + 1
+    assert [by_day[d] for d in (5, 3, 2, 1)] == [1, 2, 3, 4]
+    # Each window on every service its issues were on.
+    assert {w["id"] for w in body["maintenance"]} == set(scene.windows.values())
+    assert body["services"] == 26 and body["more"] == 0

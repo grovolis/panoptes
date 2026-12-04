@@ -351,7 +351,7 @@ const ISSUES = {
     say: "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks. It is a candidate for an ignore rule.",
     trail: [["104", "lines read today"], ["1", "pattern, known for 30 days"], ["0", "alerts"]],
     lines: [["22:41:55", "bluetooth proxy", "transaction failed: device did not respond in 10 s"]] },
-  slow: { title: "Queries slower than 2 seconds", host: "db-1", svc: "postgres", type: "warning", segs: [[at("14:00", -5), at("14:30", -5)], [at("10:00", -3), at("10:50", -3)], [at("15:00", -2), at("16:20", -2)], [at("09:30", -1), at("11:40", -1)], [at("14:00"), at("18:00")]], since: "Last seen 17:10",
+  slow: { title: "Queries slower than 2 seconds", host: "db-1", svc: "postgres", type: "warning", segs: [[at("14:00", -5), at("15:00", -5)], [at("10:00", -3), at("12:00", -3)], [at("15:00", -2), at("18:00", -2)], [at("09:00", -1), at("13:00", -1)], [at("14:00"), at("18:00")]], since: "Last seen 17:10",
     say: "Slow queries have appeared on five of the last seven days, and for longer each time: half an hour on Saturday, three hours today. Nothing has failed yet.",
     trail: [["186", "lines read this week"], ["1", "pattern, seen since Saturday"], ["0", "alerts"]],
     lines: [["16:58:20", "postgres", "duration: 2841.337 ms  statement: SELECT * FROM invoices WHERE ..."]] },
@@ -392,6 +392,53 @@ const ISSUES = {
     trail: [["310", "lines read"], ["26", "patterns, 24 new"], ["24", "issues began and stopped"], ["0", "alerts"]],
     lines: [["02:14:07", "runner-2", "Runner listener exited, container will be recreated"]] },
 };
+
+// The other 42 that can wait, which the stories only count and the table lists as the hub has them:
+// [what, type, host, service, began today, last seen today, seen].
+const WAITING = [
+  ["weather poll: retry <n> of <n> after <n> s", "warning", "Home Assistant", "core", "16:22", "16:57", 3],
+  ["job listener: retry <n> of <n> after <n> s", "warning", "build-1", "runner-2", "16:22", "16:57", 3],
+  ["checkpointer: retry <n> of <n> after <n> s", "warning", "db-1", "postgres", "16:22", "16:57", 3],
+  ["file scan: retry <n> of <n> after <n> s", "warning", "files-1", "nextcloud", "16:22", "16:57", 3],
+  ["request router: retry <n> of <n> after <n> s", "warning", "web-1", "app", "16:22", "16:57", 3],
+  ["autovacuum worker: retry <n> of <n> after <n> s", "warning", "db-1", "exporter", "13:29", "16:24", 3],
+  ["session store: retry <n> of <n> after <n> s", "warning", "web-1", "caddy", "13:29", "16:24", 3],
+  ["Zigbee radio: took <n> s, longer than usual", "warning", "Home Assistant", "bluetooth proxy", "15:10", "16:20", 4],
+  ["artifact store: took <n> s, longer than usual", "warning", "build-1", "runner-1", "15:10", "16:20", 4],
+  ["preview generator: took <n> s, longer than usual", "warning", "files-1", "postgres", "15:10", "16:20", 4],
+  ["autovacuum worker: took <n> s, longer than usual", "warning", "db-1", "backup", "15:10", "16:20", 4],
+  ["session store: took <n> s, longer than usual", "warning", "web-1", "worker", "15:10", "16:20", 4],
+  ["job queue: took <n> s, longer than usual", "error", "web-1", "scheduler", "15:12", "15:47", 4],
+  ["Bluetooth scanner: timed out after <n> s, will try again", "error", "Home Assistant", "supervisor", "13:58", "15:43", 5],
+  ["layer cache: timed out after <n> s, will try again", "error", "build-1", "registry", "13:58", "15:43", 5],
+  ["share link: timed out after <n> s, will try again", "error", "files-1", "redis", "13:58", "15:43", 5],
+  ["WAL sender: timed out after <n> s, will try again", "error", "db-1", "replica", "13:58", "15:43", 5],
+  ["job queue: timed out after <n> s, will try again", "error", "web-1", "mailer", "13:58", "15:43", 5],
+  ["mail queue: timed out after <n> s, will try again", "warning", "web-1", "redis", "14:00", "15:10", 5],
+  ["history recorder: queue length <n> is above the soft limit", "warning", "Home Assistant", "zigbee", "12:46", "15:06", 6],
+  ["registry mirror: queue length <n> is above the soft limit", "warning", "build-1", "cache", "12:46", "15:06", 6],
+  ["WebDAV sync: queue length <n> is above the soft limit", "warning", "files-1", "preview", "12:46", "15:06", 6],
+  ["connection pool: queue length <n> is above the soft limit", "warning", "db-1", "exporter", "12:46", "15:06", 6],
+  ["mail queue: queue length <n> is above the soft limit", "warning", "web-1", "caddy", "12:46", "15:06", 6],
+  ["template cache: queue length <n> is above the soft limit", "warning", "web-1", "app", "12:48", "14:33", 6],
+  ["automation engine: deprecated option <str> is still set", "warning", "Home Assistant", "recorder", "11:34", "14:29", 7],
+  ["trash bin: deprecated option <str> is still set", "warning", "files-1", "nextcloud", "11:34", "14:29", 7],
+  ["base backup: deprecated option <str> is still set", "warning", "db-1", "pgbouncer", "11:34", "14:29", 7],
+  ["template cache: deprecated option <str> is still set", "warning", "web-1", "scheduler", "11:34", "14:29", 7],
+  ["energy meter: connection from <ip> was reset", "warning", "Home Assistant", "core", "13:17", "13:52", 8],
+  ["cron runner: connection from <ip> was reset", "warning", "files-1", "postgres", "13:17", "13:52", 8],
+  ["statistics collector: connection from <ip> was reset", "warning", "db-1", "vacuum", "13:17", "13:52", 8],
+  ["TLS listener: connection from <ip> was reset", "warning", "web-1", "redis", "13:17", "13:52", 8],
+  ["mobile app hook: slow answer from <ip> in <n> ms", "error", "Home Assistant", "bluetooth proxy", "12:05", "13:15", 9],
+  ["replication slot: slow answer from <ip> in <n> ms", "error", "db-1", "postgres", "12:05", "13:15", 9],
+  ["billing client: slow answer from <ip> in <n> ms", "error", "web-1", "app", "12:05", "13:15", 9],
+  ["add-on watchdog: memory at <n> of its limit", "warning", "Home Assistant", "supervisor", "10:53", "12:38", 10],
+  ["metrics exporter: memory at <n> of its limit", "warning", "db-1", "backup", "10:53", "12:38", 10],
+  ["upload handler: memory at <n> of its limit", "warning", "web-1", "worker", "10:53", "12:38", 10],
+  ["weather poll: clock is <n> ms behind the host", "warning", "Home Assistant", "zigbee", "09:41", "12:01", 11],
+  ["checkpointer: clock is <n> ms behind the host", "warning", "db-1", "replica", "09:41", "12:01", 11],
+  ["request router: clock is <n> ms behind the host", "warning", "web-1", "mailer", "09:41", "12:01", 11],
+];
 
 // A unit is what one row tells: a story of issues that began together, or one issue.
 const UNITS = [
@@ -512,8 +559,14 @@ function spark(x) {
   return h + "</span>";
 }
 function tableRows() {
-  const rows = Object.keys(ISSUES).filter(matches).map(id => { const x = ISSUES[id], u = unitOf(id);
+  // The hub's table leaves out what maintenance explained, which the list tells as its window.
+  const rows = Object.keys(ISSUES).filter(id => !ISSUES[id].burst && matches(id)).map(id => { const x = ISSUES[id], u = unitOf(id);
     return { id, x, u, g: OWN[id] || u.group, began: Math.min(...x.segs.map(s => s[0])), last: Math.max(...x.segs.map(s => s[1])), seen: SEEN[id] }; });
+  WAITING.forEach(([title, type, host, svc, began, last, seen], i) => {
+    const id = "w" + i, hour = Math.floor(NOW + at(last)) - NOW;
+    if (state.gone.has(id) || (state.type && type !== state.type) || (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase()))) return;
+    rows.push({ id, x: { title, type, host, svc, segs: [[hour, hour + 1]] }, u: null, g: "wait", began: at(began), last: at(last), seen });
+  });
   const by = { state: r => ORDER[r.g] * 1e6 - r.began, issue: r => r.x.title.toLowerCase(), host: r => r.x.host.toLowerCase(), svc: r => r.x.svc.toLowerCase(), began: r => r.began, last: r => r.last, seen: r => r.seen }[state.sort.key];
   return rows.sort((a, b) => { const p = by(a), q = by(b); return (p < q ? -1 : p > q ? 1 : 0) * state.sort.dir; });
 }
@@ -533,7 +586,7 @@ function table() {
   for (const r of sorted) {
     const k = keyOf(r);
     if (k && k !== head) { head = k; h += `<tr class="grp"><th colspan="9">${esc(k)} <span>${sorted.filter(v => keyOf(v) === k).length}</span></th></tr>`; }
-    const n = alive(r.u).length, x = r.x;
+    const n = r.u ? alive(r.u).length : 1, x = r.x;
     h += `<tr tabindex="0" data-issue="${r.id}" class="${r.g === "need" ? "need " : ""}${state.drawer === r.id ? "on" : ""}">
       <td><input type="checkbox" data-pick="${r.id}" aria-label="Select ${esc(x.title)}" ${state.picked.has(r.id) ? "checked" : ""}></td>
       <td class="issue"><span class="type" style="--c:var(--${x.type || "info"})">${x.burst ? "Maintenance" : TYPES[x.type]}</span>${esc(x.title)}${n > 1 ? ` <button type="button" class="n" data-story="${r.u.id}">Story of ${n}</button>` : ""}</td>
@@ -541,48 +594,125 @@ function table() {
       <td>${when(r.began)}</td><td>${when(r.last)}</td><td class="num">${r.seen.toLocaleString("en-GB")}</td><td>${spark(x)}</td></tr>`;
   }
   if (!rows.length) h += '<tr><td colspan="9" style="padding:22px;color:var(--ink2)">Nothing matches.</td></tr>';
-  const open = 274 - [...state.gone.keys()].length;
+  const open = 13 + WAITING.length - [...state.gone.keys()].length;
   return h + `</tbody></table></div><div class="rest"><span>Showing ${rows.length} of ${open} open issues. ${state.aside} more are set aside.</span><button type="button" class="btn" data-todo>Load more</button></div>`;
 }
-// Older days, made up, so that the month has a shape: [hours, type, what].
-const HISTORY = {
-  "web-1|app": { 12: [2, "error", "Out of memory, container restarted"] },
-  "build-1|runner-1": { 13: [6, "warning", "Build cache nearly full"], 14: [9, "warning", "Build cache nearly full"], 21: [4, "warning", "Build cache nearly full"] },
-  "web-1|worker": { 15: [0.5, "error", "Invoice export gave up after three tries"], 16: [0.5, "error", "Invoice export gave up after three tries"] },
-  "files-1|nextcloud": { 19: [1, "warning", "Login failures from one address"] },
-  "db-1|replica": { 8: [0.5, "warning", "Replication lag over 30 seconds"], 22: [0.4, "warning", "Replication lag over 30 seconds"] },
-};
+// The month as the hub keeps it, in the order it answers: [host, service, what, type, needs you,
+// runs of hours seen as [days back, first hour, last hour]], and the maintenance on each service as
+// [host, service, what, days back]. Hours are whole clock hours, as the hub keeps them.
+const TROUBLE = [
+  ["db-1", "postgres", "Disk nearly full", "obs", true, [[0, 19, 22]]],
+  ["web-1", "app", "Upstream timeouts to the billing API", "warning", false, [[9, 0, 23], [8, 0, 23], [7, 0, 23], [6, 0, 23], [5, 0, 23], [4, 0, 23], [3, 0, 23], [2, 0, 23], [1, 0, 23], [0, 0, 22]]],
+  ["Home Assistant", "bluetooth proxy", "Bluetooth proxy transaction failures", "warning", false, [[29, 0, 23], [28, 0, 23], [27, 0, 23], [26, 0, 23], [25, 0, 23], [24, 0, 23], [23, 0, 23], [22, 0, 23], [21, 0, 23], [20, 0, 23], [19, 0, 23], [18, 0, 23], [17, 0, 23], [16, 0, 23], [15, 0, 23], [14, 0, 23], [13, 0, 23], [12, 0, 23], [11, 0, 23], [10, 0, 23], [9, 0, 23], [8, 0, 23], [7, 0, 23], [6, 0, 23], [5, 0, 23], [4, 0, 23], [3, 0, 23], [2, 0, 23], [1, 0, 23], [0, 0, 22]]],
+  ["db-1", "backup", "Backup running far longer than usual", "warning", false, [[0, 19, 22]]],
+  ["db-1", "replica", "Replication lag over 30 seconds", "warning", false, [[0, 13, 13], [0, 20, 20]]],
+  ["db-1", "postgres", "Queries slower than 2 seconds", "warning", false, [[5, 14, 14], [3, 10, 11], [2, 15, 17], [1, 9, 12], [0, 14, 17]]],
+  ["web-1", "worker", "Invoice export gave up after three tries", "error", false, [[0, 16, 17]]],
+  ["files-1", "nextcloud", "file scan: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["build-1", "runner-2", "job listener: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["Home Assistant", "core", "weather poll: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["web-1", "app", "request router: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["db-1", "postgres", "checkpointer: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["web-1", "caddy", "session store: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["db-1", "exporter", "autovacuum worker: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["files-1", "postgres", "preview generator: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["build-1", "runner-1", "artifact store: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["Home Assistant", "bluetooth proxy", "Zigbee radio: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["web-1", "worker", "session store: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["db-1", "backup", "autovacuum worker: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["web-1", "scheduler", "job queue: took <n> s, longer than usual", "error", false, [[0, 15, 15]]],
+  ["files-1", "redis", "share link: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["build-1", "registry", "layer cache: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["Home Assistant", "supervisor", "Bluetooth scanner: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["web-1", "mailer", "job queue: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["db-1", "replica", "WAL sender: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["web-1", "redis", "mail queue: timed out after <n> s, will try again", "warning", false, [[0, 15, 15]]],
+  ["files-1", "preview", "WebDAV sync: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["build-1", "cache", "registry mirror: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["Home Assistant", "zigbee", "history recorder: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["web-1", "caddy", "mail queue: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["db-1", "exporter", "connection pool: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["web-1", "app", "template cache: queue length <n> is above the soft limit", "warning", false, [[0, 14, 14]]],
+  ["files-1", "nextcloud", "trash bin: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["Home Assistant", "recorder", "automation engine: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["web-1", "scheduler", "template cache: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["db-1", "pgbouncer", "base backup: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["files-1", "postgres", "cron runner: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["Home Assistant", "core", "energy meter: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["web-1", "redis", "TLS listener: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["db-1", "vacuum", "statistics collector: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["Home Assistant", "bluetooth proxy", "mobile app hook: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["web-1", "app", "billing client: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["db-1", "postgres", "replication slot: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["Home Assistant", "supervisor", "add-on watchdog: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["web-1", "worker", "upload handler: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["db-1", "backup", "metrics exporter: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["Home Assistant", "zigbee", "weather poll: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["web-1", "mailer", "request router: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["db-1", "replica", "checkpointer: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["web-1", "caddy", "Certificate for mail.example.org expires in 3 days", "warning", false, [[0, 9, 10]]],
+  ["web-1", "caddy", "Certificate for files.example.org renews in 12 days", "info", false, [[0, 6, 6]]],
+  ["build-1", "runner-1", "Build cache nearly full", "warning", false, [[2, 8, 23], [1, 0, 10]]],
+  ["web-1", "scheduler", "Scheduler missed two runs", "warning", false, [[2, 2, 2]]],
+  ["web-1", "worker", "Jobs paused: database unavailable", "error", false, [[2, 2, 2]]],
+  ["web-1", "app", "Database connection refused", "error", false, [[2, 2, 2]]],
+  ["web-1", "app", "Out of memory, container restarted", "error", false, [[3, 14, 14]]],
+  ["build-1", "The whole host", "The host cannot be reached", "obs", false, [[3, 9, 9]]],
+  ["files-1", "nextcloud", "Login failures from one address", "warning", false, [[5, 21, 23]]],
+  ["db-1", "replica", "Replication lag over 30 seconds", "warning", false, [[22, 20, 20], [8, 13, 13]]],
+  ["web-1", "app", "Out of memory, container restarted", "error", false, [[12, 14, 15]]],
+  ["build-1", "runner-1", "Build cache nearly full", "warning", false, [[21, 8, 11], [14, 8, 16], [13, 8, 13]]],
+  ["web-1", "worker", "Invoice export gave up after three tries", "error", false, [[16, 16, 16], [15, 16, 16]]],
+  ["files-1", "nextcloud", "Login failures from one address", "warning", false, [[19, 21, 21]]],
+];
+const MAINT = [
+  ["db-1", "postgres", "postgres moved to a new image on db-1", [4]],
+  ["db-1", "replica", "postgres moved to a new image on db-1", [4]],
+  ["db-1", "pgbouncer", "postgres moved to a new image on db-1", [4]],
+  ["build-1", "runner-2", "runner-2 recreated on build-1", [0]],
+  ["build-1", "runner-1", "runner-2 recreated on build-1", [0]],
+  ["build-1", "cache", "runner-2 recreated on build-1", [0]],
+  ["Home Assistant", "core", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+  ["Home Assistant", "bluetooth proxy", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+  ["Home Assistant", "zigbee", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+];
+const SERVICES = 26;
 const RANK = { info: 1, obs: 2, warning: 3, error: 4 };
 const dateOf = d => d <= 2 ? `${3 - d} December` : `${33 - d} November`;
+// Hours of a day that had passed: all of an earlier day, today's up to the current hour.
+const dayHours = d => d === 0 ? 23 : 24;
 
-// One row a service, one cell a day: how many hours of that day it was in trouble.
+// One row a service, one cell a day: how many clock hours of that day it was in trouble.
 function hurt() {
   const rows = new Map();
   const row = (host, svc) => { const key = host + "|" + svc;
-    if (!rows.has(key)) rows.set(key, { key, host, svc, days: Array.from({ length: 30 }, () => ({ hours: 0, items: [], mnt: false, need: false, rank: 0, type: "info" })) });
+    if (!rows.has(key)) rows.set(key, { key, host, svc, days: Array.from({ length: 30 }, () => ({ hours: 0, set: new Set(), items: [], mnt: false, need: false, rank: 0, type: "info" })) });
     return rows.get(key); };
-  const put = (cell, item) => { cell.items.push(item); cell.hours += item.hours; if (RANK[item.type] > cell.rank) { cell.rank = RANK[item.type]; cell.type = item.type; } };
-  for (const id of Object.keys(ISSUES)) {
-    if (!matches(id)) continue;
-    const x = ISSUES[id], r = row(x.host, x.svc);
-    for (let d = 0; d < 30; d++) { const a = -NOW - 24 * d, b = a + 24;
-      const on = x.segs.reduce((n, [s, e]) => n + Math.max(0, Math.min(e, b, 0) - Math.max(s, a)), 0);
-      if (on <= 0) continue;
-      if (x.burst) { r.days[d].mnt = true; r.days[d].items.push({ id, title: x.title, mnt: true, hours: 0 }); continue; }
-      put(r.days[d], { id, title: x.title, type: x.type, hours: x.rec ? 1 : on, rec: x.rec });
-      if (x.need) r.days[d].need = true; }
+  for (const [host, svc, title, type, need, runs] of TROUBLE) {
+    if (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase())) continue;
+    if (state.type && type !== state.type) continue;
+    const r = row(host, svc), by = new Map();
+    for (const [d, a, b] of runs) for (let h = a; h <= b; h++) { by.set(d, (by.get(d) || 0) + 1); r.days[d].set.add(h); }
+    for (const [d, hours] of by) { const c = r.days[d];
+      c.items.push({ title, type, hours, all: hours >= dayHours(d) });
+      if (c.items.length === 1 || RANK[type] > c.rank) { c.rank = RANK[type]; c.type = type; }
+      if (need) c.need = true; }
   }
-  if (!state.q && !state.type) for (const [key, days] of Object.entries(HISTORY)) { const [host, svc] = key.split("|"), r = row(host, svc);
-    for (const [d, [hours, type, title]] of Object.entries(days)) put(r.days[+d], { title, type, hours }); }
+  if (!state.type) for (const [host, svc, title, days] of MAINT) {
+    if (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase())) continue;
+    const r = row(host, svc); for (const d of days) { r.days[d].mnt = true; r.days[d].items.push({ title, mnt: true, hours: 0 }); }
+  }
   return [...rows.values()].map(r => {
+    r.days.forEach(c => { c.hours = c.set.size; });
+    const all = c => c.items.some(i => i.all);
     const sum = (a, b) => r.days.slice(a, b).reduce((n, c) => n + c.hours, 0), hit = r.days.filter(c => c.hours > 0);
     const n = hit.length, last = sum(0, 7), prev = sum(7, 14), oldest = r.days.reduce((m, c, d) => c.hours > 0 ? d : m, -1);
-    const steady = n >= 7 && hit.every(c => c.items.every(i => i.rec)), need = r.days[0].need;
+    const steady = n >= 7 && hit.every(all), need = r.days[0].need;
     const week = r.days.slice(0, 7).filter(c => c.hours > 0).map(c => c.hours).reverse();
     const rising = week.length >= 3 && week.every((v, i) => !i || v > week[i - 1]);
     const trend = need ? "Needs you" : !n ? "Explained each time" : steady ? (n === 30 ? "Every day this month" : `Every day for ${n} days`)
       : oldest < 7 ? "New this week" : last > prev * 1.5 && last > 0 ? "More than last week" : last === 0 ? "Quiet this week" : "About the same";
-    return { ...r, n, week: week.length, rising, trend, need, score: (need ? 1000 : 0) + (steady ? n * 0.5 : last * 3 + sum(7, 30)) };
+    return { ...r, n, week: week.length, rising, trend, need, score: (need ? 1e6 : 0) + (steady ? n * 0.5 : last * 3 + sum(7, 30)) };
   });
 }
 function where() {
@@ -590,7 +720,7 @@ function where() {
   const rows = all.sort((a, b) => state.hurt === "host" ? a.host.localeCompare(b.host) || b.score - a.score : b.score - a.score);
   const top = [...all].sort((a, b) => b.score - a.score)[0];
   let h = '<div class="lead">';
-  h += top && top.n ? `<p><b>${esc(top.svc)} on ${esc(top.host)} is the one to watch.</b> It had trouble on ${top.week} of the last 7 days${top.rising ? ", and for longer each day" : ""}.</p>` : "<p><b>No service stands out.</b></p>";
+  h += top && top.n ? `<p><b>${esc(top.svc)} on ${esc(top.host)} is the one to watch.</b> ${top.week ? `It had trouble on ${top.week} of the last 7 days${top.rising ? ", and for longer each day" : ""}` : `It had trouble on ${top.n} of the last 30 days, and none this week`}.</p>` : "<p><b>No service stands out.</b></p>";
   h += `<div class="hkey" aria-hidden="true"><span>Less</span><i style="--a:28%"></i><i style="--a:48%"></i><i style="--a:72%"></i><i style="--a:100%"></i><span>more trouble in the day</span><i class="mnt"></i><span>Maintenance</span><i style="--c:var(--amber-mark);--a:100%"></i><span>Needs you</span></div></div>`;
   h += '<div class="hrow hhead"><div class="hlab">Service</div><div class="cells">';
   for (let d = 29; d >= 0; d--) h += `<i class="cell${d % 7 === 3 ? " wk" : ""}">${d === 0 ? '<span class="today">Today</span>' : d % 7 === 3 && d > 5 ? `<span>${dateOf(d).replace("November", "Nov").replace("December", "Dec")}</span>` : ""}</i>`;
@@ -601,18 +731,18 @@ function where() {
     h += `<div class="hrow"><button type="button" class="hlab" data-svc="${esc(r.svc)}" title="See this service in the table">${esc(r.svc)}${state.hurt === "host" ? "" : `<small>${esc(r.host)}</small>`}</button><div class="cells">`;
     for (let d = 29; d >= 0; d--) { const c = r.days[d], wk = d % 7 === 3 ? " wk" : "";
       if (!c.hours && !c.mnt) { h += `<i class="cell${wk}"></i>`; continue; }
-      const level = !c.hours ? 0 : c.items.every(i => i.rec) ? 2 : c.hours >= 8 ? 4 : c.hours >= 3 ? 3 : c.hours >= 1 ? 2 : 1;
+      const level = !c.hours ? 0 : c.items.some(i => i.all) ? 2 : c.hours >= 8 ? 4 : c.hours >= 3 ? 3 : 2;
       const tip = [`${DAYS[d % 7]} ${dateOf(d)}`, ...c.items.map(i => i.title)].join("|");
       const on = state.cell && state.cell.key === r.key && state.cell.d === d;
       h += `<button type="button" class="cell${wk}${level ? " l" + level : " mnt"}${c.need ? " need" : ""}" style="--c:var(--${c.type})" data-cell="${esc(r.key)}@${d}" data-tip="${esc(tip)}" aria-pressed="${on}" aria-label="${esc(r.svc)}, ${esc(tip.replaceAll("|", ", "))}"></button>`; }
     h += `</div><div class="tail"><b class="${r.need ? "need" : ""}">${esc(r.trend)}</b>${r.n ? `Trouble on ${r.n} of 30 days` : "No trouble of its own"}</div></div>`;
   }
   if (!rows.length) h += '<p class="none">Nothing matches.</p>';
-  return h + `<div class="rest"><span>${96 - rows.length} other services had no trouble in the last 30 days.</span></div>`;
+  return h + `<div class="rest"><span>${Math.max(0, SERVICES - rows.length)} other services had no trouble in the last 30 days.</span></div>`;
 }
 function cellDetail({ key, d }) {
   const r = hurt().find(v => v.key === key); if (!r) return "";
-  const dur = i => i.mnt ? "Explained, no alert" : i.rec ? "On and off all day" : i.hours < 1 ? "Under an hour" : `About ${Math.round(i.hours)} ${Math.round(i.hours) === 1 ? "hour" : "hours"}`;
+  const dur = i => i.mnt ? "Explained, no alert" : i.all ? "On and off all day" : `About ${i.hours} ${i.hours === 1 ? "hour" : "hours"}`;
   return `<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button>
     <div class="detail"><div><h3>${esc(r.svc)} on ${esc(r.host)}</h3><p class="meta">${DAYS[d % 7]} ${dateOf(d)}${d === 0 ? ", today" : ""}</p></div></div>
     <ul class="dayitems">${r.days[d].items.map(i => `<li>${i.mnt ? '<span class="type" style="--c:var(--ink2)">Maintenance</span>' : `<span class="type" style="--c:var(--${i.type})">${TYPES[i.type]}</span>`}<b>${esc(i.title)}</b><span>${dur(i)}${i.id ? ` <a href="#" data-open-issue="${i.id}">Open it</a>` : ""}</span></li>`).join("")}</ul>
@@ -624,6 +754,7 @@ function drawer() {
   if (state.view === "where") { const day = state.cell ? cellDetail(state.cell) : ""; el.classList.toggle("on", !!day); if (day) el.innerHTML = day; return; }
   el.classList.toggle("on", !!id && state.view === "table");
   if (!id) return;
+  if (!ISSUES[id]) { el.innerHTML = '<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button><p class="state">Can wait</p><p class="say">One of the issues that can wait, each on its own.</p>'; return; }
   const u = unitOf(id), n = alive(u).length;
   el.innerHTML = `<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button><p class="state${(OWN[id] || u.group) === "need" ? " need" : ""}" style="margin-bottom:14px">${NAMES[OWN[id] || u.group]}</p>${detail(id)}
     ${n > 1 ? `<p class="part">One of ${n} issues that began together: ${esc(u.title)}. <a href="#" data-story="${u.id}">Read the story</a></p>` : ""}${actions([id], "Resolve")}`;
