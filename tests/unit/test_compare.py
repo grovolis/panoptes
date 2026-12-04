@@ -41,14 +41,20 @@ def png(width: int, height: int) -> bytes:
 
 
 def test_every_screen_of_the_redesign_is_compared() -> None:
-    assert NAMES == ("overview", "issues", "hosts", "logs")
+    assert NAMES == ("overview", "issues", "issues-table", "hosts", "logs")
     for screen in SCREENS:
         assert (ROOT / "docs" / "specs" / "2026-12-04-web-redesign" / screen.reference).is_file()
 
 
 def test_each_screen_names_its_page_of_the_app() -> None:
     streams = {"db-1/postgres": 7}
-    assert [s.app(streams) for s in SCREENS] == ["/", "/issues", "/hosts", "/logs?stream=7"]
+    assert [s.app(streams) for s in SCREENS] == [
+        "/",
+        "/issues",
+        "/issues?view=table",
+        "/hosts",
+        "/logs?stream=7",
+    ]
 
 
 def test_a_reference_is_opened_by_file_with_its_state() -> None:
@@ -56,12 +62,13 @@ def test_a_reference_is_opened_by_file_with_its_state() -> None:
     assert reference_url(ROOT, overview).endswith("/2026-12-04-web-redesign/overview.html?still=1")
     assert reference_url(ROOT, overview).startswith("file:///")
     assert reference_url(ROOT, issues).endswith("/issues.html")
-    assert reference_url(ROOT, SCREENS[3]).endswith("/logs.html?host=db-1&svc=postgres")
+    assert reference_url(ROOT, SCREENS[2]).endswith("/issues.html?view=table")
+    assert reference_url(ROOT, SCREENS[4]).endswith("/logs.html?host=db-1&svc=postgres")
 
 
 def test_every_pair_without_a_filter() -> None:
     chosen = pairs()
-    assert len(chosen) == 4 * 2 * 2
+    assert len(chosen) == 5 * 2 * 2
     assert len({p.stem for p in chosen}) == len(chosen)
     assert chosen[0].stem == "overview-wide-light"
     assert chosen[0].viewport == (1440, 960)
