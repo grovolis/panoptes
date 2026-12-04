@@ -28,7 +28,7 @@ The hub reads `GET /info` from each Docker host every pass, for the Docker and k
   <img src="images/hosts-add-light.png" alt="The Hosts page with the form to add a Docker host open.">
 </picture>
 
-1. In Panoptes, open the Hosts page, choose **Add a host** and keep **A Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.
+1. In Panoptes, open the Hosts page, choose **Add a host** and, if Home Assistant is offered beside it, keep **A Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.
 2. The hub makes a token for the host and shows the Compose service for its agent, with the token in it. Copy it into a `compose.yaml` on the host, or add the service to one you have, and start it with `docker compose up -d`. The snippet is shown again on the Hosts page until the host is paired, and never after, since it holds the token.
 3. Back in Panoptes, choose the host on the Hosts page, then **Continue pairing**, and give the address the hub reaches the host at: a host name, an IPv4 address such as `192.0.2.20`, or an IPv6 address in brackets such as `[2001:db8::20]`, with no scheme, port or path.
 4. The hub reads the agent's certificate and shows its fingerprint, without sending the token. Compare it with the one in the agent's log (see [The fingerprint](#the-fingerprint)) and choose **It matches, add** only if the two are the same.

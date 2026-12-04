@@ -52,7 +52,7 @@ At settling:
 - when any linked problem would have alerted, one message goes to the alert channels, naming the events and when they happened, how many problems began on how many hosts and how many stopped, and listing those still happening, at most ten with a link each when the hub's address is set. When none is still happening it says all of them have stopped. It counts towards `alerts_per_hour`, and when the hour has no room it waits for a pass that has;
 - when nothing it held would have alerted, nothing is sent.
 
-Every window that linked a problem shows in the next digest and on the overview and the Issues page for 24 hours, as one line, with a link to the problems it caused. A window that linked nothing is not shown or put in the digest, though its hour is marked on the host's lane.
+Every window that linked a problem shows in the next digest and on the overview and the Issues page for 24 hours, as one line, with a link to the problems it caused. A window that linked nothing is not shown or put in the digest, though its hour is marked in the digest email's strip of hour cells.
 
 A window holds nothing more than 70 minutes after Panoptes first saw the event that opened it, whether or not it settles. A problem that begins in a window's last minutes can be linked to the next one, which overlaps it, so at worst a problem is held about 80 minutes from its beginning. A window whose hold ran out with nothing still alerting, or whose hosts have been removed, settles without a message.
 
@@ -108,7 +108,7 @@ In plain text and Markdown each section is a paragraph under its label, and a li
 
 ### The email layout
 
-HTML, which is what email takes, gets a layout of its own, built from the same message and drawn as a watch window: a white card on a pale grey page in light, near black in dark, ruled sections and a blue link to the web app, with no shadows:
+HTML, which is what email takes, gets a layout of its own, built from the same message and drawn as one card: a white card on a pale grey page in light, near black in dark, ruled sections and a blue link to the web app, with no shadows:
 
 - the title, then the state in a few words, such as "2 need you" for a digest;
 - for a digest, each host's strip of hour cells, a cell for each hour, shaded by the lines read in it and marked for an hour out of reach, in maintenance, alerted on or holding what needs you, and under the strips a line for each maintenance window. A strip covers the period, at most 72 hours, and at most twelve hosts are drawn, with "And N more sources." under the strips for the rest;

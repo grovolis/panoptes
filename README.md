@@ -9,7 +9,7 @@ A self-hosted log watcher for small setups. Panoptes reads the logs and health o
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview-light.png" alt="The overview: three issues need attention, five hosts on three networks with their last three days, and a Docker upgrade that settled.">
+  <img src="docs/images/overview-light.png" alt="The overview: one thing needs you, the disk on db-1. A timeline of the last 24 hours draws each issue as a bar on its host and service from when it began, with the maintenance that explained the rest, and under it the disk's assessment beside what was handled today.">
 </picture>
 
 ## What it does
@@ -23,23 +23,37 @@ Every few minutes it reads the new log lines and the state of everything it watc
 
 A quiet day sends nothing, and the same problem is not reported twice unless it gets worse or comes back. Panoptes never writes to the systems it watches and never stores raw logs.
 
-It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what needs you, every host and its last three days, each issue with the model's assessment and a suggestion of what to do, the logs, redacted and never stored, and the settings.
+It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what is happening on each host and since when, the issues that began together told as one story, each issue with the model's assessment and a suggestion of what to do, every host with its services, what changed there and the jobs it runs on a schedule, the logs, redacted and never stored, with what Panoptes made of each line, and the settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
-  <img src="docs/images/issues-light.png" alt="The Issues page grouped by what to do, with one issue opened to its assessment.">
+  <img src="docs/images/issues-light.png" alt="The Issues page grouped by what to do, opened on the story of three issues that began together on db-1, with the disk's assessment and its lines.">
 </picture>
 
 Each issue has a page of its own with the assessment, the evidence and what can be done about it, and the Issues page works on a phone as well.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issue-dark.png">
-  <img src="docs/images/issue-light.png" alt="An issue page: a database out of disk space, its assessment, and details to copy for an AI agent.">
+  <img src="docs/images/issue-light.png" alt="An issue page: a database's disk nearly full, its assessment, and details to copy for an AI agent.">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-phone-dark.png">
   <img src="docs/images/issues-phone-light.png" alt="The Issues page on a phone." width="320">
+</picture>
+
+The Hosts page shows each host's week of reach, its services, what changed there and the routines Panoptes has learned, such as a nightly backup, and says when one is missed or runs far longer than usual.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.png">
+  <img src="docs/images/hosts-light.png" alt="The Hosts page with db-1 chosen: its services with their lines an hour and their last seven days, what changed there this week, and its three routines, tonight's backup still running after 3 hours 37 minutes.">
+</picture>
+
+The Logs page puts what became of each line at its right edge: ignored by one of your rules, seen before, new and judged harmless by the model, or part of an issue.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logs-dark.png">
+  <img src="docs/images/logs-light.png" alt="The last hour of postgres on db-1: routine connections ignored by a rule, temporary files judged harmless, and the disk warning at 22:38 marked as part of the issue that needs you.">
 </picture>
 
 ## How it works
