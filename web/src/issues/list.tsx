@@ -29,12 +29,15 @@ import {
   rowSuggestion,
   runAction,
 } from "./list-actions";
+import { type Range, rangeHours } from "../dashboard/timeline-model";
+import { useIssueHours } from "./hours";
+import { WhereItHurts } from "./hurts";
 import { type Grouping, IssueTable } from "./table";
 import { undoOf } from "./undo";
 import { type Bucket, SHOWN, type Sort, stateName, TITLES } from "./words";
 
 type Status = "open" | "resolved" | "all";
-type View = "list" | "table";
+type View = "list" | "table" | "where";
 
 export type Filters = {
   status: Status;
@@ -51,6 +54,8 @@ export type Filters = {
   // How the table groups its rows; the list is always by what to do.
   group: Grouping;
   view: View;
+  // The list's period, a day unless the week is asked for.
+  range: Range;
   // The row opened in place on the list: an issue's id, or a window's as
   // `w` and its id.
   open: string;
@@ -178,7 +183,13 @@ export function filtersOf(query: URLSearchParams): Filters {
         : group === "todo" || group === "state"
           ? "todo"
           : "none",
-    view: query.get("view") === "table" ? "table" : "list",
+    view:
+      query.get("view") === "table"
+        ? "table"
+        : query.get("view") === "where"
+          ? "where"
+          : "list",
+    range: query.get("range") === "168" ? 168 : 24,
     open: /^w?[1-9]\d{0,15}$/.test(open) ? open : "",
     row: ID.test(row) ? row : "",
   };
@@ -187,6 +198,7 @@ export function filtersOf(query: URLSearchParams): Filters {
 export function address(filters: Filters): string {
   const query = new URLSearchParams();
   if (filters.view !== "list") query.set("view", filters.view);
+  if (filters.range === 168) query.set("range", "168");
   if (filters.status !== "open") query.set("status", filters.status);
   if (filters.source !== "") query.set("source", filters.source);
   if (filters.stream !== "") query.set("stream", filters.stream);
@@ -522,6 +534,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const filters = filtersOf(query);
   const key = readKey(filters);
   const table = filters.view === "table";
+  const where = filters.view === "where";
   const [sourcesRead, setSourcesRead] = useState(0);
   const sources = useSources(sourcesRead);
   const windows = useMaintenance();
@@ -534,6 +547,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [asideOpen, setAsideOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [sort, setSort] = useState<Sort>({ key: "state", dir: 1 });
+  const [hurtsOrder, setHurtsOrder] = useState<"most" | "host">("most");
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const busyNow = useRef(false);
@@ -1246,6 +1260,19 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     ) : null;
 
   const groups = data === null ? [] : listGroups(data);
+  const weekHours = rangeHours(168, now);
+  // The hours of the rows shown, over the week the table's column and the
+  // list's longer period draw.
+  const tableWeek = useIssueHours(
+    table ? tableRows().map((r) => r.id) : [],
+    table ? weekHours : null,
+  );
+  const listWeek = useIssueHours(
+    groups.flatMap((g) =>
+      g.units.flatMap((u) => (u.kind === "issue" ? [u.issue.id] : [])),
+    ),
+    !table && !where && filters.range === 168 ? weekHours : null,
+  );
   const empty = data !== null && groups.length === 0 && asideFoot === null;
   const pickedRows = tableRows().filter((r) => picked.has(r.id));
   const ignorable = pickedRows.filter((r) => fits(r, { kind: "ignore" }));
@@ -1298,7 +1325,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           <div class="seg" role="group" aria-label="View">
             <button
               type="button"
-              aria-pressed={!table}
+              aria-pressed={!table && !where}
               onClick={() => {
                 choose({ view: "list", row: "" });
               }}
@@ -1314,18 +1341,33 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             >
               Table
             </button>
-            {/* Drawn where it will be, and pressed once the hub keeps 30
-                days of hours for a route to read. */}
             <button
               type="button"
-              aria-pressed={false}
-              disabled
-              title="Not yet available"
+              aria-pressed={where}
+              onClick={() => {
+                choose({ view: "where", open: "", row: "" });
+              }}
             >
               Where it hurts
             </button>
           </div>
-          {table ? (
+          {where ? (
+            <span class="select-box">
+              <select
+                class="select"
+                aria-label="Order the services"
+                value={hurtsOrder}
+                onChange={(event) => {
+                  setHurtsOrder(
+                    event.currentTarget.value === "host" ? "host" : "most",
+                  );
+                }}
+              >
+                <option value="most">Most trouble first</option>
+                <option value="host">Group by host</option>
+              </select>
+            </span>
+          ) : table ? (
             <span class="select-box">
               <select
                 class="select"
@@ -1342,17 +1384,18 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             </span>
           ) : (
             <div class="seg" role="group" aria-label="Period">
-              <button type="button" aria-pressed>
-                24 hours
-              </button>
-              <button
-                type="button"
-                aria-pressed={false}
-                disabled
-                title="Not yet available"
-              >
-                7 days
-              </button>
+              {([24, 168] as const).map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  aria-pressed={filters.range === range}
+                  onClick={() => {
+                    choose({ range });
+                  }}
+                >
+                  {range === 24 ? "24 hours" : "7 days"}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -1420,11 +1463,24 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       {shown.kind === "loading" && (
         <p class="il-loading">Reading the issues.</p>
       )}
-      {data !== null && !table && (
+      {data !== null && where && (
+        <WhereItHurts
+          q={filters.q}
+          type={filters.type}
+          order={hurtsOrder}
+          now={now}
+          refresh={refresh}
+          onService={(name) => {
+            choose({ view: "table", q: name, row: "" });
+          }}
+        />
+      )}
+      {data !== null && !table && !where && (
         <TimeList
           label={noun.charAt(0).toUpperCase() + noun.slice(1)}
           groups={groups}
           now={now}
+          week={filters.range === 168 ? listWeek : null}
           open={filters.open === "" ? null : filters.open}
           onToggle={(key) => {
             setAsking(null);
@@ -1473,6 +1529,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         >
           <IssueTable
             rows={tableRows()}
+            week={tableWeek}
             now={now}
             sort={sort}
             onSort={setSort}
@@ -1583,7 +1640,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         </section>
       )}
       <div class="il-foot">
-        {fine && <Keys on={keysOn} table={table} onToggle={toggleKeys} />}
+        {fine && !where && (
+          <Keys on={keysOn} table={table} onToggle={toggleKeys} />
+        )}
         {filters.status === "open" && filters.maintenance === "" && (
           <Waiting n={totals?.suggestions ?? 0} href={reviewHref(filters)} />
         )}

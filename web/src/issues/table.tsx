@@ -2,7 +2,8 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
 import { issueName, issueType } from "../dashboard/timeline-model";
-import { count } from "../format";
+import { count, plural } from "../format";
+import { hoursByDay, type IssueHours, midnight } from "./hours";
 import type { IssueRow } from "./issue";
 import { kindText } from "./kinds";
 import {
@@ -28,8 +29,12 @@ const COLUMNS: [SortKey, string, boolean][] = [
   ["seen", "Seen", true],
 ];
 
-// Every column, the tick box's included.
-const SPAN = COLUMNS.length + 1;
+// Every column, the tick box's and the week's included.
+const SPAN = COLUMNS.length + 2;
+const WEEK = 7;
+// The tallest a day's bar is drawn, in pixels, and the hours that reach it.
+const TALLEST = 18;
+const FULL_HOURS = 3;
 
 function keyOf(issue: IssueRow, grouping: Grouping): string | null {
   if (grouping === "todo") return stateName(issue);
@@ -44,6 +49,62 @@ function grouped(rows: IssueRow[], grouping: Grouping): IssueRow[] {
     grouping === "todo"
       ? groupOrder(a.bucket) - groupOrder(b.bucket)
       : a.source.name.localeCompare(b.source.name),
+  );
+}
+
+// Seven bars, a day each: how many hours of the day the issue was seen in.
+// One that has gone on since before the week is drawn at its full height on
+// every day it was seen, as the steady thing it is.
+function Week(props: {
+  issue: IssueRow;
+  week: IssueHours | null;
+  now: number;
+}) {
+  const { issue, week, now } = props;
+  if (week === null) return null;
+  const days = hoursByDay(
+    week.seen.get(issue.id) ?? [],
+    week.first_hour_ms,
+    now,
+    WEEK,
+  );
+  const steady =
+    issue.flapping ||
+    (issue.status !== "resolved" &&
+      (issue.bucket === "live" || issue.bucket === "needs") &&
+      issue.first_seen_ms < midnight(now, WEEK - 1));
+  const tone =
+    issue.bucket === "needs" ? "need" : `t-${issueType(asTimeline(issue))}`;
+  const on = days.filter((h) => h > 0).length;
+  return (
+    <span
+      class="it-week"
+      role="img"
+      aria-label={
+        on === 0
+          ? "Not seen in the last 7 days"
+          : `Seen on ${plural(on, "day")} of the last 7`
+      }
+    >
+      {days.map((hours, i) => (
+        <i
+          key={i}
+          class={hours > 0 ? `on ${tone}` : undefined}
+          style={{
+            height: `${String(
+              hours > 0
+                ? Math.max(
+                    4,
+                    Math.round(
+                      Math.min(1, steady ? 1 : hours / FULL_HOURS) * TALLEST,
+                    ),
+                  )
+                : 2,
+            )}px`,
+          }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -78,6 +139,8 @@ function PickAll(props: {
 // grouped by what to do or by host, ticked for one action over several.
 export function IssueTable(props: {
   rows: IssueRow[];
+  // The hours each row was seen in over the last seven days, once read.
+  week: IssueHours | null;
   now: number;
   sort: Sort;
   onSort: (sort: Sort) => void;
@@ -159,6 +222,9 @@ export function IssueTable(props: {
         <td>{whenWords(issue.first_seen_ms, now)}</td>
         <td>{whenWords(issue.last_seen_ms, now)}</td>
         <td class="it-num">{count(issue.count)}</td>
+        <td>
+          <Week issue={issue} week={props.week} now={now} />
+        </td>
       </tr>,
     );
   }
@@ -204,6 +270,7 @@ export function IssueTable(props: {
                   </th>
                 );
               })}
+              <th>Last 7 days</th>
             </tr>
           </thead>
           <tbody>

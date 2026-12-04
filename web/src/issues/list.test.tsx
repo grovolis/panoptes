@@ -511,7 +511,7 @@ test("an old address by kind reads as its type, and by state as grouped by what 
   ).toBe("todo");
 });
 
-test("the views that ship can be chosen, and those to come are drawn but cannot be pressed", async () => {
+test("every view can be chosen, and the list's period only on the list", async () => {
   open();
   await listed();
   const views = screen.getByRole("group", { name: "View" });
@@ -519,15 +519,99 @@ test("the views that ship can be chosen, and those to come are drawn but cannot 
     "aria-pressed",
     "true",
   );
-  expect(
-    within(views).getByRole("button", { name: "Where it hurts" }),
-  ).toBeDisabled();
   const period = screen.getByRole("group", { name: "Period" });
-  expect(within(period).getByRole("button", { name: "7 days" })).toBeDisabled();
+  expect(
+    within(period).getByRole("button", { name: "7 days" }),
+  ).not.toBeDisabled();
   fireEvent.click(within(views).getByRole("button", { name: "Table" }));
   expect(await screen.findByRole("table")).toBeInTheDocument();
   expect(window.location.search).toBe("?view=table");
   expect(screen.queryByRole("group", { name: "Period" })).toBeNull();
+  fireEvent.click(
+    within(views).getByRole("button", { name: "Where it hurts" }),
+  );
+  expect(window.location.search).toBe("?view=where");
+  expect(
+    screen.getByRole("combobox", { name: "Order the services" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Period" })).toBeNull();
+});
+
+// Midnight `back` days before today's, where the page is.
+function midnight(back: number): number {
+  const at = new Date();
+  return new Date(
+    at.getFullYear(),
+    at.getMonth(),
+    at.getDate() - back,
+  ).getTime();
+}
+
+// How many hours before the current one the hour starting at `ms` began.
+function backTo(ms: number): number {
+  const now = Date.now();
+  return Math.round((now - (now % H) - ms) / H);
+}
+
+function hoursSince(days: number): number {
+  const now = Date.now();
+  return Math.round((now - (now % H) - midnight(days - 1)) / H) + 1;
+}
+
+// The hub's hours for the ids asked: each issue seen in the hour that began
+// `back` hours before the current one, for each `back` given.
+function hoursOf(seen: Record<number, number[]>): (call: Call) => Reply {
+  return (call) => {
+    const q = query(call);
+    const hours = Number(q.hours);
+    const now = Date.now();
+    return {
+      body: {
+        first_hour_ms: now - (now % H) - (hours - 1) * H,
+        hours,
+        issues: (q.ids ?? "")
+          .split(",")
+          .map(Number)
+          .filter((id) => id in seen)
+          .map((id) => ({
+            id,
+            seen: (seen[id] ?? []).map((back) => hours - 1 - back),
+          })),
+      },
+    };
+  };
+}
+
+test("over 7 days the list reads its rows' hours once and draws them on a week from midnight", async () => {
+  const week = hoursSince(7);
+  const fetched = open("/issues?range=168", {
+    "GET /api/issues/hours": hoursOf({ 6: [100, 99], 1: [0] }),
+  });
+  await listed();
+  await screen.findByText("The last 7 days");
+  const reads = fetched.calls.filter((c) =>
+    c.path.startsWith("/api/issues/hours"),
+  );
+  expect(reads).toHaveLength(1);
+  const q = query(reads[0] as Call);
+  expect(q.hours).toBe(String(week));
+  expect(q.ids?.split(",").map(Number)).toEqual(
+    expect.arrayContaining([1, 2, 3, 6, 7]),
+  );
+  // A tick for each midnight after the first, named by the day it begins.
+  const ticks = [...document.querySelectorAll(".il-tick")].map(
+    (t) => t.textContent,
+  );
+  expect(ticks).toHaveLength(6);
+  // A stopped row seen days ago has its bar over the week, where its day had
+  // none.
+  expect(rowButton("Stopped 6").querySelector(".il-span")).not.toBeNull();
+  expect(rowButton("Stopped 7").querySelector(".il-span")).toBeNull();
+  expect(rowButton("Stopped 7").textContent).toContain("Earlier");
+  const period = screen.getByRole("group", { name: "Period" });
+  fireEvent.click(within(period).getByRole("button", { name: "24 hours" }));
+  expect(window.location.search).toBe("");
+  await screen.findByText("The last 24 hours");
 });
 
 test("the table holds every open issue outside Set aside, sorted by what to do", async () => {
@@ -549,8 +633,52 @@ test("the table holds every open issue outside Set aside, sorted by what to do",
     within(table).getByRole("columnheader", { name: /State/ }),
   ).toHaveAttribute("aria-sort", "ascending");
   expect(
-    within(table).queryByRole("columnheader", { name: /7 days/ }),
-  ).toBeNull();
+    within(table).getByRole("columnheader", { name: "Last 7 days" }),
+  ).toBeInTheDocument();
+});
+
+test("the table's last column draws each row's last seven days, a bar a day, from one read", async () => {
+  const fetched = open("/issues?view=table", {
+    "GET /api/issues/hours": hoursOf({
+      // The current hour, and three hours in the morning two days ago.
+      3: [0, ...[10, 11, 12].map((h) => backTo(midnight(2) + h * H))],
+      2: Array.from({ length: hoursSince(7) }, (_, i) => i),
+    }),
+  });
+  const table = await screen.findByRole("table");
+  const waiting = await within(table).findByRole("img", {
+    name: "Seen on 2 days of the last 7",
+  });
+  const bars = [...waiting.querySelectorAll<HTMLElement>("i")];
+  expect(bars).toHaveLength(7);
+  expect(bars.map((b) => b.style.height)).toEqual([
+    "2px",
+    "2px",
+    "2px",
+    "2px",
+    "18px",
+    "2px",
+    "6px",
+  ]);
+  expect(bars[6]?.className).toBe("on t-warning");
+  // A steady issue is drawn at full height on every day it was seen.
+  const billing = within(table).getByRole("img", {
+    name: "Seen on 7 days of the last 7",
+  });
+  expect(
+    [...billing.querySelectorAll<HTMLElement>("i")].every(
+      (b) => b.style.height === "18px",
+    ),
+  ).toBe(true);
+  expect(
+    within(table).getAllByRole("img", { name: "Not seen in the last 7 days" })
+      .length,
+  ).toBeGreaterThan(0);
+  const reads = fetched.calls.filter((c) =>
+    c.path.startsWith("/api/issues/hours"),
+  );
+  expect(reads).toHaveLength(1);
+  expect(query(reads[0] as Call).hours).toBe(String(hoursSince(7)));
 });
 
 test("a column head sorts by it, and again the other way", async () => {
@@ -1044,4 +1172,242 @@ test("on a touch screen there is no line of keys and no key acts", async () => {
   rowButton("Disk nearly full").focus();
   fireEvent.keyDown(document.activeElement as Element, { key: "e" });
   expect(posts(fetched)).toEqual([]);
+});
+
+// Where it hurts as the hub answers it: each issue's hours as offsets from
+// the first of the month's hours.
+function trouble(): (call: Call) => Reply {
+  const hours = hoursSince(30);
+  const now = Date.now();
+  const first = now - (now % H) - (hours - 1) * H;
+  const at = (back: number) => hours - 1 - back;
+  const onDays = (days: [number, number][]) =>
+    days.flatMap(([back, n]) =>
+      Array.from({ length: n }, (_, h) => at(backTo(midnight(back) + h * H))),
+    );
+  const issue = (overrides: Body): Body => ({
+    title: "a pattern",
+    topic: null,
+    kind: "log",
+    level: 30,
+    status: "open",
+    bucket: "wait",
+    flapping: false,
+    source: { id: 2, name: "db-1" },
+    stream: { id: 21, name: "postgres" },
+    seen: [],
+    ...overrides,
+  });
+  return () => ({
+    body: {
+      first_hour_ms: first,
+      hours,
+      more: 0,
+      services: 20,
+      issues: [
+        issue({
+          id: 1,
+          kind: "observation",
+          level: null,
+          title: "Disk nearly full",
+          bucket: "needs",
+          seen: [at(0)],
+        }),
+        issue({
+          id: 5,
+          topic: "Queries slower than 2 seconds",
+          // Longer each day it came back, on five of the last seven.
+          seen: onDays([
+            [6, 1],
+            [4, 2],
+            [3, 3],
+            [2, 4],
+            [1, 6],
+          ]),
+        }),
+        issue({
+          id: 8,
+          topic: "Bluetooth proxy transaction failures",
+          bucket: "live",
+          source: { id: 3, name: "Home Assistant" },
+          stream: { id: 31, name: "bluetooth proxy" },
+          seen: Array.from({ length: hours }, (_, i) => i),
+        }),
+        issue({
+          id: 9,
+          topic: "Out of memory, container restarted",
+          level: 40,
+          status: "resolved",
+          bucket: null,
+          source: { id: 1, name: "web-1" },
+          stream: { id: 11, name: "app" },
+          seen: onDays([[12, 2]]),
+        }),
+      ],
+      maintenance: [
+        {
+          id: 4,
+          words: "runner-2 recreated on build-1",
+          source: { id: 4, name: "build-1" },
+          stream: { id: 41, name: "runner-2" },
+          issues: 24,
+          seen: [at(0)],
+        },
+      ],
+    },
+  });
+}
+
+function hurtRows(): string[] {
+  return [...document.querySelectorAll(".wh-grid .wh-row .wh-lab")].map(
+    (b) => b.textContent,
+  );
+}
+
+test("where it hurts names the service to watch and draws a service a row and a day a cell", async () => {
+  const fetched = open("/issues?view=where", {
+    "GET /api/issues/trouble": trouble(),
+  });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  await within(ledger).findByText("postgres on db-1 is the one to watch.");
+  expect(ledger.querySelector(".wh-lead p")?.textContent).toBe(
+    "postgres on db-1 is the one to watch. It had trouble on 6 of the last 7 days.",
+  );
+  expect(
+    fetched.calls.find((c) => c.path.startsWith("/api/issues/trouble"))?.path,
+  ).toBe(`/api/issues/trouble?hours=${String(hoursSince(30))}`);
+  expect(hurtRows()).toEqual([
+    "postgresdb-1",
+    "bluetooth proxyHome Assistant",
+    "appweb-1",
+    "runner-2build-1",
+  ]);
+  const tails = [...document.querySelectorAll(".wh-grid .wh-tail")].map(
+    (t) => t.textContent,
+  );
+  expect(tails).toEqual([
+    "Needs youTrouble on 6 of 30 days",
+    "Every day this monthTrouble on 30 of 30 days",
+    "Quiet this weekTrouble on 1 of 30 days",
+    "Explained each timeNo trouble of its own",
+  ]);
+  expect(
+    screen.getByText("16 other services had no trouble in the last 30 days."),
+  ).toBeInTheDocument();
+  // Each day with something to tell is a button that says it in words.
+  const today = within(ledger).getByRole("button", {
+    name: /^postgres on db-1, .*: 1 hour of trouble, observation at worst, needs you$/,
+  });
+  expect(today.className).toContain("need");
+  const steady = within(ledger).getAllByRole("button", {
+    name: /^bluetooth proxy on Home Assistant, .*: on and off all day, warning at worst$/,
+  });
+  expect(steady).toHaveLength(30);
+  expect(steady[0]?.className).toContain("l2");
+  expect(
+    within(ledger).getByRole("button", {
+      name: /^runner-2 on build-1, .*: maintenance only$/,
+    }).className,
+  ).toContain("mnt");
+});
+
+test("a day of where it hurts opens what happened then, and closes with Escape", async () => {
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  const cell = await within(ledger).findByRole("button", {
+    name: /^postgres on db-1, .*needs you$/,
+  });
+  fireEvent.click(cell);
+  expect(cell).toHaveAttribute("aria-pressed", "true");
+  const day = screen.getByRole("complementary", { name: "postgres on db-1" });
+  expect(within(day).getByText("Disk nearly full")).toBeInTheDocument();
+  expect(within(day).getByText(/About 1 hour/)).toBeInTheDocument();
+  expect(within(day).getByRole("link", { name: "Open it" })).toHaveAttribute(
+    "href",
+    "/issues/1",
+  );
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(
+    screen.queryByRole("complementary", { name: "postgres on db-1" }),
+  ).toBeNull();
+  fireEvent.click(
+    within(ledger).getByRole("button", { name: /^runner-2 on build-1/ }),
+  );
+  const window = screen.getByRole("complementary", {
+    name: "runner-2 on build-1",
+  });
+  expect(
+    within(window).getByText("runner-2 recreated on build-1"),
+  ).toBeInTheDocument();
+  expect(
+    within(window).getByRole("link", { name: "Show its issues" }),
+  ).toHaveAttribute("href", "/issues?maintenance=4&group=none");
+  fireEvent.click(
+    within(window).getByRole("button", {
+      name: "See this service in the table",
+    }),
+  );
+  expect(window.isConnected).toBe(false);
+  expect(new URLSearchParams(location.search).get("view")).toBe("table");
+  expect(new URLSearchParams(location.search).get("q")).toBe("runner-2");
+});
+
+test("where it hurts is one stop in the tab order, crossed with the arrow keys", async () => {
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  await within(ledger).findByText("postgres on db-1 is the one to watch.");
+  const cells = [
+    ...ledger.querySelectorAll<HTMLButtonElement>("button.wh-cell"),
+  ];
+  expect(cells.filter((c) => c.tabIndex === 0)).toHaveLength(1);
+  const first = cells.find((c) => c.tabIndex === 0) as HTMLButtonElement;
+  first.focus();
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+  const next = document.activeElement as HTMLElement;
+  expect(next).not.toBe(first);
+  expect(next.getAttribute("aria-label")).toMatch(/^postgres on db-1/);
+  fireEvent.keyDown(next, { key: "ArrowDown" });
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+    /^bluetooth proxy on Home Assistant/,
+  );
+  expect(cells.filter((c) => c.tabIndex === 0)).toHaveLength(1);
+});
+
+test("where it hurts follows the type and the search, and groups by host when asked", async () => {
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
+  await screen.findByText("postgres on db-1 is the one to watch.");
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "Order the services" }),
+    { target: { value: "host" } },
+  );
+  expect(
+    [...document.querySelectorAll(".wh-grp")].map((g) => g.textContent),
+  ).toEqual(["build-1", "db-1", "Home Assistant", "web-1"]);
+  const chips = screen.getByRole("group", { name: "Type" });
+  fireEvent.click(within(chips).getByRole("button", { name: "Error" }));
+  await waitFor(() => {
+    expect(hurtRows()).toEqual(["app"]);
+  });
+  expect(document.querySelector(".wh-lead p")?.textContent).toBe(
+    "app on web-1 is the one to watch. It had trouble on 1 of the last 30 days, and none this week.",
+  );
+});
+
+test("where it hurts with no trouble in the month says nothing stands out", async () => {
+  open("/issues?view=where", {
+    "GET /api/issues/trouble": {
+      body: {
+        first_hour_ms: 0,
+        hours: hoursSince(30),
+        issues: [],
+        maintenance: [],
+        more: 0,
+        services: 3,
+      },
+    },
+  });
+  expect(await screen.findByText("No service stands out.")).toBeInTheDocument();
+  expect(
+    screen.getByText("3 other services had no trouble in the last 30 days."),
+  ).toBeInTheDocument();
 });

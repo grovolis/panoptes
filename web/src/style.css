@@ -4163,7 +4163,10 @@ a.btn.quiet:hover {
   .tl-pin,
   .tl-mnt,
   .tl-col,
-  .tl-sent {
+  .tl-sent,
+  .it-week i,
+  .wh-key i,
+  .wh-cell {
     forced-color-adjust: none;
   }
 
@@ -5494,10 +5497,6 @@ td.act {
   cursor: pointer;
 }
 
-.it-table thead th:last-child button {
-  padding: 0;
-}
-
 .it-table thead th button:hover,
 .it-table thead th[aria-sort] button {
   color: var(--ink);
@@ -5539,6 +5538,28 @@ td.act {
 
 .it-table td.it-num {
   text-align: right;
+}
+
+/* A row's last seven days, a bar a day. */
+.it-week {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+
+.it-week i {
+  width: 7px;
+  border-radius: 1px;
+  background: var(--line2);
+}
+
+.it-week i.on {
+  background: var(--c);
+}
+
+.it-week i.need {
+  background: var(--amber-mark);
 }
 
 .it-table tr[data-row] {
@@ -5774,6 +5795,297 @@ td.act {
     left: 6px;
     line-height: 1.2;
     white-space: normal;
+  }
+}
+
+/* Where it hurts: a service a row, a day a cell, over the last 30 days. The
+   reference's measures, its classes renamed. */
+.wh-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 28px;
+  padding: 18px 22px 14px;
+}
+
+.wh-lead p {
+  max-width: 70ch;
+  font-size: 16px;
+}
+
+.wh-lead p b {
+  font-weight: 650;
+}
+
+.wh-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.wh-key i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--type-warning) var(--a), transparent);
+}
+
+.wh-key span + i.mnt,
+.wh-key span + i.need {
+  margin-left: 12px;
+}
+
+.wh-row {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 216px;
+  align-items: center;
+  min-height: 38px;
+  border-top: 1px solid var(--line);
+}
+
+.wh-lab {
+  overflow: hidden;
+  padding: 0 12px 0 22px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 550;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.wh-lab {
+  cursor: pointer;
+}
+
+.wh-lab small {
+  margin-left: 8px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+button.wh-lab:hover {
+  text-decoration: underline;
+}
+
+.wh-cells {
+  display: flex;
+  gap: 3px;
+}
+
+.wh-cell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(var(--cell), 0.06);
+}
+
+.wh-cell.wk {
+  margin-left: 7px;
+}
+
+button.wh-cell {
+  background: color-mix(in srgb, var(--c) var(--a), transparent);
+  cursor: pointer;
+}
+
+button.wh-cell:hover {
+  filter: brightness(1.25);
+}
+
+.wh-key .l1,
+.wh-cell.l1 {
+  --a: 28%;
+}
+
+.wh-key .l2,
+.wh-cell.l2 {
+  --a: 48%;
+}
+
+.wh-key .l3,
+.wh-cell.l3 {
+  --a: 72%;
+}
+
+.wh-key .l4,
+.wh-cell.l4 {
+  --a: 100%;
+}
+
+.wh-key i.need,
+button.wh-cell.need {
+  --c: var(--amber-mark);
+  --a: 100%;
+}
+
+.wh-key i.need {
+  background: var(--amber-mark);
+}
+
+.wh-key i.mnt,
+button.wh-cell.mnt {
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.34) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.wh-cell[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.wh-tail {
+  padding: 0 22px 0 16px;
+  color: var(--ink2);
+  font-size: 13px;
+  text-align: right;
+}
+
+.wh-tail b {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wh-tail b.need {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.wh-head {
+  min-height: 32px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.wh-head .wh-lab {
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.wh-head .wh-cell {
+  height: 32px;
+  background: none;
+}
+
+.wh-head .wh-cell span {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  white-space: nowrap;
+}
+
+.wh-head .wh-cell .wh-today {
+  top: 7px;
+  right: 0;
+  left: auto;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+}
+
+.wh-grp {
+  padding: 16px 22px 8px;
+  border-top: 1px solid var(--line);
+  font: 650 14px/1.2 var(--sans);
+}
+
+.wh-items {
+  margin-top: 16px;
+  list-style: none;
+}
+
+.wh-items li {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.wh-items li b {
+  font-weight: 600;
+}
+
+.wh-items li > span:last-child {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-type.t-mnt {
+  --c: var(--ink2);
+  color: var(--ink2);
+}
+
+/* On a phone the reference's three columns do not fit: the service and its
+   trend share a line over the month, which takes the whole width. */
+@media (max-width: 860px) {
+  .wh-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "lab tail"
+      "cells cells";
+    row-gap: 6px;
+    padding: 8px 0;
+  }
+
+  .wh-lab {
+    grid-area: lab;
+    padding-left: 14px;
+  }
+
+  .wh-cells {
+    grid-area: cells;
+    gap: 2px;
+    padding: 0 14px;
+  }
+
+  .wh-cell.wk {
+    margin-left: 4px;
+  }
+
+  .wh-tail {
+    grid-area: tail;
+    padding-right: 14px;
+  }
+
+  /* The trend alone, so that the service keeps its name; the days with
+     trouble are in the cells below it. */
+  .wh-n,
+  .wh-head .wh-lab,
+  .wh-head .wh-tail {
+    display: none;
+  }
+
+  .wh-head {
+    grid-template-areas: "cells cells";
+    padding-bottom: 0;
+  }
+
+  .wh-lead {
+    padding: 16px 14px 12px;
+  }
+
+  .wh-grp {
+    padding-left: 14px;
   }
 }
 

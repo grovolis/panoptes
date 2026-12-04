@@ -3,13 +3,16 @@ import { useId } from "preact/hooks";
 
 import { beganAt } from "../dashboard/chosen";
 import {
+  dayTicks,
   issueName,
   issueType,
   share,
   ticks,
+  weekStart,
 } from "../dashboard/timeline-model";
 import { clock, count } from "../format";
 import type { MaintenanceWindow } from "../maintenance";
+import { dense, type IssueHours } from "./hours";
 import type { IssueRow } from "./issue";
 import { kindText } from "./kinds";
 import {
@@ -63,11 +66,26 @@ const CHEVRON = (
   </svg>
 );
 
-function IssueTrack(props: { issue: IssueRow; first: number; now: number }) {
-  const { issue, first, now } = props;
-  const { bars, recurring } = onAxis(issue, now);
+// The axis the rows share: the last 24 clock hours, or the week from
+// midnight six days ago with each row's hours over it once read.
+type Axis = { first: number; now: number; week: IssueHours | null };
+
+function IssueTrack(props: { issue: IssueRow; axis: Axis }) {
+  const { first, now, week } = props.axis;
+  // Over the week a row is drawn from its hours there, read apart from it.
+  const issue =
+    week === null
+      ? props.issue
+      : {
+          ...props.issue,
+          last_day: dense(week.seen.get(props.issue.id) ?? [], week.hours),
+          present: null,
+        };
+  const { bars, recurring } = onAxis(issue, now, first);
   if (bars.length === 0) {
-    return <span class="il-earlier">{quietWords(issue, now)}</span>;
+    return (
+      <span class="il-earlier">{quietWords(issue, now, week !== null)}</span>
+    );
   }
   const classes = ["il-span", `t-${issueType(asTimeline(issue))}`];
   if (recurring) classes.push("rec");
@@ -105,13 +123,13 @@ function burstWords(w: MaintenanceWindow): string {
 
 function UnitRow(props: {
   unit: Unit;
-  first: number;
-  now: number;
+  axis: Axis;
   open: boolean;
   onToggle: (key: string) => void;
   panel: ComponentChildren;
 }) {
-  const { unit, first, now } = props;
+  const { unit, axis } = props;
+  const { first, now } = axis;
   const inside = useId();
   let name: string;
   let under: ComponentChildren;
@@ -131,7 +149,7 @@ function UnitRow(props: {
           : `${issue.source.name}, ${issue.stream.name}`}
       </>
     );
-    track = <IssueTrack issue={issue} first={first} now={now} />;
+    track = <IssueTrack issue={issue} axis={axis} />;
     tail = (
       <>
         <b class={t.need ? "need" : undefined}>{t.lead}</b>
@@ -183,14 +201,18 @@ function UnitRow(props: {
   );
 }
 
-function Axis(props: { first: number; now: number }) {
-  const { first, now } = props;
-  const shown = ticks(first, now, 3).filter(
-    (t) => t.at > first + NEAR_START && t.at < now - NEAR_NOW,
-  );
+function AxisHead(props: { axis: Axis; long: boolean }) {
+  const { first, now } = props.axis;
+  const shown = props.long
+    ? dayTicks(first, now).filter((t) => t.at > first + NEAR_START)
+    : ticks(first, now, 3).filter(
+        (t) => t.at > first + NEAR_START && t.at < now - NEAR_NOW,
+      );
   return (
     <div class="il-axis il-grid3" aria-hidden="true">
-      <div class="il-lab">The last 24 hours</div>
+      <div class="il-lab">
+        {props.long ? "The last 7 days" : "The last 24 hours"}
+      </div>
       <div class="il-track">
         {shown.map((t) => (
           <span
@@ -210,8 +232,7 @@ function Axis(props: { first: number; now: number }) {
 
 function Group(props: {
   group: ListGroup;
-  first: number;
-  now: number;
+  axis: Axis;
   open: string | null;
   onToggle: (key: string) => void;
   panel: (unit: Unit) => ComponentChildren;
@@ -239,8 +260,7 @@ function Group(props: {
             <UnitRow
               key={unit.key}
               unit={unit}
-              first={props.first}
-              now={props.now}
+              axis={props.axis}
               open={props.open === unit.key}
               onToggle={props.onToggle}
               panel={props.open === unit.key ? props.panel(unit) : null}
@@ -262,26 +282,33 @@ function Group(props: {
 }
 
 // The open issues one to a row under their groups, every row on one time
-// axis over the last 24 clock hours.
+// axis over the last 24 clock hours, or over the week once its hours are read.
 export function TimeList(props: {
   label: string;
   groups: ListGroup[];
   now: number;
+  // The rows' hours over the week, when the week is asked for; null for the
+  // day, and while the week is read the day is drawn.
+  week: IssueHours | null;
   open: string | null;
   onToggle: (key: string) => void;
   panel: (unit: Unit) => ComponentChildren;
   foot: ComponentChildren;
 }) {
-  const first = firstHour(props.now);
+  const long = props.week !== null;
+  const axis: Axis = {
+    first: long ? weekStart(props.now) : firstHour(props.now),
+    now: props.now,
+    week: props.week,
+  };
   return (
     <section class="il-ledger" aria-label={props.label}>
-      <Axis first={first} now={props.now} />
+      <AxisHead axis={axis} long={long} />
       {props.groups.map((group) => (
         <Group
           key={group.id}
           group={group}
-          first={first}
-          now={props.now}
+          axis={axis}
           open={props.open}
           onToggle={props.onToggle}
           panel={props.panel}

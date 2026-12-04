@@ -129,14 +129,20 @@ export function tailOf(issue: IssueRow, now: number): Tail {
   };
 }
 
-// Said on the axis of a row with nothing in its 24 hours.
-export function quietWords(issue: IssueRow, now: number): string {
-  return now - issue.last_seen_ms < 7 * DAY ? "Earlier this week" : "Earlier";
+// Said on the axis of a row with nothing in its hours: the day's, or the
+// week's, before which nothing is "this week".
+export function quietWords(issue: IssueRow, now: number, week = false): string {
+  return !week && now - issue.last_seen_ms < 7 * DAY
+    ? "Earlier this week"
+    : "Earlier";
 }
 
+// The row's bars over the axis its `last_day` holds, which starts at `first`:
+// the day's by default, or a week's when the list draws one.
 export function onAxis(
   issue: IssueRow,
   now: number,
+  first: number = firstHour(now),
 ): { bars: [number, number][]; recurring: boolean } {
   const drawn = asTimeline(issue);
   // Dashed only while it is still going: one that began before the axis and
@@ -146,7 +152,7 @@ export function onAxis(
     (issue.bucket === "live" || issue.bucket === "needs");
   return {
     bars: stretches(drawn),
-    recurring: drawn.flapping || (going && recurring(drawn, firstHour(now))),
+    recurring: drawn.flapping || (going && recurring(drawn, first)),
   };
 }
 
