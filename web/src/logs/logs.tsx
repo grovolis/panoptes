@@ -7,10 +7,23 @@ import { typing, useKeysSetting } from "../issues/keys";
 import { navigate, useQuery } from "../router";
 import { StreamOptions, useSources } from "../streams";
 import { ErrorAlert, messageOf, useTitle } from "../ui";
+import {
+  type Fold,
+  type Made,
+  MadeWords,
+  madeClasses,
+  type Named,
+  Opened,
+  type Pattern,
+  PatternText,
+  seenWords,
+  worth,
+} from "./made";
 import { HOUR, hourOf, Volume, type VolumeHour } from "./volume";
 
 type Range = "15m" | "1h" | "24h";
 type LevelName = "info" | "warning" | "error";
+type View = "lines" | "patterns";
 
 type Choice = {
   stream: string;
@@ -21,6 +34,11 @@ type Choice = {
   q: string;
   levels: LevelName[];
   live: boolean;
+  view: View;
+  // Only what is new or part of an issue.
+  only: boolean;
+  // Only one pattern's lines, by its fingerprint.
+  pattern: string | null;
 };
 
 type LogEvent = {
@@ -28,6 +46,8 @@ type LogEvent = {
   stderr: boolean;
   level: number | null;
   text: string;
+  pattern?: string;
+  made?: Made;
 };
 
 type Answer = {
@@ -36,7 +56,9 @@ type Answer = {
   until_ns: string;
   matched?: number;
   cut?: boolean;
-};
+  patterns?: Pattern[];
+  fold?: Fold;
+} & Partial<Named>;
 
 // Each shown event carries a number of its own, since two can share a time.
 type Shown = LogEvent & { n: number };
@@ -54,6 +76,10 @@ const RANGES: [Range, string, string, number][] = [
   ["24h", "24 hours", "the last 24 hours", 1440 * MIN],
 ];
 const DEFAULT_RANGE: Range = "1h";
+const VIEWS: [View, string][] = [
+  ["lines", "Lines"],
+  ["patterns", "Patterns"],
+];
 const LEVEL_CHIPS: [LevelName, string][] = [
   ["info", "Info"],
   ["warning", "Warning"],
@@ -103,6 +129,11 @@ function choiceOf(query: URLSearchParams): Choice {
     q: (query.get("q") ?? "").slice(0, MAX_FILTER),
     levels: levelsOf(query.get("level")),
     live: !windowed && query.get("live") === "1",
+    view: query.get("view") === "patterns" ? "patterns" : "lines",
+    only: query.get("only") === "1",
+    pattern: /^[0-9a-f]{32}$/.test(query.get("pattern") ?? "")
+      ? query.get("pattern")
+      : null,
   };
 }
 
@@ -118,6 +149,9 @@ function address(choice: Choice): string {
   if (choice.q !== "") query.set("q", choice.q);
   if (choice.levels.length > 0) query.set("level", choice.levels.join(","));
   if (choice.live && choice.from === null) query.set("live", "1");
+  if (choice.view === "patterns") query.set("view", "patterns");
+  if (choice.only) query.set("only", "1");
+  if (choice.pattern !== null) query.set("pattern", choice.pattern);
   const search = query.toString();
   return search === "" ? "/logs" : `/logs?${search}`;
 }
@@ -125,24 +159,35 @@ function address(choice: Choice): string {
 function narrowing(choice: Choice, query: URLSearchParams) {
   if (choice.q !== "") query.set("q", choice.q);
   if (choice.levels.length > 0) query.set("level", choice.levels.join(","));
+  if (choice.only) query.set("only", "1");
+  if (choice.pattern !== null) query.set("pattern", choice.pattern);
   query.set("limit", String(LIMIT));
 }
 
-function windowRequest(choice: Choice): string {
+function windowStart(choice: Choice): number {
+  if (choice.from !== null) return choice.from;
+  const span = RANGES.find(([r]) => r === choice.range)?.[3] ?? HOUR;
+  return Date.now() - span;
+}
+
+function windowRequest(choice: Choice, start: number): string {
   const query = new URLSearchParams();
+  query.set("from_ms", String(start));
   if (choice.from !== null && choice.to !== null) {
-    query.set("from_ms", String(choice.from));
     query.set("to_ms", String(choice.to));
-  } else {
-    const span = RANGES.find(([r]) => r === choice.range)?.[3] ?? HOUR;
-    query.set("from_ms", String(Date.now() - span));
   }
   narrowing(choice, query);
+  // A sample of each pattern, so that a line that comes once an hour is not
+  // lost among the noise.
+  query.set("sample", "1");
   return `/api/streams/${choice.stream}/logs?${query.toString()}`;
 }
 
-function tailRequest(choice: Choice, after: string): string {
+// From its position, with the period's start, which tells the hub what is
+// new.
+function tailRequest(choice: Choice, after: string, start: number): string {
   const query = new URLSearchParams({ after_ns: after });
+  query.set("from_ms", String(start));
   narrowing(choice, query);
   return `/api/streams/${choice.stream}/logs?${query.toString()}`;
 }
@@ -203,6 +248,8 @@ function windowKey(choice: Choice): string {
     choice.to,
     choice.q,
     choice.levels.join(","),
+    choice.only,
+    choice.pattern,
   ].join("|");
 }
 
@@ -217,6 +264,11 @@ function useLogs(choice: Choice, hidden: boolean) {
   const [dropped, setDropped] = useState(false);
   const [tailError, setTailError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [sampled, setSampled] = useState(false);
+  const [patterns, setPatterns] = useState<Pattern[]>([]);
+  const [fold, setFold] = useState<Fold | null>(null);
+  const [named, setNamed] = useState<Named>({ rules: {}, issues: {} });
+  const start = useRef(0);
   const shown = useRef<Shown[]>([]);
   const until = useRef<string | null>(null);
   const busy = useRef(false);
@@ -243,6 +295,10 @@ function useLogs(choice: Choice, hidden: boolean) {
     setSkipped(false);
     setDropped(false);
     setTailError(null);
+    setSampled(false);
+    setPatterns([]);
+    setFold(null);
+    setNamed({ rules: {}, issues: {} });
     if (choice.stream === "") {
       reading.current = null;
       busy.current = false;
@@ -254,12 +310,20 @@ function useLogs(choice: Choice, hidden: boolean) {
     busy.current = true;
     setState({ kind: "loading" });
     try {
-      const answer = await read<Answer>(windowRequest(choice), controller);
+      start.current = windowStart(choice);
+      const answer = await read<Answer>(
+        windowRequest(choice, start.current),
+        controller,
+      );
       if (reading.current !== controller) return;
       until.current = answer.until_ns;
       show(number(answer.events));
       setMatched(answer.matched ?? answer.events.length);
       setCut(answer.cut ?? false);
+      setSampled(answer.truncated && !(answer.cut ?? false));
+      setPatterns(answer.patterns ?? []);
+      setFold(answer.fold ?? null);
+      setNamed({ rules: answer.rules ?? {}, issues: answer.issues ?? {} });
       setState({ kind: "shown" });
       setReady(true);
     } catch (caught) {
@@ -277,10 +341,17 @@ function useLogs(choice: Choice, hidden: boolean) {
     reading.current = controller;
     busy.current = true;
     try {
-      const answer = await read<Answer>(tailRequest(choice, after), controller);
+      const answer = await read<Answer>(
+        tailRequest(choice, after, start.current),
+        controller,
+      );
       if (reading.current !== controller) return;
       until.current = answer.until_ns;
       setTailError(null);
+      setNamed((was) => ({
+        rules: { ...was.rules, ...answer.rules },
+        issues: { ...was.issues, ...answer.issues },
+      }));
       if (answer.truncated) setSkipped(true);
       if (answer.events.length > 0) {
         const all = [...shown.current, ...number(answer.events)];
@@ -322,7 +393,20 @@ function useLogs(choice: Choice, hidden: boolean) {
     };
   }, [following, key]);
 
-  return { state, events, matched, cut, skipped, dropped, tailError, load };
+  return {
+    state,
+    events,
+    matched,
+    cut,
+    skipped,
+    dropped,
+    tailError,
+    load,
+    sampled,
+    patterns,
+    fold,
+    named,
+  };
 }
 
 // The stream's stored hours, for the strip; a strip that cannot be read is
@@ -407,7 +491,15 @@ function Text(props: { text: string }) {
   );
 }
 
-function Lines(props: { events: Shown[] }) {
+function Lines(props: {
+  events: Shown[];
+  patterns: Map<string, Pattern>;
+  named: Named;
+  period: string;
+  now: number;
+  onPattern: (fingerprint: string) => void;
+}) {
+  const [opened, setOpened] = useState<number | null>(null);
   // Newest first, as a log is read back from now.
   const newest = [...props.events].reverse();
   return (
@@ -415,19 +507,126 @@ function Lines(props: { events: Shown[] }) {
       {newest.map((event) => {
         const ms = millis(event.ts_ns);
         const level = event.level === null ? null : LEVEL_WORDS[event.level];
+        const open = opened === event.n;
+        const pattern =
+          event.pattern === undefined
+            ? undefined
+            : props.patterns.get(event.pattern);
         return (
-          <li key={event.n} class="lg-ln">
-            <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
-            <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
-              {level?.[0] ?? ""}
-            </span>
-            <span class="lg-txt">
-              <Text text={event.text} />
-            </span>
+          <li key={event.n}>
+            <button
+              type="button"
+              class={`lg-ln${madeClasses(event.made, props.named)}${open ? " on" : ""}`}
+              aria-expanded={open}
+              onClick={() => {
+                setOpened(open ? null : event.n);
+              }}
+            >
+              <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
+              <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
+                {level?.[0] ?? ""}
+              </span>
+              <span class="lg-txt">
+                <Text text={event.text} />
+              </span>
+              <MadeWords made={event.made} named={props.named} />
+            </button>
+            {open && (
+              <Opened
+                text={event.text}
+                pattern={pattern}
+                made={event.made}
+                period={props.period}
+                now={props.now}
+                onPattern={() => {
+                  if (event.pattern !== undefined)
+                    props.onPattern(event.pattern);
+                }}
+              />
+            )}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+function Patterns(props: {
+  patterns: Pattern[];
+  fold: Fold | null;
+  named: Named;
+  only: boolean;
+  now: number;
+  onPattern: (fingerprint: string) => void;
+}) {
+  const rows = props.patterns.filter((p) => !props.only || worth(p.made));
+  const total = Math.max(1, props.fold?.lines ?? 0);
+  if (rows.length === 0) return <p class="lg-foot">No pattern matches.</p>;
+  return (
+    <div class="lg-pats-box">
+      <table class="lg-pats">
+        <thead>
+          <tr>
+            <th scope="col">Pattern</th>
+            <th scope="col">Level</th>
+            <th scope="col" class="num">
+              Lines
+            </th>
+            <th scope="col" class="lg-share">
+              <span class="sr">Share of the lines</span>
+            </th>
+            <th scope="col">First seen</th>
+            <th scope="col">What Panoptes made of it</th>
+            <th scope="col">
+              <span class="sr">Lines</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((pattern) => {
+            const level =
+              pattern.level === null ? null : LEVEL_WORDS[pattern.level];
+            const share = Math.max(1, (pattern.lines / total) * 100);
+            return (
+              <tr
+                key={pattern.fingerprint}
+                class={`lg-prow${madeClasses(pattern.made, props.named)}`}
+              >
+                <td class="lg-pat">
+                  <PatternText text={pattern.text} />
+                </td>
+                <td class="lg-plv">
+                  <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
+                    {level?.[0] ?? ""}
+                  </span>
+                </td>
+                <td class="num">{count(pattern.lines)}</td>
+                <td class="lg-share">
+                  <i style={{ width: `${share.toFixed(1)}%` }} />
+                </td>
+                <td class="lg-seen">
+                  {seenWords(pattern.first_seen_ms, props.now)}
+                </td>
+                <td>
+                  <MadeWords made={pattern.made} named={props.named} />
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => {
+                      props.onPattern(pattern.fingerprint);
+                    }}
+                  >
+                    Show its lines
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -444,29 +643,47 @@ function linesWord(n: number): string {
 
 function Summary(props: {
   choice: Choice;
-  host: string | null;
   matched: number;
   cut: boolean;
   shown: boolean;
+  fold: Fold | null;
 }) {
-  const { choice } = props;
+  const { choice, fold } = props;
   const narrowed = choice.q !== "" || choice.levels.length > 0;
-  const from = props.host === null ? "the host" : props.host;
-  const kept = " Panoptes stores none of them; the host keeps the only copy.";
-  if (!props.shown) {
-    return (
-      <p class="lg-sum">{`Read from ${from} just now and redacted.${kept}`}</p>
-    );
-  }
-  return (
-    <p class="lg-sum">
+  if (!props.shown) return null;
+  const lines = fold?.lines ?? props.matched;
+  const head = (
+    <>
       <b>
         {props.cut ? "More than " : ""}
-        {count(props.matched)} {linesWord(props.matched)}
+        {count(lines)} {linesWord(lines)}
       </b>{" "}
       {rangeWords(choice)}
-      {narrowed ? (props.matched === 1 ? " matches" : " match") : ""}
-      {`, read from ${from} just now and redacted.${kept}`}
+      {narrowed ? (lines === 1 ? " that matches" : " that match") : ""}
+    </>
+  );
+  if (fold === null) return <p class="lg-sum">{head}.</p>;
+  const ignored =
+    fold.lines > 0 ? Math.round((fold.ignored / fold.lines) * 100) : 0;
+  return (
+    <p class="lg-sum">
+      {head} {lines === 1 ? "comes" : "come"} down to{" "}
+      <b>
+        {count(fold.patterns)} {fold.patterns === 1 ? "pattern" : "patterns"}
+      </b>
+      .{" "}
+      {fold.in_issue > 0 ? (
+        <>
+          <b>{count(fold.in_issue)}</b> of them{" "}
+          {fold.in_issue === 1 ? "belongs" : "belong"} to an open issue
+        </>
+      ) : (
+        "None belongs to an open issue"
+      )}
+      {fold.lines > 0 && fold.ignored > 0
+        ? `, and your rules ignore ${String(ignored)} % of the lines`
+        : ""}
+      .
     </p>
   );
 }
@@ -551,6 +768,40 @@ export function Logs() {
         : `${name} on ${source.name}`;
   useTitle(name === null ? "Logs" : `Logs of ${title}`);
   const shownCount = logs.events.length;
+  const byPattern = new Map(logs.patterns.map((p) => [p.fingerprint, p]));
+  const scoped =
+    choice.pattern === null ? undefined : byPattern.get(choice.pattern);
+
+  function shownWords(): string {
+    const narrowed =
+      choice.q !== "" ||
+      choice.levels.length > 0 ||
+      choice.only ||
+      choice.pattern !== null;
+    if (shownCount === 0) {
+      const old =
+        choice.to !== null && choice.to < now
+          ? " The source may no longer keep lines this old."
+          : "";
+      return narrowed
+        ? `No line matches. Clear a filter, or choose a longer period.${old}`
+        : `No lines in this period. Choose a longer one, or another hour.${old}`;
+    }
+    const lines = `${count(shownCount)} ${linesWord(shownCount)}`;
+    if (logs.dropped)
+      return `Showing the newest ${lines}; older ones were dropped from this page.`;
+    if (logs.cut)
+      return `Showing the newest ${lines}. There are more than Panoptes reads at once: choose an hour, or search.`;
+    if (more && logs.sampled)
+      return `Showing ${lines} of ${count(logs.matched)}: a sample of each pattern, newest first.`;
+    if (more)
+      return `Showing the newest ${count(shownCount)} of ${count(logs.matched)} lines. Choose an hour, or search, to see older ones.`;
+    return `Showing all ${lines}, newest first.`;
+  }
+
+  function showPattern(fingerprint: string) {
+    choose({ pattern: fingerprint, view: "lines" });
+  }
   const more = logs.matched > shownCount;
 
   return (
@@ -567,10 +818,10 @@ export function Logs() {
           ) : (
             <Summary
               choice={choice}
-              host={source?.name ?? null}
               matched={logs.matched}
               cut={logs.cut}
               shown={logs.state.kind === "shown"}
+              fold={logs.fold}
             />
           )}
         </div>
@@ -614,19 +865,18 @@ export function Logs() {
             ))}
           </div>
           <div class="seg" role="group" aria-label="View">
-            <button type="button" aria-pressed>
-              Lines
-            </button>
-            {/* Drawn where it will be, and pressed once the hub folds the
-                lines it returns into their patterns. */}
-            <button
-              type="button"
-              aria-pressed={false}
-              disabled
-              title="Not yet available"
-            >
-              Patterns
-            </button>
+            {VIEWS.map(([view, words]) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={choice.view === view}
+                onClick={() => {
+                  if (choice.view !== view) choose({ view });
+                }}
+              >
+                {words}
+              </button>
+            ))}
           </div>
         </div>
       </header>
@@ -654,9 +904,15 @@ export function Logs() {
             </button>
           ))}
         </div>
-        {/* Ships with what became of each line. */}
-        <label class="lg-check" title="Not yet available">
-          <input type="checkbox" disabled />
+        <label class="lg-check">
+          <input
+            type="checkbox"
+            checked={choice.only}
+            disabled={choice.stream === ""}
+            onChange={(event) => {
+              choose({ only: event.currentTarget.checked });
+            }}
+          />
           Only what is new or part of an issue
         </label>
         <label class="lg-check live">
@@ -698,18 +954,32 @@ export function Logs() {
               onChoose={chooseHour}
             />
           )}
-          {windowed && choice.from !== null && choice.to !== null && (
+          {(windowed || choice.pattern !== null) && (
             <div class="lg-scope">
               <span>
-                {chosenHour !== null
-                  ? `Only ${hourOf(chosenHour)} to ${hourOf(chosenHour + HOUR)}.`
-                  : `Only ${timeOf(choice.from)} to ${timeOf(choice.to)}.`}
+                {choice.from !== null &&
+                  choice.to !== null &&
+                  (chosenHour !== null
+                    ? `Only ${hourOf(chosenHour)} to ${hourOf(chosenHour + HOUR)}. `
+                    : `Only ${timeOf(choice.from)} to ${timeOf(choice.to)}. `)}
+                {choice.pattern !== null && (
+                  <>
+                    Only the pattern{" "}
+                    <span class="lg-mono">
+                      {scoped === undefined ? (
+                        "you chose"
+                      ) : (
+                        <PatternText text={scoped.text} />
+                      )}
+                    </span>
+                  </>
+                )}
               </span>
               <button
                 type="button"
                 class="btn"
                 onClick={() => {
-                  chooseHour(null);
+                  choose({ from: null, to: null, pattern: null });
                 }}
               >
                 Show everything again
@@ -754,22 +1024,32 @@ export function Logs() {
                   Lines came faster than Panoptes reads them; some were skipped.
                 </p>
               )}
-              {shownCount > 0 && <Lines events={logs.events} />}
-              <p class="lg-foot">
-                {shownCount === 0
-                  ? `${
-                      choice.q === "" && choice.levels.length === 0
-                        ? "No lines in this period. Choose a longer one, or another hour."
-                        : "No line matches. Clear a filter, or choose a longer period."
-                    }${choice.to !== null && choice.to < now ? " The source may no longer keep lines this old." : ""}`
-                  : logs.dropped
-                    ? `Showing the newest ${count(shownCount)} ${linesWord(shownCount)}; older ones were dropped from this page.`
-                    : logs.cut
-                      ? `Showing the newest ${count(shownCount)} ${linesWord(shownCount)}. There are more than Panoptes reads at once: choose an hour, or search.`
-                      : more
-                        ? `Showing the newest ${count(shownCount)} of ${count(logs.matched)} lines. Choose an hour, or search, to see older ones.`
-                        : `Showing all ${count(shownCount)} ${linesWord(shownCount)}, newest first.`}
-              </p>
+              {choice.view === "patterns" ? (
+                <Patterns
+                  patterns={logs.patterns}
+                  fold={logs.fold}
+                  named={logs.named}
+                  only={choice.only}
+                  now={now}
+                  onPattern={showPattern}
+                />
+              ) : (
+                shownCount > 0 && (
+                  <Lines
+                    events={logs.events}
+                    patterns={byPattern}
+                    named={logs.named}
+                    period={rangeWords(choice)}
+                    now={now}
+                    onPattern={showPattern}
+                  />
+                )
+              )}
+              {choice.view === "lines" && (
+                <p class="lg-foot">
+                  {`${shownWords()} Read from ${source?.name ?? "the host"} just now and redacted; Panoptes stores none of it.`}
+                </p>
+              )}
             </>
           )}
         </section>

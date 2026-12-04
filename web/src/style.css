@@ -4268,6 +4268,16 @@ a.btn.quiet:hover {
     background: CanvasText;
   }
 
+  /* A cap and the edge of a line that is part of an issue are marks beside
+     their words, kept in the system's highlight. */
+  .lg-cols i.lg-cap,
+  .lg-ln.issue::before,
+  .lg-prow.issue td:first-child::before,
+  .lg-made i {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
   /* The open list's rows are told apart by their ground, which a forced
      palette flattens, so the row under the pointer or the keys, and the one
      chosen, take the system's selection colours. */
@@ -7006,8 +7016,28 @@ button.wh-cell.mnt {
   background: rgba(var(--cell), 0.22);
 }
 
-.lg-cols button:hover i {
+.lg-cols button:hover i:first-child {
   background: rgba(var(--cell), 0.4);
+}
+
+/* A warning or an error seen in the hour, over its bar; amber where it is
+   the issue that needs the owner. */
+.lg-cols i.lg-cap {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--c);
+}
+
+.lg-cap.cap-warning {
+  --c: var(--type-warning);
+}
+
+.lg-cap.cap-error {
+  --c: var(--type-error);
+}
+
+.lg-cap.cap-needs {
+  --c: var(--amber-mark);
 }
 
 .lg-cols button[aria-pressed="true"] {
@@ -7084,17 +7114,228 @@ button.wh-cell.mnt {
 
 .lg-ln {
   display: grid;
-  grid-template-columns: 82px 74px minmax(0, 1fr);
+  grid-template-columns: 82px 74px minmax(0, 1fr) 320px;
   align-items: baseline;
+  width: 100%;
   padding: 5px 22px;
+  border: 0;
   border-top: 1px solid transparent;
+  background: none;
+  color: var(--ink);
   font-family: var(--mono);
   font-size: 13px;
   line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
 }
 
 .lg-ln:hover {
   background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.lg-ln.on {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+/* Nothing came of it: the rules ignore it, or it was seen before. */
+.lg-ln.dim time,
+.lg-ln.dim .lg-txt,
+.lg-ln.dim .lg-lv {
+  color: var(--ink2);
+}
+
+/* Part of an issue: marked at its edge in the issue's colour, and amber
+   where the issue needs the owner. */
+.lg-ln,
+.lg-prow td:first-child {
+  position: relative;
+}
+
+.lg-ln.issue::before,
+.lg-prow.issue td:first-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--c);
+}
+
+.lg-ln.lv-info,
+.lg-prow.lv-info {
+  --c: var(--type-info);
+}
+
+.lg-ln.lv-warning,
+.lg-prow.lv-warning {
+  --c: var(--type-warning);
+}
+
+.lg-ln.lv-error,
+.lg-prow.lv-error {
+  --c: var(--type-error);
+}
+
+.lg-ln.need,
+.lg-prow.need {
+  --c: var(--amber-mark);
+}
+
+.lg-ln.need,
+.lg-prow.need td {
+  background: color-mix(in srgb, var(--amber-mark) 9%, transparent);
+}
+
+.lg-made {
+  overflow: hidden;
+  color: var(--ink2);
+  font-family: var(--sans);
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lg-made.strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.lg-made i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.lg-more {
+  padding: 10px 22px 14px 178px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.lg-more p {
+  margin-bottom: 10px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-more p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lg-pat-text,
+.lg-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.lg-pat-text {
+  margin-bottom: 8px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.lg-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lg-acts .btn {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+/* Positioned, so that the words for a screen reader in its head stay
+   within it when it scrolls sideways. */
+.lg-pats-box {
+  position: relative;
+}
+
+.lg-pats {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lg-pats th {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.lg-pats td {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.lg-pats tbody tr:first-child td {
+  border-top: 0;
+}
+
+.lg-pats td:first-child,
+.lg-pats th:first-child {
+  padding-left: 22px;
+}
+
+.lg-pats td:last-child,
+.lg-pats th:last-child {
+  padding-right: 22px;
+}
+
+.lg-pats .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lg-pats .lg-made {
+  display: block;
+  text-align: left;
+}
+
+.lg-pats .btn {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lg-pat {
+  width: 42%;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.lg-prow.dim .lg-pat {
+  color: var(--ink2);
+}
+
+.lg-seen,
+.lg-plv {
+  white-space: nowrap;
+}
+
+.lg-pats td.lg-share {
+  width: 110px;
+}
+
+.lg-share i {
+  display: block;
+  min-width: 2px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(var(--cell), 0.5);
 }
 
 .lg-ln time {
@@ -7139,9 +7380,34 @@ button.wh-cell.mnt {
   border-top: 0;
 }
 
+@media (max-width: 1180px) {
+  .lg-ln {
+    grid-template-columns: 82px 74px minmax(0, 1fr);
+  }
+
+  .lg-ln .lg-made {
+    grid-column: 3;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .lg-more {
+    padding-left: 22px;
+  }
+
+  .lg-pats .lg-share {
+    display: none;
+  }
+}
+
 @media (max-width: 860px) {
   .lg-search {
     width: 100%;
+  }
+
+  /* The table keeps its columns and scrolls within the sheet. */
+  .lg-pats-box {
+    overflow-x: auto;
   }
 
   .lg-check.live {
@@ -7170,7 +7436,8 @@ button.wh-cell.mnt {
     display: none;
   }
 
-  .lg-txt {
+  .lg-txt,
+  .lg-ln .lg-made {
     grid-column: 2;
   }
 }

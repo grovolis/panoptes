@@ -167,15 +167,15 @@ test("lines are text, newest first, with their time and level in words", async (
     "dateTime",
     new Date(now - 2 * MIN).toISOString(),
   );
+  expect(screen.getByText("3 lines").closest("p")).toHaveTextContent(
+    /^3 lines in the last hour\.$/,
+  );
+  // What the page holds is said once, at its foot.
   expect(
     screen.getByText(
-      /, read from nas just now and redacted\. Panoptes stores none of them; the host keeps the only copy\./,
+      "Showing all 3 lines, newest first. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeVisible();
-  expect(screen.getByText("3 lines").closest("p")).toHaveTextContent(
-    "3 lines in the last hour, read from nas",
-  );
-  expect(screen.getByText("Showing all 3 lines, newest first.")).toBeVisible();
   expect(deletedClassesIn()).toEqual([]);
   expect(selectsOutOfSystem()).toEqual([]);
 });
@@ -191,11 +191,11 @@ test("says how many lines it does not show, and when there are more than it read
   );
   expect(
     await screen.findByText(
-      "Showing the newest 2 of 1,433 lines. Choose an hour, or search, to see older ones.",
+      "Showing 2 lines of 1,433: a sample of each pattern, newest first. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeVisible();
   expect(screen.getByText("1,433 lines").closest("p")).toHaveTextContent(
-    "1,433 lines in the last 24 hours, read",
+    "1,433 lines in the last 24 hours.",
   );
   cleanupAndOpen(
     "/logs?stream=11&range=24h",
@@ -204,7 +204,7 @@ test("says how many lines it does not show, and when there are more than it read
   expect(await screen.findByText("More than 2,000 lines")).toBeVisible();
   expect(
     screen.getByText(
-      "Showing the newest 1 line. There are more than Panoptes reads at once: choose an hour, or search.",
+      "Showing the newest 1 line. There are more than Panoptes reads at once: choose an hour, or search. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeVisible();
 });
@@ -254,7 +254,7 @@ test("the period, the search and the levels go into the address and the read", a
   expect(Number(q.from_ms)).toBeGreaterThanOrEqual(Date.now() - 16 * MIN);
   expect(
     await screen.findByText("1 line").then((b) => b.closest("p")),
-  ).toHaveTextContent("1 line in the last 15 minutes matches, read");
+  ).toHaveTextContent("1 line in the last 15 minutes that matches.");
 
   fireEvent.click(within(level).getByRole("button", { name: "Warning" }));
   expect(window.location.search).toBe(
@@ -266,7 +266,7 @@ test("the period, the search and the levels go into the address and the read", a
   });
   expect(
     await screen.findByText(
-      "No line matches. Clear a filter, or choose a longer period.",
+      "No line matches. Clear a filter, or choose a longer period. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeInTheDocument();
   expect(fetched.to("GET /api/streams/12/logs")).toHaveLength(1);
@@ -318,6 +318,7 @@ test("a bar of the strip reads only its hour, and a second press shows everythin
     from_ms: String(chosen),
     to_ms: String(chosen + H - 1),
     limit: "170",
+    sample: "1",
   });
   expect(
     within(screen.getByRole("group", { name: "Lines each hour" })).getAllByRole(
@@ -366,7 +367,7 @@ test("an hour not read has no bar, and a quiet one a sliver", async () => {
   expect(bars[23]?.querySelector("i")).toHaveStyle({ height: "60px" });
   expect(
     await screen.findByText(
-      "No lines in this period. Choose a longer one, or another hour.",
+      "No lines in this period. Choose a longer one, or another hour. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeVisible();
 });
@@ -385,22 +386,6 @@ test("a strip that cannot be read is left out and the lines are still shown", as
   expect(screen.queryByRole("group", { name: "Lines each hour" })).toBeNull();
 });
 
-test("what ships later is drawn and cannot be pressed", async () => {
-  open("/logs?stream=11", logs([event(Date.now())]));
-  await screen.findByRole("list", { name: "Lines, newest first" });
-  const view = screen.getByRole("group", { name: "View" });
-  expect(within(view).getByRole("button", { name: "Lines" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  expect(within(view).getByRole("button", { name: "Patterns" })).toBeDisabled();
-  expect(
-    screen.getByRole("checkbox", {
-      name: "Only what is new or part of an issue",
-    }),
-  ).toBeDisabled();
-});
-
 test("logs from a surrounding-logs link open on that window", async () => {
   const sample = new Date(2026, 10, 11, 14, 2, 17).getTime();
   const from = sample - 5 * MIN;
@@ -414,10 +399,11 @@ test("logs from a surrounding-logs link open on that window", async () => {
     from_ms: String(from),
     to_ms: String(to),
     limit: "170",
+    sample: "1",
   });
   expect(screen.getByText("Only 13:57:17 to 14:07:17.")).toBeVisible();
   expect(screen.getByText("1 line").closest("p")).toHaveTextContent(
-    "1 line from 13:57:17 to 14:07:17, read",
+    "1 line from 13:57:17 to 14:07:17.",
   );
   // A window in the past cannot be followed live.
   const live = screen.getByRole("checkbox", { name: "Follow live" });
@@ -435,7 +421,7 @@ test("an empty window in the past says the logs may be gone", async () => {
   );
   expect(
     await screen.findByText(
-      "No lines in this period. Choose a longer one, or another hour. The source may no longer keep lines this old.",
+      "No lines in this period. Choose a longer one, or another hour. The source may no longer keep lines this old. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeInTheDocument();
 });
@@ -577,8 +563,11 @@ test("logs live tail asks with after_ns, puts new lines on top and stops when hi
   });
   const reads = () => fetched.to("GET /api/streams/11/logs");
   expect(reads()).toHaveLength(2);
+  // With the period's start, which tells the hub what is new.
+  const period = Number(query(reads()[0] as Call).from_ms);
   expect(query(reads()[1] as Call)).toEqual({
     after_ns: ns(start),
+    from_ms: String(period),
     limit: "170",
   });
   expect(await screen.findByText("second")).toBeInTheDocument();
@@ -683,7 +672,7 @@ test("the live list keeps the newest 2,000 lines and says so", async () => {
   expect(screen.queryByText(`line at ${String(start)}`)).toBeNull();
   expect(
     screen.getByText(
-      "Showing the newest 2,000 lines; older ones were dropped from this page.",
+      "Showing the newest 2,000 lines; older ones were dropped from this page. Read from nas just now and redacted; Panoptes stores none of it.",
     ),
   ).toBeInTheDocument();
 });
@@ -795,4 +784,265 @@ test("says that Home Assistant's view shows its latest entries", async () => {
   await waitFor(() => {
     expect(screen.queryByText(/latest 500 entries/)).toBeNull();
   });
+});
+
+// --- what became of each line ----------------------------------------------
+
+const DISK = "d".repeat(32);
+const CONN = "c".repeat(32);
+const TEMP = "e".repeat(32);
+const VAC = "f".repeat(32);
+
+function pattern(fingerprint: string, overrides: Body = {}): Body {
+  return {
+    fingerprint,
+    text: "a pattern",
+    level: null,
+    lines: 1,
+    first_seen_ms: Date.now() - 40 * 24 * H,
+    last_ms: Date.now() - MIN,
+    made: { kind: "known" },
+    ...overrides,
+  };
+}
+
+function judged(): Reply {
+  const now = Date.now();
+  return logs(
+    [
+      event(now - 9 * MIN, {
+        level: null,
+        text: "connection authorized: user=app",
+        pattern: CONN,
+        made: { kind: "ignored", rule: 3 },
+      }),
+      event(now - 8 * MIN, {
+        level: 30,
+        text: "WARNING: disk at 94%",
+        pattern: DISK,
+        made: { kind: "issue", issue: 7 },
+      }),
+      event(now - 7 * MIN, {
+        level: null,
+        text: "temporary file of size 77",
+        pattern: TEMP,
+        made: { kind: "harmless", issue: 8 },
+      }),
+      event(now - 6 * MIN, {
+        level: null,
+        text: "vacuum began",
+        pattern: VAC,
+        made: { kind: "known" },
+      }),
+      event(now - 5 * MIN, {
+        level: null,
+        text: "never seen",
+        made: { kind: "new" },
+      }),
+    ],
+    {
+      matched: 1_433,
+      truncated: true,
+      patterns: [
+        pattern(DISK, {
+          text: "WARNING: disk at <n>",
+          level: 30,
+          lines: 1,
+          first_seen_ms: new Date().setHours(0, 5, 0, 0),
+          made: { kind: "issue", issue: 7 },
+        }),
+        pattern(TEMP, {
+          text: "temporary file of size <n>",
+          lines: 9,
+          made: { kind: "harmless", issue: 8 },
+        }),
+        pattern(CONN, {
+          text: "connection authorized: user=app",
+          lines: 1_391,
+          made: { kind: "ignored", rule: 3 },
+        }),
+        pattern(VAC, { text: "vacuum began [redacted]", lines: 32 }),
+      ],
+      fold: { lines: 1_433, patterns: 4, in_issue: 1, ignored: 1_391 },
+      rules: { "3": { note: "Routine connections" } },
+      issues: {
+        "7": { name: "Disk nearly full", level: 30, needs: true },
+        "8": { name: "temporary file of size <n>", level: null, needs: false },
+      },
+    },
+  );
+}
+
+test("each line says what became of it at its right edge", async () => {
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const [fresh, known, harmless, disk, ignored] = lines();
+  expect(fresh).toHaveTextContent("New, not yet judged");
+  expect(known).toHaveTextContent("Seen before, nothing new");
+  expect(within(known as HTMLElement).getByRole("button")).toHaveClass("dim");
+  expect(harmless).toHaveTextContent("New, sent to the model, judged harmless");
+  expect(disk).toHaveTextContent("Part of: Disk nearly full");
+  // Amber only for the issue that needs the owner.
+  expect(within(disk as HTMLElement).getByRole("button")).toHaveClass(
+    "issue",
+    "need",
+  );
+  expect(ignored).toHaveTextContent(
+    "Ignored by your rule: Routine connections",
+  );
+  expect(within(ignored as HTMLElement).getByRole("button")).toHaveClass("dim");
+  // The sentence counts the patterns from the whole read, not the sample.
+  expect(screen.getByText("1,433 lines").closest("p")).toHaveTextContent(
+    "1,433 lines in the last hour come down to 4 patterns. 1 of them belongs to an open issue, and your rules ignore 97 % of the lines.",
+  );
+  expect(
+    screen.getByText(/^Showing 5 lines of 1,433: a sample of each pattern/),
+  ).toBeVisible();
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test("a line opens in place with its pattern and what to do", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const disk = within(lines()[3] as HTMLElement).getByRole("button");
+  expect(disk).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(disk);
+  expect(disk).toHaveAttribute("aria-expanded", "true");
+  const opened = document.querySelector(".lg-more") as HTMLElement;
+  expect(within(opened).getByText("n")).toHaveClass("lg-tok");
+  expect(opened).toHaveTextContent(
+    "This is the only line with this pattern in the last hour. The pattern was first seen today at 00:05.",
+  );
+  expect(
+    within(opened).getByRole("link", { name: "Open the issue" }),
+  ).toHaveAttribute("href", "/issues/7");
+  expect(
+    within(opened).getByRole("link", { name: "Add an ignore rule" }),
+  ).toHaveAttribute("href", "/rules");
+  fireEvent.click(
+    within(opened).getByRole("button", { name: "Show only this pattern" }),
+  );
+  expect(window.location.search).toBe(`?stream=11&pattern=${DISK}`);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(2);
+  });
+  expect(query(fetched.to("GET /api/streams/11/logs")[1] as Call).pattern).toBe(
+    DISK,
+  );
+  const scope = await screen.findByText(/Only the pattern/);
+  expect(scope).toHaveTextContent("Only the pattern WARNING: disk at n");
+  press("Show everything again");
+  expect(window.location.search).toBe("?stream=11");
+  // An ignored line leads to its rule.
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  fireEvent.click(within(lines()[4] as HTMLElement).getByRole("button"));
+  expect(screen.getByRole("link", { name: "Open the rule" })).toHaveAttribute(
+    "href",
+    "/rules",
+  );
+});
+
+test("only what is new or part of an issue is asked of the hub", async () => {
+  const fetched = open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const only = screen.getByRole("checkbox", {
+    name: "Only what is new or part of an issue",
+  });
+  expect(only).not.toBeChecked();
+  fireEvent.click(only);
+  expect(window.location.search).toBe("?stream=11&only=1");
+  await waitFor(() => {
+    expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(2);
+  });
+  expect(query(fetched.to("GET /api/streams/11/logs")[1] as Call).only).toBe(
+    "1",
+  );
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Only what is new or part of an issue",
+    }),
+  ).toBeChecked();
+});
+
+test("the patterns view folds the lines into their patterns", async () => {
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  press("Patterns");
+  expect(window.location.search).toBe("?stream=11&view=patterns");
+  const view = screen.getByRole("group", { name: "View" });
+  expect(
+    within(view).getByRole("button", { name: "Patterns" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const table = screen.getByRole("table");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toHaveTextContent("WARNING: disk at n");
+  expect(rows[0]).toHaveTextContent("Warning");
+  expect(rows[0]).toHaveTextContent("today at 00:05");
+  expect(rows[0]).toHaveTextContent("Part of: Disk nearly full");
+  expect(rows[0]).toHaveClass("issue", "need");
+  expect(rows[2]).toHaveTextContent("1,391");
+  expect(rows[2]).toHaveClass("dim");
+  expect(within(rows[3] as HTMLElement).getByText("redacted")).toHaveClass(
+    "lg-tok",
+  );
+  fireEvent.click(
+    within(rows[1] as HTMLElement).getByRole("button", {
+      name: "Show its lines",
+    }),
+  );
+  expect(window.location.search).toBe(`?stream=11&pattern=${TEMP}`);
+});
+
+test("the patterns view keeps only what is worth a look when asked", async () => {
+  open("/logs?stream=11&view=patterns&only=1", judged());
+  const table = await screen.findByRole("table");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map((r) => r.textContent)).toEqual([
+    expect.stringContaining("disk"),
+    expect.stringContaining("temporary"),
+  ]);
+});
+
+test("the strip caps an hour by the worst issue seen in it", async () => {
+  const current = Date.now() - (Date.now() % H);
+  stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/streams/11/logs": logs([event(Date.now())]),
+      "GET /api/streams/11/hours": {
+        body: {
+          hours: Array.from({ length: 24 }, (_, k) => ({
+            hour_ms: current - (23 - k) * H,
+            events: 100,
+            read: true,
+            cap:
+              k === 23
+                ? "needs"
+                : k === 22
+                  ? "error"
+                  : k === 21
+                    ? "warning"
+                    : null,
+          })),
+        },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=11");
+  render(<App />);
+  const strip = await screen.findByRole("group", { name: "Lines each hour" });
+  const bars = within(strip).getAllByRole("button");
+  expect(bars[23]?.querySelector(".lg-cap")).toHaveClass("cap-needs");
+  expect(bars[23]).toHaveAccessibleName(/, the issue that needs you$/);
+  expect(bars[22]?.querySelector(".lg-cap")).toHaveClass("cap-error");
+  expect(bars[22]).toHaveAccessibleName(/, an error$/);
+  expect(bars[21]).toHaveAccessibleName(/, a warning$/);
+  expect(bars[20]?.querySelector(".lg-cap")).toBeNull();
+  expect(
+    screen.getByText(
+      /A coloured cap marks a warning or an error; amber is the issue that needs you\./,
+    ),
+  ).toBeVisible();
 });
