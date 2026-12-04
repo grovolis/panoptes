@@ -1,6 +1,6 @@
 # Panoptes: redesign of the web app
 
-Status: approved on 4 December 2026. Steps 1 to 10 of section 8 are built on this branch, step 10 to the designs of stories (`2026-12-04-web-redesign-stories.md`) and routines (`2026-12-04-web-redesign-routines.md`), of which stream routines are built and pattern routines are not; step 11 is to come.
+Status: approved on 4 December 2026. Steps 1 to 10 of section 8 are built on this branch, step 10 to the designs of stories (`2026-12-04-web-redesign-stories.md`) and routines (`2026-12-04-web-redesign-routines.md`), of which stream routines are built and pattern routines are not, and step 11 is built.
 
 This document covers the web app only. Where it departs from section 10 of `2026-11-10-panoptes-design.md`, each departure is noted there when the slice that makes it is built.
 
@@ -150,7 +150,7 @@ As built: `GET /api/issues/hours?ids=&hours=` (up to 200 issues and a month of h
 
 ## 8. Order
 
-Each step is one pull request, tests first, with the side-by-side pictures in its description.
+Each step is one pull request, tests first, with the side-by-side pictures in its description. As built, the owner decided on 4 December 2026 to ship the whole redesign as one pull request, with each step a run of commits in it.
 
 1. This document, the amended prototypes, the scene and `make compare`. No change to the app.
 2. The shell.
@@ -163,6 +163,8 @@ Each step is one pull request, tests first, with the side-by-side pictures in it
 9. What became of a line (7.5), then the margin and the patterns view.
 10. Stories (7.1) and routines (7.2), each after its own design.
 11. `DESIGN.md`, the screenshots in `docs/images/` and the README's pictures.
+
+As built, step 11: `DESIGN.md`, the owner's local design record, which the repository does not hold, is rewritten from the built pages, with keyboard triage as built and the reference pages as the way a page's look is changed, and no longer says that keyboard triage and a split issues view need a decision. `make screenshots` pictures the overview with the disk's issue chosen and its panel, the Issues page opened on the disk's story, db-1 on the Hosts page with its changes and routines, the last hour of postgres on db-1 down to the disk's warning among the ignored connections, and the form to add a host, which `docs/agents.md` shows, apart from it; the README shows the hosts and the logs as well, and its words and those of `docs/notifications.md` no longer describe the lanes or the watch window.
 
 ## 9. Not in this redesign
 
