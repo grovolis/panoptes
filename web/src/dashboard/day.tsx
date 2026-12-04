@@ -107,7 +107,8 @@ export function handledRows(body: HandledBody, now: number): Row[] {
       key: `alert:${String(alert.id)}`,
       at,
       time: clock(at, now),
-      title: `Alert sent: ${lowerFirst(issueName(first))}${more}`,
+      // No sent delivery means every one failed or was only logged.
+      title: `${alert.sent_ms === null ? "Alert not delivered" : "Alert sent"}: ${lowerFirst(issueName(first))}${more}`,
       note:
         rest.length > 0
           ? `All resolved by ${resolvedWhen(resolved, now)}.`

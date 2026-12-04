@@ -1239,7 +1239,9 @@ test("handled today lists the windows and the alerts whose issues resolved, newe
   expect(rows.map((r) => r.textContent)).toEqual([
     `${clock(now - 3 * H + 4 * MIN, now)}Home Assistant updated123 issues began and stopped with it. No alert.`,
     `${clock(now - 5 * H, now)}Alert sent: certificate for mail.example.org expires in 3 daysResolved ${resolvedWhen(now - 2 * H, now)}.`,
-    `${clock(now - 8 * H, now)}Alert sent: queue backed up and 1 moreAll resolved by ${resolvedWhen(now - 2 * H, now)}.`,
+    // Every delivery failed or was only logged, so the alert never reached the
+    // owner.
+    `${clock(now - 8 * H, now)}Alert not delivered: queue backed up and 1 moreAll resolved by ${resolvedWhen(now - 2 * H, now)}.`,
   ]);
   fireEvent.click(rows[1] as HTMLElement);
   await vi.waitFor(() => {
