@@ -56,8 +56,8 @@ async def _open_first_row(page: Page) -> None:
 
 SHOTS = [
     # What needs the owner, the disk on db-1, is chosen on the timeline until something else is.
-    # Tall enough for its panel under the timeline.
-    Shot("overview", lambda s: "/", viewport=(1440, 1280)),
+    # Tall enough for its panel and Handled today under the timeline, both whole.
+    Shot("overview", lambda s: "/", viewport=(1440, 1440)),
     Shot("issues", lambda s: "/issues", prepare=_open_first_row),
     Shot("issue", lambda s: f"/issues/{s.issues['disk']}"),
     # Tall enough for what changed and the routines under the services, with the sidebar whole.
