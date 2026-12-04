@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from statistics import median
 from typing import Any
 
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import bursts, ignore_rules, outages, routines, stream_read_hours, streams
@@ -28,6 +28,7 @@ from panoptes.pipeline.routines import (
     WEEK_MINUTES,
     WEEKDAYS,
     Schedule,
+    ended,
     local_ms,
 )
 from panoptes.store import routines as routine_store
@@ -357,10 +358,11 @@ def _in_scope() -> Any:
 
 
 async def read_history(
-    conn: AsyncConnection, stream_ids: Sequence[int], lo_ms: int, hi_ms: int
+    conn: AsyncConnection, stream_ids: Sequence[int], lo_ms: int, hi_ms: int, now_ms: int
 ) -> dict[int, History]:
     """Each stream's runs, hours read whole and its host's periods out of reach, in one query
-    each."""
+    each. A stream's latest run stays open on the stream until the next begins, so one that has
+    ended is read from there: an idle job's last run would otherwise be missing for days."""
     if not stream_ids:
         return {}
     ids = list(stream_ids)
@@ -374,6 +376,17 @@ async def read_history(
         .order_by(b.start_ms)
     ):
         runs[stream_id].append(Burst(start, end, lines))
+    for stream_id, start, end, lines in await conn.execute(
+        select(s.id, s.burst_start_ms, s.last_event_ms, s.burst_lines).where(
+            s.id.in_(ids),
+            s.burst_start_ms >= lo_ms,
+            s.burst_start_ms < hi_ms,
+            s.last_event_ms.is_not(None),
+        )
+    ):
+        open_run = Burst(start, end, lines or 0)
+        if ended(open_run, now_ms):
+            runs[stream_id].append(open_run)
     read: dict[int, set[int]] = {i: set() for i in ids}
     for stream_id, hour in await conn.execute(
         select(h.stream_id, h.hour_ms).where(
@@ -418,14 +431,17 @@ class Routines:
                     select(s.id, s.source_id, s.name)
                     .where(
                         _in_scope(),
-                        exists().where(
-                            b.stream_id == s.id, b.fingerprint == WHOLE, b.start_ms >= w.lo_ms
+                        or_(
+                            exists().where(
+                                b.stream_id == s.id, b.fingerprint == WHOLE, b.start_ms >= w.lo_ms
+                            ),
+                            s.burst_start_ms >= w.lo_ms,
                         ),
                     )
                     .order_by(s.id)
                 )
             ).all()
-            history = await read_history(conn, [r.id for r in rows], w.lo_ms, w.hi_ms)
+            history = await read_history(conn, [r.id for r in rows], w.lo_ms, w.hi_ms, now_ms)
         proposed = []
         for stream_id, source_id, name in rows:
             found = search(history[stream_id], w)

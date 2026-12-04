@@ -1,6 +1,7 @@
 """Routines as the hub keeps them: the producer that offers them, accepting and undoing, and the
 routes the Hosts panel reads and changes them through."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -11,8 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.learning.routines import KIND, ROUTINES, SKIPPED
+from panoptes.pipeline.bursts import WHOLE, Gather
+from panoptes.store.bursts import add_bursts
 from panoptes.store import routines as routine_store
 from panoptes.store.notify import set_notification_settings
+from panoptes.store.pipeline import save_last_event
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import Outcome, accept, get, offer, undo
 from seed import DAY, MIN, H, Seed
@@ -305,3 +309,51 @@ async def test_the_usual_length_follows_the_latest_runs(engine: AsyncEngine, see
         found = await routine_store.get(conn, routine)
     assert found is not None
     assert (found.usual_minutes, found.long_minutes) == (20, 20)
+
+
+async def through_passes(seed: Seed, stream: int, starts: list[int], now_ms: int) -> None:
+    """A run of 40 minutes at each of `starts`, written as the passes write them: the last stays
+    open on the stream, since nothing has begun after it, and every hour is read whole."""
+    async with seed.engine.begin() as conn:
+        for start in starts:
+            gather = Gather()
+            for minute in range(0, 41, 10):
+                gather.add(WHOLE, start + minute * MIN)
+            found = gather.found[WHOLE]
+            closed = await save_last_event(conn, stream, found[-1].end_ms, found)
+            await add_bursts(conn, stream, closed, [])
+        first = starts[0] - starts[0] % H - 29 * DAY
+        await conn.execute(
+            sa.insert(schema.stream_read_hours),
+            [{"stream_id": stream, "hour_ms": hour} for hour in range(first, now_ms + H, H)],
+        )
+
+
+async def test_a_daily_job_counts_its_latest_run_though_it_is_still_open(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("db-1")
+    stream = await seed.stream(source, "backup", last_event_ms=None)
+    today = midnight(seed.now_ms)
+    await through_passes(
+        seed, stream, [today - n * DAY + 19 * H for n in range(20, 0, -1)], seed.now_ms
+    )
+    await produce(engine, seed.now_ms)
+    [row] = await suggested(engine)
+    assert row.why.startswith("It began within 5 minutes of 19:00 on 14 of the 14 days")
+
+
+async def test_a_weekly_job_is_offered_from_the_runs_the_passes_wrote(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("db-1")
+    stream = await seed.stream(source, "archive", last_event_ms=None)
+    today = midnight(seed.now_ms)
+    # The nightly step on a Thursday at 03:30, after five Wednesdays at 11:00.
+    thursday = today + ((3 - datetime.fromtimestamp(today / 1000, UTC).weekday()) % 7) * DAY
+    now_ms = thursday + 3 * H + 30 * MIN
+    starts = [thursday - DAY - n * 7 * DAY + 11 * H for n in range(4, -1, -1)]
+    await through_passes(seed, stream, starts, now_ms)
+    await produce(engine, now_ms)
+    [row] = await suggested(engine)
+    assert row.title == "Learn Archive as a routine, Wednesdays at 11:00"
