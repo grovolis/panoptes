@@ -426,11 +426,13 @@ export function streamsDashboard(
 
 // Runs `read` as a page in `zone` would; the zone is read each time a date is
 // made, so it takes effect at once.
+// Only the zone is put back, so that the caller's own stubs stay.
 export function inZone<T>(zone: string, read: () => T): T {
+  const before = import.meta.env.TZ as string | undefined;
   vi.stubEnv("TZ", zone);
   try {
     return read();
   } finally {
-    vi.unstubAllEnvs();
+    vi.stubEnv("TZ", before);
   }
 }
