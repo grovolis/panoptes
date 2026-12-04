@@ -340,7 +340,7 @@ function svgIcon(): string | null {
   );
 }
 
-test("opened on a page that reads no needs, the icon, title and ring follow the attention route", async () => {
+test("opened on a page that reads no needs, the icon, title and Issues count follow the attention route", async () => {
   window.history.replaceState(null, "", "/settings");
   stubApi(
     signedInRoutes({ "GET /api/attention": [attention(2), attention(0)] }),
@@ -350,24 +350,24 @@ test("opened on a page that reads no needs, the icon, title and ring follow the 
     expect(svgIcon()).toBe("/favicon-attention.svg");
   });
   expect(document.title.startsWith("(2) ")).toBe(true);
-  expect(document.querySelector(".brand.attention")).not.toBeNull();
+  expect(document.querySelector(".needs-count")).toHaveTextContent("2");
   // Coming back to the tab reads it again.
   fireEvent.focus(window);
   await waitFor(() => {
     expect(svgIcon()).toBe("/favicon.svg");
   });
   expect(document.title.startsWith("(")).toBe(false);
-  expect(document.querySelector(".brand.attention")).toBeNull();
+  expect(document.querySelector(".needs-count")).toBeNull();
 });
 
-test("the attention read's suggestions show beside Learning and leave the ring alone", async () => {
+test("the attention read's suggestions show beside Learning and leave the Issues count alone", async () => {
   window.history.replaceState(null, "", "/settings");
   stubApi(signedInRoutes({ "GET /api/attention": attention(0, 3) }));
   render(<App />);
   expect(
     await screen.findByRole("link", { name: "Learning 3 suggestions" }),
   ).toBeInTheDocument();
-  expect(document.querySelector(".brand.attention")).toBeNull();
+  expect(document.querySelector(".needs-count")).toBeNull();
   expect(svgIcon()).toBe("/favicon.svg");
 });
 
@@ -387,7 +387,7 @@ test("a failed attention read keeps what was shown", async () => {
   expect(svgIcon()).toBe("/favicon-attention.svg");
 });
 
-test("the top bar reads again just after the hub's next read, and backs off while it is late", () => {
+test("the sidebar reads again just after the hub's next read, and backs off while it is late", () => {
   const body = { last_run_ms: 0, next_run_ms: 100_000, interval_seconds: 300 };
   expect(attentionWait(body, 40_000, 0)).toBe(65_000);
   // Late: 5 s, then doubling, never past the interval.

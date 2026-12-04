@@ -39,6 +39,7 @@ from panoptes.rebuild.document import (
     HostEntry,
     Problem,
     QuietEntry,
+    RoutineEntry,
     RuleEntry,
     StreamEntry,
     read_document,
@@ -890,3 +891,92 @@ async def test_import_config_command_refuses_a_large_file_unread(
     out = capsys.readouterr()
     assert code == 1
     assert out.err == "file: The file is larger than 1 MiB.\n"
+
+
+NIGHTLY = RoutineEntry(
+    "Nightly backup",
+    1440,
+    ("mon", "tue", "wed", "thu", "fri", "sat", "sun"),
+    "19:10",
+    10,
+    40,
+    "alert",
+)
+HOURLY = RoutineEntry(
+    "WAL archive", 60, ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "00:05", 2, 2, "digest"
+)
+
+
+def with_routines() -> Document:
+    """The file with a routine on a stream of the local host and on a stream of the agent host
+    that nothing else in the file names."""
+    document = everything()
+    streams = (
+        replace(document.streams[0], routines=(NIGHTLY,)),
+        document.streams[1],
+        StreamEntry("Kitchen Pi", "name:wal", None, (), (HOURLY,)),
+    )
+    return read_document(text_of(replace(document, streams=streams)))
+
+
+async def routine_rows(engine: AsyncEngine) -> list[tuple[Any, ...]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(schema.routines).order_by(schema.routines.c.id))
+        return [
+            (
+                r.stream_id,
+                r.name,
+                r.period_minutes,
+                r.weekdays,
+                r.phase_minute,
+                r.tolerance_minutes,
+                r.usual_minutes,
+                r.on_miss,
+                r.origin,
+                r.judged_ms,
+            )
+            for r in rows
+        ]
+
+
+async def test_restore_watches_routines_from_now_and_holds_those_of_unlisted_streams(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    local_id = await local_source(engine)
+    app_stream = await Seed(engine, NOW).stream(local_id, "app")
+    await restored(engine, box, with_routines())
+    assert await routine_rows(engine) == [
+        (app_stream, "Nightly backup", 1440, 0b1111111, 19 * 60 + 10, 10, 40, "alert", "owner", NOW)
+    ]
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+    async with engine.begin() as conn:
+        stream_id = await store.save_stream(conn, agent_id, *listed("wal"), NOW + 5)
+    rows = await routine_rows(engine)
+    assert rows[-1] == (
+        stream_id,
+        "WAL archive",
+        60,
+        0b1111111,
+        5,
+        2,
+        2,
+        "digest",
+        "owner",
+        NOW + 5,
+    )
+
+
+@pytest.mark.parametrize("listed_first", [True, False])
+async def test_routines_survive_export_and_restore(
+    engine: AsyncEngine, box: SecretBox, listed_first: bool
+) -> None:
+    local_id = await local_source(engine)
+    if listed_first:
+        await Seed(engine, NOW).stream(local_id, "app")
+    document = with_routines()
+    await restored(engine, box, document)
+    async with engine.connect() as conn:
+        again, _ = await export_document(conn)
+    assert {(s.host, s.key): s.routines for s in again.streams if s.routines} == {
+        (s.host, s.key): s.routines for s in document.streams if s.routines
+    }

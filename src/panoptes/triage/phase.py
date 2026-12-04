@@ -1,16 +1,16 @@
 """The triage step of a pass: every issue waiting for a verdict is settled, by one model request
 for each stream or, where no model may be asked, as milestone 2 settled it.
 
-What decides without a model goes first: a mute, a pin to ignore, the silent observation, and a
-source still learning. Hard rules alert whatever happens, with a template's words when no model
-writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
-one request per stream so that one stream's text cannot sway the verdict on another's, or more
-than one when a stream's would be larger than a provider takes. The one way text crosses streams
-is the topics the model gave the hub's open issues, which every request carries:
-short phrases a model wrote, redacted and hidden again, and treated as untrusted as the rest.
-Requests built in one pass do not see each other's topics, so a problem first seen on several
-streams at once can be named more than one way. The facts of a stream's host and of the hub go
-with every request about them too, but each was approved by the owner before it was sent.
+What decides without a model goes first: a mute, a pin to ignore, the silent observation, a
+routine's missed run, and a source still learning. Hard rules alert whatever happens, with a
+template's words when no model writes them. The rest is sent in order of how much it matters,
+within the pass's limit on groups, one request per stream so that one stream's text cannot sway the
+verdict on another's, or more than one when a stream's would be larger than a provider takes. The
+one way text crosses streams is the topics the model gave the hub's open issues, which every
+request carries: short phrases a model wrote, redacted and hidden again, and treated as untrusted
+as the rest. Requests built in one pass do not see each other's topics, so a problem first seen on
+several streams at once can be named more than one way. The facts of a stream's host and of the hub
+go with every request about them too, but each was approved by the owner before it was sent.
 
 Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
 sentences are Panoptes's own, never a provider's message, a key or text from a log.
@@ -41,6 +41,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
 from panoptes.store import facts as facts_store
+from panoptes.store import routines as routine_store
 from panoptes.store import triage as store
 from panoptes.store.facts import Fact
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, EventRef, recent_events
@@ -98,6 +99,7 @@ TAKEN_OVER = "Another run took over, so this run sent nothing to the model."
 TAKEN_OVER_AFTER = "Another run took over while this run was assessing issues."
 _HOUR_MS = 3_600_000
 _SILENT = "obs:silent"
+_MISSED = f"obs:{routine_store.MISSED}:"
 
 Reason = Literal[
     "new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic", "retry"
@@ -305,6 +307,7 @@ async def _triage(
         gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
         reads_badly = await _reads_badly(conn, pending, settings)
+        alerting = await routine_store.alerting_misses(conn, [issue.key for issue in pending])
         # Only a pass that sends takes them: one that cannot leaves them as they are.
         untopiced = (
             await store.topic_less_issues(
@@ -324,7 +327,9 @@ async def _triage(
         return
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
-    plan = _plan(pending, now_ms, settings, reads_badly, asking=sending or dry_run)
+    plan = _plan(
+        pending, now_ms, settings, reads_badly, asking=sending or dry_run, alerting=alerting
+    )
     if sending:
         _add_room(plan, retrying, plan.retry, settings.triage_max_groups)
         _add_room(plan, untopiced, plan.recheck, settings.triage_max_groups)
@@ -395,6 +400,7 @@ def _plan(
     reads_badly: Collection[int] = frozenset(),
     *,
     asking: bool = True,
+    alerting: Collection[str] = frozenset(),
 ) -> _Plan:
     """`asking` is whether the model may be asked, without which a first sighting is judged by
     its level like any other issue."""
@@ -410,6 +416,9 @@ def _plan(
             plan.writes.append(_Write(issue, _verdict(issue, "owner", note=PINNED_NOTE), False))
         elif issue.kind == "observation" and issue.key == _SILENT:
             plan.writes.append(_Write(issue, _verdict(issue, "rule"), False))
+        elif issue.kind == "observation" and issue.key.startswith(_MISSED):
+            missed = Severity.ALERT if issue.key in alerting else Severity.DIGEST
+            plan.writes.append(_Write(issue, _verdict(issue, "rule", missed=missed), False))
         elif learning and issue.hard_rule:
             plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
         elif learning:
@@ -523,13 +532,19 @@ def _fall_back(plan: _Plan, issue: PendingIssue, *, fallback: bool, retried: boo
         plan.settle.append(issue.id)
 
 
-def _base(issue: PendingIssue, model: Severity | None, below_level: bool) -> Severity:
+def _base(
+    issue: PendingIssue,
+    model: Severity | None,
+    below_level: bool,
+    missed: Severity | None = None,
+) -> Severity:
     return base_severity(
         model=model,
         hard_rule=issue.hard_rule,
         silent=issue.kind == "observation" and issue.key == _SILENT,
         flapping=issue.flapping,
         below_triage_level=below_level,
+        missed=missed,
     )
 
 
@@ -541,10 +556,11 @@ def _verdict(
     answer: GroupVerdict | None = None,
     model: str | None = None,
     below_level: bool = False,
+    missed: Severity | None = None,
 ) -> Verdict:
     """A verdict whose words are filled in later, from the samples, unless a model wrote them."""
     model_severity = None if answer is None else answer.severity
-    base = _base(issue, model_severity, below_level)
+    base = _base(issue, model_severity, below_level, missed)
     return Verdict(
         severity=pinned(
             issue.pin,

@@ -19,6 +19,11 @@ What is kept, each period a pipeline setting:
   that a reader of past events can tell whether a span of them may be incomplete;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
+- a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
+  good;
+- a stream's bursts and a routine's judged slots for `keep_runs_days`;
+- a story for `keep_resolved_days` after its last member resolved, with its memberships, as long
+  as its members' samples and hours, which are what it speaks of, and one still open for good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
 """
@@ -47,6 +52,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
+    bursts,
     deliveries,
     digests,
     issue_events,
@@ -56,10 +62,13 @@ from panoptes.db.schema import (
     maintenance_windows,
     model_calls,
     notifications,
+    outages,
     placeholders,
+    routine_runs,
     runs,
     settings,
     spend_months,
+    stories,
     stream_hours,
     stream_read_hours,
     streams,
@@ -68,6 +77,7 @@ from panoptes.pipeline.lifecycle import Status
 from panoptes.store.model import UNPRICED, call_tokens
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.stories import over_before
 
 RESOLVED_PRUNED_BEFORE = "housekeeping.resolved_pruned_before"
 
@@ -96,6 +106,11 @@ class Pruned:
     # With their events, which go with them.
     maintenance_windows: int
     stream_read_hours: int = 0
+    outages: int = 0
+    # With their memberships, which go with them.
+    stories: int = 0
+    bursts: int = 0
+    routine_runs: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -295,6 +310,25 @@ async def housekeep(
     settled = select(w.id).where(w.settled_ms.is_not(None), w.settled_ms < runs_before)
     pruned_windows = await prune(delete(maintenance_windows).where(_by_id(w.id, settled)))
 
+    o = outages.c
+    over = select(o.id).where(o.end_ms.is_not(None), o.end_ms < runs_before)
+    pruned_outages = await prune(delete(outages).where(_by_id(o.id, over)))
+
+    b = bursts.c
+    pruned_bursts = await prune(
+        delete(bursts).where(_by_id(b.id, select(b.id).where(b.start_ms < runs_before)))
+    )
+    runs_rowid = _rowid("routine_runs")
+    pruned_routine_runs = await prune(
+        delete(routine_runs).where(
+            _by_id(runs_rowid, select(runs_rowid).where(routine_runs.c.slot_ms < runs_before))
+        )
+    )
+
+    pruned_stories = await prune(
+        delete(stories).where(_by_id(stories.c.id, over_before(resolved_before)))
+    )
+
     result = Pruned(
         runs=pruned_runs,
         model_calls=calls,
@@ -306,11 +340,16 @@ async def housekeep(
         placeholders=pruned_placeholders,
         maintenance_windows=pruned_windows,
         stream_read_hours=pruned_read_hours,
+        outages=pruned_outages,
+        stories=pruned_stories,
+        bursts=pruned_bursts,
+        routine_runs=pruned_routine_runs,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
-        "%d maintenance windows and %d hours in which a stream was read.",
+        "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
+        "%d stories, %d bursts and %d judged slots of routines.",
         *astuple(result),
     )
     return result

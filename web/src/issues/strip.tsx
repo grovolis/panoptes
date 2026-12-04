@@ -1,5 +1,3 @@
-type Activity = { hours: number[]; present: boolean[] | null };
-
 // A cell's shade in thirds of the row's busiest hour, as the lanes shade
 // theirs, or the band of an observation whose condition held then.
 function shade(n: number, peak: number): string {
@@ -46,20 +44,4 @@ export function Strip(props: {
       })}
     </Box>
   );
-}
-
-// A fold's activity: its members' counts added hour by hour, and their
-// presence when every member is an observation.
-export function sumHours(rows: Activity[]): Activity {
-  const hours = Array<number>(24).fill(0);
-  for (const row of rows) {
-    row.hours.forEach((n, i) => {
-      hours[i] = (hours[i] ?? 0) + n;
-    });
-  }
-  const observed = rows.length > 0 && rows.every((r) => r.present !== null);
-  const present = observed
-    ? hours.map((_, i) => rows.some((r) => r.present?.[i] === true))
-    : null;
-  return { hours, present };
 }

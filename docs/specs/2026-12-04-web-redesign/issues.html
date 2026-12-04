@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panoptes: issues prototype</title>
+<style>
+@font-face { font-family: "Geist"; font-weight: 100 900; font-display: swap; src: url("../../../web/public/fonts/geist.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("../../../web/public/fonts/geist-mono.woff2") format("woff2"); }
+
+:root {
+  color-scheme: dark light;
+  --page: #0a0b0d; --rail: #0d0e10; --surface: #121316; --raised: #181a1e; --sunk: #0e0f12;
+  --line: #1d1f23; --line2: #2a2d32;
+  --ink: #eef0f2; --ink2: #a2a7af; --ink3: #6c7179;
+  --link: #8fb2ff; --focus: #7aa5ff;
+  --amber: #ffc266; --amber-mark: #f5a524; --amber-wash: #2a2010; --amber-edge: #5a3d0c;
+  --obs: #8fb4dd; --error: #c4a6f0; --warning: #7fcfc8; --info: #80868f;
+  --bar: 232, 235, 240;
+  --words: 460px; --tail: 216px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #f6f6f7; --rail: #f0f1f3; --surface: #ffffff; --raised: #ffffff; --sunk: #f0f1f3;
+    --line: #e8e9eb; --line2: #dcdee1;
+    --ink: #121417; --ink2: #585d66; --ink3: #868b94;
+    --link: #1f5fd1; --focus: #2f6fed;
+    --amber: #8a4b00; --amber-mark: #c47a00; --amber-wash: #fdf3e1; --amber-edge: #e9c98b;
+    --obs: #2d5b8a; --error: #6b3fa0; --warning: #1d6763; --info: #868b94;
+    --bar: 18, 20, 23;
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--page); }
+body { color: var(--ink); font: 400 14px/1.45 "Geist", system-ui, sans-serif; font-feature-settings: "ss01"; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; text-align: left; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.mono { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; }
+
+.app { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 20px 12px 16px; background: var(--rail); border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 22px; font-weight: 650; font-size: 16px; letter-spacing: -0.01em; color: var(--ink); }
+.brand svg { width: 26px; height: auto; }
+.nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--ink2); }
+.nav a:hover { text-decoration: none; color: var(--ink); }
+.nav a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 550; }
+.nav .count { font-size: 13px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
+.nav .count.calm { background: none; color: var(--ink2); }
+.side-foot { margin-top: auto; padding: 0 10px; color: var(--ink2); font-size: 13px; }
+
+.main { padding: 34px 40px 72px; min-width: 0; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+h1 { font: 650 28px/1.15 "Geist", sans-serif; letter-spacing: -0.03em; }
+h1 .pulse { display: inline-block; width: 10px; height: 10px; margin-right: 12px; border-radius: 50%; background: var(--amber-mark); vertical-align: 0.12em; }
+.counts { margin-top: 8px; color: var(--ink2); }
+.counts b { color: var(--ink); font-weight: 600; }
+.controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.search { width: 210px; height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); }
+.search::placeholder { color: var(--ink2); }
+.seg { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); }
+.seg button { height: 28px; padding: 0 12px; border-radius: 6px; color: var(--ink2); font-weight: 500; }
+.seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line2); }
+.chips { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border: 1px solid var(--line2); border-radius: 999px; color: var(--ink2); font-size: 13px; font-weight: 500; }
+.chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--ink2)); }
+.chip.all::before { display: none; }
+.chip[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
+
+/* The ledger: every row shares one time axis */
+.ledger { margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.grid3 { display: grid; grid-template-columns: var(--words) minmax(0, 1fr) var(--tail); align-items: center; }
+.axis { position: sticky; top: 0; z-index: 4; height: 34px; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 16px 16px 0 0; color: var(--ink2); font-size: 13px; }
+.axis .track { position: relative; height: 34px; }
+.axis .tick { position: absolute; top: 9px; transform: translateX(-50%); white-space: nowrap; }
+.axis .now { position: absolute; right: 0; top: 7px; transform: translateX(50%); padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-weight: 600; }
+.axis .lab { padding-left: 22px; font-size: 13px; }
+
+.group-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 20px 22px 10px; }
+.group-head h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
+.group-head p { color: var(--ink2); font-size: 13px; }
+.group-head .btn { margin-left: auto; }
+.group + .group { border-top: 1px solid var(--line); }
+.group.need { background: color-mix(in srgb, var(--amber-mark) 5%, transparent); }
+.group:first-of-type.need { border-radius: 0; }
+
+.unit { border-top: 1px solid var(--line); }
+.unit > button { width: 100%; min-height: 58px; }
+.unit > button:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.unit.open > button { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.words { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; padding: 10px 16px 10px 22px; }
+.words .chev { grid-row: span 2; align-self: start; margin-top: 3px; width: 16px; height: 16px; color: var(--ink2); transition: transform 0.15s; }
+.unit.open .chev { transform: rotate(90deg); }
+.words b { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; white-space: nowrap; }
+.words b .t { overflow: hidden; text-overflow: ellipsis; }
+.words > span { color: var(--ink2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.type { display: inline-flex; align-items: center; gap: 6px; font-weight: 550; color: var(--c); margin-right: 8px; }
+.type::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.n { flex: none; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--ink2); vertical-align: 1px; }
+.track { position: relative; height: 58px; }
+.track::before { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 1px; background: var(--line2); }
+.span { position: absolute; height: 10px; min-width: 6px; border-radius: 5px; background: var(--c); }
+.span.rec { background: repeating-linear-gradient(90deg, var(--c) 0 6px, transparent 6px 11px); border-radius: 0; opacity: 0.8; }
+.span.need { background: var(--amber-mark); }
+.track .pin { position: absolute; width: 7px; height: 7px; margin-left: -3.5px; background: var(--ink); transform: rotate(45deg); }
+.track .mnt { position: absolute; top: 8px; bottom: 8px; min-width: 8px; border-radius: 3px; background: repeating-linear-gradient(135deg, rgba(var(--bar), 0.3) 0 2px, transparent 2px 6px); }
+.earlier { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink2); font-size: 13px; white-space: nowrap; }
+.tail { padding: 0 22px 0 16px; text-align: right; font-size: 13px; color: var(--ink2); }
+.tail b { display: block; font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; }
+.tail b.need { color: var(--amber); font-weight: 600; }
+
+.inside { padding: 4px 22px 22px 50px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.why { max-width: 76ch; padding: 6px 0 12px; font-size: 16px; line-height: 1.55; }
+.members { margin: 0 -22px 14px -50px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.member { width: 100%; min-height: 40px; }
+.member + .member { border-top: 1px solid var(--line); }
+.member:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.member[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 2px 0 0 var(--ink); }
+.member .words { display: block; padding: 0 16px 0 50px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member .track { height: 40px; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.detail h3 { font: 650 16px/1.3 "Geist", sans-serif; }
+.detail .meta { margin-top: 2px; color: var(--ink2); font-size: 13px; }
+.say { margin-top: 10px; line-height: 1.55; max-width: 64ch; }
+.trail { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; list-style: none; }
+.trail li { display: flex; align-items: baseline; gap: 8px; padding: 5px 11px; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink2); font-size: 13px; }
+.trail li b { color: var(--ink); font-weight: 600; font-size: 14px; }
+.code { padding: 12px 14px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); line-height: 1.8; overflow-x: auto; white-space: nowrap; }
+.code span { color: var(--ink2); margin-right: 14px; }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line2); background: var(--surface); font-weight: 550; white-space: nowrap; }
+.btn:hover { background: var(--raised); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--page); }
+kbd { font: 500 13px/1 "Geist Mono", monospace; padding: 3px 5px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; }
+.rest { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 22px; border-top: 1px solid var(--line); color: var(--ink2); }
+.none { padding: 14px 22px 18px 50px; border-top: 1px solid var(--line); color: var(--ink2); }
+.keys { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 16px; color: var(--ink2); font-size: 13px; }
+
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); display: flex; gap: 14px; align-items: center; padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--page); font-weight: 500; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; z-index: 20; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast button { color: var(--page); font-weight: 650; text-decoration: underline; }
+
+
+/* The table: the same issues, one a row, for working through many */
+.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); appearance: none; font: inherit; font-weight: 500; color: inherit; }
+.select-box { position: relative; display: inline-flex; }
+.select-box svg { position: absolute; right: 9px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--ink2); pointer-events: none; }
+[hidden] { display: none !important; }
+.tablewrap { overflow-x: auto; border-radius: 16px 16px 0 0; }
+table { width: 100%; border-collapse: collapse; }
+thead th { padding: 0; border-bottom: 1px solid var(--line); text-align: left; font-size: 13px; font-weight: 500; color: var(--ink2); white-space: nowrap; }
+thead th:first-child, thead th:last-child { padding: 10px 12px; }
+thead th button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 12px; font-weight: 500; color: var(--ink2); }
+thead th button:hover, thead th[aria-sort] button { color: var(--ink); }
+thead th.num button { justify-content: flex-end; }
+.dir { width: 10px; }
+td { padding: 9px 12px; border-top: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
+td:first-child, thead th:first-child { width: 46px; padding-left: 22px; }
+td:last-child, thead th:last-child { padding-right: 22px; }
+td.issue { white-space: normal; width: 38%; min-width: 300px; font-weight: 550; }
+td.issue .type { font-weight: 550; }
+td.num { text-align: right; }
+tr[data-issue] { cursor: pointer; }
+tr[data-issue]:hover td { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+tr.need td { background: color-mix(in srgb, var(--amber-mark) 6%, transparent); }
+tr.on td { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+tr.on td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
+/* The grey of Info is too faint for a word on the selected row's ground. */
+tr.on .type[style*="--info"] { color: var(--ink2); }
+tr.grp th { padding: 18px 22px 8px; border-top: 1px solid var(--line); text-align: left; font: 650 14px/1.2 "Geist", sans-serif; }
+tr.grp th span { margin-left: 6px; font-weight: 400; color: var(--ink2); }
+input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--ink); vertical-align: middle; }
+button.n { cursor: pointer; margin-left: 6px; vertical-align: 1px; }
+button.n:hover { color: var(--ink); border-color: var(--ink2); }
+.spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; }
+.spark i { width: 7px; border-radius: 1px; background: var(--line2); }
+.state { display: inline-flex; align-items: center; gap: 7px; color: var(--ink2); }
+.state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink3); }
+.state.need { color: var(--amber); font-weight: 600; }
+.state.need::before { border: 0; background: var(--amber-mark); }
+.bulk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 22px; border-bottom: 1px solid var(--line); background: var(--raised); border-radius: 16px 16px 0 0; }
+.bulk b { margin-right: 6px; font-weight: 600; }
+/* Hidden while closed, so that its shadow stays off the page and its buttons out of the tab order. */
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 10; width: 470px; max-width: 100vw; padding: 24px; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--line2); box-shadow: -24px 0 60px -24px rgba(0, 0, 0, 0.55); transform: translateX(105%); visibility: hidden; transition: transform 0.18s ease-out, visibility 0s 0.18s; }
+.drawer.on { transform: none; visibility: visible; transition-delay: 0s; }
+.drawer .detail { grid-template-columns: minmax(0, 1fr); gap: 16px; clear: both; }
+.drawer .detail h3 { font-size: 20px; letter-spacing: -0.02em; }
+.drawer .say { font-size: 16px; }
+.part { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink2); }
+
+
+/* Where it hurts: a service a row, a day a cell */
+.lead { display: flex; justify-content: space-between; align-items: center; gap: 12px 28px; flex-wrap: wrap; padding: 18px 22px 14px; }
+.lead p { font-size: 16px; max-width: 70ch; }
+.lead p b { font-weight: 650; }
+.hkey { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink2); font-size: 13px; }
+.hkey i { width: 12px; height: 12px; border-radius: 3px; background: color-mix(in srgb, var(--c, var(--warning)) var(--a), transparent); }
+.hkey i.mnt, .cell.mnt { background: repeating-linear-gradient(135deg, rgba(var(--bar), 0.34) 0 2px, transparent 2px 5px); }
+.hkey span + i.mnt, .hkey span + i[style*="amber"] { margin-left: 12px; }
+.hrow { display: grid; grid-template-columns: 250px minmax(0, 1fr) 216px; align-items: center; min-height: 38px; border-top: 1px solid var(--line); }
+.hlab { padding: 0 12px 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.hlab small { margin-left: 8px; font-weight: 400; font-size: 13px; color: var(--ink2); }
+button.hlab:hover { text-decoration: underline; }
+.cells { display: flex; gap: 3px; }
+.cell { position: relative; flex: 1; min-width: 0; height: 22px; border-radius: 4px; background: rgba(var(--bar), 0.06); }
+.cell.wk { margin-left: 7px; }
+button.cell { cursor: pointer; background: color-mix(in srgb, var(--c) var(--a), transparent); }
+button.cell:hover { filter: brightness(1.25); }
+.cell.l1 { --a: 28%; } .cell.l2 { --a: 48%; } .cell.l3 { --a: 72%; } .cell.l4 { --a: 100%; }
+.cell.need { --c: var(--amber-mark) !important; --a: 100%; }
+.cell[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.hhead { min-height: 32px; color: var(--ink2); font-size: 13px; }
+.hhead .hlab { font-weight: 400; font-size: 13px; }
+.hhead .cell { height: 32px; background: none; }
+.hhead .cell span { position: absolute; left: 0; top: 9px; white-space: nowrap; }
+.hhead .cell .today { left: auto; right: 0; top: 7px; padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-weight: 600; }
+.hgrp { padding: 16px 22px 8px; border-top: 1px solid var(--line); font: 650 14px/1.2 "Geist", sans-serif; }
+.dayitems { margin-top: 16px; list-style: none; }
+.dayitems li { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); }
+.dayitems li b { font-weight: 600; }
+.dayitems li > span:last-child { color: var(--ink2); font-size: 13px; }
+.readout { position: absolute; z-index: 15; display: none; padding: 9px 12px; border-radius: 9px; background: var(--raised); border: 1px solid var(--line2); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2), 0 16px 40px -8px rgba(0, 0, 0, 0.5); font-size: 13px; pointer-events: none; }
+.readout b { display: block; font-weight: 600; }
+.readout span { display: block; color: var(--ink2); }
+
+/* Light: the shadows, the hover and the grey of Info were written for a dark ground.
+   A layer of ink darkens the ground here, where in the dark it lightens it, and amber keeps 3:1 only on less of it. */
+@media (prefers-color-scheme: light) {
+  .readout { box-shadow: 0 2px 4px rgba(var(--bar), 0.06), 0 16px 40px -8px rgba(var(--bar), 0.22); }
+  .drawer { box-shadow: -24px 0 60px -24px rgba(var(--bar), 0.22); }
+  .btn:not(.primary):hover { background: var(--sunk); }
+  .type[style*="--info"] { color: var(--ink2); }
+  .unit.open > button, .inside { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  .member[aria-pressed="true"] { background: var(--raised); }
+  tr.on td { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+}
+
+@media (max-width: 1180px) { :root { --words: 340px; --tail: 150px; } .detail { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  .side { position: static; height: auto; flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .brand { padding: 0 8px 0 4px; }
+  .nav { display: flex; gap: 2px; } .nav a { white-space: nowrap; gap: 6px; }
+  .side-foot { display: none; }
+  .main { padding: 22px 16px 56px; }
+  .search { width: 100%; }
+  :root { --words: 1fr; --tail: 0px; }
+  .grid3 { grid-template-columns: minmax(0, 1fr) 96px; }
+  .grid3 > .tail, .axis .lab { display: none; }
+  .axis.grid3 { grid-template-columns: minmax(0, 1fr) 96px; }
+  .axis .track { grid-column: 2; }
+  .axis .tick { display: none; }
+  .axis .now { transform: none; }
+  .words { padding-left: 14px; }
+  .inside { padding-left: 14px; padding-right: 14px; }
+  .members { margin-left: -14px; margin-right: -14px; }
+  .member .words { padding-left: 14px; }
+  .keys { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="overview.html" aria-label="Panoptes, overview">
+      <svg viewBox="4 29 192 142" aria-hidden="true"><path fill="currentColor" d="M41 118H78.55C83.69 124.11 91.39 128 100 128C108.48 128 116.08 124.23 121.21 118.27C125.11 119.26 128 122.79 128 127C128 131.97 123.97 136 119 136H41C36.03 136 32 131.97 32 127C32 122.03 36.03 118 41 118ZM81 64H159C163.97 64 168 68.03 168 73C168 77.97 163.97 82 159 82H121.45C116.31 75.89 108.61 72 100 72C91.52 72 83.92 75.77 78.79 81.73C74.89 80.74 72 77.21 72 73C72 68.03 76.03 64 81 64ZM73 145H127C131.97 145 136 149.03 136 154C136 158.97 131.97 163 127 163H73C68.03 163 64 158.97 64 154C64 149.03 68.03 145 73 145ZM73 37H127C131.97 37 136 41.03 136 46C136 50.97 131.97 55 127 55H73C68.03 55 64 50.97 64 46C64 41.03 68.03 37 73 37ZM143 91H179C183.97 91 188 95.03 188 100C188 104.97 183.97 109 179 109H143C138.03 109 134 104.97 134 100C134 95.03 138.03 91 143 91ZM21 91H57C61.97 91 66 95.03 66 100C66 104.97 61.97 109 57 109H21C16.03 109 12 104.97 12 100C12 95.03 16.03 91 21 91ZM147 118H159C163.97 118 168 122.03 168 127C168 131.97 163.97 136 159 136H147C142.03 136 138 131.97 138 127C138 122.03 142.03 118 147 118ZM41 64H53C57.97 64 62 68.03 62 73C62 77.97 57.97 82 53 82H41C36.03 82 32 77.97 32 73C32 68.03 36.03 64 41 64Z"/><path fill="currentColor" d="M100 82.5C109.66 82.5 117.5 90.34 117.5 100C117.5 109.66 109.66 117.5 100 117.5C90.34 117.5 82.5 109.66 82.5 100C82.5 90.34 90.34 82.5 100 82.5Z"/></svg>
+      Panoptes
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="overview.html">Overview</a>
+      <a href="#" aria-current="page">Issues <span class="count" id="nav-count">1</span></a>
+      <a href="hosts.html">Hosts</a><a href="logs.html">Logs</a><a href="#">Digests</a><a href="#">Rules</a>
+      <a href="#">Learning <span class="count calm">11</span></a>
+      <a href="#">Settings</a>
+    </nav>
+    <div class="side-foot">Next read in 4:12</div>
+  </aside>
+
+  <main class="main">
+    <header class="head">
+      <div>
+        <h1 id="verdict"></h1>
+        <p class="counts" id="counts"></p>
+      </div>
+      <div class="controls">
+        <input class="search" id="search" type="search" placeholder="Search issues" aria-label="Search issues">
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" data-view="stories" aria-pressed="true">Stories</button>
+          <button type="button" data-view="table" aria-pressed="false">Table</button>
+          <button type="button" data-view="where" aria-pressed="false">Where it hurts</button>
+        </div>
+        <span class="select-box" hidden><select class="select" id="groupby" aria-label="Group the table">
+          <option value="none">No grouping</option><option value="state">Group by what to do</option><option value="host">Group by host</option>
+        </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
+        <span class="select-box" hidden><select class="select" id="hurtsort" aria-label="Order the services">
+          <option value="most">Most trouble first</option><option value="host">Group by host</option>
+        </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
+        <div class="seg" role="group" aria-label="Period" id="period">
+          <button type="button" data-range="24" aria-pressed="true">24 hours</button>
+          <button type="button" data-range="168" aria-pressed="false">7 days</button>
+        </div>
+      </div>
+    </header>
+    <div class="chips" role="group" aria-label="Type">
+      <button type="button" class="chip all" data-type="" aria-pressed="true">Every type</button>
+      <button type="button" class="chip" data-type="obs" style="--c:var(--obs)" aria-pressed="false">Observation</button>
+      <button type="button" class="chip" data-type="error" style="--c:var(--error)" aria-pressed="false">Error</button>
+      <button type="button" class="chip" data-type="warning" style="--c:var(--warning)" aria-pressed="false">Warning</button>
+      <button type="button" class="chip" data-type="info" style="--c:var(--info)" aria-pressed="false">Info</button>
+    </div>
+
+    <section class="ledger" id="ledger" aria-label="Open issues"></section>
+    <div class="keys" id="keys" aria-hidden="true">
+      <span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>Enter</kbd> open</span><span id="keys-x" hidden><kbd>X</kbd> select</span><span><kbd>E</kbd> resolve</span><span><kbd>M</kbd> mute</span><span><kbd>Z</kbd> undo</span><span><kbd>/</kbd> search</span>
+    </div>
+  </main>
+</div>
+<aside class="drawer" id="drawer" aria-label="The selected issue"></aside>
+<div class="readout" id="readout"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+// Every name, figure and log line here is made up.
+const NOW = 22 + 47 / 60;                       // Thursday 3 December, 22:47
+const DAYS = ["Thursday", "Wednesday", "Tuesday", "Monday", "Sunday", "Saturday", "Friday"];
+const at = (clock, day = 0) => { const [h, m] = clock.split(":").map(Number); return h + m / 60 + 24 * day - NOW; };
+const TYPES = { obs: "Observation", error: "Error", warning: "Warning", info: "Info" };
+
+const ISSUES = {
+  disk: { title: "Disk nearly full", host: "db-1", svc: "postgres", type: "warning", need: true, segs: [[at("19:00"), 0]], pin: at("22:40"), since: "Since 19:10",
+    say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
+    trail: [["2,140", "lines read"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
+    lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
+  backup: { title: "Backup running far longer than usual", host: "db-1", svc: "backup", type: "obs", segs: [[at("19:00"), 0]], since: "3 h 37 min so far",
+    say: "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40. It is writing a second full copy beside the first.",
+    trail: [["412", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["22:38:04", "backup", "writing base backup 2 of 2 to /var/lib/postgresql/backup"], ["19:10:11", "backup", "previous backup kept: retention is set to 2"]] },
+  lag: { title: "Replication lag over 30 seconds", host: "db-1", svc: "replica", type: "warning", segs: [[at("13:00"), at("14:00")], [at("20:00"), at("21:00")]], since: "Last seen 20:40",
+    say: "The replica fell more than 30 seconds behind twice today and caught up by itself each time. The second time falls inside the long backup.",
+    trail: [["38", "lines read"], ["1", "pattern, seen before"], ["0", "alerts"]],
+    lines: [["20:05:41", "replica", "replication lag 34 s exceeds threshold 30 s"], ["20:40:02", "replica", "replication lag back under threshold"]] },
+  billing: { title: "Upstream timeouts to the billing API", host: "web-1", svc: "app", type: "warning", rec: true, segs: [[at("00:00", -9), 0]], since: "About 4 an hour",
+    say: "The app times out reaching the billing API about every 15 minutes. It has done so at the same rate for nine days and is no worse today.",
+    trail: [["278", "lines read today"], ["1", "pattern, known for 9 days"], ["0", "alerts"]],
+    lines: [["22:45:10", "app", "upstream timed out (110) while connecting to billing.example.org"]] },
+  bt: { title: "Bluetooth proxy transaction failures", host: "Home Assistant", svc: "bluetooth proxy", type: "warning", rec: true, segs: [[at("00:00", -30), 0]], since: "About 4 an hour",
+    say: "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks. It is a candidate for an ignore rule.",
+    trail: [["104", "lines read today"], ["1", "pattern, known for 30 days"], ["0", "alerts"]],
+    lines: [["22:41:55", "bluetooth proxy", "transaction failed: device did not respond in 10 s"]] },
+  slow: { title: "Queries slower than 2 seconds", host: "db-1", svc: "postgres", type: "warning", segs: [[at("14:00", -5), at("15:00", -5)], [at("10:00", -3), at("12:00", -3)], [at("15:00", -2), at("18:00", -2)], [at("09:00", -1), at("13:00", -1)], [at("14:00"), at("18:00")]], since: "Last seen 17:10",
+    say: "Slow queries have appeared on five of the last seven days, and for longer each time: half an hour on Saturday, three hours today. Nothing has failed yet.",
+    trail: [["186", "lines read this week"], ["1", "pattern, seen since Saturday"], ["0", "alerts"]],
+    lines: [["16:58:20", "postgres", "duration: 2841.337 ms  statement: SELECT * FROM invoices WHERE ..."]] },
+  export: { title: "Invoice export gave up after three tries", host: "web-1", svc: "worker", type: "error", segs: [[at("16:00"), at("18:00")]], since: "Last seen 17:08",
+    say: "The invoice export job failed three times this afternoon and has not run since 17:02. Nothing else depends on it tonight.",
+    trail: [["9", "lines read"], ["1", "pattern, new at 16:02"], ["0", "alerts"]],
+    lines: [["17:02:44", "worker", "job invoice_export failed: retries exhausted (3 of 3)"]] },
+  renew: { title: "Certificate for files.example.org renews in 12 days", host: "web-1", svc: "caddy", type: "info", segs: [[at("06:00"), at("07:00")]], since: "Last seen 06:20",
+    say: "Caddy will renew this certificate by itself. It is listed only because the mail certificate failed to renew this morning.",
+    trail: [["1", "line read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["06:00:03", "caddy", "certificate for files.example.org: 12 days until renewal window"]] },
+  refused: { title: "Database connection refused", host: "web-1", svc: "app", type: "error", segs: [[at("02:10", -2), at("02:40", -2)]], since: "Last seen Tue 02:40",
+    say: "The app could not reach Postgres for two minutes early on Tuesday.",
+    trail: [["44", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["02:10:31", "app", "could not connect to server: Connection refused (db-1:5432)"]] },
+  paused: { title: "Jobs paused: database unavailable", host: "web-1", svc: "worker", type: "error", segs: [[at("02:10", -2), at("02:45", -2)]], since: "Last seen Tue 02:45",
+    say: "The worker paused every queue while Postgres was away and resumed them by itself.",
+    trail: [["12", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["02:10:33", "worker", "pausing all queues: database unavailable (db-1)"]] },
+  missed: { title: "Scheduler missed two runs", host: "web-1", svc: "scheduler", type: "warning", segs: [[at("02:11", -2), at("02:50", -2)]], since: "Last seen Tue 02:50",
+    say: "Two scheduled runs were skipped during the same two minutes and were not repeated.",
+    trail: [["4", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["02:11:00", "scheduler", "skipped run nightly_cleanup: no database connection to db-1"]] },
+  cache: { title: "Build cache nearly full", host: "build-1", svc: "runner-1", type: "warning", segs: [[at("08:00", -2), at("11:00", -1)]], since: "Last seen Wed 11:00",
+    say: "The build cache passed 90 % on Tuesday morning and was pruned by its own schedule on Wednesday.",
+    trail: [["27", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["08:00:14", "runner-1", "cache volume at 91%, eviction will start at 95%"]] },
+  logins: { title: "Login failures from one address", host: "files-1", svc: "nextcloud", type: "warning", segs: [[at("21:00", -5), at("23:30", -5)]], since: "Last seen Sat 23:30",
+    say: "One address failed to sign in 212 times on Saturday evening and was blocked by the rate limiter. It has not returned.",
+    trail: [["212", "lines read"], ["1", "pattern"], ["0", "alerts"]],
+    lines: [["21:14:09", "nextcloud", "Login failed: 'admin' (Remote IP: 192.0.2.44)"]] },
+  ha: { title: "Home Assistant Core updated 2026.11.0 → 2026.12.0", host: "Home Assistant", svc: "the whole instance", burst: 123, segs: [[at("12:08"), at("12:26")]], since: "Today 12:12",
+    say: "Home Assistant updated itself at 12:12. 123 issues began in the next two minutes and all 123 stopped by 12:19, which is what an update looks like, so no alert was sent.",
+    trail: [["2,140", "lines read"], ["131", "patterns, 126 new"], ["123", "issues began and stopped"], ["0", "alerts"]],
+    lines: [["12:12:04", "core", "Stopping Home Assistant Core for an update"], ["12:12:31", "supervisor", "Updating core from 2026.11.0 to 2026.12.0"]] },
+  runner: { title: "runner-2 recreated on build-1", host: "build-1", svc: "runner-2", burst: 24, segs: [[at("02:09"), at("02:22")]], since: "Today 02:14",
+    say: "The runner-2 container was removed and created again at 02:14. 24 issues began and stopped with it, so no alert was sent.",
+    trail: [["310", "lines read"], ["26", "patterns, 24 new"], ["24", "issues began and stopped"], ["0", "alerts"]],
+    lines: [["02:14:07", "runner-2", "Runner listener exited, container will be recreated"]] },
+};
+
+// The other 42 that can wait, which the stories only count and the table lists as the hub has them:
+// [what, type, host, service, began today, last seen today, seen].
+const WAITING = [
+  ["checkpointer: retry <n> of <n> after <n> s", "warning", "db-1", "postgres", "16:22", "16:57", 3],
+  ["request router: retry <n> of <n> after <n> s", "warning", "web-1", "app", "16:22", "16:57", 3],
+  ["weather poll: retry <n> of <n> after <n> s", "warning", "Home Assistant", "bluetooth proxy", "16:22", "16:57", 3],
+  ["job listener: retry <n> of <n> after <n> s", "warning", "build-1", "runner-1", "16:22", "16:57", 3],
+  ["file scan: retry <n> of <n> after <n> s", "warning", "files-1", "nextcloud", "16:22", "16:57", 3],
+  ["job queue: took <n> s, longer than usual", "error", "web-1", "app", "15:12", "15:47", 4],
+  ["autovacuum worker: took <n> s, longer than usual", "warning", "db-1", "replica", "15:10", "16:20", 4],
+  ["session store: took <n> s, longer than usual", "warning", "web-1", "worker", "15:10", "16:20", 4],
+  ["Zigbee radio: took <n> s, longer than usual", "warning", "Home Assistant", "bluetooth proxy", "15:10", "16:20", 4],
+  ["artifact store: took <n> s, longer than usual", "warning", "build-1", "runner-1", "15:10", "16:20", 4],
+  ["preview generator: took <n> s, longer than usual", "warning", "files-1", "nextcloud", "15:10", "16:20", 4],
+  ["mail queue: timed out after <n> s, will try again", "warning", "web-1", "worker", "14:00", "15:10", 5],
+  ["WAL sender: timed out after <n> s, will try again", "error", "db-1", "postgres", "13:58", "15:43", 5],
+  ["job queue: timed out after <n> s, will try again", "error", "web-1", "app", "13:58", "15:43", 5],
+  ["Bluetooth scanner: timed out after <n> s, will try again", "error", "Home Assistant", "bluetooth proxy", "13:58", "15:43", 5],
+  ["layer cache: timed out after <n> s, will try again", "error", "build-1", "runner-1", "13:58", "15:43", 5],
+  ["share link: timed out after <n> s, will try again", "error", "files-1", "nextcloud", "13:58", "15:43", 5],
+  ["autovacuum worker: retry <n> of <n> after <n> s", "warning", "db-1", "replica", "13:29", "16:24", 3],
+  ["session store: retry <n> of <n> after <n> s", "warning", "web-1", "worker", "13:29", "16:24", 3],
+  ["statistics collector: connection from <ip> was reset", "warning", "db-1", "replica", "13:17", "13:52", 8],
+  ["TLS listener: connection from <ip> was reset", "warning", "web-1", "worker", "13:17", "13:52", 8],
+  ["energy meter: connection from <ip> was reset", "warning", "Home Assistant", "bluetooth proxy", "13:17", "13:52", 8],
+  ["cron runner: connection from <ip> was reset", "warning", "files-1", "nextcloud", "13:17", "13:52", 8],
+  ["template cache: queue length <n> is above the soft limit", "warning", "web-1", "app", "12:48", "14:33", 6],
+  ["connection pool: queue length <n> is above the soft limit", "warning", "db-1", "replica", "12:46", "15:06", 6],
+  ["mail queue: queue length <n> is above the soft limit", "warning", "web-1", "worker", "12:46", "15:06", 6],
+  ["history recorder: queue length <n> is above the soft limit", "warning", "Home Assistant", "bluetooth proxy", "12:46", "15:06", 6],
+  ["registry mirror: queue length <n> is above the soft limit", "warning", "build-1", "runner-1", "12:46", "15:06", 6],
+  ["WebDAV sync: queue length <n> is above the soft limit", "warning", "files-1", "nextcloud", "12:46", "15:06", 6],
+  ["replication slot: slow answer from <ip> in <n> ms", "error", "db-1", "postgres", "12:05", "13:15", 9],
+  ["billing client: slow answer from <ip> in <n> ms", "error", "web-1", "app", "12:05", "13:15", 9],
+  ["mobile app hook: slow answer from <ip> in <n> ms", "error", "Home Assistant", "bluetooth proxy", "12:05", "13:15", 9],
+  ["base backup: deprecated option <str> is still set", "warning", "db-1", "postgres", "11:34", "14:29", 7],
+  ["template cache: deprecated option <str> is still set", "warning", "web-1", "app", "11:34", "14:29", 7],
+  ["automation engine: deprecated option <str> is still set", "warning", "Home Assistant", "bluetooth proxy", "11:34", "14:29", 7],
+  ["trash bin: deprecated option <str> is still set", "warning", "files-1", "nextcloud", "11:34", "14:29", 7],
+  ["metrics exporter: memory at <n> of its limit", "warning", "db-1", "replica", "10:53", "12:38", 10],
+  ["upload handler: memory at <n> of its limit", "warning", "web-1", "worker", "10:53", "12:38", 10],
+  ["add-on watchdog: memory at <n> of its limit", "warning", "Home Assistant", "bluetooth proxy", "10:53", "12:38", 10],
+  ["checkpointer: clock is <n> ms behind the host", "warning", "db-1", "postgres", "09:41", "12:01", 11],
+  ["request router: clock is <n> ms behind the host", "warning", "web-1", "app", "09:41", "12:01", 11],
+  ["weather poll: clock is <n> ms behind the host", "warning", "Home Assistant", "bluetooth proxy", "09:41", "12:01", 11],
+];
+
+// A unit is what one row tells: a story of issues that began together, or one issue.
+const UNITS = [
+  { id: "u-disk", group: "need", members: ["disk", "backup", "lag"], title: "Tonight's backup is filling the disk on db-1",
+    why: "These two began in the same minute today at 19:10, on db-1. Replication lag over 30 seconds began 55 minutes later, while both were still going. The backup is writing a second full copy, which is what is filling the disk." },
+  { id: "u-billing", group: "now", members: ["billing"] },
+  { id: "u-bt", group: "now", members: ["bt"] },
+  { id: "u-slow", group: "wait", members: ["slow"] },
+  { id: "u-export", group: "wait", members: ["export"] },
+  { id: "u-db", group: "stopped", members: ["refused", "paused", "missed"], title: "Three services lost the database for two minutes",
+    why: "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1. Postgres was restarting; they recovered by themselves when it came back." },
+  { id: "u-renew", group: "stopped", members: ["renew"] },
+  { id: "u-cache", group: "stopped", members: ["cache"] },
+  { id: "u-logins", group: "stopped", members: ["logins"] },
+  { id: "u-ha", group: "explained", members: ["ha"] },
+  { id: "u-runner", group: "explained", members: ["runner"] },
+];
+const GROUPS = [
+  { id: "need", name: "Needs you", note: "You were alerted about these, or they changed since they were assessed." },
+  { id: "now", name: "Still happening", note: "Seen in the last hour. The digest at 08:00 covers them." },
+  { id: "wait", name: "Can wait", note: "Seen today and quiet now. The digest at 08:00 covers them.", more: 42 },
+  { id: "stopped", name: "Stopped", note: "Not seen for 12 hours or more. Any that come back will say so.", all: true },
+  { id: "explained", name: "Explained by a change", note: "Began and stopped with an update or a restart. No alert was sent." },
+];
+
+// How often each was seen; in the app the hub counts this.
+const SEEN = { disk: 44, backup: 412, lag: 38, billing: 955, bt: 3104, slow: 186, export: 9, renew: 1, refused: 44, paused: 12, missed: 4, cache: 27, logins: 212, ha: 123, runner: 24 };
+// A member can wait while the story it belongs to needs the owner.
+const OWN = { backup: "now", lag: "wait" };
+const ORDER = { need: 0, now: 1, wait: 2, stopped: 3, explained: 4 };
+const NAMES = { need: "Needs you", now: "Still happening", wait: "Can wait", stopped: "Stopped", explained: "Explained" };
+
+const state = { view: "stories", range: 24, type: "", q: "", open: null, member: null, gone: new Map(), undo: [], aside: 228,
+  sort: { key: "state", dir: 1 }, groupBy: "none", picked: new Set(), drawer: null, hurt: "most", cell: null };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
+const unitOf = id => UNITS.find(u => u.members.includes(id));
+const alive = u => u.members.filter(id => !state.gone.has(id));
+const clock = t => { const min = Math.round((NOW + t) * 60), day = Math.floor(min / 1440), rem = ((min % 1440) + 1440) % 1440;
+  return { day: -day, text: String(Math.floor(rem / 60)).padStart(2, "0") + ":" + String(rem % 60).padStart(2, "0") }; };
+const when = t => { if (t > -0.05) return "Now"; if (t < -168) return `${Math.round(-t / 24)} days ago`; const c = clock(t); return (c.day ? DAYS[c.day].slice(0, 3) + " " : "Today ") + c.text; };
+
+function frame() { const start = state.range === 24 ? -(NOW + 1) : -(NOW + 144); return { start, pos: t => Math.max(0, Math.min(100, ((t - start) / -start) * 100)) }; }
+function bars(ids, f, height, top0, gap) {
+  // One lane for each member, so that a story shows which of its issues overlap.
+  if (ids.every(id => ISSUES[id].segs.every(([, b]) => b <= f.start))) return '<span class="earlier">Earlier this week</span>';
+  return ids.map((id, i) => { const x = ISSUES[id], top = top0 + i * gap;
+    if (x.burst) return x.segs.map(([a, b]) => `<i class="mnt" style="left:${f.pos(a)}%;width:${f.pos(b) - f.pos(a)}%"></i>`).join("");
+    return x.segs.filter(([, b]) => b > f.start).map(([a, b]) => `<i class="span${x.rec ? " rec" : ""}${x.need ? " need" : ""}" style="--c:var(--${x.type});top:${top}px;height:${height}px;left:${f.pos(a)}%;width:${f.pos(b) - f.pos(a)}%"></i>`).join("")
+      + (x.pin != null && x.pin > f.start ? `<i class="pin" style="left:${f.pos(x.pin)}%;top:${top - 9}px"></i>` : ""); }).join("");
+}
+function matches(id) {
+  const x = ISSUES[id]; if (state.gone.has(id)) return false;
+  if (state.q && !`${x.title} ${x.host} ${x.svc} ${unitOf(id).title || ""}`.toLowerCase().includes(state.q.toLowerCase())) return false;
+  return !state.type || x.type === state.type;
+}
+const shown = u => alive(u).some(matches);
+
+function detail(id) {
+  const x = ISSUES[id];
+  return `<div class="detail"><div>
+      <h3>${esc(x.title)}</h3><p class="meta">${x.burst ? "Maintenance" : TYPES[x.type]} on ${esc(x.host)}, ${esc(x.svc)}. ${esc(x.since)}.</p>
+      <p class="say">${esc(x.say)}</p>
+      <ol class="trail">${x.trail.map(([a, b]) => `<li><b>${esc(a)}</b>${esc(b)}</li>`).join("")}</ol></div>
+    <div class="code mono">${x.lines.map(([t, s, l]) => `<div><span>${esc(t)}</span><span>${esc(s)}</span>${esc(l)}</div>`).join("")}</div></div>`;
+}
+const actions = (ids, label) => `<div class="acts"><button type="button" class="btn primary" data-act="resolve" data-ids="${ids.join(",")}">${label} <kbd>E</kbd></button><button type="button" class="btn" data-act="mute" data-ids="${ids.join(",")}">Mute <kbd>M</kbd></button>
+  <a class="btn" style="color:var(--ink);text-decoration:none" href="logs.html?host=${encodeURIComponent(ISSUES[ids[0]].host)}&svc=${encodeURIComponent(ISSUES[ids[0]].svc)}&only=1">See these lines in Logs</a><button type="button" class="btn" data-todo>Copy details for your agent</button></div>`;
+
+function stories() {
+  const f = frame(), left = g => UNITS.filter(u => u.group === g && alive(u).length);
+  let h = '<div class="axis grid3"><div class="lab">Told together when they began together</div><div class="track">';
+  if (state.range === 24) for (let c = 0; c < 24; c += 3) { const t = c - NOW; if (t > f.start + 0.4 && t < -2.5) h += `<span class="tick" style="left:${f.pos(t)}%">${String(c).padStart(2, "0")}:00</span>`; }
+  else for (let d = 0; d < 7; d++) { const t = -NOW - 24 * d; if (t > f.start + 0.4) h += `<span class="tick" style="left:${f.pos(t)}%">${DAYS[d].slice(0, 3)}</span>`; }
+  h += '<span class="now">22:47</span></div><div class="tail"></div></div>';
+  for (const g of GROUPS) {
+    const units = UNITS.filter(u => u.group === g.id && shown(u)), total = left(g.id).length + (g.more || 0);
+    if (!total) continue;
+    const every = units.flatMap(alive);
+    h += `<div class="group ${g.id === "need" ? "need" : ""}"><div class="group-head"><h2>${g.name}</h2><p>${g.note}</p>${g.all && units.length ? `<button type="button" class="btn" data-act="resolve" data-ids="${every.join(",")}">Resolve all ${every.length}</button>` : ""}</div>`;
+    if (!units.length) h += '<p class="none">Nothing here matches.</p>';
+    for (const u of units) {
+      const ids = alive(u), story = ids.length > 1, first = ISSUES[ids[0]], open = state.open === u.id;
+      const title = `<span class="t">${esc(story ? u.title : first.title)}</span>` + (story ? `<span class="n">${ids.length} issues</span>` : "");
+      const sub = story ? `On ${esc([...new Set(ids.map(id => ISSUES[id].host))].join(" and "))}, began together`
+        : first.burst ? `${esc(first.host)}. ${first.burst} issues began and stopped` : `<span class="type" style="--c:var(--${first.type})">${TYPES[first.type]}</span>${esc(first.host)}, ${esc(first.svc)}`;
+      h += `<div class="unit${open ? " open" : ""}"><button type="button" class="grid3" data-unit="${u.id}" aria-expanded="${open}">
+          <span class="words">${CHEV}<b>${title}</b><span>${sub}</span></span><span class="track">${story ? bars(ids, f, 8, 13, 12) : bars(ids, f, 10, 24, 0)}</span>
+          <span class="tail"><b class="${g.id === "need" ? "need" : ""}">${g.id === "need" ? "Needs you" : esc(first.since)}</b>${g.id === "need" ? esc(first.since) : story ? "Recovered by themselves" : ""}</span></button>`;
+      if (open) {
+        const sel = state.member && ids.includes(state.member) ? state.member : ids[0];
+        h += '<div class="inside">';
+        if (story) {
+          h += `<p class="why">${esc(u.why)}</p><div class="members">`;
+          for (const id of ids) { const x = ISSUES[id];
+            h += `<button type="button" class="member grid3" data-member="${id}" aria-pressed="${id === sel}"><span class="words"><span class="type" style="--c:var(--${x.type})">${TYPES[x.type]}</span>${esc(x.title)} <span style="color:var(--ink2)">on ${esc(x.svc)}</span></span><span class="track">${bars([id], f, 10, 15, 0)}</span><span class="tail">${esc(x.since)}</span></button>`; }
+          h += "</div>";
+        }
+        h += detail(sel) + actions(ids, story ? `Resolve all ${ids.length}` : "Resolve") + "</div>";
+      }
+      h += "</div>";
+    }
+    if (g.more && !state.q && !state.type) h += `<div class="rest"><span>${g.more} more can wait, each on its own.</span><button type="button" class="btn" data-todo>Show them</button></div>`;
+    h += "</div>";
+  }
+  return h + `<div class="group"><div class="rest" style="border-top:0"><span><b style="color:var(--ink)">${state.aside} set aside.</b> Judged harmless, muted, or on a host you turned off. Panoptes suggests an ignore rule for 72 of them.</span><button type="button" class="btn" data-todo>Add 72 suggested ignore rules</button></div></div>`;
+}
+
+// Seven bars, one a day: how many hours of each day the issue was seen.
+function spark(x) {
+  let h = '<span class="spark" aria-hidden="true">';
+  for (let d = 6; d >= 0; d--) { const a = -NOW - 24 * d, b = a + 24;
+    const on = x.segs.reduce((n, [s, e]) => n + Math.max(0, Math.min(e, b, 0) - Math.max(s, a)), 0);
+    h += `<i style="height:${on > 0 ? Math.max(4, Math.round(Math.min(1, x.rec ? 1 : on / 3) * 18)) : 2}px${on > 0 ? `;background:var(--${x.need ? "amber-mark" : x.type || "info"})` : ""}"></i>`; }
+  return h + "</span>";
+}
+function tableRows() {
+  // The hub's table leaves out what maintenance explained, which the list tells as its window.
+  const rows = Object.keys(ISSUES).filter(id => !ISSUES[id].burst && matches(id)).map(id => { const x = ISSUES[id], u = unitOf(id);
+    return { id, x, u, g: OWN[id] || u.group, began: Math.min(...x.segs.map(s => s[0])), last: Math.max(...x.segs.map(s => s[1])), seen: SEEN[id] }; });
+  WAITING.forEach(([title, type, host, svc, began, last, seen], i) => {
+    const id = "w" + i, hour = Math.floor(NOW + at(last)) - NOW;
+    if (state.gone.has(id) || (state.type && type !== state.type) || (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase()))) return;
+    rows.push({ id, x: { title, type, host, svc, segs: [[hour, hour + 1]] }, u: null, g: "wait", began: at(began), last: at(last), seen });
+  });
+  const by = { state: r => ORDER[r.g] * 1e6 - r.began, issue: r => r.x.title.toLowerCase(), host: r => r.x.host.toLowerCase(), svc: r => r.x.svc.toLowerCase(), began: r => r.began, last: r => r.last, seen: r => r.seen }[state.sort.key];
+  return rows.sort((a, b) => { const p = by(a), q = by(b); return (p < q ? -1 : p > q ? 1 : 0) * state.sort.dir; });
+}
+function table() {
+  const rows = tableRows(), cols = [["issue", "Issue"], ["host", "Host"], ["svc", "Service"], ["state", "State"], ["began", "Began"], ["last", "Last seen"], ["seen", "Seen", "num"]];
+  const all = rows.length && rows.every(r => state.picked.has(r.id));
+  let h = "";
+  if (state.picked.size) { const ids = [...state.picked].join(",");
+    h += `<div class="bulk"><b>${state.picked.size} selected</b><button type="button" class="btn primary" data-act="resolve" data-ids="${ids}">Resolve <kbd>E</kbd></button><button type="button" class="btn" data-act="mute" data-ids="${ids}">Mute <kbd>M</kbd></button><button type="button" class="btn" data-todo>Add an ignore rule</button><button type="button" class="btn" data-clear>Clear</button></div>`; }
+  h += `<div class="tablewrap"><table><thead><tr><th><input type="checkbox" data-pickall aria-label="Select every row" ${all ? "checked" : ""}></th>`;
+  for (const [key, name, cls] of cols) { const on = state.sort.key === key;
+    h += `<th class="${cls || ""}" ${on ? `aria-sort="${state.sort.dir > 0 ? "ascending" : "descending"}"` : ""}><button type="button" data-sort="${key}">${name}<span class="dir">${on ? (state.sort.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`; }
+  h += "<th>Last 7 days</th></tr></thead><tbody>";
+  const keyOf = r => state.groupBy === "state" ? NAMES[r.g] : state.groupBy === "host" ? r.x.host : null;
+  const sorted = state.groupBy === "none" ? rows : [...rows].sort((a, b) => state.groupBy === "state" ? ORDER[a.g] - ORDER[b.g] : a.x.host.localeCompare(b.x.host));
+  let head = null;
+  for (const r of sorted) {
+    const k = keyOf(r);
+    if (k && k !== head) { head = k; h += `<tr class="grp"><th colspan="9">${esc(k)} <span>${sorted.filter(v => keyOf(v) === k).length}</span></th></tr>`; }
+    const n = r.u ? alive(r.u).length : 1, x = r.x;
+    h += `<tr tabindex="0" data-issue="${r.id}" class="${r.g === "need" ? "need " : ""}${state.drawer === r.id ? "on" : ""}">
+      <td><input type="checkbox" data-pick="${r.id}" aria-label="Select ${esc(x.title)}" ${state.picked.has(r.id) ? "checked" : ""}></td>
+      <td class="issue"><span class="type" style="--c:var(--${x.type || "info"})">${x.burst ? "Maintenance" : TYPES[x.type]}</span>${esc(x.title)}${n > 1 ? ` <button type="button" class="n" data-story="${r.u.id}">Story of ${n}</button>` : ""}</td>
+      <td>${esc(x.host)}</td><td>${esc(x.svc)}</td><td><span class="state${r.g === "need" ? " need" : ""}">${NAMES[r.g]}</span></td>
+      <td>${when(r.began)}</td><td>${when(r.last)}</td><td class="num">${r.seen.toLocaleString("en-GB")}</td><td>${spark(x)}</td></tr>`;
+  }
+  if (!rows.length) h += '<tr><td colspan="9" style="padding:22px;color:var(--ink2)">Nothing matches.</td></tr>';
+  const open = 13 + WAITING.length - [...state.gone.keys()].length;
+  return h + `</tbody></table></div><div class="rest"><span>Showing ${rows.length} of ${open} open issues. ${state.aside} more are set aside.</span><button type="button" class="btn" data-todo>Load more</button></div>`;
+}
+// The month as the hub keeps it, in the order it answers: [host, service, what, type, needs you,
+// runs of hours seen as [days back, first hour, last hour]], and the maintenance on each service as
+// [host, service, what, days back]. Hours are whole clock hours, as the hub keeps them.
+const TROUBLE = [
+  ["db-1", "postgres", "Disk nearly full", "obs", true, [[0, 19, 22]]],
+  ["web-1", "app", "Upstream timeouts to the billing API", "warning", false, [[9, 0, 23], [8, 0, 23], [7, 0, 23], [6, 0, 23], [5, 0, 23], [4, 0, 23], [3, 0, 23], [2, 0, 23], [1, 0, 23], [0, 0, 22]]],
+  ["Home Assistant", "bluetooth proxy", "Bluetooth proxy transaction failures", "warning", false, [[29, 0, 23], [28, 0, 23], [27, 0, 23], [26, 0, 23], [25, 0, 23], [24, 0, 23], [23, 0, 23], [22, 0, 23], [21, 0, 23], [20, 0, 23], [19, 0, 23], [18, 0, 23], [17, 0, 23], [16, 0, 23], [15, 0, 23], [14, 0, 23], [13, 0, 23], [12, 0, 23], [11, 0, 23], [10, 0, 23], [9, 0, 23], [8, 0, 23], [7, 0, 23], [6, 0, 23], [5, 0, 23], [4, 0, 23], [3, 0, 23], [2, 0, 23], [1, 0, 23], [0, 0, 22]]],
+  ["db-1", "backup", "Backup running far longer than usual", "obs", false, [[0, 19, 22]]],
+  ["db-1", "replica", "Replication lag over 30 seconds", "warning", false, [[0, 13, 13], [0, 20, 20]]],
+  ["db-1", "postgres", "Queries slower than 2 seconds", "warning", false, [[5, 14, 14], [3, 10, 11], [2, 15, 17], [1, 9, 12], [0, 14, 17]]],
+  ["web-1", "worker", "Invoice export gave up after three tries", "error", false, [[0, 16, 17]]],
+  ["files-1", "nextcloud", "file scan: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["build-1", "runner-1", "job listener: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["Home Assistant", "bluetooth proxy", "weather poll: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["web-1", "app", "request router: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["db-1", "postgres", "checkpointer: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["web-1", "worker", "session store: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["db-1", "replica", "autovacuum worker: retry <n> of <n> after <n> s", "warning", false, [[0, 16, 16]]],
+  ["files-1", "nextcloud", "preview generator: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["build-1", "runner-1", "artifact store: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["Home Assistant", "bluetooth proxy", "Zigbee radio: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["web-1", "worker", "session store: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["db-1", "replica", "autovacuum worker: took <n> s, longer than usual", "warning", false, [[0, 16, 16]]],
+  ["web-1", "app", "job queue: took <n> s, longer than usual", "error", false, [[0, 15, 15]]],
+  ["files-1", "nextcloud", "share link: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["build-1", "runner-1", "layer cache: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["Home Assistant", "bluetooth proxy", "Bluetooth scanner: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["web-1", "app", "job queue: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["db-1", "postgres", "WAL sender: timed out after <n> s, will try again", "error", false, [[0, 15, 15]]],
+  ["web-1", "worker", "mail queue: timed out after <n> s, will try again", "warning", false, [[0, 15, 15]]],
+  ["files-1", "nextcloud", "WebDAV sync: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["build-1", "runner-1", "registry mirror: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["Home Assistant", "bluetooth proxy", "history recorder: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["web-1", "worker", "mail queue: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["db-1", "replica", "connection pool: queue length <n> is above the soft limit", "warning", false, [[0, 15, 15]]],
+  ["web-1", "app", "template cache: queue length <n> is above the soft limit", "warning", false, [[0, 14, 14]]],
+  ["files-1", "nextcloud", "trash bin: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["Home Assistant", "bluetooth proxy", "automation engine: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["web-1", "app", "template cache: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["db-1", "postgres", "base backup: deprecated option <str> is still set", "warning", false, [[0, 14, 14]]],
+  ["files-1", "nextcloud", "cron runner: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["Home Assistant", "bluetooth proxy", "energy meter: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["web-1", "worker", "TLS listener: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["db-1", "replica", "statistics collector: connection from <ip> was reset", "warning", false, [[0, 13, 13]]],
+  ["Home Assistant", "bluetooth proxy", "mobile app hook: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["web-1", "app", "billing client: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["db-1", "postgres", "replication slot: slow answer from <ip> in <n> ms", "error", false, [[0, 13, 13]]],
+  ["Home Assistant", "bluetooth proxy", "add-on watchdog: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["web-1", "worker", "upload handler: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["db-1", "replica", "metrics exporter: memory at <n> of its limit", "warning", false, [[0, 12, 12]]],
+  ["Home Assistant", "bluetooth proxy", "weather poll: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["web-1", "app", "request router: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["db-1", "postgres", "checkpointer: clock is <n> ms behind the host", "warning", false, [[0, 12, 12]]],
+  ["web-1", "caddy", "Certificate for mail.example.org expires in 3 days", "warning", false, [[0, 9, 10]]],
+  ["web-1", "caddy", "Certificate for files.example.org renews in 12 days", "info", false, [[0, 6, 6]]],
+  ["build-1", "runner-1", "Build cache nearly full", "warning", false, [[2, 8, 23], [1, 0, 10]]],
+  ["web-1", "scheduler", "Scheduler missed two runs", "warning", false, [[2, 2, 2]]],
+  ["web-1", "worker", "Jobs paused: database unavailable", "error", false, [[2, 2, 2]]],
+  ["web-1", "app", "Database connection refused", "error", false, [[2, 2, 2]]],
+  ["web-1", "app", "Out of memory, container restarted", "error", false, [[3, 14, 14]]],
+  ["build-1", "The whole host", "The host cannot be reached", "obs", false, [[3, 9, 9]]],
+  ["files-1", "nextcloud", "Login failures from one address", "warning", false, [[5, 21, 23]]],
+  ["db-1", "replica", "Replication lag over 30 seconds", "warning", false, [[22, 20, 20], [8, 13, 13]]],
+  ["web-1", "app", "Out of memory, container restarted", "error", false, [[12, 14, 15]]],
+  ["build-1", "runner-1", "Build cache nearly full", "warning", false, [[21, 8, 11], [14, 8, 16], [13, 8, 13]]],
+  ["web-1", "worker", "Invoice export gave up after three tries", "error", false, [[16, 16, 16], [15, 16, 16]]],
+  ["files-1", "nextcloud", "Login failures from one address", "warning", false, [[19, 21, 21]]],
+];
+const MAINT = [
+  ["db-1", "postgres", "postgres moved to a new image on db-1", [4]],
+  ["db-1", "replica", "postgres moved to a new image on db-1", [4]],
+  ["db-1", "pgbouncer", "postgres moved to a new image on db-1", [4]],
+  ["build-1", "runner-2", "runner-2 recreated on build-1", [0]],
+  ["build-1", "runner-1", "runner-2 recreated on build-1", [0]],
+  ["build-1", "cache", "runner-2 recreated on build-1", [0]],
+  ["Home Assistant", "core", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+  ["Home Assistant", "bluetooth proxy", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+  ["Home Assistant", "zigbee", "Home Assistant Core updated 2026.11.0 → 2026.12.0", [0]],
+];
+const SERVICES = 26;
+const RANK = { info: 1, obs: 2, warning: 3, error: 4 };
+const dateOf = d => d <= 2 ? `${3 - d} December` : `${33 - d} November`;
+// Hours of a day that had passed: all of an earlier day, today's up to the current hour.
+const dayHours = d => d === 0 ? 23 : 24;
+
+// One row a service, one cell a day: how many clock hours of that day it was in trouble.
+function hurt() {
+  const rows = new Map();
+  const row = (host, svc) => { const key = host + "|" + svc;
+    if (!rows.has(key)) rows.set(key, { key, host, svc, days: Array.from({ length: 30 }, () => ({ hours: 0, set: new Set(), items: [], mnt: false, need: false, rank: 0, type: "info" })) });
+    return rows.get(key); };
+  for (const [host, svc, title, type, need, runs] of TROUBLE) {
+    if (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase())) continue;
+    if (state.type && type !== state.type) continue;
+    const r = row(host, svc), by = new Map();
+    for (const [d, a, b] of runs) for (let h = a; h <= b; h++) { by.set(d, (by.get(d) || 0) + 1); r.days[d].set.add(h); }
+    for (const [d, hours] of by) { const c = r.days[d];
+      c.items.push({ title, type, hours, all: hours >= dayHours(d) });
+      if (c.items.length === 1 || RANK[type] > c.rank) { c.rank = RANK[type]; c.type = type; }
+      if (need) c.need = true; }
+  }
+  if (!state.type) for (const [host, svc, title, days] of MAINT) {
+    if (state.q && !`${title} ${host} ${svc}`.toLowerCase().includes(state.q.toLowerCase())) continue;
+    const r = row(host, svc); for (const d of days) { r.days[d].mnt = true; r.days[d].items.push({ title, mnt: true, hours: 0 }); }
+  }
+  return [...rows.values()].map(r => {
+    r.days.forEach(c => { c.hours = c.set.size; });
+    const all = c => c.items.some(i => i.all);
+    const sum = (a, b) => r.days.slice(a, b).reduce((n, c) => n + c.hours, 0), hit = r.days.filter(c => c.hours > 0);
+    const n = hit.length, last = sum(0, 7), prev = sum(7, 14), oldest = r.days.reduce((m, c, d) => c.hours > 0 ? d : m, -1);
+    const steady = n >= 7 && hit.every(all), need = r.days[0].need;
+    const week = r.days.slice(0, 7).filter(c => c.hours > 0).map(c => c.hours).reverse();
+    const rising = week.length >= 3 && week.every((v, i) => !i || v > week[i - 1]);
+    const trend = need ? "Needs you" : !n ? "Explained each time" : steady ? (n === 30 ? "Every day this month" : `Every day for ${n} days`)
+      : oldest < 7 ? "New this week" : last > prev * 1.5 && last > 0 ? "More than last week" : last === 0 ? "Quiet this week" : "About the same";
+    return { ...r, n, week: week.length, rising, trend, need, score: (need ? 1e6 : 0) + (steady ? n * 0.5 : last * 3 + sum(7, 30)) };
+  });
+}
+function where() {
+  const all = hurt().filter(r => r.n || r.days.some(c => c.mnt));
+  const rows = all.sort((a, b) => state.hurt === "host" ? a.host.localeCompare(b.host) || b.score - a.score : b.score - a.score);
+  const top = [...all].sort((a, b) => b.score - a.score)[0];
+  let h = '<div class="lead">';
+  h += top && top.n ? `<p><b>${esc(top.svc)} on ${esc(top.host)} is the one to watch.</b> ${top.week ? `It had trouble on ${top.week} of the last 7 days${top.rising ? ", and for longer each day" : ""}` : `It had trouble on ${top.n} of the last 30 days, and none this week`}.</p>` : "<p><b>No service stands out.</b></p>";
+  h += `<div class="hkey" aria-hidden="true"><span>Less</span><i style="--a:28%"></i><i style="--a:48%"></i><i style="--a:72%"></i><i style="--a:100%"></i><span>more trouble in the day</span><i class="mnt"></i><span>Maintenance</span><i style="--c:var(--amber-mark);--a:100%"></i><span>Needs you</span></div></div>`;
+  h += '<div class="hrow hhead"><div class="hlab">Service</div><div class="cells">';
+  for (let d = 29; d >= 0; d--) h += `<i class="cell${d % 7 === 3 ? " wk" : ""}">${d === 0 ? '<span class="today">Today</span>' : d % 7 === 3 && d > 5 ? `<span>${dateOf(d).replace("November", "Nov").replace("December", "Dec")}</span>` : ""}</i>`;
+  h += '</div><div class="tail">Last 30 days</div></div>';
+  let head = null;
+  for (const r of rows) {
+    if (state.hurt === "host" && r.host !== head) { head = r.host; h += `<div class="hgrp">${esc(head)}</div>`; }
+    h += `<div class="hrow"><button type="button" class="hlab" data-svc="${esc(r.svc)}" title="See this service in the table">${esc(r.svc)}${state.hurt === "host" ? "" : `<small>${esc(r.host)}</small>`}</button><div class="cells">`;
+    for (let d = 29; d >= 0; d--) { const c = r.days[d], wk = d % 7 === 3 ? " wk" : "";
+      if (!c.hours && !c.mnt) { h += `<i class="cell${wk}"></i>`; continue; }
+      const level = !c.hours ? 0 : c.items.some(i => i.all) ? 2 : c.hours >= 8 ? 4 : c.hours >= 3 ? 3 : 2;
+      const tip = [`${DAYS[d % 7]} ${dateOf(d)}`, ...c.items.map(i => i.title)].join("|");
+      const on = state.cell && state.cell.key === r.key && state.cell.d === d;
+      h += `<button type="button" class="cell${wk}${level ? " l" + level : " mnt"}${c.need ? " need" : ""}" style="--c:var(--${c.type})" data-cell="${esc(r.key)}@${d}" data-tip="${esc(tip)}" aria-pressed="${on}" aria-label="${esc(r.svc)}, ${esc(tip.replaceAll("|", ", "))}"></button>`; }
+    h += `</div><div class="tail"><b class="${r.need ? "need" : ""}">${esc(r.trend)}</b>${r.n ? `Trouble on ${r.n} of 30 days` : "No trouble of its own"}</div></div>`;
+  }
+  if (!rows.length) h += '<p class="none">Nothing matches.</p>';
+  return h + `<div class="rest"><span>${Math.max(0, SERVICES - rows.length)} other services had no trouble in the last 30 days.</span></div>`;
+}
+function cellDetail({ key, d }) {
+  const r = hurt().find(v => v.key === key); if (!r) return "";
+  const dur = i => i.mnt ? "Explained, no alert" : i.all ? "On and off all day" : `About ${i.hours} ${i.hours === 1 ? "hour" : "hours"}`;
+  return `<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button>
+    <div class="detail"><div><h3>${esc(r.svc)} on ${esc(r.host)}</h3><p class="meta">${DAYS[d % 7]} ${dateOf(d)}${d === 0 ? ", today" : ""}</p></div></div>
+    <ul class="dayitems">${r.days[d].items.map(i => `<li>${i.mnt ? '<span class="type" style="--c:var(--ink2)">Maintenance</span>' : `<span class="type" style="--c:var(--${i.type})">${TYPES[i.type]}</span>`}<b>${esc(i.title)}</b><span>${dur(i)}${i.id ? ` <a href="#" data-open-issue="${i.id}">Open it</a>` : ""}</span></li>`).join("")}</ul>
+    <div class="acts"><button type="button" class="btn" data-svc="${esc(r.svc)}">See this service in the table</button></div>`;
+}
+
+function drawer() {
+  const el = $("drawer"), id = state.drawer;
+  if (state.view === "where") { const day = state.cell ? cellDetail(state.cell) : ""; el.classList.toggle("on", !!day); if (day) el.innerHTML = day; return; }
+  el.classList.toggle("on", !!id && state.view === "table");
+  if (!id) return;
+  if (!ISSUES[id]) { el.innerHTML = '<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button><p class="state">Can wait</p><p class="say">One of the issues that can wait, each on its own.</p>'; return; }
+  const u = unitOf(id), n = alive(u).length;
+  el.innerHTML = `<button type="button" class="btn" data-close style="float:right">Close <kbd>Esc</kbd></button><p class="state${(OWN[id] || u.group) === "need" ? " need" : ""}" style="margin-bottom:14px">${NAMES[OWN[id] || u.group]}</p>${detail(id)}
+    ${n > 1 ? `<p class="part">One of ${n} issues that began together: ${esc(u.title)}. <a href="#" data-story="${u.id}">Read the story</a></p>` : ""}${actions([id], "Resolve")}`;
+}
+
+function render() {
+  const a = document.activeElement, keep = a && a.dataset ? [a.dataset.unit ? "unit" : a.dataset.issue ? "issue" : "", a.dataset.unit || a.dataset.issue] : null;
+  const left = g => UNITS.filter(u => u.group === g && alive(u).length).length;
+  const need = left("need");
+  $("verdict").innerHTML = need ? '<span class="pulse"></span>One thing needs you.' : "Nothing needs you.";
+  $("counts").innerHTML = `<b>${need}</b> needs you, <b>${left("now")}</b> still happening, <b>${left("wait") + 42}</b> can wait, <b>${left("stopped")}</b> stopped, <b>${state.aside}</b> set aside.`;
+  $("nav-count").textContent = need; $("nav-count").hidden = !need;
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
+  $("period").hidden = state.view !== "stories"; $("groupby").parentElement.hidden = state.view !== "table"; $("hurtsort").parentElement.hidden = state.view !== "where"; $("keys").hidden = state.view === "where";
+  $("keys-x").hidden = state.view !== "table";
+  $("ledger").innerHTML = state.view === "stories" ? stories() : state.view === "table" ? table() : where();
+  drawer();
+  if (keep && keep[0]) { const b = document.querySelector(`[data-${keep[0]}="${keep[1]}"]`); if (b) b.focus({ preventScroll: true }); }
+}
+
+function toast(text, undo) { const t = $("toast"); t.innerHTML = esc(text) + (undo ? ' <button type="button" data-undo>Undo</button>' : ""); t.classList.add("on"); clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), 4000); }
+function act(kind, ids) {
+  ids = ids.filter(id => ISSUES[id] && !state.gone.has(id)); if (!ids.length) return;
+  ids.forEach(id => { state.gone.set(id, kind); state.picked.delete(id); });
+  if (kind === "mute") state.aside += ids.length;
+  state.undo.push({ kind, ids });
+  if (state.open && !alive(UNITS.find(u => u.id === state.open)).length) state.open = null;
+  if (ids.includes(state.drawer)) state.drawer = null;
+  render(); toast(`${kind === "mute" ? "Muted" : "Resolved"}: ${ids.length > 1 ? `${ids.length} issues` : ISSUES[ids[0]].title}.`, true);
+}
+function undo() { const last = state.undo.pop(); if (!last) return;
+  last.ids.forEach(id => state.gone.delete(id)); if (last.kind === "mute") state.aside -= last.ids.length;
+  render(); toast("Put back."); }
+function targets() {
+  const a = document.activeElement, d = a && a.dataset ? a.dataset : {};
+  if (state.view === "table") return state.picked.size ? [...state.picked] : state.drawer ? [state.drawer] : d.issue ? [d.issue] : [];
+  const u = UNITS.find(x => x.id === (state.open || d.unit)); return u ? alive(u) : [];
+}
+
+document.addEventListener("click", e => {
+  const hit = s => e.target.closest(s);
+  const pick = hit("[data-pick]"), story = hit("[data-story]"), actb = hit("[data-act]"), sort = hit("[data-sort]"), view = hit("[data-view]");
+  const unit = hit("[data-unit]"), member = hit("[data-member]"), row = hit("tr[data-issue]"), range = hit("[data-range]"), type = hit("[data-type]");
+  const cell = hit("[data-cell]"), svcb = hit("[data-svc]"), openi = hit("[data-open-issue]");
+  if (cell) { const [key, d] = cell.dataset.cell.split("@"); state.cell = state.cell && state.cell.key === key && state.cell.d === +d ? null : { key, d: +d }; render(); }
+  else if (svcb) { e.preventDefault(); state.view = "table"; state.q = svcb.dataset.svc; $("search").value = state.q; state.cell = null; render(); }
+  else if (openi) { e.preventDefault(); state.view = "table"; state.drawer = openi.dataset.openIssue; state.cell = null; render(); }
+  else if (pick) { pick.checked ? state.picked.add(pick.dataset.pick) : state.picked.delete(pick.dataset.pick); render(); }
+  else if (hit("[data-pickall]")) { const ids = tableRows().map(r => r.id); e.target.checked ? ids.forEach(id => state.picked.add(id)) : state.picked.clear(); render(); }
+  else if (hit("[data-clear]")) { state.picked.clear(); render(); }
+  else if (story) { e.preventDefault(); state.view = "stories"; state.open = story.dataset.story; state.drawer = null; render(); }
+  else if (actb) act(actb.dataset.act, actb.dataset.ids.split(","));
+  else if (hit("[data-close]")) { state.drawer = null; state.cell = null; render(); }
+  else if (hit("[data-undo]")) undo();
+  else if (hit("[data-todo]")) toast("The prototype stops here.");
+  else if (sort) { const k = sort.dataset.sort; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : (k === "seen" || k === "began" || k === "last" ? -1 : 1) }; render(); }
+  else if (view) { state.view = view.dataset.view; state.cell = null; render(); }
+  else if (member) { state.member = member.dataset.member; render(); }
+  else if (unit) { state.open = state.open === unit.dataset.unit ? null : unit.dataset.unit; state.member = null; render(); }
+  else if (row) { state.drawer = state.drawer === row.dataset.issue ? null : row.dataset.issue; render(); }
+  else if (range) { state.range = Number(range.dataset.range); document.querySelectorAll("[data-range]").forEach(b => b.setAttribute("aria-pressed", String(b === range))); render(); }
+  else if (type) { state.type = type.dataset.type; document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", String(b === type))); render(); }
+});
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input[type=search], select")) { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const rows = [...document.querySelectorAll(state.view === "table" ? "tr[data-issue]" : "[data-unit]")], at = rows.indexOf(e.target.closest("tr[data-issue], [data-unit]")), k = e.key.toLowerCase();
+  if (k === "j" || k === "k") { e.preventDefault(); const next = rows[Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (k === "j" ? 1 : -1)))]; if (next) next.focus(); }
+  else if (k === "enter" && e.target.matches("tr[data-issue]")) { state.drawer = e.target.dataset.issue; render(); }
+  else if (k === "x" && at >= 0 && state.view === "table") { const id = rows[at].dataset.issue; state.picked.has(id) ? state.picked.delete(id) : state.picked.add(id); render(); }
+  else if ((k === "e" || k === "m") && state.view !== "where") act(k === "e" ? "resolve" : "mute", targets());
+  else if (k === "z") undo();
+  else if (k === "/") { e.preventDefault(); $("search").focus(); }
+  else if (k === "escape") { if (state.cell) state.cell = null; else if (state.drawer && state.view === "table") state.drawer = null; else if (state.open && state.view === "stories") state.open = null; else return; render(); }
+});
+// Escape empties a search field after it has lost focus, and then only the search event says so.
+for (const type of ["input", "search"]) $("search").addEventListener(type, e => { state.q = e.target.value.trim(); render(); });
+$("groupby").addEventListener("change", e => { state.groupBy = e.target.value; render(); });
+$("hurtsort").addEventListener("change", e => { state.hurt = e.target.value; render(); });
+$("ledger").addEventListener("mousemove", e => { const c = e.target.closest("[data-tip]"), out = $("readout"); if (!c) { out.style.display = "none"; return; }
+  const [day, ...what] = c.dataset.tip.split("|"); out.innerHTML = `<b>${esc(day)}</b>${what.map(w => `<span>${esc(w)}</span>`).join("")}`; out.style.display = "block";
+  out.style.left = Math.min(e.clientX + 14, window.innerWidth - out.offsetWidth - 12) + window.scrollX + "px"; out.style.top = e.clientY + window.scrollY + 18 + "px"; });
+$("ledger").addEventListener("mouseleave", () => { $("readout").style.display = "none"; });
+
+// The address can set the view, for links from the overview and for screenshots: ?open=disk&range=168&view=table&row=slow&group=state
+const q = new URLSearchParams(location.search);
+if (q.get("range") === "168") { state.range = 168; document.querySelectorAll("[data-range]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.range === "168"))); }
+if (q.get("open")) { const u = UNITS.find(x => x.id === q.get("open") || x.members.includes(q.get("open"))); if (u) { state.open = u.id; if (u.members.includes(q.get("open"))) state.member = q.get("open"); } }
+if (["table", "where"].includes(q.get("view"))) state.view = q.get("view");
+if (q.get("cell")) { const [key, d] = q.get("cell").split("@"); state.cell = { key, d: +d }; }
+if (q.get("sort") === "host") { state.hurt = "host"; $("hurtsort").value = "host"; }
+if (ISSUES[q.get("row")]) state.drawer = q.get("row");
+if (q.get("q")) { state.q = q.get("q"); $("search").value = state.q; }
+if (q.get("group")) { state.groupBy = q.get("group"); $("groupby").value = state.groupBy; }
+if (q.get("pick")) q.get("pick").split(",").forEach(id => state.picked.add(id));
+render();
+</script>
+</body>
+</html>

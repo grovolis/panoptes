@@ -19,6 +19,9 @@ web/*.tsbuildinfo
 *.db-wal
 *.db-shm
 
+# The pictures of make compare
+/.compare/
+
 # Secrets
 .env
 .env.*

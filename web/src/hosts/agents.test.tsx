@@ -99,7 +99,7 @@ async function openPage(sources: Routes[string], extra: Routes = {}) {
   );
   window.history.replaceState(null, "", "/hosts");
   render(<App />);
-  await screen.findByRole("button", { name: "Add a Docker host" });
+  await screen.findAllByRole("button", { name: "Add a host" });
   return fetched;
 }
 
@@ -108,24 +108,25 @@ function listOf(sources: unknown[]) {
 }
 
 function row(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>(".host-item")].find(
-    (item) => item.querySelector(".hrow .name a")?.textContent === name,
+  const found = [...document.querySelectorAll<HTMLElement>(".hp-h")].find(
+    (item) => item.querySelector("b")?.textContent === name,
   );
-  if (found === undefined) throw new Error(`no host row for ${name}`);
+  if (found === undefined) throw new Error(`no host for ${name}`);
   return found;
 }
 
-// The row opened in place; a waiting host opens at its pairing.
+// The host chosen in the roster, shown beside it.
 function manage(name: string): HTMLElement {
-  const item = row(name);
-  const toggle = item.querySelector<HTMLButtonElement>(".hrow .act button");
-  if (toggle?.getAttribute("aria-expanded") === "false")
-    fireEvent.click(toggle);
-  return item;
+  fireEvent.click(row(name));
+  const host = document.querySelector<HTMLElement>(".hp-host");
+  if (host === null) throw new Error(`no host shown for ${name}`);
+  return host;
 }
 
 function openAddHost() {
-  press("Add a Docker host");
+  const [toggle] = screen.getAllByRole("button", { name: "Add a host" });
+  if (toggle === undefined) throw new Error("no Add a host button");
+  fireEvent.click(toggle);
 }
 
 function holdsToken(): boolean {
@@ -188,10 +189,18 @@ test("adds a host in two steps, in order, and pins the fingerprint it was shown"
   ]);
   // Added, so the form closes and the host is listed with where it is.
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
+  // The host just added is the one shown.
+  expect(row("media-box")).toHaveAttribute("aria-pressed", "true");
+  expect(
+    within(row("media-box")).getByText("Not read yet"),
+  ).toBeInTheDocument();
   const added = manage("media-box");
-  expect(within(added).getByText("Not read yet")).toBeInTheDocument();
-  expect(within(added).getByText(`${ADDRESS}, port 7267`)).toBeInTheDocument();
-  expect(within(added).queryByText("Waiting for pairing")).toBeNull();
+  expect(
+    within(added).getByText(new RegExp(`at ${ADDRESS}, port 7267`)),
+  ).toBeInTheDocument();
+  expect(
+    within(row("media-box")).queryByText("Waiting for pairing"),
+  ).toBeNull();
   expect(screen.queryByText(FINGERPRINT, { selector: ".pair *" })).toBeNull();
 });
 
@@ -305,14 +314,15 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
   });
   const host = manage("media-box");
   // Nothing is wrong with a host that waits, so it is quiet.
-  expect(within(host).getByText("Waiting for pairing")).toHaveClass(
-    "state",
-    "quiet",
-  );
-  expect(document.querySelector(".hosts-page .mark.new")).toBeNull();
-  expect(within(host).getByText("Port").nextElementSibling).toHaveTextContent(
-    "7267",
-  );
+  const word = within(row("media-box")).getByText("Waiting for pairing");
+  expect(word).toHaveClass("hp-state");
+  expect(word).not.toHaveClass("need");
+  expect(
+    within(host).getByText(/Waiting for pairing, on port 7267\./),
+  ).toBeInTheDocument();
+  expect(
+    within(host).getByText("Nothing is read until the host is paired."),
+  ).toBeInTheDocument();
   expect(holdsToken()).toBe(false);
   fireEvent.click(
     within(host).getByRole("button", {
@@ -381,7 +391,7 @@ test("a snippet that answers after its row was closed is dropped", async () => {
   );
   fireEvent.click(show());
   fireEvent.click(
-    within(host).getByRole("button", { name: "Continue media-box" }),
+    within(host).getByRole("button", { name: "Continue pairing media-box" }),
   );
   answer(2);
   await new Promise((settle) => setTimeout(settle, 0));
@@ -403,7 +413,7 @@ test("a waiting host is paired with Continue", async () => {
     },
     "POST /api/sources/hosts/5/pin": { body: paired() },
   });
-  const host = row("media-box");
+  const host = manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Continue pairing media-box" }),
   );
@@ -435,7 +445,7 @@ test("an agent that cannot be read, or a pin that is refused, shows the hub's se
     ],
     "POST /api/sources/hosts/5/pin": { status: 409, body: { detail: notHeld } },
   });
-  const host = row("media-box");
+  const host = manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Continue pairing media-box" }),
   );
@@ -477,22 +487,22 @@ test("a paired host shows where it is and who it is, and never offers its snippe
   await openPage(listOf([docker(), paired({}, { docker_api: "1.47" })]));
   const host = manage("media-box");
   expect(
-    within(host).getByText("Docker, through an agent"),
+    within(host).getByText("Docker, through an agent."),
   ).toBeInTheDocument();
-  expect(within(host).getByText("Quiet")).toBeInTheDocument();
-  expect(within(host).getByText(`${ADDRESS}, port 7267`)).toBeInTheDocument();
-  expect(within(host).getByText(FINGERPRINT)).toBeInTheDocument();
-  expect(within(host).getByText("Docker").nextElementSibling).toHaveTextContent(
-    "API 1.47",
+  expect(within(row("media-box")).getByText("Quiet")).toBeInTheDocument();
+  const conn = host.querySelector(".hp-conn p");
+  expect(conn).toHaveTextContent(
+    `Paired with its agent at ${ADDRESS}, port 7267.`,
   );
+  expect(conn).toHaveTextContent("Docker API 1.47.");
+  expect(within(host).getByText(FINGERPRINT)).toBeInTheDocument();
   const names = within(host)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"));
   expect(names).toEqual([
-    "Close media-box",
+    "Move media-box to another network",
+    "Stop watching media-box",
     "Check the fingerprint again for media-box",
-    "Change network of media-box",
-    "Turn off media-box",
     "Revoke media-box",
   ]);
 });
@@ -532,10 +542,12 @@ test("a changed certificate makes the re-check prominent, and the new fingerprin
     within(host).getByRole("button", { name: "It matches, pin it" }),
   );
   await waitFor(() => {
-    expect(within(row("media-box")).queryByText(CERT_CHANGED)).toBeNull();
+    expect(within(host).queryByText(CERT_CHANGED)).toBeNull();
   });
   expect(
-    within(row("media-box")).getByText(NEW_FINGERPRINT),
+    within(host.querySelector(".hp-conn") as HTMLElement).getByText(
+      NEW_FINGERPRINT,
+    ),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/sources/hosts/5/fingerprint")[0]?.body).toEqual({
     address: ADDRESS,
@@ -694,7 +706,9 @@ test("the logs picker names a host as docker · media-box", async () => {
   );
   window.history.replaceState(null, "", "/logs");
   render(<App />);
-  const option = await screen.findByRole("option", { name: "web" });
+  const option = await screen.findByRole("option", {
+    name: "web on media-box",
+  });
   expect(option.closest("optgroup")).toHaveAttribute(
     "label",
     "docker · media-box",
@@ -732,18 +746,17 @@ test("add host with a network", async () => {
   });
 });
 
-test("a host's row opens in place and closes again, its snippet with it", async () => {
+test("choosing another host drops the snippet and the pairing", async () => {
   await openPage(listOf([docker(), waiting()]), {
     "GET /api/sources/hosts/5/snippet": { body: { snippet: SNIPPET } },
   });
-  const host = row("media-box");
+  const host = manage("media-box");
   const toggle = within(host).getByRole("button", {
     name: "Continue pairing media-box",
   });
-  expect(toggle).toHaveTextContent("Continue");
+  expect(toggle).toHaveClass("primary");
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(toggle);
-  // A waiting host opens at its pairing.
   expect(within(host).getByLabelText("Host address")).toBeInTheDocument();
   fireEvent.click(
     within(host).getByRole("button", {
@@ -752,12 +765,11 @@ test("a host's row opens in place and closes again, its snippet with it", async 
   );
   await within(host).findByLabelText("Compose snippet");
   expect(holdsToken()).toBe(true);
-  fireEvent.click(
-    within(host).getByRole("button", { name: "Close media-box" }),
-  );
+  manage("nas");
   expect(holdsToken()).toBe(false);
-  expect(within(host).queryByLabelText("Host address")).toBeNull();
+  const again = manage("media-box");
+  expect(within(again).queryByLabelText("Host address")).toBeNull();
   expect(
-    within(host).getByRole("button", { name: "Continue pairing media-box" }),
+    within(again).getByRole("button", { name: "Continue pairing media-box" }),
   ).toHaveAttribute("aria-expanded", "false");
 });

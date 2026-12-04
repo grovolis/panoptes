@@ -9,7 +9,7 @@ import { useSources } from "../streams";
 import { ErrorAlert, messageOf, useTitle } from "../ui";
 import { type IssueDetail, type IssueRow, linesOf, Redacted } from "./issue";
 import { typing, modalOpen, useFinePointer, useKeysSetting } from "./keys";
-import { kindText, TypeGlyph, typeOf } from "./ledger";
+import { kindText, TypeGlyph, typeOf } from "./kinds";
 import {
   COPIED_DETAILS,
   copyDetails,
@@ -24,7 +24,7 @@ import { address, filterParams, filtersOf } from "./list";
 import { rateWords } from "./rate";
 import { headlineText, isLive } from "./row";
 import { Strip } from "./strip";
-import type { Bucket } from "./todo";
+import type { Bucket } from "./words";
 import { doneWords, undoOf } from "./undo";
 
 // The groups whose suggestions are reviewed, in the page's order. Set aside
@@ -190,7 +190,7 @@ export function ReviewPage() {
   useTitle("Review suggestions");
   const query = useQuery();
   const filters = filtersOf(query);
-  const listHref = address({ ...filters, status: "open", group: "todo" });
+  const listHref = address({ ...filters, status: "open" });
   const search = filterParams({ ...filters, status: "open" }).toString();
   const sources = useSources();
   const kinds = new Map((sources ?? []).map((s) => [s.id, s.kind]));

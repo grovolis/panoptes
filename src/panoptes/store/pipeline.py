@@ -30,11 +30,14 @@ from panoptes.db.schema import (
     stream_read_hours,
     streams,
 )
+from panoptes.pipeline.bursts import Burst, settle
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours
+from panoptes.store import routines as routine_store
+from panoptes.store.reach import close_outage, open_outage
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.request import Sample
@@ -169,7 +172,13 @@ async def mark_unreachable(
         .returning(sources.c.unreachable_since_ms)
     )
     since_ms = result.scalar()
-    return None if since_ms is None else int(since_ms)
+    if since_ms is None:
+        return None
+    # A pass that began before the source was turned off ends after it; a source not read is
+    # neither in reach nor out of it, so no period opens again.
+    if await conn.scalar(select(sources.c.enabled).where(sources.c.id == source_id)):
+        await open_outage(conn, source_id, int(since_ms), now_ms)
+    return int(since_ms)
 
 
 async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
@@ -194,6 +203,7 @@ async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> 
         .where(sources.c.id == source_id)
         .values(last_error=None, unreachable_since_ms=None, last_ok_ms=now_ms)
     )
+    await close_outage(conn, source_id, now_ms)
 
 
 # --- streams -----------------------------------------------------------------------------------
@@ -319,9 +329,10 @@ async def add_pending_stream(
     rules: list[PendingRule],
     quiet_hours: Sequence[PendingQuietHours] = (),
     facts: Sequence[str] = (),
+    routines: Sequence[Mapping[str, Any]] = (),
 ) -> None:
-    """Hold a restored stream's pin, rules, quiet hours and facts until the source first lists
-    the stream."""
+    """Hold a restored stream's pin, rules, quiet hours, facts and routines until the source
+    first lists the stream. A routine is held as `routines.held` gives it."""
     await conn.execute(
         insert(pending_streams).values(
             source_id=source_id,
@@ -333,6 +344,7 @@ async def add_pending_stream(
                 for h in quiet_hours
             ],
             facts=list(facts),
+            routines=[dict(r) for r in routines],
         )
     )
 
@@ -358,11 +370,17 @@ async def _apply_pending_stream(
                 pending_streams.c.rules,
                 pending_streams.c.quiet_hours,
                 pending_streams.c.facts,
+                pending_streams.c.routines,
             )
         )
     ).first()
     if held is None:
         return
+    source = (
+        await conn.execute(select(streams.c.source_id).where(streams.c.id == stream_id))
+    ).scalar_one()
+    for routine in held.routines:
+        await routine_store.create_held(conn, routine, source, stream_id, now_ms)
     if held.pin is not None:
         # Only an owner's pin is ever held: a restore carries what the file recorded.
         await conn.execute(
@@ -495,12 +513,30 @@ async def claim_checkpoint(
     return result.rowcount == 1
 
 
-async def save_last_event(conn: AsyncConnection, stream_id: int, last_event_ms: int) -> None:
-    # Batches are not in time order across reads, so the latest event is the larger of the two.
-    latest = func.max(func.coalesce(streams.c.last_event_ms, last_event_ms), last_event_ms)
-    await conn.execute(
-        update(streams).where(streams.c.id == stream_id).values(last_event_ms=latest)
+async def save_last_event(
+    conn: AsyncConnection, stream_id: int, last_event_ms: int, found: Sequence[Burst] = ()
+) -> list[Burst]:
+    """Move the stream's last event on, and its present burst with it; return the bursts the
+    batch closed, which the caller writes."""
+    c = streams.c
+    row = (
+        await conn.execute(
+            select(c.last_event_ms, c.burst_start_ms, c.burst_lines).where(c.id == stream_id)
+        )
+    ).one()
+    present = (
+        None
+        if row.burst_start_ms is None or row.last_event_ms is None
+        else Burst(row.burst_start_ms, row.last_event_ms, row.burst_lines or 0)
     )
+    closed, current = settle(present, found)
+    # Batches are not in time order across reads, so the latest event is the larger of the two.
+    latest = func.max(func.coalesce(c.last_event_ms, last_event_ms), last_event_ms)
+    values: dict[str, Any] = {"last_event_ms": latest}
+    if current is not None:
+        values |= {"burst_start_ms": current.start_ms, "burst_lines": current.lines}
+    await conn.execute(update(streams).where(c.id == stream_id).values(**values))
+    return closed
 
 
 async def last_event_ms(conn: AsyncConnection, stream_id: int) -> int | None:
@@ -581,27 +617,40 @@ async def known_fingerprints(conn: AsyncConnection, stream_id: int) -> frozenset
 
 async def _known_patterns(
     conn: AsyncConnection, stream_id: int, fingerprints: Sequence[str]
-) -> set[str]:
+) -> dict[str, Burst | None]:
+    """The fingerprints the index already holds, each with the burst it has open."""
     c = patterns.c
-    known: set[str] = set()
+    known: dict[str, Burst | None] = {}
     for start in range(0, len(fingerprints), _CHUNK):
         rows = await conn.execute(
-            select(c.fingerprint).where(
+            select(c.fingerprint, c.last_seen_ms, c.burst_start_ms, c.burst_lines).where(
                 c.stream_id == stream_id, c.fingerprint.in_(fingerprints[start : start + _CHUNK])
             )
         )
-        known.update(rows.scalars())
+        for fp, last_seen_ms, burst_start_ms, burst_lines in rows:
+            known[fp] = (
+                None
+                if burst_start_ms is None
+                else Burst(burst_start_ms, last_seen_ms, burst_lines or 0)
+            )
     return known
 
 
 async def add_patterns(
-    conn: AsyncConnection, stream_id: int, counts: Mapping[str, PatternCount], *, cap: int
-) -> None:
-    """Count a batch's patterns in. A stream holds at most `cap` rows of patterns: the events
-    of a new pattern past that are counted in its overflow row, so that a log writing a new
-    line every time cannot grow the index without bound."""
+    conn: AsyncConnection,
+    stream_id: int,
+    counts: Mapping[str, PatternCount],
+    *,
+    cap: int,
+    bursts: Mapping[str, Sequence[Burst]] | None = None,
+) -> list[tuple[str, Burst]]:
+    """Count a batch's patterns in, with the bursts each had open moved on; return the bursts
+    the batch closed, which the caller writes. A stream holds at most `cap` rows of patterns:
+    the events of a new pattern past that are counted in its overflow row, so that a log writing
+    a new line every time cannot grow the index without bound. The overflow row keeps no
+    burst, since it is no one pattern."""
     if not counts:
-        return
+        return []
     c = patterns.c
     held = (
         await conn.execute(
@@ -622,6 +671,14 @@ async def add_patterns(
             overflow = merged_count(overflow, count)
     if overflow is not None:
         kept[OVERFLOW] = overflow
+    closed: list[tuple[str, Burst]] = []
+    open_: dict[str, Burst | None] = {}
+    for fp in kept:
+        if fp == OVERFLOW:
+            open_[fp] = None
+            continue
+        ended, open_[fp] = settle(known.get(fp), (bursts or {}).get(fp, ()))
+        closed.extend((fp, burst) for burst in ended)
     statement = insert(patterns)
     new = statement.excluded
     await conn.execute(
@@ -632,6 +689,8 @@ async def add_patterns(
                 "count": c.count + new.count,
                 "first_seen_ms": func.min(c.first_seen_ms, new.first_seen_ms),
                 "last_seen_ms": func.max(c.last_seen_ms, new.last_seen_ms),
+                "burst_start_ms": func.coalesce(new.burst_start_ms, c.burst_start_ms),
+                "burst_lines": func.coalesce(new.burst_lines, c.burst_lines),
             },
         ),
         [
@@ -642,10 +701,13 @@ async def add_patterns(
                 "count": p.count,
                 "first_seen_ms": p.first_seen_ms,
                 "last_seen_ms": p.last_seen_ms,
+                "burst_start_ms": None if (b := open_[fp]) is None else b.start_ms,
+                "burst_lines": None if b is None else b.lines,
             }
             for fp, p in kept.items()
         ],
     )
+    return closed
 
 
 async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> IgnoreRules:
@@ -715,6 +777,7 @@ def _state_values(state: IssueState) -> dict[str, Any]:
     values = {name: getattr(state, name) for name in _STATE_COLUMNS}
     values["status"] = str(state.status)
     values["returns"] = list(state.returns)
+    values["onset_ms"] = state.began_ms
     return values
 
 
@@ -731,6 +794,7 @@ def _stored(row: Any) -> StoredIssue:
         flapping=row.flapping,
         returns=tuple(int(r) for r in row.returns),
         clear_runs=row.clear_runs,
+        onset_ms=row.onset_ms,
     )
     return StoredIssue(
         row.id,
@@ -754,6 +818,7 @@ _ISSUE_COLUMNS = (
     issues.c.maintenance_id,
     issues.c.quiet_hours_id,
     issues.c.quiet_until_ms,
+    issues.c.onset_ms,
     *(issues.c[name] for name in _STATE_COLUMNS),
 )
 
@@ -1138,6 +1203,9 @@ async def set_source_enabled(
         )
         if was_off is not None:
             await _restart_rule_counts(conn, now_ms, source_id=source_id)
+    else:
+        # A source not read is neither in reach nor out of it, so its period ends here.
+        await close_outage(conn, source_id, now_ms)
     await conn.execute(update(sources).where(sources.c.id == source_id).values(enabled=enabled))
 
 

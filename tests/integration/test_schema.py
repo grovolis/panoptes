@@ -54,6 +54,12 @@ TABLES = [
     "quiet_hours",
     "stream_read_hours",
     "facts",
+    "outages",
+    "stories",
+    "story_members",
+    "bursts",
+    "routines",
+    "routine_runs",
 ]
 
 
@@ -609,6 +615,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     await _insert(
         engine, schema.stream_changes, stream_id=stream, at_ms=1, kind="created", detail={}
     )
+    await _insert(engine, schema.outages, source_id=source, start_ms=1, end_ms=2)
     await _insert(
         engine,
         schema.patterns,
@@ -748,6 +755,38 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         origin="owner",
         counted_from_ms=1,
     )
+    story = await _insert(engine, schema.stories, began_ms=1, created_ms=1)
+    await _insert(
+        engine,
+        schema.story_members,
+        story_id=story,
+        issue_id=issue,
+        onset_ms=1,
+        joined_by="names",
+        named_source_id=source,
+    )
+    await _insert(
+        engine, schema.bursts, stream_id=stream, fingerprint="", start_ms=1, end_ms=2, lines=3
+    )
+    routine = await _insert(
+        engine,
+        schema.routines,
+        source_id=source,
+        stream_id=stream,
+        fingerprint="",
+        members=[],
+        name="Backup",
+        period_minutes=1440,
+        weekdays=127,
+        phase_minute=1150,
+        tolerance_minutes=10,
+        usual_minutes=40,
+        long_minutes=55,
+        on_miss="digest",
+        origin="owner",
+        created_ms=1,
+    )
+    await _insert(engine, schema.routine_runs, routine_id=routine, slot_ms=1, state="missed")
     async with engine.begin() as conn:
         await conn.execute(
             sa.update(schema.issues)
@@ -803,6 +842,8 @@ SEEDED = [
         "deliveries",
         # A window is the hub's, not a source's; its events go with the source.
         "maintenance_windows",
+        # So is a story, whose members go with their issues and which housekeeping deletes.
+        "stories",
         *SIGN_IN_TABLES,
     )
 ]
@@ -960,6 +1001,10 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "suggestions",
         "quiet_hours",
         "facts",
+        "outages",
+        "stories",
+        "bursts",
+        "routines",
         "model_calls",
         "spend_events",
         "channels",
@@ -1021,10 +1066,12 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
-        # The setting it had, and the key check the upgrade wrote.
+        # The setting it had, the key check the upgrade wrote, and the mark for the first pass
+        # to judge the open issues' stories.
         assert conn.execute("SELECT key FROM settings ORDER BY key").fetchall() == [
             ("pipeline.learning_days",),
             ("secrets.check",),
+            ("stories:first_pass",),
         ]
 
 

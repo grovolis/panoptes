@@ -421,6 +421,16 @@ def _lead(events: Sequence[EventRef]) -> EventRef:
     return next((e for e in events if e.kind in HOST_WIDE), events[0])
 
 
+async def window_words(conn: AsyncConnection, window_ids: Collection[int]) -> dict[int, str]:
+    """Each window's lead event in words, as its line says it; a window whose sources are gone
+    has none."""
+    return {
+        window_id: event_words(lead.kind, lead.detail, lead.host)
+        for window_id, events in (await _events_of(conn, window_ids)).items()
+        for lead in (_lead(events),)
+    }
+
+
 async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> list[WindowView]:
     w = maintenance_windows.c
     rows = (

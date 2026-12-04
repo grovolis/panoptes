@@ -16,8 +16,10 @@ import yaml
 
 from panoptes.api.hosts import ADDRESS, PORT, agent_address, agent_port
 from panoptes.api.issues import MAX_NOTE_CHARS, MAX_REASON
+from panoptes.api.routines import name_problem as routine_name_problem
 from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, network_of
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
+from panoptes.pipeline.routines import WEEK_MINUTES
 from panoptes.store import facts as fact_store
 from panoptes.store.model import ModelSettings, model_problems
 from panoptes.store.notify import NAME_TAKEN, channel_problems, notification_problems
@@ -30,6 +32,7 @@ from panoptes.store.quiet_hours import (
     start_minute_of,
     weekdays_of,
 )
+from panoptes.store.routines import ON_MISS
 from panoptes.store.settings import pipeline_defaults, pipeline_problems
 
 FORMAT = 1
@@ -48,6 +51,9 @@ MAX_LOCAL_NAME = 255
 # A note comes from the rules page or from the reason given with an Ignore press, and the store
 # keeps either, so a file the hub wrote must read back with the longer.
 MAX_NOTE = max(MAX_NOTE_CHARS, MAX_REASON)
+# The periods the routines search tries, and the widest tolerance it gives.
+ROUTINE_PERIODS = (60, 120, 180, 240, 360, 480, 720, 1440, 10080)
+MAX_TOLERANCE = 30
 
 ALREADY_IN_USE = "This hub is already set up. A configuration can only be restored into a new hub."
 NEWER_FORMAT = (
@@ -88,6 +94,20 @@ MANY_FACTS = f"A hub holds at most {fact_store.MAX_FACTS} facts."
 QUIET_DAYS = f"Must be a list of days, each of {', '.join(DAY_NAMES)} at most once."
 QUIET_START = "Must be a time of day as HH:MM, from 00:00 to 23:59."
 QUIET_MINUTES = f"Must be a whole number of minutes from {MIN_MINUTES} to {DAY_MINUTES}."
+ROUTINE_EVERY = f"Must be one of {', '.join(str(p) for p in ROUTINE_PERIODS)} minutes."
+ROUTINE_DAYS = (
+    "Must be a list of days, each at most once: every day for a routine of a period under a "
+    "day, and one day for a weekly one."
+)
+ROUTINE_AT = "Must be a time of day as HH:MM, and within the first period for one under a day."
+ROUTINE_TOLERANCE = f"Must be a whole number of minutes from 1 to {MAX_TOLERANCE}."
+ROUTINE_USUAL = f"Must be a whole number of minutes from 1 to {DAY_MINUTES}."
+ROUTINE_ON_MISS = "Must be digest or alert."
+ROUTINE_ONE = "A stream has at most one routine."
+ROUTINE_CLOCK = "Must be local, utc or either."
+ROUTINE_OFFSET = (
+    "Must be a whole number of minutes from -720 to 840, given with clock either and only then."
+)
 
 PINS = ("alert", "digest", "ignore")
 HostKind = Literal["docker_local", "docker_agent", "home_assistant"]
@@ -106,8 +126,19 @@ _TOP = (
 )
 _SETTINGS = ("pipeline", "model", "notifications")
 _HOST_FIELDS = ("kind", "name", "enabled", "network", "address", "port", "url", "quiet_hours")
-_STREAM_FIELDS = ("host", "key", "pin", "quiet_hours")
+_STREAM_FIELDS = ("host", "key", "pin", "quiet_hours", "routines")
 _QUIET_FIELDS = ("days", "start", "minutes")
+_ROUTINE_FIELDS = (
+    "name",
+    "every_minutes",
+    "days",
+    "at",
+    "tolerance_minutes",
+    "usual_minutes",
+    "on_miss",
+    "clock",
+    "offset_minutes",
+)
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _CHANNEL_FIELDS = ("name", "kind", "alerts", "digest", "notices", "enabled")
 _RULE_FIELDS = ("kind", "host", "stream", "value", "note")
@@ -138,6 +169,25 @@ class QuietEntry:
 
 
 @dataclass(frozen=True)
+class RoutineEntry:
+    """A routine of a stream as a whole: its name, its schedule and how a miss is told. Its runs
+    are history, and a restored routine is judged from the restore."""
+
+    name: str
+    every_minutes: int
+    # In the order of the week, Monday first.
+    days: tuple[str, ...]
+    at: str
+    tolerance_minutes: int
+    usual_minutes: int
+    on_miss: str
+    # `local` for the digest zone's clock, `utc`, or `either` with the zone's distance from UTC
+    # when it was learned, as `pipeline.routines` says.
+    clock: str = "local"
+    offset_minutes: int | None = None
+
+
+@dataclass(frozen=True)
 class HostEntry:
     kind: HostKind
     name: str
@@ -155,6 +205,7 @@ class StreamEntry:
     key: str
     pin: str | None
     quiet_hours: tuple[QuietEntry, ...] = ()
+    routines: tuple[RoutineEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -262,6 +313,23 @@ def _stream_out(stream: StreamEntry) -> dict[str, object]:
     entry: dict[str, object] = {"host": stream.host, "key": stream.key, "pin": stream.pin}
     if stream.quiet_hours:
         entry["quiet_hours"] = _quiet_out(stream.quiet_hours)
+    # Left out when there are none, so that a file without any reads in an older Panoptes.
+    if stream.routines:
+        entry["routines"] = [
+            {
+                "name": r.name,
+                "every_minutes": r.every_minutes,
+                "days": list(r.days),
+                "at": r.at,
+                "tolerance_minutes": r.tolerance_minutes,
+                "usual_minutes": r.usual_minutes,
+                "on_miss": r.on_miss,
+                # Left out for the zone's clock, so that such a file reads in an older Panoptes.
+                **({} if r.clock == "local" else {"clock": r.clock}),
+                **({} if r.offset_minutes is None else {"offset_minutes": r.offset_minutes}),
+            }
+            for r in stream.routines
+        ]
     return entry
 
 
@@ -546,11 +614,12 @@ def _streams(value: object, names: set[str], problems: _Problems) -> tuple[Strea
         if pin is not None and pin not in PINS:
             problems.add(f"{place}.pin", PIN)
         quiet = _quiet_hours(entry.get("quiet_hours"), place, problems)
+        found = _routines(entry.get("routines"), place, problems)
         if host is not None and isinstance(key, str) and _stream_key(key):
             if (host, key) in seen:
                 problems.add(place, STREAM_TWICE)
             seen.add((host, key))
-            streams.append(StreamEntry(host, key, pin if pin in PINS else None, quiet))
+            streams.append(StreamEntry(host, key, pin if pin in PINS else None, quiet, found))
     return tuple(streams)
 
 
@@ -578,6 +647,96 @@ def _quiet_hours(value: object, place: str, problems: _Problems) -> tuple[QuietE
             # The one form a file is read as and written in, whatever order its days came in.
             found.append(
                 QuietEntry(day_names(weekdays_of(days)), clock_of(start_minute_of(start)), minutes)
+            )
+    return tuple(found)
+
+
+def _routines(value: object, place: str, problems: _Problems) -> tuple[RoutineEntry, ...]:
+    found: list[RoutineEntry] = []
+    entries = _entries(value, f"{place}.routines", problems)
+    if len(entries) > 1:
+        problems.add(f"{place}.routines", ROUTINE_ONE)
+    for where, entry in entries:
+        _only(entry, _ROUTINE_FIELDS, where, problems)
+        name, every, days = entry.get("name"), entry.get("every_minutes"), entry.get("days")
+        at, tolerance = entry.get("at"), entry.get("tolerance_minutes")
+        usual, on_miss = entry.get("usual_minutes"), entry.get("on_miss")
+        clock, offset = entry.get("clock", "local"), entry.get("offset_minutes")
+        valid = True
+        if clock not in ("local", "utc", "either"):
+            problems.add(f"{where}.clock", ROUTINE_CLOCK)
+            valid = False
+        elif (clock == "either") != (offset is not None) or not (
+            offset is None or (type(offset) is int and -720 <= offset <= 840)
+        ):
+            problems.add(f"{where}.offset_minutes", ROUTINE_OFFSET)
+            valid = False
+        if (sentence := routine_name_problem(name)) is not None:
+            problems.add(f"{where}.name", sentence)
+            valid = False
+        if not (type(every) is int and every in ROUTINE_PERIODS):
+            problems.add(f"{where}.every_minutes", ROUTINE_EVERY)
+            valid = False
+        listed = (
+            isinstance(days, list)
+            and days
+            and all(isinstance(day, str) and day in DAY_NAMES for day in days)
+            and len(set(days)) == len(days)
+        )
+        if not listed or (
+            type(every) is int
+            and every in ROUTINE_PERIODS
+            and isinstance(days, list)
+            and (
+                (every < DAY_MINUTES and len(days) != len(DAY_NAMES))
+                or (every == WEEK_MINUTES and len(days) != 1)
+            )
+        ):
+            problems.add(f"{where}.days", ROUTINE_DAYS)
+            valid = False
+        if not (
+            isinstance(at, str)
+            and _CLOCK.fullmatch(at)
+            and not (
+                type(every) is int
+                and every in ROUTINE_PERIODS
+                and every < DAY_MINUTES
+                and start_minute_of(at) >= every
+            )
+        ):
+            problems.add(f"{where}.at", ROUTINE_AT)
+            valid = False
+        if not (type(tolerance) is int and 1 <= tolerance <= MAX_TOLERANCE):
+            problems.add(f"{where}.tolerance_minutes", ROUTINE_TOLERANCE)
+            valid = False
+        if not (type(usual) is int and 1 <= usual <= DAY_MINUTES):
+            problems.add(f"{where}.usual_minutes", ROUTINE_USUAL)
+            valid = False
+        if on_miss not in ON_MISS:
+            problems.add(f"{where}.on_miss", ROUTINE_ON_MISS)
+            valid = False
+        if (
+            valid
+            and isinstance(name, str)
+            and isinstance(every, int)
+            and isinstance(days, list)
+            and isinstance(at, str)
+            and isinstance(tolerance, int)
+            and isinstance(usual, int)
+            and isinstance(on_miss, str)
+        ):
+            found.append(
+                RoutineEntry(
+                    name.strip(),
+                    every,
+                    day_names(weekdays_of(days)),
+                    at,
+                    tolerance,
+                    usual,
+                    on_miss,
+                    str(clock),
+                    offset if isinstance(offset, int) else None,
+                )
             )
     return tuple(found)
 

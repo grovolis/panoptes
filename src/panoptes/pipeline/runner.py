@@ -22,21 +22,21 @@ import time
 import traceback
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, tzinfo
+from datetime import UTC, datetime, tzinfo
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
-import regex
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
-from panoptes.pipeline import patterns
+from panoptes.pipeline.bursts import WHOLE, Gather
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
+from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
     RHYTHM_SEVERITIES,
     Policy,
@@ -56,6 +56,7 @@ from panoptes.pipeline.observations import (
     stream_changes,
 )
 from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.routines import overrun_after_ms
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.sources.base import (
@@ -70,8 +71,10 @@ from panoptes.sources.base import (
     StreamInfo,
     UsesSettings,
 )
-from panoptes.store import maintenance, quiet_hours
+from panoptes.store import bursts as burst_store
+from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
+from panoptes.store import routines as routine_store
 from panoptes.store.model import link_calls
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.pipeline import (
@@ -88,6 +91,7 @@ from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
 from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
 from panoptes.triage.request import Sample
+from panoptes.triage.story_pass import StoryTally, story_pass
 from panoptes.triage.tidy import TAKEN_OVER as TIDY_TAKEN_OVER
 from panoptes.triage.tidy import TidyTally, tidy_pass
 
@@ -97,8 +101,6 @@ _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
 _STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
-# Ignore patterns are user-written; reading only the start of an event bounds what one costs.
-_IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
 # What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
 # more than anyone reads or a model should be sent.
@@ -149,6 +151,8 @@ class RunSummary:
     errors: tuple[str, ...]
     # Distinct problems past a stream's cap on new issues, counted but not made issues.
     problems_not_recorded: int = 0
+    # Bursts of patterns past a stream's daily cap on them, counted but not written.
+    bursts_not_recorded: int = 0
     # What triage did: issues the model gave a verdict, what it cost in millionths of a dollar,
     # and the digest items and alerts the verdicts made.
     triaged: int = 0
@@ -171,17 +175,24 @@ class _Tally:
     # Issues left alone because the clock is behind the time they were last seen.
     clock_behind: int = 0
     problems_not_recorded: int = 0
+    bursts_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
+    # The issues that began in the pass, for the rule of stories to judge once all are read.
+    began: list[int] = field(default_factory=list)
     triage: TriageTally | None = None
     tidy: TidyTally | None = None
+    # The stories an issue joined or formed in the pass, and what wording them did.
+    grew: set[int] = field(default_factory=set)
+    story: StoryTally | None = None
+
+    def _steps(self) -> tuple[TriageTally | TidyTally | StoryTally, ...]:
+        return tuple(step for step in (self.triage, self.tidy, self.story) if step is not None)
 
     def cost_micro(self) -> int:
-        return sum(step.cost_micro for step in (self.triage, self.tidy) if step is not None)
+        return sum(step.cost_micro for step in self._steps())
 
     def calls(self) -> tuple[int, ...]:
-        return tuple(
-            call for step in (self.triage, self.tidy) if step is not None for call in step.calls
-        )
+        return tuple(call for step in self._steps() for call in step.calls)
 
     def add(self, other: _Tally) -> None:
         self.events_read += other.events_read
@@ -192,17 +203,9 @@ class _Tally:
         self.truncated_streams += other.truncated_streams
         self.clock_behind += other.clock_behind
         self.problems_not_recorded += other.problems_not_recorded
+        self.bursts_not_recorded += other.bursts_not_recorded
         self.errors += other.errors
-
-
-@dataclass
-class _RuleUse:
-    """What the regex rules have cost this run, across its streams."""
-
-    # Rules that ran out of time, or cannot be used, passed over for the rest of the run.
-    passed_over: set[int] = field(default_factory=set)
-    # Seconds each rule has spent matching.
-    spent: dict[int, float] = field(default_factory=dict)
+        self.began += other.began
 
 
 @dataclass
@@ -228,7 +231,7 @@ class _Run:
     quiet_open: list[quiet_hours.Open] = field(default_factory=list, compare=False)
     zone: tzinfo = UTC
     # Only the worker thread of one stream at a time touches it.
-    rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
+    rule_use: RuleUse = field(default_factory=RuleUse, compare=False)
     # For each source, filled as its streams are committed.
     seen: dict[int, _Seen] = field(default_factory=dict, compare=False)
 
@@ -261,6 +264,8 @@ class _Group:
     level: Level | None = None
     count: int = 0
     latest_ms: int = 0
+    # The time of its first line in the batch, which is when its issue began if it begins now.
+    earliest_ms: int | None = None
     hours: Counter[int] = field(default_factory=Counter)
     # The context lines of the kept samples, by their place in the batch.
     context: dict[int, tuple[str, ...]] = field(default_factory=dict)
@@ -268,6 +273,8 @@ class _Group:
     def add(self, pick: _Pick, level: Level | None, keep_first: int) -> None:
         self.count += 1
         self.latest_ms = max(self.latest_ms, pick.at_ms)
+        if self.earliest_ms is None or pick.at_ms < self.earliest_ms:
+            self.earliest_ms = pick.at_ms
         self.hours[_hour(pick.at_ms)] += 1
         if level is not None and (self.level is None or level > self.level):
             self.level = level
@@ -333,6 +340,7 @@ async def run_once(
         except Exception as exc:
             tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
         if run is not None:
+            await _tell_stories(engine, tally, started_ms)
             # A pass cut short, by an error or by losing its lease, leaves its issues new for the
             # next pass to settle.
             tally.triage = await triage_pass(
@@ -365,6 +373,20 @@ async def run_once(
             # stay true after a long pass.
             planned_ms = started_ms + int((time.monotonic() - clock) * 1000)
             completed = await _plan_alerts(engine, run, planned_ms, tally)
+            if completed:
+                # After the alerts, so that no alert waits on a story's words.
+                tally.story = await story_pass(
+                    engine,
+                    box,
+                    now_ms=started_ms,
+                    run_id=None,
+                    grew=tally.grew,
+                    redactor=run.redactor,
+                    dry_run_sink=dry_run_sink,
+                    dry_run=dry_run,
+                    renew=functools.partial(_still_held, run),
+                )
+                tally.errors += tally.story.errors
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -374,6 +396,24 @@ async def run_once(
     return _summary(
         run_id, started_ms, finished_ms, tally, completed=completed and run_id is not None
     )
+
+
+async def _tell_stories(engine: AsyncEngine, tally: _Tally, now_ms: int) -> None:
+    """Judge what began in the pass once every source is read, since the rule groups issues across
+    hosts, and say which stories are over. A failure costs the pass its stories and nothing else."""
+    try:
+        # The names each issue holds are found in a thread, and before the write transaction
+        # opens, as a batch's text is, since a cascade can bring many issues at once.
+        async with engine.connect() as conn:
+            wanted = set(tally.began) | set(await stories.first_pass_ids(conn, now_ms=now_ms))
+            texts = await stories.read_texts(conn, wanted, now_ms=now_ms)
+        named = await asyncio.to_thread(stories.name_hosts, texts)
+        async with engine.begin() as conn:
+            tally.grew = await stories.first_pass(conn, now_ms=now_ms, named=named)
+            tally.grew |= await stories.judge_began(conn, tally.began, now_ms=now_ms, named=named)
+            await stories.settle(conn, now_ms=now_ms)
+    except Exception as exc:
+        tally.errors.append(f"Stories were not told. {_sentence(exc, 'the stories')}")
 
 
 async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tally) -> bool:
@@ -452,6 +492,7 @@ def _summary(
         truncated_streams=tally.truncated_streams,
         errors=tuple(tally.errors),
         problems_not_recorded=tally.problems_not_recorded,
+        bursts_not_recorded=tally.bursts_not_recorded,
         triaged=0 if triaged is None else triaged.triaged,
         model_cost_micro=tally.cost_micro(),
         digest_items=0 if triaged is None else triaged.digest_items,
@@ -962,10 +1003,95 @@ async def _record_stream(
             if _floods(batch, run.settings):
                 observations.append(_flood(run.settings, info.kind))
         # A read cut short is still catching up, and its last event says nothing about now.
-        elif await _is_silent(conn, run, stream_id):
+        elif not await _routine_expects_quiet(conn, run, stream_id) and await _is_silent(
+            conn, run, stream_id
+        ):
             observations.append(_silent(run.settings, info.kind))
-    await _apply_observations(conn, run, source, stream_id, observations, tally)
+    keep: set[str] = set()
+    if info.ignored:
+        # An ignored container has opted out of being watched, its routines included.
+        pass
+    elif batch is not None and not batch.truncated and not batch.unavailable:
+        observations += await _routines(conn, run, source, stream_id, observations)
+    else:
+        # Not judged on a read that did not reach now, so what the routines raised stands.
+        keep = {
+            issue.key
+            for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation")
+            if issue.key.startswith(
+                (f"obs:{routine_store.MISSED}:", f"obs:{routine_store.OVERRAN}:")
+            )
+        }
+    await _apply_observations(conn, run, source, stream_id, observations, tally, keep)
     return tally
+
+
+async def _routine_expects_quiet(conn: AsyncConnection, run: _Run, stream_id: int) -> bool:
+    """Whether a routine of the stream runs less often than the silence check's hours, in which
+    case the routine knows when to hear from it and the check does not run."""
+    period = await routine_store.longest_period(conn, stream_id)
+    return period is not None and period > run.settings.silence_after_hours * 60
+
+
+async def _routines(
+    conn: AsyncConnection,
+    run: _Run,
+    source: StoredSource,
+    stream_id: int,
+    raised: Sequence[Observation],
+) -> list[Observation]:
+    """What the stream's routines say once their slots are judged: a run far longer than usual,
+    or a run that did not come, which an open silence of the stream stands for instead."""
+    judged = await routine_store.judge_stream(conn, stream_id, run.now_ms, run.zone)
+    if not judged:
+        return []
+    silent = any(o.key == "silent" for o in raised) or any(
+        issue.key == "obs:silent"
+        for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation")
+    )
+    found = []
+    for one in judged:
+        name = one.stream_name[:1].upper() + one.stream_name[1:]
+        missed_key, overran_key = routine_store.observation_keys(one.routine.id)
+        usual = one.routine.usual_minutes
+        going = one.running
+        if going is not None and going.start_ms is not None:
+            lasted = run.now_ms - going.start_ms
+            if lasted >= overrun_after_ms(usual):
+                found.append(
+                    Observation(
+                        overran_key,
+                        f"{name} running far longer than usual",
+                        f"Running for {_lasting(lasted)}; it usually takes {usual}.",
+                        hard_rule=False,
+                        # The trouble began with the run, so that it joins what began then.
+                        began_ms=going.start_ms,
+                    )
+                )
+        elif one.missed is not None and not silent:
+            expected = datetime.fromtimestamp(one.missed.slot_ms / 1000, run.zone)
+            found.append(
+                Observation(
+                    missed_key,
+                    f"{name} was missed",
+                    f"No run began by {expected:%H:%M} on {expected:%A}, within "
+                    f"{one.routine.schedule.tolerance_minutes + one.routine.schedule.grace_minutes}"
+                    " minutes of when it usually does.",
+                    hard_rule=False,
+                )
+            )
+    return found
+
+
+def _lasting(ms: int) -> str:
+    minutes = ms // 60_000
+    hours, rest = divmod(minutes, 60)
+    words = []
+    if hours:
+        words.append(f"{hours} {'hour' if hours == 1 else 'hours'}")
+    if rest or not hours:
+        words.append(f"{rest} {'minute' if rest == 1 else 'minutes'}")
+    return " ".join(words)
 
 
 def _note_maintenance(
@@ -1064,6 +1190,8 @@ class _Sorted:
     candidates: int = 0
     latest_ms: int | None = None
     patterns: dict[str, PatternCount] = field(default_factory=dict)
+    # The bursts of the stream as a whole.
+    bursts: Gather = field(default_factory=Gather)
     # Events and candidates per hour of event time.
     hours: dict[int, tuple[int, int]] = field(default_factory=dict)
     groups: dict[str, _Group] = field(default_factory=dict)
@@ -1102,12 +1230,15 @@ def _sort(
         out.events += 1
         out.latest_ms = at_ms if out.latest_ms is None else max(out.latest_ms, at_ms)
         out.patterns[fp] = _counted(out.patterns.get(fp), event.level, at_ms)
+        # Only the stream's bursts: a pattern's would be read only by pattern routines, which are
+        # not built, and they turn on with them, starting with no history.
+        out.bursts.add(WHOLE, at_ms)
         events, candidates = out.hours.get(_hour(at_ms), (0, 0))
         out.hours[_hour(at_ms)] = (events + 1, candidates + candidate)
         if not candidate:
             continue
         out.candidates += 1
-        rule_id = _ignored_by(rules, fp, title, text, run.rule_use, out)
+        rule_id = ignored_by(rules, fp, title, text, run.rule_use)
         if rule_id is not None:
             out.ignored.add(fp)
             out.matched[rule_id] = out.matched.get(rule_id, 0) + 1
@@ -1116,6 +1247,9 @@ def _sort(
         if group is None:
             group = out.groups[fp] = _Group(title, [], deque(maxlen=settings.samples_recent))
         group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
+    # Marked in the stream's transaction, so taken from the run's tally of them here.
+    out.timed_out, run.rule_use.timed_out = run.rule_use.timed_out, []
+    out.unusable, run.rule_use.unusable = run.rule_use.unusable, []
     if in_order:
         # Only for the samples kept, which are known once the whole batch is sorted.
         for group in out.groups.values():
@@ -1206,8 +1340,9 @@ async def _record_logs(
     tally.candidates += sorted_.candidates
     tally.patterns += len(sorted_.ignored | groups.keys())
     tally.known_or_ignored += len(sorted_.ignored - groups.keys())
-    await store.add_patterns(
-        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream
+    found = sorted_.bursts.found
+    closed = await store.add_patterns(
+        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
@@ -1249,7 +1384,10 @@ async def _record_logs(
         read_whole=not (catching_up or unavailable),
     )
     if sorted_.latest_ms is not None:
-        await store.save_last_event(conn, stream_id, sorted_.latest_ms)
+        whole = await store.save_last_event(
+            conn, stream_id, sorted_.latest_ms, found.get(WHOLE, ())
+        )
+        tally.bursts_not_recorded += await burst_store.add_bursts(conn, stream_id, whole, closed)
     return not_recorded
 
 
@@ -1272,57 +1410,6 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
         min(previous.first_seen_ms, at_ms),
         max(previous.last_seen_ms, at_ms),
     )
-
-
-def _ignored_by(
-    rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
-) -> int | None:
-    if rules.whole_stream is not None:
-        return rules.whole_stream
-    if fp in rules.fingerprints:
-        return rules.fingerprints[fp]
-    if title in rules.titles:
-        return rules.titles[title]
-    head = text[:_IGNORE_REGEX_CHARS]
-    for rule in rules.regexes:
-        if rule.id in use.passed_over:
-            continue
-        compiled = _compiled(rule.pattern)
-        if compiled is None:
-            use.passed_over.add(rule.id)
-            out.unusable.append(rule.id)
-            continue
-        started = time.perf_counter()
-        try:
-            found = patterns.search(compiled, head)
-        except TimeoutError:
-            found = None
-        # Each line is held to a limit of its own, and the run to a budget for each rule, so
-        # that a pattern just under the limit on every line cannot hold the run either.
-        spent = use.spent[rule.id] = use.spent.get(rule.id, 0.0) + time.perf_counter() - started
-        # Whether or not it matched: a pattern that matches slowly costs the run as much.
-        if found is None or spent > patterns.RULE_BUDGET_S:
-            use.passed_over.add(rule.id)
-            out.timed_out.append(rule.id)
-            # Neither the pattern nor the line: both may be what the owner would rather not log.
-            logger.warning(
-                "Ignore rule %d took too long on log lines, so it is passed over for the rest "
-                "of the run.",
-                rule.id,
-            )
-        if found:
-            return rule.id
-    return None
-
-
-@functools.lru_cache(maxsize=1024)
-def _compiled(pattern: str) -> regex.Pattern[str] | None:
-    try:
-        return patterns.compile_user_pattern(pattern)
-    except patterns.PatternProblem:
-        # Cached, so this is said once and not for every event.
-        logger.warning("An ignore rule's pattern cannot be used, so the rule is passed over.")
-        return None
 
 
 # --- issues ------------------------------------------------------------------------------------
@@ -1355,6 +1442,7 @@ async def _observe_issue(
     tally: _Tally,
     *,
     hard_rule: bool = False,
+    began_ms: int | None = None,
 ) -> tuple[list[Transition], bool] | None:
     """Count a group into its issue; return the transitions and whether the issue is muted, or
     None if the issue was left alone because the clock is behind it."""
@@ -1368,6 +1456,9 @@ async def _observe_issue(
         occurrences=group.count,
         last_hour_count=this_hour,
         policy=run.policy,
+        # A finding of a source's own has no line of its own, so it begins at the pass, unless
+        # it knows when what it found began.
+        first_line_ms=group.earliest_ms if key.kind == "log" else began_ms,
     )
     observed = replace(observed, baseline_per_hour=rate)
     if stored is None:
@@ -1395,6 +1486,8 @@ async def _observe_issue(
         keep_recent=run.settings.samples_recent,
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
+    if stored is None or observed.began_ms != stored.state.began_ms:
+        tally.began.append(issue_id)
     if _BEGAN.intersection(transitions):
         window_id = await maintenance.link_issue(
             conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule
@@ -1536,6 +1629,7 @@ async def _raise_observation(
         {},
         tally,
         hard_rule=observation.hard_rule,
+        began_ms=observation.began_ms,
     )
     if seen is not None and _NEW.intersection(seen[0]):
         tally.new_issues += 1
@@ -1548,10 +1642,11 @@ async def _apply_observations(
     stream_id: int | None,
     raised: Sequence[Observation],
     tally: _Tally,
+    keep: Collection[str] = (),
 ) -> None:
     for observation in raised:
         await _raise_observation(conn, run, source, stream_id, observation, tally)
-    keys = {f"obs:{o.key}" for o in raised}
+    keys = {f"obs:{o.key}" for o in raised} | set(keep)
     for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation"):
         if issue.key not in keys:
             await _quiet(conn, run, issue, tally)

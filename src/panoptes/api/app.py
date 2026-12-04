@@ -19,8 +19,10 @@ from panoptes.api import (
     diagnostics,
     digests,
     facts,
+    handled,
     health,
     heartbeat,
+    history,
     hosts,
     issues,
     learning,
@@ -31,7 +33,9 @@ from panoptes.api import (
     passkeys,
     quiet_hours,
     rebuild,
+    routines,
     setup,
+    stories,
     streams,
     suggestions,
 )
@@ -283,11 +287,15 @@ def create_app(
     app.include_router(diagnostics.router)
     app.include_router(digests.router)
     app.include_router(facts.router)
+    app.include_router(handled.router)
+    app.include_router(history.router)
     app.include_router(issues.router)
     app.include_router(learning.router)
     app.include_router(logs.router)
     app.include_router(maintenance.router)
     app.include_router(quiet_hours.router)
+    app.include_router(routines.router)
+    app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
     if settings.web_dir is not None:

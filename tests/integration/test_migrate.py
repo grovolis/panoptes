@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0027"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -506,7 +506,15 @@ def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -
     upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn:
         pending = {row[1]: row for row in conn.execute("PRAGMA table_info(pending_streams)")}
-        assert list(pending) == ["source_id", "key", "pin", "rules", "quiet_hours", "facts"]
+        assert list(pending) == [
+            "source_id",
+            "key",
+            "pin",
+            "rules",
+            "quiet_hours",
+            "facts",
+            "routines",
+        ]
         assert pending["rules"][3] == 1 and pending["rules"][4] == "'[]'"
         assert pending["pin"][3] == 0
         assert [pending[c][5] for c in ("source_id", "key")] == [1, 2]
@@ -739,7 +747,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
             )
         )
         issues = conn.execute("SELECT * FROM issues ORDER BY id").fetchall()
-    upgrade_to_head(db, KEY)
+    upgrade_to(db, "0023")
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(quiet_hours)")}
@@ -816,7 +824,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0027"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -872,7 +880,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0027"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -916,7 +924,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0027"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1064,3 +1072,254 @@ def test_upgrading_to_0019_keeps_every_issue_its_children_and_its_ids(tmp_path: 
         conn.execute("DELETE FROM issues WHERE id = 2")
         assert conn.execute("SELECT issue_id FROM issue_hours").fetchall() == [(1,)]
         assert conn.execute("SELECT count(*) FROM alert_queue").fetchone() == (0,)
+
+
+def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0024")
+    source = (
+        "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms, last_ok_ms,"
+        " unreachable_since_ms) VALUES ('docker_agent', ?, '{}', 1, 1, ?, ?)"
+    )
+    issue = (
+        "INSERT INTO issues (source_id, stream_id, kind, key, title, status, first_seen_ms,"
+        " last_seen_ms, count, episode_started_ms, returns) VALUES (?, NULL, 'observation', ?,"
+        " 't', ?, 1, 1, 1, 1, '[]')"
+    )
+    event = "INSERT INTO issue_events (issue_id, at_ms, type, detail) VALUES (?, ?, ?, '{}')"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        # alpha was out twice and is back; beta is out now, since before its issue was raised;
+        # gamma's issue is open though it was read again at 900.
+        conn.execute(source, ("alpha", 5_000, None))
+        conn.execute(source, ("beta", 100, 400))
+        conn.execute(source, ("gamma", 900, None))
+        # delta was out of reach when it was turned off, and is not read now.
+        conn.execute(source, ("delta", 100, 300))
+        conn.execute("UPDATE sources SET enabled = 0 WHERE name = 'delta'")
+        conn.execute(issue, (1, "obs:unreachable", "resolved"))
+        conn.execute(issue, (2, "obs:unreachable", "open"))
+        conn.execute(issue, (3, "obs:unreachable", "open"))
+        conn.execute(issue, (1, "obs:disk", "resolved"))
+        conn.execute(issue, (4, "obs:unreachable", "open"))
+        for issue_id, at_ms, type_ in (
+            (1, 100, "created"),
+            (1, 200, "alert_sent"),
+            (1, 300, "resolved"),
+            (1, 1_000, "returned"),
+            (1, 1_500, "resolved"),
+            (2, 600, "created"),
+            (3, 700, "created"),
+            (4, 50, "created"),
+            (4, 60, "resolved"),
+            (5, 350, "created"),
+        ):
+            conn.execute(event, (issue_id, at_ms, type_))
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(outages)")}
+        assert list(columns) == ["id", "source_id", "start_ms", "end_ms"]
+        assert [columns[name][3] for name in ("source_id", "start_ms", "end_ms")] == [1, 1, 0]
+        keys = {
+            (row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(outages)")
+        }
+        assert keys == {("sources", "source_id", "CASCADE")}
+        names = {row[1] for row in conn.execute("PRAGMA index_list(outages)")}
+        assert {"ix_outages_source_id", "ux_outages_open"} <= names
+        assert conn.execute(
+            "SELECT source_id, start_ms, end_ms FROM outages ORDER BY source_id, start_ms"
+        ).fetchall() == [(1, 100, 300), (1, 1_000, 1_500), (2, 400, None), (3, 700, 900)]
+        # One period open at a time for each host.
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO outages (source_id, start_ms) VALUES (2, 800)")
+        conn.execute("DELETE FROM sources WHERE id = 1")
+        assert conn.execute("SELECT count(*) FROM outages WHERE source_id = 1").fetchone() == (0,)
+    command.downgrade(_config(db, KEY), "0024")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert "outages" not in tables
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0027"
+
+
+def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0025")
+    insert = (
+        "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, last_seen_ms,"
+        " count, episode_started_ms, escalated_ms, returns)"
+        " VALUES (1, 'log', ?, 'T', 'open', 1, 900, 1, ?, ?, '[]')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        # Began at 100; began at 200 and got worse at 300; got worse in an earlier episode.
+        conn.execute(insert, ("a", 100, None))
+        conn.execute(insert, ("b", 200, 300))
+        conn.execute(insert, ("c", 500, 400))
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        assert conn.execute("SELECT id, onset_ms FROM issues ORDER BY id").fetchall() == [
+            (1, 100),
+            (2, 300),
+            (3, 500),
+        ]
+        names = {row[1] for row in conn.execute("PRAGMA index_list(issues)")}
+        assert "ix_issues_onset_ms" in names
+        stories = {row[1]: row for row in conn.execute("PRAGMA table_info(stories)")}
+        assert list(stories) == [
+            "id",
+            "began_ms",
+            "title",
+            "cause",
+            "related",
+            "written_ms",
+            "written_members",
+            "wordings",
+            "tries",
+            "resolved_ms",
+            "created_ms",
+        ]
+        members = {row[1]: row for row in conn.execute("PRAGMA table_info(story_members)")}
+        assert list(members) == ["story_id", "issue_id", "onset_ms", "joined_by", "named_source_id"]
+        assert [members[n][5] for n in ("story_id", "issue_id", "onset_ms")] == [1, 2, 3]
+        keys = {
+            (row[2], row[3], row[6])
+            for row in conn.execute("PRAGMA foreign_key_list(story_members)")
+        }
+        assert keys == {
+            ("stories", "story_id", "CASCADE"),
+            ("issues", "issue_id", "CASCADE"),
+            ("sources", "named_source_id", "SET NULL"),
+        }
+        assert conn.execute(
+            "SELECT value FROM settings WHERE key = 'stories:first_pass'"
+        ).fetchall()
+        conn.execute("INSERT INTO stories (began_ms, created_ms) VALUES (100, 900)")
+        conn.execute(
+            "INSERT INTO story_members (story_id, issue_id, onset_ms, joined_by, named_source_id)"
+            " VALUES (1, 1, 100, 'names', 1)"
+        )
+        conn.execute("DELETE FROM sources WHERE id = 1")
+        # The issues go with their source and their memberships with them; the story stays for
+        # housekeeping.
+        assert conn.execute("SELECT count(*) FROM story_members").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM stories").fetchone() == (1,)
+    command.downgrade(_config(db, KEY), "0025")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"stories", "story_members"} & tables
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+        assert "onset_ms" not in columns
+        assert not conn.execute(
+            "SELECT key FROM settings WHERE key = 'stories:first_pass'"
+        ).fetchall()
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0027"
+
+
+def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0026")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        conn.execute(
+            "INSERT INTO streams (source_id, key, name, container_id, image, image_id,"
+            " created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms,"
+            " last_listed_ms, last_event_ms) VALUES (1, 'k', 'backup', 'c', 'i', 'i', 1,"
+            " 'json-file', 'running', 0, '[]', 1, 1, 500)"
+        )
+        conn.execute(
+            "INSERT INTO patterns (stream_id, fingerprint, count, first_seen_ms, last_seen_ms)"
+            " VALUES (1, 'ab', 3, 1, 500)"
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        # Left empty, so that the first line after the upgrade begins a burst.
+        assert conn.execute("SELECT burst_start_ms, burst_lines FROM streams").fetchall() == [
+            (None, None)
+        ]
+        assert conn.execute("SELECT burst_start_ms, burst_lines FROM patterns").fetchall() == [
+            (None, None)
+        ]
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "routines" in pending
+        bursts = [row[1] for row in conn.execute("PRAGMA table_info(bursts)")]
+        assert bursts == ["id", "stream_id", "fingerprint", "start_ms", "end_ms", "lines"]
+        names = {row[1] for row in conn.execute("PRAGMA index_list(bursts)")}
+        assert {"ix_bursts_stream_id_fingerprint_start_ms", "ix_bursts_start_ms"} <= names
+        routines = [row[1] for row in conn.execute("PRAGMA table_info(routines)")]
+        assert routines == [
+            "id",
+            "source_id",
+            "stream_id",
+            "fingerprint",
+            "members",
+            "name",
+            "period_minutes",
+            "weekdays",
+            "phase_minute",
+            "tolerance_minutes",
+            "frame",
+            "learned_offset_minutes",
+            "usual_minutes",
+            "long_minutes",
+            "on_miss",
+            "origin",
+            "suggestion_id",
+            "created_ms",
+            "judged_ms",
+        ]
+        runs = {row[1]: row for row in conn.execute("PRAGMA table_info(routine_runs)")}
+        assert list(runs) == ["routine_id", "slot_ms", "start_ms", "end_ms", "state"]
+        assert [runs[n][5] for n in ("routine_id", "slot_ms")] == [1, 2]
+        conn.execute(
+            "INSERT INTO bursts (stream_id, fingerprint, start_ms, end_ms, lines)"
+            " VALUES (1, '', 100, 200, 4)"
+        )
+        routine = (
+            "INSERT INTO routines (source_id, stream_id, fingerprint, members, name,"
+            " period_minutes, weekdays, phase_minute, tolerance_minutes, usual_minutes,"
+            " long_minutes, on_miss, origin, created_ms) VALUES (1, 1, '', '[]', 'Backup', 1440,"
+            " 127, 1150, 10, 40, 55, 'digest', 'suggestion', 1)"
+        )
+        conn.execute(routine)
+        # One routine for a stream and fingerprint.
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(routine)
+        conn.execute(
+            "INSERT INTO routine_runs (routine_id, slot_ms, start_ms, end_ms, state)"
+            " VALUES (1, 100, 100, 200, 'ok')"
+        )
+        conn.execute("DELETE FROM streams WHERE id = 1")
+        for table in ("bursts", "routines", "routine_runs"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)  # noqa: S608
+        conn.execute(
+            "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, status,"
+            " created_ms) VALUES ('routine', 'stream:1', 't', 'w', '{}', '{}', 'accepted', 1),"
+            " ('quiet_hours', 'stream:1', 't', 'w', '{}', '{}', 'open', 1)"
+        )
+    command.downgrade(_config(db, KEY), "0026")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"bursts", "routines", "routine_runs"} & tables
+        for table in ("streams", "patterns"):
+            columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            assert not {"burst_start_ms", "burst_lines"} & columns
+        # No Undo is left naming a routine that is gone.
+        assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("quiet_hours",)]
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "routines" not in pending
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0027"

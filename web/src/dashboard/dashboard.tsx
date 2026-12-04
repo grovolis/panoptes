@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { clock, count, midnight, plural } from "../format";
+import { clock, count, every, plural } from "../format";
 import { LearningNote, type LearningSource } from "../learning-note";
-import { MaintenanceLines, useMaintenance } from "../maintenance";
+import { useMaintenance } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 import type { Pin, PinOrigin } from "../issues/issue";
-import { Link } from "../router";
+import { Link, navigate, useQuery } from "../router";
 import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
 import type { RunTiming } from "../run";
-import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
-import { Funnel } from "./funnel";
-import { type LanesBody, useLanes } from "./hosts";
-import {
-  type HostsView,
-  HostsSection,
-  useHostsView,
-  ViewSwitch,
-  viewHours,
-} from "./lanes";
-import { NeedsTable } from "./needs";
+import { Button, ErrorAlert, messageOf, PageHead, Select, State } from "../ui";
+import { Chosen } from "./chosen";
+import { Day, useHandled } from "./day";
+import { useLanes } from "./hosts";
+import { Timeline, useTimeline } from "./timeline";
+import { issueName, type Range, rangeHours } from "./timeline-model";
 
 export type Ref = { id: number; name: string };
 
@@ -52,6 +47,8 @@ export type Need = {
   // The key of the group this row stands for, and how many issues it holds.
   fold: string | null;
   folded: number;
+  // The model's name for the problem, where it gave one.
+  topic?: string | null;
 };
 
 export type StreamView = {
@@ -66,6 +63,12 @@ export type StreamView = {
   error: string | null;
   pin: Pin | null;
   pin_origin: PinOrigin | null;
+  // What runs: a container's image, or the label of a Home Assistant part.
+  image?: string;
+  // Home Assistant's own version of the part; null for a container.
+  version?: string | null;
+  first_seen_ms?: number;
+  last_listed_ms?: number;
 };
 
 export type SourceView = {
@@ -80,6 +83,9 @@ export type SourceView = {
   last_read_ms: number | null;
   open_issues: number;
   learning_until_ms: number;
+  created_ms?: number;
+  // Docker's and the kernel's, as the host last said them.
+  versions?: Record<string, string>;
   streams: StreamView[];
 };
 
@@ -110,6 +116,13 @@ export type DashboardBody = {
 };
 
 type Loaded = { body: DashboardBody; at: number };
+
+const H = 3_600_000;
+
+// The start of the first of the 24 clock hours the timeline draws.
+function firstHour(now: number): number {
+  return now - (now % H) - 23 * H;
+}
 
 // How long a read may take before it is given up, so that a hub that has
 // stopped answering cannot hold back every later refresh.
@@ -156,9 +169,11 @@ function useDashboard(
       controller.abort();
     }, READ_TIMEOUT_MS);
     try {
+      // The day's figures are those of the timeline's 24 clock hours, so that
+      // its strip and the figures under it agree.
       const body = await api<DashboardBody>(
         "GET",
-        `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
+        `/api/dashboard?day_start_ms=${String(firstHour(Date.now()))}`,
         undefined,
         controller.signal,
       );
@@ -249,8 +264,8 @@ function sentence(verdict: Verdict): string {
       return "Nothing needs you.";
     case "attention":
       return verdict.needs === 1
-        ? "1 issue needs you."
-        : `${count(verdict.needs)} issues need you.`;
+        ? "One thing needs you."
+        : `${count(verdict.needs)} things need you.`;
     case "learning":
       return "Learning what normal looks like.";
     case "reading":
@@ -260,31 +275,72 @@ function sentence(verdict: Verdict): string {
   }
 }
 
-// The line under the title already says when the hub read and reads next.
-function Explanation(props: { verdict: Verdict; needs: Need[] }) {
-  const { verdict } = props;
+// "5 hosts and 96 services, read every 5 minutes. Last read 22:47."
+function readLine(verdict: Verdict, intervalS: number, now: number): string {
+  const what = `${plural(verdict.sources, "host")} and ${plural(verdict.streams, "service")}, read every ${every(intervalS)}.`;
+  const next = verdict.next_run_ms;
+  if (verdict.last_run_ms === null) {
+    const first =
+      next === null ? "" : ` The first is due at ${clock(next, now)}.`;
+    return `${what} No run has finished yet.${first}`;
+  }
+  return `${what} Last read ${clock(verdict.last_run_ms, now)}.`;
+}
+
+// The line under the verdict: what needs the owner, with the way to it on
+// the timeline, or what is watched and when it was read.
+function Context(props: {
+  body: DashboardBody;
+  now: number;
+  onShow: (id: string) => void;
+}) {
+  const { verdict, needs } = props.body;
   switch (verdict.state) {
-    case "quiet":
-      return null;
     case "attention": {
-      const down = props.needs.filter((n) => n.reason === "unreachable").length;
-      if (down === 0) return null;
+      const first = needs[0];
+      if (first === undefined) return null;
+      const more = verdict.needs - 1;
+      const down = needs.filter((n) => n.reason === "unreachable").length;
       return (
-        <p class="muted">
-          {down === 1
-            ? "One host could not be read."
-            : `${count(down)} hosts could not be read.`}
+        <p class="ov-context">
+          {`${issueName({ title: first.title, topic: first.topic ?? null })} on ${first.source.name}. `}
+          {more > 0
+            ? `${plural(more, "more thing")} ${more === 1 ? "needs" : "need"} you. `
+            : "Everything else is quiet. "}
+          {down > 1 && `${count(down)} hosts could not be read. `}
+          {first.issue_id === null ? (
+            <Link href={`/hosts/${String(first.source.id)}`}>Show it</Link>
+          ) : (
+            <a
+              href={`/?issue=${String(first.issue_id)}`}
+              onClick={(event) => {
+                event.preventDefault();
+                props.onShow(`issue:${String(first.issue_id)}`);
+              }}
+            >
+              Show it
+            </a>
+          )}
         </p>
       );
     }
-    case "learning":
-      return null;
     case "reading":
-      return <p class="muted">The first run has not finished yet.</p>;
+      return (
+        <p class="ov-context">
+          {readLine(verdict, props.body.interval_seconds, props.now)} The first
+          run has not finished yet.
+        </p>
+      );
     case "empty":
       return (
-        <p class="muted">
+        <p class="ov-context">
           No host is turned on. See <Link href="/hosts">Hosts</Link>.
+        </p>
+      );
+    default:
+      return (
+        <p class="ov-context">
+          {readLine(verdict, props.body.interval_seconds, props.now)}
         </p>
       );
   }
@@ -310,22 +366,96 @@ function Stale(props: { loaded: Loaded; error: string | null; now: number }) {
   );
 }
 
-// "1 host, 3 streams. Last read 14:05, next 14:10."
-function readLine(verdict: Verdict, now: number): string {
-  const what = `${plural(verdict.sources, "host")}, ${plural(verdict.streams, "stream")}.`;
-  const next = verdict.next_run_ms;
-  if (verdict.last_run_ms === null) {
-    const first =
-      next === null ? "" : ` The first is due at ${clock(next, now)}.`;
-    return `${what} No run has finished yet.${first}`;
-  }
-  const last = `Last read ${clock(verdict.last_run_ms, now)}`;
-  return `${what} ${last}${next === null ? "" : `, next ${clock(next, now)}`}.`;
-}
-
 function recoveryNotice(left: number): string {
   if (left === 0) return "You have no recovery codes left.";
   return `You have ${plural(left, "recovery code")} left.`;
+}
+
+// The address of the overview with one of its two settings changed, the
+// other kept.
+function overviewPath(range: Range, chosen: string | null): string {
+  const query = new URLSearchParams();
+  if (range === 168) query.set("range", "168");
+  const [kind, value] = (chosen ?? "").split(":");
+  if (chosen === "none") query.set("chosen", "none");
+  else if (kind !== undefined && value !== undefined) query.set(kind, value);
+  const text = query.toString();
+  return text === "" ? "/" : `/?${text}`;
+}
+
+// The view and the bar or band chosen on the timeline, kept in the address so
+// that they can be linked to and survive a reload: `issue:12`, `window:3`,
+// "none" once the owner has put down what was chosen, or null for what the
+// page chooses.
+function useView(): {
+  range: Range;
+  chosen: string | null;
+  choose: (id: string) => void;
+  setRange: (range: Range) => void;
+} {
+  const query = useQuery();
+  const range: Range = query.get("range") === "168" ? 168 : 24;
+  const issue = query.get("issue");
+  const window = query.get("window");
+  let chosen: string | null = null;
+  if (issue !== null) chosen = `issue:${issue}`;
+  else if (window !== null) chosen = `window:${window}`;
+  else if (query.get("chosen") === "none") chosen = "none";
+  return {
+    range,
+    chosen,
+    choose: (id) => {
+      navigate(overviewPath(range, id.includes(":") ? id : "none"), {
+        replace: true,
+      });
+    },
+    setRange: (next) => {
+      navigate(overviewPath(next, chosen), { replace: true });
+    },
+  };
+}
+
+function Controls(props: {
+  range: Range;
+  onRange: (range: Range) => void;
+  networks: string[];
+  network: string;
+  onNetwork: (network: string) => void;
+}) {
+  return (
+    <div class="ov-controls">
+      <div class="seg" role="group" aria-label="Period">
+        {([24, 168] as const).map((range) => (
+          <button
+            key={range}
+            type="button"
+            aria-pressed={props.range === range}
+            onClick={() => {
+              props.onRange(range);
+            }}
+          >
+            {range === 24 ? "24 hours" : "7 days"}
+          </button>
+        ))}
+      </div>
+      {props.networks.length > 0 && (
+        <Select
+          aria-label="Network"
+          value={props.network}
+          onChange={(event) => {
+            props.onNetwork(event.currentTarget.value);
+          }}
+        >
+          <option value="">Every network</option>
+          {props.networks.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </Select>
+      )}
+    </div>
+  );
 }
 
 export function Dashboard(props: {
@@ -337,26 +467,67 @@ export function Dashboard(props: {
     props.onNeeds,
     props.onRun,
   );
+  const { range, chosen, choose, setRange } = useView();
   // Read beside the dashboard, not after it, and again with each of its reads.
-  const [view, setView] = useHostsView();
-  const { lanes, failed } = useLanes(viewHours(view), round);
-  const windows = useMaintenance();
+  const { lanes } = useLanes(24, round);
+  const { timeline, failed } = useTimeline(round, rangeHours(range, now));
+  const windows = useMaintenance(range);
+  const handled = useHandled(round);
+  const [network, setNetwork] = useState("");
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
+  const networks = [
+    ...new Set(
+      (body?.sources ?? [])
+        .map((s) => s.network)
+        .filter((n): n is string => n !== null),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+  // What needs the owner is chosen until something else is.
+  const first = body?.needs.find((n) => n.issue_id !== null)?.issue_id ?? null;
+  const drawn = timeline?.issues.some((i) => i.id === first) ?? false;
+  const shown =
+    chosen === "none"
+      ? null
+      : (chosen ?? (first !== null && drawn ? `issue:${String(first)}` : null));
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (shown !== null) choose("none");
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [shown]);
+
   return (
     <>
       <div class="verdict-head">
-        <PageHead
-          title={body === undefined ? "Overview" : sentence(body.verdict)}
-          tab="Overview"
-          meta={body === undefined ? undefined : readLine(body.verdict, now)}
-          lead={
-            body?.verdict.state === "attention" ? (
-              <span class="pulse" aria-hidden="true" />
-            ) : undefined
-          }
-        />
-        {body !== undefined && <ViewSwitch view={view} onChange={setView} />}
+        <div class="verdict">
+          <PageHead
+            title={body === undefined ? "Overview" : sentence(body.verdict)}
+            tab="Overview"
+            lead={
+              body?.verdict.state === "attention" ? (
+                <span class="pulse" aria-hidden="true" />
+              ) : undefined
+            }
+          />
+          {body !== undefined && (
+            <Context body={body} now={now} onShow={choose} />
+          )}
+        </div>
+        {body !== undefined && (
+          <Controls
+            range={range}
+            onRange={setRange}
+            networks={networks}
+            network={network}
+            onNetwork={setNetwork}
+          />
+        )}
       </div>
       {loaded === null && error === null && (
         <p role="status" class="muted">
@@ -365,14 +536,9 @@ export function Dashboard(props: {
       )}
       {loaded !== null && (
         <div class="verdict-notes">
-          <Explanation
-            verdict={loaded.body.verdict}
-            needs={loaded.body.needs}
-          />
           <LearningNote learning={loaded.body.verdict.learning} now={now} />
           <Stale loaded={loaded} error={error} now={now} />
           <HeartbeatLine heartbeat={loaded.body.heartbeat} now={now} />
-          <MaintenanceLines windows={windows} now={now} />
         </div>
       )}
       {left !== null && left <= 3 && (
@@ -397,52 +563,40 @@ export function Dashboard(props: {
           </>
         )
       ) : (
-        <Overview
-          body={loaded.body}
-          now={now}
-          view={view}
-          lanes={lanes}
-          failed={failed}
-        />
-      )}
-    </>
-  );
-}
-
-function Overview(props: {
-  body: DashboardBody;
-  now: number;
-  view: HostsView;
-  lanes: LanesBody | null;
-  failed: boolean;
-}) {
-  const { body, now } = props;
-  const kinds = new Map(body.sources.map((s) => [s.id, s.kind]));
-  const read =
-    body.verdict.state !== "reading" && body.verdict.state !== "empty";
-  return (
-    <>
-      <HostsSection
-        sources={body.sources}
-        now={now}
-        view={props.view}
-        lanes={props.lanes}
-        failed={props.failed}
-        lastReadMs={body.verdict.last_run_ms}
-      >
-        <div class="overview-issues">
-          <NeedsTable
-            needs={body.needs}
-            more={body.needs_more}
-            kinds={kinds}
+        <>
+          <Timeline
+            range={range}
+            sources={loaded.body.sources.filter(
+              (s) => s.enabled && (network === "" || s.network === network),
+            )}
+            lanes={lanes}
+            timeline={timeline}
+            failed={failed}
+            windows={windows}
+            lastReadMs={loaded.body.verdict.last_run_ms}
             now={now}
-            read={read}
-            canWait={body.can_wait.length + body.can_wait_more}
-            nextDigestMs={body.next_digest_ms}
+            chosen={shown}
+            onChoose={choose}
           />
-          <Funnel pipeline={body.pipeline} model={body.model} />
-        </div>
-      </HostsSection>
+          <div class="ov-below">
+            <Chosen
+              chosen={shown}
+              timeline={timeline}
+              windows={windows}
+              now={now}
+              onChanged={() => {
+                void load();
+              }}
+            />
+            <Day
+              body={loaded.body}
+              handled={handled}
+              now={now}
+              onChoose={choose}
+            />
+          </div>
+        </>
+      )}
     </>
   );
 }

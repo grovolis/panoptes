@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from panoptes.api.params import whole_number
 from panoptes.store.maintenance import read_windows
 
-MAX_HOURS = 72
+# A week, which the overview's longest view draws.
+MAX_HOURS = 7 * 24
 DEFAULT_HOURS = 24
 HOURS = f"hours must be a whole number from 1 to {MAX_HOURS}."
 

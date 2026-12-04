@@ -103,7 +103,11 @@ export function stubApi(routes: Record<string, Route>) {
         headers: new Headers(init?.headers),
       };
       calls.push(call);
-      const route = routes[key] ?? routes[key.split("?")[0] ?? key];
+      // Turns are counted for the route that answers, so that a query that
+      // moves with the clock, as the overview's first hour does, still takes
+      // its replies in order rather than starting them again.
+      const routeKey = key in routes ? key : (key.split("?")[0] ?? key);
+      const route = routes[routeKey];
       if (route === undefined) {
         unanswered.push(key);
         return Promise.reject(new TypeError(`nothing stubbed for ${key}`));
@@ -112,8 +116,8 @@ export function stubApi(routes: Record<string, Route>) {
       if (typeof route === "function") {
         reply = route(call);
       } else if (Array.isArray(route)) {
-        const turn = turns.get(key) ?? 0;
-        turns.set(key, turn + 1);
+        const turn = turns.get(routeKey) ?? 0;
+        turns.set(routeKey, turn + 1);
         reply = route[Math.min(turn, route.length - 1)] ?? {};
       } else {
         reply = route;
@@ -225,6 +229,105 @@ export const DELETED_CLASSES = [
   "issue-tools",
   "more-filters",
   "lrow-glyph",
+  // The top bar and its Menu sheet, before the sidebar.
+  "topbar",
+  "topbar-in",
+  "topbar-label",
+  "menu-button",
+  "sheet",
+  "sheet-head",
+  "read-label",
+  "settings-link",
+  // The overview before its timeline: the Lanes and List switch, the lanes,
+  // the list of hosts, the needs table and the funnel.
+  "view-switch",
+  "lanes",
+  "lane-head",
+  "cross-layer",
+  "host-row",
+  "host-axis",
+  "host-list",
+  "spark",
+  "overview-issues",
+  "foot-link",
+  "funnel",
+  "stages",
+  "boundary",
+  // The Issues page before the list on a time axis and the table: its head,
+  // filter sentence and band, the ledger's rows, folds and opened wells, the
+  // host cards and their mini lanes, and the bar of ticked rows.
+  "ihead",
+  "ihead-jumps",
+  "ihead-since",
+  "itools",
+  "ifind",
+  "searchbox",
+  "add-filter",
+  "filters-toggle",
+  "topic-filter",
+  "suggest-band",
+  "type-chips",
+  "igroup",
+  "igroups",
+  "ig-head",
+  "ig-name",
+  "lhead",
+  "lrow",
+  "lrow-main",
+  "lrow-words",
+  "lrow-suggest",
+  "lrow-chev",
+  "lrow-undo",
+  "lfold-name",
+  "lfold-members",
+  "lopen",
+  "lopen-open",
+  "row-check",
+  "bulk-bar",
+  "bulk-dock",
+  "keys-hint",
+  "needs-empty",
+  "list-foot",
+  // The Hosts page before the roster and the chosen host: the watch window,
+  // its lanes, ticks and key, the rows opened in place, and the host's own
+  // page with its ruled rows.
+  "window",
+  "win-top",
+  "win-title",
+  "cells",
+  "cells-gap",
+  "ticks",
+  "lane-key",
+  "tile",
+  "host-table",
+  "host-item",
+  "hrow",
+  "hrow-h",
+  "hrow-open",
+  "hrow-err",
+  "hrow-do",
+  "hrow-boxes",
+  "net-group",
+  "net",
+  "hosts-head",
+  "hosts-acts",
+  "host-page",
+  "host-head",
+  "host-line",
+  "host-lane",
+  "host-foot",
+  "host-error",
+  "tr",
+  "hiss",
+  "nm",
+  // The Logs page before its sheet: the form of labelled fields, the panel's
+  // notes and the well of events with their facts.
+  "log-tools",
+  "log-meta",
+  "log-text",
+  "panel-note",
+  "filter-actions",
+  "form-note",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
@@ -265,7 +368,7 @@ export function signedInRoutes(routes: Routes): Routes {
       body: { first_hour_ms: 0, hours: 24, lanes: [] },
     },
     "GET /api/maintenance": { body: { windows: [] } },
-    // Unanswered unless a test answers it, so that the top bar's own read
+    // Unanswered unless a test answers it, so that the sidebar's own read
     // never overrides what a page reports.
     "GET /api/attention": { hang: true },
     "GET /api/suggestions": {
@@ -273,6 +376,7 @@ export function signedInRoutes(routes: Routes): Routes {
     },
     "GET /api/quiet-hours": { body: { zone: "UTC", quiet_hours: [] } },
     "GET /api/facts": { body: { facts: [] } },
+    "GET /api/stories": { body: { stories: [] } },
     ...routes,
   };
 }
@@ -318,4 +422,17 @@ export function streamsDashboard(
   ],
 ): Reply {
   return { body: { sources } };
+}
+
+// Runs `read` as a page in `zone` would; the zone is read each time a date is
+// made, so it takes effect at once.
+// Only the zone is put back, so that the caller's own stubs stay.
+export function inZone<T>(zone: string, read: () => T): T {
+  const before = import.meta.env.TZ as string | undefined;
+  vi.stubEnv("TZ", zone);
+  try {
+    return read();
+  } finally {
+    vi.stubEnv("TZ", before);
+  }
 }

@@ -1,6 +1,7 @@
-"""An issue's last 24 clock hours for its row on the Issues page: how often a log pattern was
-seen in each, or whether an observation's condition held in each. Observations write no hourly
-counts (the digest and escalation read those), so their hours come from their episodes."""
+"""An issue's last clock hours, 24 for its row on the Issues page and more for the longer views:
+how often a log pattern was seen in each, or whether an observation's condition held in each.
+Observations write no hourly counts (the digest and escalation read those), so their hours come
+from their episodes."""
 
 from collections.abc import Mapping, Sequence
 
@@ -16,22 +17,24 @@ _OPENS = ("created", "returned")
 _CLOSES = "resolved"
 
 
-def first_hour(now_ms: int) -> int:
-    """The start of the earliest of the 24 hours, the current one being the last."""
-    return now_ms - now_ms % HOUR_MS - (HOURS - 1) * HOUR_MS
+def first_hour(now_ms: int, hours: int = HOURS) -> int:
+    """The start of the earliest of the hours, the current one being the last."""
+    return now_ms - now_ms % HOUR_MS - (hours - 1) * HOUR_MS
 
 
-def hour_series(first_hour_ms: int, counts: Mapping[int, int]) -> list[int]:
-    return [counts.get(first_hour_ms + i * HOUR_MS, 0) for i in range(HOURS)]
+def hour_series(first_hour_ms: int, counts: Mapping[int, int], hours: int = HOURS) -> list[int]:
+    return [counts.get(first_hour_ms + i * HOUR_MS, 0) for i in range(hours)]
 
 
-def presence(first_hour_ms: int, spans: Sequence[Span]) -> list[bool]:
-    return [mark is not None for mark in mark_hours(first_hour_ms, HOURS, spans)]
+def presence(first_hour_ms: int, spans: Sequence[Span], hours: int = HOURS) -> list[bool]:
+    return [mark is not None for mark in mark_hours(first_hour_ms, hours, spans)]
 
 
-async def row_hours(conn: AsyncConnection, ids: Sequence[int], now_ms: int) -> dict[int, list[int]]:
+async def row_hours(
+    conn: AsyncConnection, ids: Sequence[int], now_ms: int, hours: int = HOURS
+) -> dict[int, list[int]]:
     """Each issue's counts by hour, in one query."""
-    first = first_hour(now_ms)
+    first = first_hour(now_ms, hours)
     found: dict[int, dict[int, int]] = {issue_id: {} for issue_id in ids}
     if not ids:
         return {}
@@ -41,17 +44,17 @@ async def row_hours(conn: AsyncConnection, ids: Sequence[int], now_ms: int) -> d
     )
     for issue_id, hour_ms, n in rows:
         found[issue_id][hour_ms] = n
-    return {issue_id: hour_series(first, counts) for issue_id, counts in found.items()}
+    return {issue_id: hour_series(first, counts, hours) for issue_id, counts in found.items()}
 
 
 async def row_presence(
-    conn: AsyncConnection, ids: Sequence[int], now_ms: int
+    conn: AsyncConnection, ids: Sequence[int], now_ms: int, hours: int = HOURS
 ) -> dict[int, list[bool]]:
     """Each observation's hours with its condition held: its episodes from its events, the open
     one lasting to its last sighting. Log issues are left out."""
     if not ids:
         return {}
-    first = first_hour(now_ms)
+    first = first_hour(now_ms, hours)
     i, e = issues.c, issue_events.c
     shown = {
         row.id: row
@@ -83,5 +86,5 @@ async def row_presence(
         if row.status != str(Status.RESOLVED):
             start = row.episode_started_ms if opened is None else opened
             spans.append(Span(start, row.last_seen_ms + 1, "now"))
-        found[issue_id] = presence(first, spans)
+        found[issue_id] = presence(first, spans, hours)
     return found

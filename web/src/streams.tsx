@@ -31,8 +31,9 @@ export function useSources(version = 0): SourceView[] | null {
   return sources;
 }
 
-// The options of a stream picker, grouped by source.
-export function StreamOptions(props: { sources: SourceView[] }) {
+// The options of a stream picker, grouped by source; with `on`, each names its
+// source too, as a picker that shows only the chosen option needs.
+export function StreamOptions(props: { sources: SourceView[]; on?: boolean }) {
   return (
     <>
       {props.sources
@@ -41,7 +42,9 @@ export function StreamOptions(props: { sources: SourceView[] }) {
           <optgroup key={s.id} label={sourceLabel(s.kind, s.name)}>
             {s.streams.map((stream) => (
               <option key={stream.id} value={String(stream.id)}>
-                {stream.name}
+                {props.on === true
+                  ? `${stream.name} on ${s.name}`
+                  : stream.name}
               </option>
             ))}
           </optgroup>

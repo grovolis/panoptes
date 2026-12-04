@@ -24,13 +24,13 @@ The hub reads `GET /info` from each Docker host every pass, for the Docker and k
 ## Adding a host
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/hosts-dark.png">
-  <img src="images/hosts-light.png" alt="The Hosts page with the form to add a Docker host open.">
+  <source media="(prefers-color-scheme: dark)" srcset="images/hosts-add-dark.png">
+  <img src="images/hosts-add-light.png" alt="The Hosts page with the form to add a Docker host open.">
 </picture>
 
-1. In Panoptes, open the Hosts page and choose **Add a Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.
+1. In Panoptes, open the Hosts page, choose **Add a host** and, if Home Assistant is offered beside it, keep **A Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.
 2. The hub makes a token for the host and shows the Compose service for its agent, with the token in it. Copy it into a `compose.yaml` on the host, or add the service to one you have, and start it with `docker compose up -d`. The snippet is shown again on the Hosts page until the host is paired, and never after, since it holds the token.
-3. Back in Panoptes, choose **Continue** on the host's row and give the address the hub reaches the host at: a host name, an IPv4 address such as `192.0.2.20`, or an IPv6 address in brackets such as `[2001:db8::20]`, with no scheme, port or path.
+3. Back in Panoptes, choose the host on the Hosts page, then **Continue pairing**, and give the address the hub reaches the host at: a host name, an IPv4 address such as `192.0.2.20`, or an IPv6 address in brackets such as `[2001:db8::20]`, with no scheme, port or path.
 4. The hub reads the agent's certificate and shows its fingerprint, without sending the token. Compare it with the one in the agent's log (see [The fingerprint](#the-fingerprint)) and choose **It matches, add** only if the two are the same.
 
 The hub then sends the token for the first time, over a connection that trusts that certificate alone, and asks the agent which protocol it speaks. Once it answers, the host is turned on and starts its own learning period, like any new source.
@@ -143,7 +143,7 @@ The hub reads each host on every pass. When a read fails it marks the host unrea
 
 ## Revoking a host
 
-On the Hosts page, choose **Manage** on the host's row, then **Revoke**. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
+On the Hosts page, choose the host, then **Revoke** at the foot of its page. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
 
 When the agent did not answer, because it was stopped or could not be reached, the page says so. The hub has forgotten the token, but the agent does not know it was revoked and would still accept it from anyone who has it, and the token is still in the host's `compose.yaml`. Stop and remove the agent's container on the host (`docker compose down`), and delete the service from the file.
 

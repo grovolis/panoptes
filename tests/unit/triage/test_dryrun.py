@@ -127,3 +127,22 @@ def test_an_empty_report_names_the_model_provider() -> None:
     from panoptes.triage.dryrun import DryRunReport
 
     assert "or no model provider is chosen." in DryRunReport().text()
+
+
+def test_a_storys_request_is_headed_a_story() -> None:
+    from panoptes.triage.story_request import FIXED as STORY_FIXED
+
+    report = DryRunReport()
+    story = ModelRequest(
+        model="synthetic-model",
+        fixed=STORY_FIXED,
+        data='{"members": []}',
+        schema={},
+        max_tokens=400,
+        timeout_s=60.0,
+    )
+    report(None, BuiltRequest(story, {}))
+    text = report.text()
+    assert "Every story request begins with this" in text
+    assert "Request 1, a story's words, model synthetic-model" in text
+    assert report.as_json()["requests"][0]["job"] == "story"

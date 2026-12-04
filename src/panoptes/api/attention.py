@@ -1,4 +1,4 @@
-"""The needs count and the run timing on their own, so that the top bar's attention state and
+"""The needs count and the run timing on their own, so that the sidebar's counts and
 countdown are right on every page, not only on those that read the dashboard."""
 
 import dataclasses

@@ -9,6 +9,8 @@ import { DELETED_CLASSES } from "./test-helpers";
 
 const TOKENS = {
   page: ["#f6f6f7", "#0a0b0d"],
+  // The sidebar's ground, a step off the page's.
+  rail: ["#f0f1f3", "#0d0e10"],
   surface: ["#ffffff", "#121316"],
   raised: ["#ffffff", "#181a1e"],
   sunk: ["#f0f1f3", "#0e0f12"],
@@ -23,10 +25,9 @@ const TOKENS = {
   amber: ["#8a4b00", "#ffc266"],
   "amber-mark": ["#c47a00", "#f5a524"],
   "amber-wash": ["#fdf3e1", "#2a2010"],
+  // The edge of what needs the owner where it is a pill.
+  "amber-edge": ["#e9c98b", "#5a3d0c"],
   red: ["#b93026", "#ff6b5e"],
-  win: ["#ffffff", "#0f1013"],
-  "win-edge": ["#e6e7ea", "#1f2125"],
-  "win-ink2": ["#6a6f78", "#8d929a"],
   // An issue's type, in soft hues that are neither amber nor red, so that
   // types are told apart without reading as attention.
   "type-obs": ["#2d5b8a", "#8fb4dd"],
@@ -35,11 +36,13 @@ const TOKENS = {
   "type-error-wash": ["#f2ecf9", "#221a2e"],
   "type-warning": ["#1d6763", "#7fcfc8"],
   "type-warning-wash": ["#e5f2f1", "#132624"],
+  // Info's mark on the timeline, which is never set as words.
+  "type-info": ["#868b94", "#80868f"],
 };
 
-// Defined in both blocks but not as a hex colour: the cells' rgb, the window's
-// top highlight and the three depths.
-const OTHER = ["cell", "win-top", "sh-1", "sh-2", "sh-pop"];
+// Defined in both blocks but not as a hex colour: the cells' rgb and the
+// three depths.
+const OTHER = ["cell", "sh-1", "sh-2", "sh-pop"];
 
 const OLD = [
   "wash",
@@ -123,17 +126,25 @@ const FLOORS: [string, string, number][] = [
       [fg, "sunk", 4.5],
     ],
   ),
+  // The sidebar: its words, the current page's on its raised ground, and the
+  // count of what needs the owner.
+  ["ink", "rail", 4.5],
+  ["ink2", "rail", 4.5],
+  ["ink", "raised", 4.5],
   ["amber", "amber-wash", 4.5],
   ...["obs", "error", "warning"].flatMap((type): [string, string, number][] => [
     [`type-${type}`, "surface", 4.5],
     [`type-${type}`, `type-${type}-wash`, 4.5],
   ]),
-  ["win-ink2", "win", 4.5],
+  // The timeline's bars are marks on the overview's surface.
+  ...["type-obs", "type-error", "type-warning", "type-info", "amber-mark"].map(
+    (fg): [string, string, number] => [fg, "surface", 3],
+  ),
   ["page", "ink", 4.5],
   ...["edge", "ink3", "amber-mark", "red"].flatMap(
     (fg): [string, string, number][] => [
       [fg, "page", 3],
-      [fg, "win", 3],
+      [fg, "surface", 3],
     ],
   ),
 ];
@@ -203,12 +214,20 @@ test("no uppercase labels", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
 });
 
-test("a shadow is a depth token, an inset ring or the window's highlight", () => {
+test("a shadow is a depth token or an inset ring", () => {
   for (const rule of rules(css)) {
     const shadow = /box-shadow:\s*([^;]+);/.exec(rule.body)?.[1]?.trim();
     if (shadow === undefined || shadow === "none") continue;
     expect(shadow, rule.selectors.join(", ")).toMatch(
-      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+|inset 0 1px 0 var\(--win-top\), var\(--sh-2\))$/,
+      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+)$/,
+    );
+  }
+});
+
+test("no rule sets text in Info's grey, which is a mark", () => {
+  for (const rule of rules(css)) {
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /(^|[;\s])color:\s*var\(--type-info\)/,
     );
   }
 });
@@ -222,45 +241,8 @@ test("no rule sets text in the third ink", () => {
   }
 });
 
-test("below 720 px the list drops its tick boxes, its counts and its hint line", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
-    .join("\n");
-  for (const selector of ["\\.row-check", "\\.lrow-aside", "\\.keys-hint"]) {
-    expect(phone).toMatch(
-      new RegExp(`${selector}(,[^{]*)?\\s*\\{[^}]*display:\\s*none;`),
-    );
-  }
-});
-
-test("on a phone a row cuts its stream first and keeps a few characters of its host, and the narrowest wrap its strip under", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  // Every phone width, not only the narrowest: a long host name never runs
-  // under the strip.
-  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
-    .join("\n");
-  expect(phone).toMatch(
-    /\.lrow-what > \.lrow-stream\s*\{[^}]*flex-shrink:\s*100000;/,
-  );
-  const host = /\.lrow-what > \.lrow-host\s*\{([^}]*)\}/.exec(phone)?.[1];
-  expect(host).toMatch(/flex:\s*0 1 auto;/);
-  expect(host).toMatch(/min-width:\s*[3-9]ch;/);
-  expect(host).toMatch(
-    /min-width:\s*calc-size\(max-content, min\(size, [3-9]ch\)\);/,
-  );
-  expect(host).toMatch(/text-overflow:\s*ellipsis;/);
-  expect(host).toMatch(/(^|[^-])overflow:\s*hidden;/);
-  expect(host).toMatch(/white-space:\s*nowrap;/);
-  // Only below 360 px do the strip and the rate wrap under.
-  expect(phone).not.toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
-  const narrow = block(text, /@media \(max-width: 359px\) \{/);
-  expect(narrow).toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
-});
-
-// The board's 32 px controls are for a fine pointer; a finger gets 44.
-test("the ledger's row and group buttons are touch-sized on a touch screen that nothing more specific undoes", () => {
+// The review's small buttons are 32 px for a fine pointer; a finger gets 44.
+test("the review's small buttons are touch-sized on a touch screen", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const starts = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
     (m) => m.index,
@@ -268,58 +250,24 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   const coarse = starts
     .map((at) => text.slice(at, text.indexOf("\n}", at)))
     .join("\n");
+  expect(coarse).toMatch(/\.lopen-btn\s*\{[^}]*min-height:\s*44px;/);
   expect(coarse).toMatch(
-    /\.lrow-suggest,\s*\.lhead > \.btn,\s*\.lopen-btn\s*\{[^}]*min-height:\s*44px;/,
+    /\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
   );
-  expect(coarse).toMatch(
-    /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
+});
+
+// Below 860 px the Issues page's rows drop their words at the end and keep
+// to the window, as its reference does.
+test("on a phone the issues' rows drop their tail and wrap their track's words", () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const narrow = [...text.matchAll(/@media \(max-width: 860px\) \{/g)]
+    .map((m) => block(text.slice(m.index), /@media \(max-width: 860px\) \{/))
+    .join("\n");
+  expect(narrow).toMatch(
+    /\.il-grid3 > \.il-tail(,[^{]*)?\s*\{[^}]*display:\s*none;/,
   );
-  expect(coarse).toMatch(/\.lopen-open\s*\{[^}]*min-height:\s*44px;/);
-  // Undo, beside what a row says was done.
-  expect(coarse).toMatch(
-    /\.lrow-undo\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
-  );
-  // A fold's member names and the link to its rest, which keep the name's
-  // ellipsis.
-  expect(coarse).toMatch(
-    /\.lfold-name,\s*\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
-  );
-  // The touch rules come after the rules they override.
-  const touch = text.lastIndexOf("  .lrow-chev {");
-  for (const base of [
-    "\n.lrow-suggest {",
-    "\n.lrow-chev {",
-    "\n.lrow-undo {",
-    "\n.lhead > .btn {",
-    "\n.lopen-btn {",
-    "\n.lopen-open {",
-    "\n.lfold-name {",
-    "\n.lrow-under {",
-  ]) {
-    expect(text.indexOf(base), base).toBeGreaterThan(0);
-    expect(touch, base).toBeGreaterThan(text.indexOf(base));
-  }
-  // No more specific rule sets their size.
-  for (const rule of rules(css)) {
-    for (const selector of rule.selectors) {
-      if (
-        !/\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a/.test(
-          selector,
-        )
-      )
-        continue;
-      if (
-        /^(\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a)$/.test(
-          selector,
-        )
-      ) {
-        continue;
-      }
-      expect(rule.body, selector).not.toMatch(
-        /(^|[\s;])(min-)?(height|width):/,
-      );
-    }
-  }
+  expect(narrow).toMatch(/\.il-earlier\s*\{[^}]*white-space:\s*normal;/);
+  expect(narrow).toMatch(/\.il-keys\s*\{[^}]*display:\s*none;/);
 });
 
 // Inside an opened row the small buttons are 32 px, edged in the second line
@@ -414,8 +362,11 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     " ",
   );
   for (const selector of [
-    '.view-switch button[aria-pressed="true"]',
-    '.btn[aria-pressed="true"]',
+    '.seg button[aria-pressed="true"]',
+    '.hp-h[aria-pressed="true"]',
+    '.hp-chip[aria-pressed="true"]',
+    '.lg-chip[aria-pressed="true"]',
+    '.lg-cols button[aria-pressed="true"]',
   ]) {
     const rule = new RegExp(
       `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
@@ -425,9 +376,6 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     expect(rule?.[1]).toMatch(/background: Highlight;/);
     expect(rule?.[1]).toMatch(/color: HighlightText;/);
   }
-  expect(forced).toMatch(
-    /\.btn\[aria-pressed="true"\]::before \{[^}]*background: HighlightText;/,
-  );
 });
 
 // Every rule inside the forced-colours blocks, whitespace folded.
@@ -459,15 +407,11 @@ function forcedAdjust(selector: string): string | null {
   return value;
 }
 
-test("a window keeps its own colours for its ground and drawings, not its controls", () => {
-  // The window's ground and what is drawn on it keep their colours ...
-  expect(forcedAdjust(".window")).toBe("none");
-  expect(forcedAdjust(".window .tile")).toBe("none");
-  // ... while what is inside it takes the system's palette, at no weight, so
-  // that the rules for the cells and marks still win.
-  expect(forcedAdjust(":where(.window) *")).toBe("auto");
+test("marks drawn in colour alone keep it under a forced palette", () => {
+  for (const selector of [".pulse", ".tl-bar", ".hp-gap", ".hp-mnt"]) {
+    expect(forcedAdjust(selector), selector).toBe("none");
+  }
   const plain = css.replace(/\s+/g, " ");
-  expect(plain).toMatch(/\.cells i,[^{]*\{ forced-color-adjust: none;/);
   expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
 });
 
@@ -525,11 +469,7 @@ test("controls take their type longhand and inherit the root's features", () => 
   // The font shorthand, the browsers' own for buttons and inputs included,
   // sets ss01 and the tabular figures back to normal.
   for (const rule of rules(css)) {
-    if (
-      !rule.selectors.some((s) =>
-        /^(\.menu-button|\.btn|\.input|\.tok)$/.test(s),
-      )
-    )
+    if (!rule.selectors.some((s) => /^(\.btn|\.input|\.tok)$/.test(s)))
       continue;
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }
@@ -627,24 +567,24 @@ describe("the sentence's select", () => {
   });
 });
 
-describe("the logs' toolbar", () => {
-  test("lines every control up by its bottom edge", () => {
-    const tools = rulesFor(/^\.log-tools$/);
-    expect(tools.map((r) => r.body).join(" ")).toMatch(
-      /align-items:\s*(flex-)?end;/,
-    );
+describe("the logs", () => {
+  test("wrap a long line within its own column, never past it", () => {
+    const text = rulesFor(/^\.lg-txt$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(text).toMatch(/white-space:\s*pre-wrap;/);
+    expect(text).toMatch(/overflow-wrap:\s*anywhere;/);
+    const line = rulesFor(/^\.lg-ln$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(line).toMatch(/minmax\(0, 1fr\)/);
   });
 
-  test("makes its buttons as tall as its fields, on a fine pointer only", () => {
-    const fine = [...css.matchAll(/@media \(pointer: fine\)\s*\{/g)]
-      .map((m) => block(css.slice(m.index), /@media[^{]*\{/))
-      .join("\n");
-    expect(fine).toMatch(/\.log-tools \.btn\s*\{[^}]*min-height:\s*36px;/);
-    for (const rule of rulesFor(/^\.log-tools \.btn/)) {
-      if (/min-height/.test(rule.body)) {
-        expect(fine).toContain(rule.body.trim());
-      }
-    }
+  test("set Info's level in the second ink, since its grey is a mark's", () => {
+    const info = rulesFor(/^\.lg-lv\.lv-info$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(info).toMatch(/color:\s*var\(--ink2\);/);
   });
 });
 

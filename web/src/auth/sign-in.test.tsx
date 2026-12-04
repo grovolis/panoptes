@@ -160,7 +160,7 @@ test("the form is a card in a centred column with one filled, full-width button"
   expect(deletedClassesIn()).toEqual([]);
 });
 
-test("the page has no top bar or navigation", async () => {
+test("the page has no sidebar or navigation", async () => {
   await openSignIn();
   expect(document.querySelector("header")).toBeNull();
   expect(screen.queryByRole("navigation")).not.toBeInTheDocument();

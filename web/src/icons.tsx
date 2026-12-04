@@ -20,18 +20,6 @@ function Icon(props: { children: JSX.Element | JSX.Element[] }) {
   );
 }
 
-export const MenuIcon = () => (
-  <Icon>
-    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-  </Icon>
-);
-
-export const CloseIcon = () => (
-  <Icon>
-    <path d="M4 4l8 8M12 4l-8 8" />
-  </Icon>
-);
-
 export const ChevronRightIcon = () => (
   <Icon>
     <path d="M6 3.5L10.5 8 6 12.5" />

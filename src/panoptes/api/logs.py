@@ -5,20 +5,24 @@ Nothing read here is stored: the source's own logs are the only copy.
 
 import asyncio
 import heapq
-from collections import deque
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import MAX_ID, path_id, whole_number
+from panoptes.pipeline.became import IGNORED, ISSUE, WORTH, Shape, made_of, shape_of
+from panoptes.pipeline.ignore import RuleUse
 from panoptes.pipeline.normalise import KEY_BLOCK_LINES, may_be_inside_key, to_events
 from panoptes.pipeline.redact import Redactor
-from panoptes.pipeline.types import LogEvent, RawLine
+from panoptes.pipeline.types import Level, LogEvent, RawLine
 from panoptes.sources.base import ContainerGone, LogRead, Source, SourceUnreachable
+from panoptes.store.became import Stored, stored_for
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings
-from panoptes.store.views import log_target
+from panoptes.store.views import LogTarget, log_target
 
 NO_SUCH_STREAM = "No such stream."
 CONTAINER_GONE = "This stream's container no longer exists."
@@ -42,10 +46,24 @@ MAX_RANGE_MS = 7 * 86_400_000
 DEFAULT_LIMIT = 500
 MAX_LIMIT = 1_000
 MAX_FILTER_CHARS = 200
+# The levels the view filters by, each with those it stands for: few lines say Debug or Critical,
+# so they are shown with their neighbours rather than offered on their own.
+LEVELS: dict[str, frozenset[int]] = {
+    "info": frozenset({Level.DEBUG, Level.INFO}),
+    "warning": frozenset({Level.WARNING}),
+    "error": frozenset({Level.ERROR, Level.CRITICAL}),
+}
 # Twice the most events a request returns, so that a trace or a filter still fills a page. At the
 # line cap below that is 32 MiB of lines, the pipeline's own default budget for one read, held
 # once as Docker sent them and once as text, so with the context read about 65 MiB at worst.
 READ_LINES = 2_000
+# The patterns a read answers, beyond those of the lines it returns: a read of thousands of
+# distinct lines would otherwise answer each one twice.
+MAX_PATTERNS = 200
+_PATTERN = re.compile(r"[0-9a-f]{32}")
+# What the owner's regex rules may spend on one read's lines in all. Past it the rest of its lines
+# are told without them, which may call a line new that a rule would ignore.
+_RULE_BUDGET_S = 0.5
 # A longer line is cut for the view however the pipeline's own limit is set, which bounds what
 # one request holds.
 MAX_LINE_BYTES = 16_384
@@ -86,6 +104,35 @@ def _range(request: Request) -> tuple[int, int | None]:
     return start_ms * _MS - 1, until_ns
 
 
+def _levels(request: Request) -> frozenset[int] | None:
+    """The levels asked for, as a set of the pipeline's numbers, or None for every line."""
+    raw = request.query_params.get("level")
+    if raw is None:
+        return None
+    names = raw.split(",")
+    if not all(name in LEVELS for name in names):
+        known = ", ".join(LEVELS)
+        raise HTTPException(status_code=422, detail=f"level must be among {known}.")
+    return frozenset().union(*(LEVELS[name] for name in names))
+
+
+def _flag(request: Request, name: str) -> bool:
+    raw = request.query_params.get(name)
+    if raw not in (None, "0", "1"):
+        raise HTTPException(status_code=422, detail=f"{name} must be 0 or 1.")
+    return raw == "1"
+
+
+def _new_from(request: Request, since_ns: int, after_ns: int | None) -> int:
+    """From when a pattern first seen counts as new: the period's start, which a live tail, read
+    on from its position, names with from_ms."""
+    if after_ns is None:
+        return (since_ns + 1) // _MS
+    problem = "from_ms must be a time in milliseconds."
+    from_ms = whole_number(request, "from_ms", 0, _MAX_MS, problem)
+    return after_ns // _MS if from_ms is None else from_ms
+
+
 def _stream_events(
     lines: list[RawLine], stderr: bool, max_line_bytes: int, *, drop_first: bool
 ) -> tuple[list[tuple[LogEvent, bool]], bool]:
@@ -107,18 +154,29 @@ def _stream_events(
     return [(event, stderr) for event in events[skip:]], skip > 0
 
 
-def _events(
+@dataclass(frozen=True)
+class _Line:
+    ts_ns: int
+    stderr: bool
+    level: int | None
+    text: str
+    shape: Shape
+
+
+def _matching(
     lines: list[RawLine],
     max_line_bytes: int,
     query: str,
-    limit: int,
     *,
     start_ns: int,
     cut: bool,
+    target: LogTarget,
     redactor: Redactor = _REDACTOR,
-) -> tuple[list[dict[str, Any]], bool]:
-    """The newest `limit` events that begin after `start_ns` and whose redacted text holds
-    `query`, oldest first, and whether any were left out, by the limit or at a cut.
+    levels: frozenset[int] | None = None,
+) -> tuple[list[_Line], bool]:
+    """Every event that begins after `start_ns`, whose redacted text holds `query` and whose level
+    is among `levels` when given, oldest first, each with its fingerprint; and whether any were
+    left out at a cut.
 
     With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
     stream's first event is left out, whatever it holds, and any that could be the rest of a
@@ -129,20 +187,147 @@ def _events(
     out, out_skipped = _stream_events(lines, False, max_line_bytes, drop_first=cut)
     err, err_skipped = _stream_events(lines, True, max_line_bytes, drop_first=cut)
     wanted = query.casefold()
-    kept: deque[dict[str, Any]] = deque(maxlen=limit)
-    matched = 0
+    found: list[_Line] = []
     for event, stderr in heapq.merge(out, err, key=lambda pair: pair[0].ts_ns):
         # Begun before the window, so read only for its context.
         if event.ts_ns <= start_ns:
+            continue
+        # A line that names no level is in none of them.
+        if levels is not None and (event.level is None or int(event.level) not in levels):
             continue
         text = redactor.redact(event.text)
         # On the redacted text, so that a filter cannot find a secret the view does not show.
         if wanted and wanted not in text.casefold():
             continue
-        matched += 1
         level = None if event.level is None else int(event.level)
-        kept.append({"ts_ns": str(event.ts_ns), "stderr": stderr, "level": level, "text": text})
-    return list(kept), matched > limit or out_skipped or err_skipped
+        shape = shape_of(target.source_id, target.stream_key, text)
+        found.append(_Line(event.ts_ns, stderr, level, text, shape))
+    return found, out_skipped or err_skipped
+
+
+def _sampled(picked: list[int], shapes: list[str], limit: int) -> list[int]:
+    """Of the positions `picked`, oldest first, at most `limit`: lines of each pattern spread over
+    the period from its newest, as many of each as its share of them, and one at least of as many
+    patterns as there is room for, the rarest first, so that a line that comes once an hour is not
+    lost among the noise."""
+    if len(picked) <= limit:
+        return picked
+    by_pattern: dict[str, list[int]] = {}
+    for position in picked:
+        by_pattern.setdefault(shapes[position], []).append(position)
+    rarest = sorted(by_pattern, key=lambda fp: (len(by_pattern[fp]), -by_pattern[fp][-1]))[:limit]
+    share = {
+        fp: min(len(by_pattern[fp]), max(1, round(limit * len(by_pattern[fp]) / len(picked))))
+        for fp in rarest
+    }
+    # Rounding up the rare ones may overrun the limit, which the commonest give back.
+    over = sum(share.values()) - limit
+    for fp in reversed(rarest):
+        if over <= 0:
+            break
+        given = min(over, share[fp] - 1)
+        share[fp] -= given
+        over -= given
+    return sorted(p for fp in rarest for p in _spread(by_pattern[fp], share[fp]))
+
+
+def _spread(positions: list[int], k: int) -> list[int]:
+    """`k` of `positions` spread evenly over them from the newest back, so that a pattern's sample
+    shows the whole period rather than its last minutes."""
+    n = len(positions)
+    # A step under one would take a line twice and leave the oldest out.
+    if k >= n:
+        return list(positions)
+    return [positions[n - 1 - round(j * (n - 1) / k)] for j in range(k)]
+
+
+def _judged(
+    found: list[_Line],
+    stored: Stored,
+    limit: int,
+    *,
+    new_from_ms: int,
+    only: bool = False,
+    of_pattern: str | None = None,
+    sample: bool = False,
+) -> dict[str, Any]:
+    """What became of each line found, the newest `limit` of them (or a sample of each pattern)
+    kept, the patterns they fold into, and what the page sums up from them."""
+    use = RuleUse(budget_s=_RULE_BUDGET_S, total_s=_RULE_BUDGET_S)
+    made = [made_of(line.shape, line.text, stored, use, new_from_ms=new_from_ms) for line in found]
+    folded: dict[str, dict[str, Any]] = {}
+    ignored = 0
+    for line, what in zip(found, made, strict=True):
+        ignored += what["kind"] == IGNORED
+        fp = line.shape.fingerprint
+        pattern = folded.get(fp)
+        if pattern is None:
+            pattern = folded[fp] = {
+                "fingerprint": fp,
+                "text": line.shape.title,
+                "level": line.level,
+                "lines": 0,
+                "first_seen_ms": stored.first_seen_ms.get(fp),
+            }
+        pattern["lines"] += 1
+        if line.level is not None and (pattern["level"] is None or line.level > pattern["level"]):
+            pattern["level"] = line.level
+        # The newest line's, which is what the pattern is now.
+        pattern["last_ms"] = line.ts_ns // _MS
+        pattern["made"] = what
+    picked = [
+        i
+        for i, what in enumerate(made)
+        if (not only or what["kind"] in WORTH)
+        and (of_pattern is None or found[i].shape.fingerprint == of_pattern)
+    ]
+    if sample:
+        kept = _sampled(picked, [line.shape.fingerprint for line in found], limit)
+    else:
+        kept = picked[-limit:]
+    events = [
+        {
+            "ts_ns": str(found[i].ts_ns),
+            "stderr": found[i].stderr,
+            "level": found[i].level,
+            "text": found[i].text,
+            "pattern": found[i].shape.fingerprint,
+            "made": made[i],
+        }
+        for i in kept
+    ]
+    shown = {event["pattern"] for event in events}
+    # Those worth a look first, then the commonest, and every one a shown line is of.
+    order = sorted(
+        folded.values(), key=lambda p: (p["made"]["kind"] not in WORTH, -p["lines"], p["text"])
+    )
+    patterns = [p for n, p in enumerate(order) if n < MAX_PATTERNS or p["fingerprint"] in shown]
+    named = [p["made"] for p in patterns] + made
+    rules = {what["rule"] for what in named if "rule" in what}
+    issues = {what["issue"] for what in named if "issue" in what}
+    by_id = {issue.id: issue for issue in stored.issues.values()}
+    return {
+        "events": events,
+        "matched": len(picked),
+        "limited": len(kept) < len(picked),
+        "rules_cut_short": use.cut_short,
+        "patterns": patterns,
+        "fold": {
+            "lines": len(found),
+            "patterns": len(folded),
+            "in_issue": sum(p["made"]["kind"] == ISSUE for p in folded.values()),
+            "ignored": ignored,
+        },
+        "rules": {str(r): {"note": stored.notes.get(r)} for r in sorted(rules)},
+        "issues": {
+            str(i): {
+                "name": by_id[i].name,
+                "level": by_id[i].level,
+                "needs": by_id[i].needs,
+            }
+            for i in sorted(issues)
+        },
+    }
 
 
 async def _redactor(request: Request) -> Redactor:
@@ -201,6 +386,11 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"Keep the filter to {MAX_FILTER_CHARS} characters."
         )
+    levels = _levels(request)
+    new_from_ms = _new_from(request, since_ns, after_ns)
+    pattern = request.query_params.get("pattern")
+    if pattern is not None and _PATTERN.fullmatch(pattern) is None:
+        raise HTTPException(status_code=422, detail="pattern must be a pattern's fingerprint.")
     async with request.app.state.engine.connect() as conn:
         target = await log_target(conn, wanted)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
@@ -234,16 +424,35 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     lines = window.lines
     joined = lines if context is None else context.lines + lines
     cut = window.cut or (context is not None and context.cut)
-    # Joining and redacting a full read takes long enough to hold up other requests.
-    events, limited = await asyncio.to_thread(
-        _events,
+    # Joining, redacting and fingerprinting a full read takes long enough to hold up other
+    # requests.
+    found, skipped = await asyncio.to_thread(
+        _matching,
         joined,
         line_bytes,
         query,
-        DEFAULT_LIMIT if limit is None else limit,
         start_ns=since_ns,
         cut=cut,
+        target=target,
         redactor=await _redactor(request),
+        levels=levels,
+    )
+    async with request.app.state.engine.connect() as conn:
+        stored = await stored_for(
+            conn,
+            wanted,
+            {line.shape.fingerprint for line in found},
+            request.app.state.clock(),
+        )
+    judged = await asyncio.to_thread(
+        _judged,
+        found,
+        stored,
+        DEFAULT_LIMIT if limit is None else limit,
+        new_from_ms=new_from_ms,
+        only=_flag(request, "only"),
+        of_pattern=pattern,
+        sample=_flag(request, "sample"),
     )
     # Where the next tail reads from: past every line read, shown or filtered out.
     position = max(
@@ -251,8 +460,17 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     )
     return JSONResponse(
         {
-            "events": events,
-            "truncated": limited or cut,
+            "events": judged["events"],
+            "truncated": judged["limited"] or skipped or cut,
             "until_ns": str(position),
+            # Of the lines read, which a cut read leaves short of the range.
+            "matched": judged["matched"],
+            "cut": cut,
+            "patterns": judged["patterns"],
+            "fold": judged["fold"],
+            "rules": judged["rules"],
+            "issues": judged["issues"],
+            # Some lines were judged without the owner's pattern rules, which ran out of time.
+            "rules_cut_short": judged["rules_cut_short"],
         }
     )

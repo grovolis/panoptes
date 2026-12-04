@@ -15,10 +15,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.agent.protocol import AGENT_PORT
+from panoptes.api.routines import name_problem as routine_name_problem
 from panoptes.db.schema import channels as channel_rows
 from panoptes.db.schema import ignore_rules, issues, pending_streams, sources, streams
+from panoptes.pipeline.bursts import WHOLE
 from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import (
+    MAX_TOLERANCE,
+    ROUTINE_PERIODS,
     ChannelEntry,
     Document,
     DocumentRefused,
@@ -27,6 +31,7 @@ from panoptes.rebuild.document import (
     HostKind,
     Problem,
     QuietEntry,
+    RoutineEntry,
     RuleEntry,
     RuleKind,
     StreamEntry,
@@ -35,10 +40,12 @@ from panoptes.rebuild.document import (
 )
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
+from panoptes.store import routines as routine_store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import get_notification_settings, list_channels
 from panoptes.store.pipeline import AGENT_KIND, HA_KIND, LOCAL_KIND
+from panoptes.store.routines import ON_MISS
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
 
@@ -94,14 +101,17 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
     held_facts = await _facts(conn, names, streams_by_id)
     pending_streams_held, pending_rules, pending_facts = await _pending(conn, names)
     held_facts += pending_facts
+    stream_routines = await _routines(conn, streams_by_id)
     held_streams = (
         await _streams(
             conn,
             streams_by_id,
             named
             | set(stream_hours)
+            | set(stream_routines)
             | {(f.host, f.stream) for f in held_facts if f.host and f.stream},
             stream_hours,
+            stream_routines,
         )
         + pending_streams_held
     )
@@ -345,13 +355,21 @@ async def _pending(
             pending_streams.c.rules,
             pending_streams.c.quiet_hours,
             pending_streams.c.facts,
+            pending_streams.c.routines,
         ).order_by(pending_streams.c.source_id, pending_streams.c.key)
     )
     for row in rows:
         host = names.get(row.source_id)
         if host is None:
             continue
-        held_streams.append(StreamEntry(host, row.key, row.pin, _pending_hours(row.quiet_hours)))
+        kept = [
+            entry
+            for item in (row.routines if isinstance(row.routines, list) else [])[:1]
+            if (entry := routine_entry(item)) is not None
+        ]
+        held_streams.append(
+            StreamEntry(host, row.key, row.pin, _pending_hours(row.quiet_hours), tuple(kept))
+        )
         # The texts `owner_problem` holds, so that a row nothing but a restore wrote cannot make
         # an export that its own restore would refuse.
         held_facts += [
@@ -378,6 +396,7 @@ async def _streams(
     stream_names: dict[int, tuple[str, str]],
     named: set[tuple[str, str]],
     hours: dict[tuple[str, str], tuple[QuietEntry, ...]],
+    kept: dict[tuple[str, str], tuple[RoutineEntry, ...]],
 ) -> tuple[StreamEntry, ...]:
     """The streams with a pin and those a rule or quiet hours name, which is all a restore needs
     to say of them; the rest are found again by the sources. A pin from an accepted suggestion is
@@ -396,5 +415,73 @@ async def _streams(
     for stream_id, (host, key) in stream_names.items():
         pin = pinned.get(stream_id)
         if pin is not None or (host, key) in named:
-            found.append(StreamEntry(host, key, pin, hours.get((host, key), ())))
+            found.append(
+                StreamEntry(host, key, pin, hours.get((host, key), ()), kept.get((host, key), ()))
+            )
     return tuple(found)
+
+
+def routine_entry(row: object) -> RoutineEntry | None:
+    """A routine as the file holds it, from the store's columns of one, or None when they would
+    make a file its own restore refuses."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        period, weekdays, phase = row["period_minutes"], row["weekdays"], row["phase_minute"]
+        tolerance, usual, on_miss, name = (
+            row["tolerance_minutes"],
+            min(int(row["usual_minutes"]), quiet.DAY_MINUTES),
+            row["on_miss"],
+            row["name"],
+        )
+    except KeyError, TypeError, ValueError:
+        return None
+    if not (
+        isinstance(period, int)
+        and period in ROUTINE_PERIODS
+        and isinstance(weekdays, int)
+        and 1 <= weekdays <= quiet.ALL_DAYS
+        and isinstance(phase, int)
+        and 0 <= phase < min(period, quiet.DAY_MINUTES)
+        and isinstance(tolerance, int)
+        and 1 <= tolerance <= MAX_TOLERANCE
+        and usual >= 1
+        and on_miss in ON_MISS
+        and isinstance(name, str)
+        and routine_name_problem(name) is None
+    ):
+        return None
+    frame, offset = row.get("frame") or "local", row.get("learned_offset_minutes")
+    if frame not in ("local", "utc", "either") or (frame == "either") != isinstance(offset, int):
+        return None
+    return RoutineEntry(
+        name,
+        period,
+        quiet.day_names(weekdays),
+        quiet.clock_of(phase),
+        tolerance,
+        usual,
+        on_miss,
+        frame,
+        offset if frame == "either" else None,
+    )
+
+
+async def _routines(
+    conn: AsyncConnection, stream_names: dict[int, tuple[str, str]]
+) -> dict[tuple[str, str], tuple[RoutineEntry, ...]]:
+    """Each stream's routine, whatever made it: a rebuilt hub should keep watching what the owner
+    accepted, from the restore on. Its runs are history and stay behind."""
+    found: dict[tuple[str, str], tuple[RoutineEntry, ...]] = {}
+    for routine in await routine_store.every(conn):
+        place = stream_names.get(routine.stream_id)
+        if place is None or routine.fingerprint != WHOLE:
+            continue
+        entry = routine_entry(
+            routine_store.held(
+                routine.name, routine.schedule, routine.usual_minutes, routine.on_miss
+            )
+        )
+        if entry is not None:
+            found[place] = (entry,)
+    return found

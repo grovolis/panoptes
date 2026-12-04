@@ -109,3 +109,12 @@ def test_a_suggested_stream_pin_applies_to_log_issues_only(
     pin: str | None, origin: str | None, kind: str, hard_rule: bool, expected: str | None
 ) -> None:
     assert stream_pin_over(pin, origin, kind=kind, hard_rule=hard_rule) == expected
+
+
+@pytest.mark.parametrize("chosen", [ALERT, DIGEST])
+def test_a_missed_run_takes_the_owners_choice_on_the_silent_rung(chosen: Severity) -> None:
+    base = {k: v for k, v in PLAIN.items() if k not in ("issue_pin", "stream_pin")}
+    assert base_severity(**(base | {"model": IGNORE, "missed": chosen})) is chosen
+    assert base_severity(**(base | {"hard_rule": True, "missed": DIGEST})) is ALERT
+    # The issue's and the stream's pins still win over it.
+    assert pinned("ignore", None, base_severity(**(base | {"missed": chosen}))) is IGNORE

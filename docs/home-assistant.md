@@ -14,12 +14,12 @@ Home Assistant has no read-only tokens. A long-lived access token acts as the us
 
 1. In Home Assistant, open Settings, People, Users and add a user for Panoptes. Give it a long password you will not need again, and turn on **Administrator**.
 2. Sign in as that user, open its profile, Security, and under Long-lived access tokens choose **Create token**. Name it `Panoptes`, and copy the token at once: Home Assistant shows it only once.
-3. In Panoptes, add it in the setup wizard's Home Assistant step, or on the Hosts page with **Add Home Assistant**, which also takes the network it is listed under. Enter the address Panoptes can reach Home Assistant at, such as `http://192.0.2.10:8123`, and paste the token. The address is `http` or `https` with a host and an optional port, and nothing after it: no path, no user name or password, no query. Name it as you like.
+3. In Panoptes, add it in the setup wizard's Home Assistant step, or on the Hosts page with **Add a host** and **Home Assistant**, which also takes the network it is listed under. Enter the address Panoptes can reach Home Assistant at, such as `http://192.0.2.10:8123`, and paste the token. The address is `http` or `https` with a host and an optional port, and nothing after it: no path, no user name or password, no query. Name it as you like.
 4. Choose **Test**. Panoptes reads Home Assistant's configuration over its WebSocket API and the newest entry of the core log through the Supervisor, and if either fails it says which and why. The source is added only once the test passes.
 
 An address that starts with `https` makes the WebSocket encrypted too. Behind a reverse proxy, give the address the proxy serves. The token is sent only to that address. Panoptes checks an `https` certificate against the public authorities it ships with, and not against the system's own or a file of yours, so a self-signed certificate or one from a private authority fails, as Panoptes not reaching Home Assistant; use the `http` address on your own network instead, or a certificate a public authority issued.
 
-To cut Panoptes off, delete the token in the Panoptes user's profile or delete the user. The next pass finds the source unreachable and says the token was refused. Panoptes tries the token again on every pass, and Home Assistant notes each failed sign-in: with `ip_ban_enabled` it bans the hub's address after a few, and the ban outlasts a new token. Turn the source off on the Hosts page first, or remove it, before you revoke its token. To change the token or the address in Panoptes, use the Hosts page; a new address is taken only together with its token, so that the stored token never goes to an address it was not entered for.
+To cut Panoptes off, delete the token in the Panoptes user's profile or delete the user. The next pass finds the source unreachable and says the token was refused. Panoptes tries the token again on every pass, and Home Assistant notes each failed sign-in: with `ip_ban_enabled` it bans the hub's address after a few, and the ban outlasts a new token. Stop watching it on the Hosts page first, or remove it, before you revoke its token. To change the token or the address in Panoptes, use the Hosts page; a new address is taken only together with its token, so that the stored token never goes to an address it was not entered for.
 
 A new source has a learning period of its own, from when it was added, like the local Docker host. Its problems are recorded and not alerted while it learns, and the learning review shows what it took as normal.
 
@@ -49,7 +49,7 @@ The Supervisor serves its journal by cursor. A request names a range of entries,
 
 ### The logs view
 
-The logs view reads at most the newest 500 entries of a Home Assistant stream, however long the range, since the Supervisor reads every entry it serves. A line without a time of its own takes the time of the line before it, and those at the start of a read the time of the first that has one, so that old lines stay old however often you read them. Live is off for Home Assistant's streams, since following by time would show their undated lines again on every poll: refresh to see newer entries.
+The logs view reads at most the newest 500 entries of a Home Assistant stream, however long the range, since the Supervisor reads every entry it serves. A line without a time of its own takes the time of the line before it, and those at the start of a read the time of the first that has one, so that old lines stay old however often you read them. Follow live is off for Home Assistant's streams, since following by time would show their undated lines again on every poll: choose the period again to see newer entries.
 
 ### Other reads
 

@@ -16,6 +16,8 @@ every value in `secrets` are sealed under the hub's key (see crypto.py), so that
 database alone gives neither away.
 """
 
+from typing import Any
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -46,6 +48,15 @@ def _id() -> Column[int]:
 
 def _fk(target: str) -> ForeignKey:
     return ForeignKey(target, ondelete="CASCADE")
+
+
+def _latest_beginning(context: Any) -> int:
+    # A row written without an onset began when its episode did, or later if it got worse, as
+    # the upgrade to revision 0026 fills it.
+    values = context.get_current_parameters()
+    started = int(values["episode_started_ms"])
+    escalated = values.get("escalated_ms")
+    return started if escalated is None else max(started, int(escalated))
 
 
 sources = Table(
@@ -119,6 +130,10 @@ streams = Table(
     Column("pin", Text),
     # `owner` or `suggestion`: who set the pin, null exactly when there is none.
     Column("pin_origin", Text),
+    # The start of the stream's present burst, and its lines so far, null until its first line
+    # after revision 0027; see `bursts`.
+    Column("burst_start_ms", BigInteger),
+    Column("burst_lines", Integer),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
     sqlite_autoincrement=True,
 )
@@ -165,6 +180,8 @@ patterns = Table(
     Column("count", Integer, nullable=False),
     Column("first_seen_ms", BigInteger, nullable=False),
     Column("last_seen_ms", BigInteger, nullable=False),
+    Column("burst_start_ms", BigInteger),
+    Column("burst_lines", Integer),
 )
 
 issues = Table(
@@ -213,6 +230,9 @@ issues = Table(
     # hold can be let out then; the hours going leaves the issue as it was.
     Column("quiet_hours_id", Integer, ForeignKey("quiet_hours.id", ondelete="SET NULL")),
     Column("quiet_until_ms", BigInteger),
+    # When it last began, by the time of a line: what the rule of stories judges it by.
+    # The server's 0 is for a row written outside SQLAlchemy, which has none of the hub's writers.
+    Column("onset_ms", BigInteger, nullable=False, default=_latest_beginning, server_default="0"),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     Index("ix_issues_lower_topic", text("lower(topic)")),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
@@ -237,6 +257,7 @@ issues = Table(
     Index("ix_issues_maintenance_id", "maintenance_id"),
     Index("ix_issues_quiet_hours_id", "quiet_hours_id"),
     Index("ix_issues_stream_id", "stream_id"),
+    Index("ix_issues_onset_ms", "onset_ms"),
     sqlite_autoincrement=True,
 )
 
@@ -394,6 +415,8 @@ pending_streams = Table(
     Column("quiet_hours", JSON, nullable=False, server_default="[]"),
     # Its facts, as a list of texts.
     Column("facts", JSON, nullable=False, server_default="[]"),
+    # Its routines, as the store's columns of a routine, without its runs.
+    Column("routines", JSON, nullable=False, server_default="[]"),
 )
 
 settings = Table(
@@ -625,6 +648,25 @@ maintenance_events = Table(
     sqlite_autoincrement=True,
 )
 
+# A period a source could not be read, from its first failed read to the read that reached it
+# again; `end_ms` is null while it lasts, and a source has at most one such period open.
+outages = Table(
+    "outages",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger),
+    Index("ix_outages_source_id", "source_id"),
+    Index(
+        "ux_outages_open",
+        "source_id",
+        unique=True,
+        sqlite_where=text("end_ms IS NULL"),
+    ),
+    sqlite_autoincrement=True,
+)
+
 # What the nightly step offers the owner on the Learning page: a change to the rules, as one
 # proposal they accept or dismiss. A decided row is kept, a dismissed one so that the same
 # proposal is not made again for a while and an accepted one so that it can be undone, until the
@@ -720,4 +762,108 @@ facts = Table(
     Index("ix_facts_stream_id", "stream_id"),
     Index("ix_facts_suggestion_id", "suggestion_id"),
     sqlite_autoincrement=True,
+)
+
+# Two or more issues that began together by the rule of `pipeline/stories.py`. `title`, `cause`
+# and `related` are a model's words for it, null until written; `resolved_ms` is set once every
+# issue whose story it is has resolved, and housekeeping counts from it.
+stories = Table(
+    "stories",
+    metadata,
+    _id(),
+    Column("began_ms", BigInteger, nullable=False),
+    Column("title", Text),
+    Column("cause", Text),
+    Column("related", Boolean),
+    Column("written_ms", BigInteger),
+    # How many members shown the words were written for, so that a story that grew is worded again.
+    Column("written_members", Integer),
+    # How many times words were written, which is never more than twice.
+    Column("wordings", Integer, nullable=False, server_default="0"),
+    Column("tries", Integer, nullable=False, server_default="0"),
+    Column("resolved_ms", BigInteger),
+    Column("created_ms", BigInteger, nullable=False),
+    Index("ix_stories_resolved_ms", "resolved_ms"),
+    sqlite_autoincrement=True,
+)
+
+# An issue's place in a story for one onset. An issue's story is the one whose membership has its
+# present onset; one that began again since belongs to it no more.
+story_members = Table(
+    "story_members",
+    metadata,
+    Column("story_id", Integer, _fk("stories.id"), primary_key=True),
+    Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
+    Column("onset_ms", BigInteger, primary_key=True),
+    # `together`, `names` or `late`.
+    Column("joined_by", Text, nullable=False),
+    # The host the members name, for the rule's words; the source going leaves the membership.
+    Column("named_source_id", Integer, ForeignKey("sources.id", ondelete="SET NULL")),
+    Index("ix_story_members_issue_id", "issue_id"),
+    Index("ix_story_members_named_source_id", "named_source_id"),
+)
+
+# A closed burst of a stream's lines, or of one pattern's (`fingerprint` empty for the stream as a
+# whole): from a line that came after a gap of `pipeline.bursts.GAP_MS` or more to the last line
+# before the next such gap. They are what a routine is found from and judged by.
+bursts = Table(
+    "bursts",
+    metadata,
+    _id(),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger, nullable=False),
+    Column("lines", Integer, nullable=False),
+    Index("ix_bursts_stream_id_fingerprint_start_ms", "stream_id", "fingerprint", "start_ms"),
+    Index("ix_bursts_start_ms", "start_ms"),
+    sqlite_autoincrement=True,
+)
+
+# A job that logs on a schedule, watched once the owner accepted it. Slots fall at `phase_minute`
+# minutes after midnight by the clock `frame` names (the digest's time zone or UTC), and every
+# `period_minutes` after that within the day when the period is under a day, on the days
+# `weekdays` holds (a bit set with Monday as bit 0); a weekly routine has a period of 10080 and
+# one day. `fingerprint` is empty for a routine of the stream as a whole. `on_miss` is `digest`
+# or `alert`, `origin` `suggestion` or `owner`; `judged_ms` is the end of the latest slot the
+# pass has judged.
+routines = Table(
+    "routines",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("members", JSON, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("period_minutes", Integer, nullable=False),
+    Column("weekdays", Integer, nullable=False),
+    Column("phase_minute", Integer, nullable=False),
+    Column("tolerance_minutes", Integer, nullable=False),
+    # `local`, `utc` or `either`, as `pipeline.routines` says.
+    Column("frame", Text, nullable=False, server_default="local"),
+    Column("learned_offset_minutes", Integer),
+    Column("usual_minutes", Integer, nullable=False),
+    Column("long_minutes", Integer, nullable=False),
+    Column("on_miss", Text, nullable=False),
+    Column("origin", Text, nullable=False),
+    Column("suggestion_id", Integer, ForeignKey("suggestions.id", ondelete="SET NULL")),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("judged_ms", BigInteger),
+    UniqueConstraint("stream_id", "fingerprint", name="uq_routines_stream_id_fingerprint"),
+    Index("ix_routines_source_id", "source_id"),
+    Index("ix_routines_suggestion_id", "suggestion_id"),
+    sqlite_autoincrement=True,
+)
+
+# Each judged slot of a routine: `slot_ms` the expected start, the run that filled it if any, and
+# `ok`, `late`, `missed`, `unknown` or `running`.
+routine_runs = Table(
+    "routine_runs",
+    metadata,
+    Column("routine_id", Integer, _fk("routines.id"), primary_key=True),
+    Column("slot_ms", BigInteger, primary_key=True),
+    Column("start_ms", BigInteger),
+    Column("end_ms", BigInteger),
+    Column("state", Text, nullable=False),
 )

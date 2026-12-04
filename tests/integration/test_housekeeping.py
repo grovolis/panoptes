@@ -112,6 +112,27 @@ async def test_read_hours_go_after_the_runs_period_steady_or_not(engine: AsyncEn
     assert left == [hour - 89 * DAY]
 
 
+async def test_periods_out_of_reach_go_after_the_runs_period_once_over(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.outages),
+            [
+                {"source_id": source, "start_ms": NOW - 95 * DAY, "end_ms": NOW - 91 * DAY},
+                {"source_id": source, "start_ms": NOW - 95 * DAY, "end_ms": NOW - 89 * DAY},
+                # Still going, however long ago it began.
+                {"source_id": source, "start_ms": NOW - 200 * DAY, "end_ms": None},
+            ],
+        )
+    assert (await housekeep(engine, NOW)).outages == 1
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.outages.c.end_ms))).scalars().all()
+    assert sorted(left, key=lambda v: v or 0) == [None, NOW - 89 * DAY]
+
+
 async def test_model_calls_of_this_and_last_month_stay(engine: AsyncEngine) -> None:
     await keep(engine, runs=7)
     seed = Seed(engine, NOW)
@@ -450,3 +471,49 @@ async def test_housekeeping_prunes_old_settled_windows(engine: AsyncEngine) -> N
     events = schema.maintenance_events
     assert await count(engine, events) == 2
     assert await count(engine, events, events.c.window_id.not_in([kept, open_])) == 0
+
+
+async def test_bursts_and_routine_runs_go_after_the_runs_period(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    stream = await seed.stream(source, "backup")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.bursts),
+            [
+                {
+                    "stream_id": stream,
+                    "fingerprint": "",
+                    "start_ms": s,
+                    "end_ms": s + MIN,
+                    "lines": 3,
+                }
+                for s in (NOW - 91 * DAY, NOW - 89 * DAY)
+            ],
+        )
+    routine = await seed.insert(
+        schema.routines,
+        source_id=source,
+        stream_id=stream,
+        fingerprint="",
+        members=[],
+        name="Backup",
+        period_minutes=1440,
+        weekdays=127,
+        phase_minute=0,
+        tolerance_minutes=5,
+        usual_minutes=10,
+        long_minutes=12,
+        on_miss="digest",
+        origin="owner",
+        created_ms=NOW - 100 * DAY,
+    )
+    for slot in (NOW - 91 * DAY, NOW - 89 * DAY):
+        await seed.put(schema.routine_runs, routine_id=routine, slot_ms=slot, state="missed")
+    pruned = await housekeep(engine, NOW)
+    assert (pruned.bursts, pruned.routine_runs) == (1, 1)
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.bursts.c.start_ms))).scalars().all()
+        runs = (await conn.execute(sa.select(schema.routine_runs.c.slot_ms))).scalars().all()
+    assert left == [NOW - 89 * DAY]
+    assert runs == [NOW - 89 * DAY]
