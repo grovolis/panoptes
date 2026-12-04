@@ -48,7 +48,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `db/` is the engine, `schema.py`, the Alembic migrations and `migrate.py`, which copies the database before an upgrade and refuses one it does not know.
 - `store/` is every read and write of the database, one module for each area; the routes and the pipeline go through it; `facts.py` keeps the facts, the checks an owner's fact must pass and the choice of those a request carries.
 - `sources/` is what the watcher reads: the `Source` contract (`base.py`), Docker, an agent-read Docker host, Home Assistant, and `local.py`, which opens them from the database and keeps them in step (`LiveSources`).
-- `pipeline/` turns log lines into issues: normalising, redaction (`redact.py` and `redaction/`), fingerprints, candidate selection, observations, maintenance detection, the issue lifecycle, `runner.py` (one pass) and `scheduler.py`.
+- `pipeline/` turns log lines into issues: normalising, redaction (`redact.py` and `redaction/`), fingerprints, the owner's ignore rules (`ignore.py`), what became of a line the logs view shows (`became.py`, over `store/became.py`), candidate selection, observations, maintenance detection, the issue lifecycle, `runner.py` (one pass) and `scheduler.py`.
 - `triage/` asks the model about issues: requests, the parser, severity, the Strict privacy level, the topic tidy-up, assessments on demand and dry runs.
 - `model/` is the provider layer: presets, the Anthropic and OpenAI-compatible adapters, the spend budget and the model's status.
 - `digest/` is the daily digest; `notify/` is alerts, notices, the courier, rendering, Apprise and the heartbeat.
