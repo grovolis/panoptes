@@ -61,7 +61,7 @@ TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub se
 
 ### Tests (`tests/`)
 
-`unit/` for single modules, `integration/` against a real SQLite database and the HTTP app, `corpus/` the synthetic log lines the pipeline tests run over, and `fakes/` the fake APIs of everything Panoptes talks to (Docker, the agent, Home Assistant, Anthropic, OpenAI, webhooks, SMTP and a software passkey). Each milestone has an end-to-end `integration/test_*_journey.py`. `seed.py` writes rows straight into a database, and `scene.py` builds the made-up hub of the screenshots.
+`unit/` for single modules, `integration/` against a real SQLite database and the HTTP app, `corpus/` the synthetic log lines the pipeline tests run over, and `fakes/` the fake APIs of everything Panoptes talks to (Docker, the agent, Home Assistant, Anthropic, OpenAI, webhooks, SMTP and a software passkey). Each milestone has an end-to-end `integration/test_*_journey.py`. `seed.py` writes rows straight into a database, and `scene.py` builds the made-up hub of the screenshots, whose hosts' logs `scene_logs.py` writes when they are read.
 
 ### Elsewhere
 

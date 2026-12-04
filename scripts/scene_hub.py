@@ -1,7 +1,8 @@
 """The made-up hub that `screenshots.py` and `compare.py` photograph, and how they reach it.
 
 Built in a throwaway data directory from `tests/scene.py` and served with the built web app and
-no lifespan, so that nothing is read, resolved or sent while it is photographed.
+no lifespan, so that nothing is read, resolved or sent while it is photographed. The Logs page
+reads each host's made-up logs from `tests/scene_logs.py`, written when asked.
 """
 
 import asyncio
@@ -25,6 +26,7 @@ from panoptes.db.engine import create_engine  # noqa: E402
 from panoptes.db.migrate import upgrade_to_head  # noqa: E402
 from scene import PASSWORD, TOTP_SECRET, USERNAME, build_scene  # noqa: E402
 from scene import Scene as Scene  # noqa: E402  (for the scripts that import this)
+from scene_logs import scene_sources  # noqa: E402
 
 SECRET_KEY = "a made-up secret key for the screenshots"  # noqa: S105  (made up)
 SETUP_CODE = "SCREENSHOT"
@@ -48,7 +50,7 @@ def free_port() -> int:
 
 
 async def serve(app: FastAPI, port: int) -> uvicorn.Server:
-    # No lifespan: no schedule, notifier or sources, so the scene stays as it was written.
+    # No lifespan: no schedule, notifier or opened sources, so the scene stays as it was written.
     config = uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="off", log_level="warning")
     server = uvicorn.Server(config)
     _TASKS.add(asyncio.get_running_loop().create_task(server.serve()))
@@ -77,7 +79,8 @@ async def hub(data: Path, *, scene: bool) -> tuple[FastAPI, Scene | None]:
         box=box,
         clock=lambda: NOW_MS,
         setup_code=None if scene else SETUP_CODE,
-        sources={},
+        # Each made-up host's logs, for the Logs page; nothing reads them but a request.
+        sources={} if built is None else scene_sources(built, NOW_MS),
     )
     return app, built
 

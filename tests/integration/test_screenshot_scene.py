@@ -13,6 +13,7 @@ from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from scene import PASSWORD, TOTP_SECRET, USERNAME, Scene, build_scene
+from scene_logs import scene_sources
 from seed import MIN, H
 
 NOW = 1_796_338_020_000  # Thursday 3 December 2026 at 22:47, in London and in UTC
@@ -25,7 +26,7 @@ async def scene_client(
 ) -> AsyncIterator[tuple[AsyncClient, Scene]]:
     scene = await build_scene(engine, box, NOW)
     clock = Clock(NOW)
-    app = create_app(settings, engine, box=box, clock=clock, sources={})
+    app = create_app(settings, engine, box=box, clock=clock, sources=scene_sources(scene, NOW))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
         body = {
             "username": USERNAME,
@@ -286,3 +287,40 @@ async def test_the_hosts_page_reads_what_changed_on_each_host(
         "build-1": [("runner-2", "created", False)],
         "files-1": [],
     }
+
+
+async def test_the_logs_page_reads_each_stream_from_its_made_up_host(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    postgres = f"/api/streams/{scene.streams['db-1/postgres']}"
+    hour = (await client.get(f"{postgres}/logs", params={"from_ms": NOW - H, "limit": 170})).json()
+    # The last hour at the stream's lines an hour, and its newest lines up to its last at 22:46.
+    assert 1_400 <= hour["matched"] <= 1_500
+    assert len(hour["events"]) == 170 and hour["truncated"] is True
+    newest = int(hour["events"][-1]["ts_ns"]) // 1_000_000
+    assert NOW - 2 * MIN < newest <= NOW - MIN
+    assert sum("connection authorized" in e["text"] for e in hour["events"]) >= 150
+    # The same lines each time it is read.
+    again = (await client.get(f"{postgres}/logs", params={"from_ms": NOW - H, "limit": 170})).json()
+    assert again == hour
+    # The disk issue's lines are the stream's own, as is the hourly warning before them.
+    found: list[str] = []
+    for start in (MIDNIGHT + 19 * H, MIDNIGHT + 20 * H, MIDNIGHT + 21 * H, MIDNIGHT + 22 * H):
+        params: dict[str, str | int] = {"from_ms": start, "to_ms": start + H, "level": "warning"}
+        warned = (await client.get(f"{postgres}/logs", params=params)).json()
+        assert warned["truncated"] is False
+        found += [e["text"][-3:] for e in warned["events"]]
+    assert found == ["91%", "92%", "93%", "94%"]
+    # Every stream that logs today can be read, Home Assistant's too.
+    for place in ("db-1/backup", "web-1/app", "Home Assistant/core", "files-1/nextcloud"):
+        r = await client.get(f"/api/streams/{scene.streams[place]}/logs")
+        assert r.status_code == 200 and r.json()["events"], place
+
+
+async def test_a_stream_draws_its_hours_of_volume(scene_client: tuple[AsyncClient, Scene]) -> None:
+    client, scene = scene_client
+    found = (await client.get(f"/api/streams/{scene.streams['db-1/backup']}/hours")).json()
+    by_hour = {(h["hour_ms"] - MIDNIGHT) // H: h["events"] for h in found["hours"]}
+    # Tonight's backup from 19:10 on, its first copy adding to the two hours from 19:00.
+    assert by_hour[18] == 0 and by_hour[19] > 2_000 and by_hour[20] > 2_000
