@@ -160,6 +160,7 @@ async def test_turning_a_host_off_ends_its_period_out_of_reach_for_good(
 ) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source_id, True, NOW - 1)
         await store.mark_unreachable(conn, source_id, "Down.", NOW)
         await store.set_source_enabled(conn, source_id, False, NOW + 10)
         await store.set_source_enabled(conn, source_id, True, NOW + 20)
@@ -172,6 +173,20 @@ async def test_turning_a_host_off_ends_its_period_out_of_reach_for_good(
             )
         )
     assert [tuple(row) for row in rows] == [(NOW, NOW + 10), (NOW + 30, NOW + 40)]
+
+
+async def test_a_pass_in_flight_does_not_open_a_period_for_a_host_turned_off(
+    engine: AsyncEngine,
+) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source_id, True, NOW - 1)
+        await store.mark_unreachable(conn, source_id, "Down.", NOW)
+        await store.set_source_enabled(conn, source_id, False, NOW + 10)
+        # The pass began before the host was turned off and finds it out of reach after.
+        assert await store.mark_unreachable(conn, source_id, "Down.", NOW + 20) == NOW
+        rows = await conn.execute(sa.select(schema.outages.c.start_ms, schema.outages.c.end_ms))
+    assert [tuple(row) for row in rows] == [(NOW, NOW + 10)]
 
 
 async def test_a_host_and_a_home_assistant_source_keep_the_network_they_are_added_with(

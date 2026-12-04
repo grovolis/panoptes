@@ -1085,10 +1085,14 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         conn.execute(source, ("alpha", 5_000, None))
         conn.execute(source, ("beta", 100, 400))
         conn.execute(source, ("gamma", 900, None))
+        # delta was out of reach when it was turned off, and is not read now.
+        conn.execute(source, ("delta", 100, 300))
+        conn.execute("UPDATE sources SET enabled = 0 WHERE name = 'delta'")
         conn.execute(issue, (1, "obs:unreachable", "resolved"))
         conn.execute(issue, (2, "obs:unreachable", "open"))
         conn.execute(issue, (3, "obs:unreachable", "open"))
         conn.execute(issue, (1, "obs:disk", "resolved"))
+        conn.execute(issue, (4, "obs:unreachable", "open"))
         for issue_id, at_ms, type_ in (
             (1, 100, "created"),
             (1, 200, "alert_sent"),
@@ -1099,6 +1103,7 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
             (3, 700, "created"),
             (4, 50, "created"),
             (4, 60, "resolved"),
+            (5, 350, "created"),
         ):
             conn.execute(event, (issue_id, at_ms, type_))
     upgrade_to_head(db, KEY)

@@ -172,7 +172,10 @@ async def mark_unreachable(
     since_ms = result.scalar()
     if since_ms is None:
         return None
-    await open_outage(conn, source_id, int(since_ms), now_ms)
+    # A pass that began before the source was turned off ends after it; a source not read is
+    # neither in reach nor out of it, so no period opens again.
+    if await conn.scalar(select(sources.c.enabled).where(sources.c.id == source_id)):
+        await open_outage(conn, source_id, int(since_ms), now_ms)
     return int(since_ms)
 
 

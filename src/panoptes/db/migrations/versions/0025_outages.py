@@ -22,12 +22,15 @@ def _backfill() -> None:
     Before this revision only the observation of a host out of reach was kept, raised some minutes
     after the host went and resolved some passes after it came back, so a past period starts and
     ends where that observation did. The present outage is known exactly, from the source itself;
-    an observation still open for a host read since ends at its last read.
+    an observation still open for a host read since ends at its last read. A source turned off is
+    not read, so it is neither in reach nor out of it, and nothing is open for it.
     """
     bind = op.get_bind()
     present = {
-        row.id: (row.unreachable_since_ms, row.last_ok_ms)
-        for row in bind.execute(sa.text("SELECT id, unreachable_since_ms, last_ok_ms FROM sources"))
+        row.id: (row.unreachable_since_ms if row.enabled else None, row.last_ok_ms)
+        for row in bind.execute(
+            sa.text("SELECT id, enabled, unreachable_since_ms, last_ok_ms FROM sources")
+        )
     }
     events = bind.execute(
         sa.text(
