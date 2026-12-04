@@ -13,7 +13,7 @@ from panoptes.store.lanes import Span, mark_hours
 from panoptes.store.maintenance import MAX_VIEW_EVENTS, read_windows
 from seed import MIN, H, Seed
 
-BOUNDS = "hours must be a whole number from 1 to 72."
+BOUNDS = "hours must be a whole number from 1 to 168."
 
 
 @pytest.fixture
@@ -106,7 +106,7 @@ async def test_windows_listed_newest_first_with_counts(signed_in: AsyncClient, s
     assert [w["id"] for w in narrow] == [new]
 
 
-@pytest.mark.parametrize("hours", ["0", "73", "x", "-1", "1.5", ""])
+@pytest.mark.parametrize("hours", ["0", "169", "x", "-1", "1.5", ""])
 async def test_hours_bounds(signed_in: AsyncClient, hours: str) -> None:
     r = await signed_in.get("/api/maintenance", params={"hours": hours})
 
@@ -115,7 +115,7 @@ async def test_hours_bounds(signed_in: AsyncClient, hours: str) -> None:
 
 
 async def test_hours_edges_are_accepted(signed_in: AsyncClient) -> None:
-    for hours in ("1", "72"):
+    for hours in ("1", "168"):
         assert (await signed_in.get("/api/maintenance", params={"hours": hours})).status_code == 200
 
 

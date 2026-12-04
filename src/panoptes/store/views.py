@@ -1205,14 +1205,14 @@ class VolumeHour:
 
 
 async def stream_volume(
-    conn: AsyncConnection, stream_id: int, *, now_ms: int
+    conn: AsyncConnection, stream_id: int, *, now_ms: int, hours: int = VOLUME_HOURS
 ) -> list[VolumeHour] | None:
-    """The stream's stored events in each of the 24 clock hours up to the current one, oldest
-    first, or None for no such stream."""
+    """The stream's stored events in each of the `hours` clock hours up to the current one,
+    oldest first, or None for no such stream."""
     if (await conn.execute(select(streams.c.id).where(streams.c.id == stream_id))).first() is None:
         return None
     current = now_ms - now_ms % _HOUR_MS
-    first = current - (VOLUME_HOURS - 1) * _HOUR_MS
+    first = current - (hours - 1) * _HOUR_MS
     h = stream_hours.c
     rows = await conn.execute(
         select(h.hour_ms, h.events).where(
@@ -1785,13 +1785,13 @@ def _row_action(row: Any, muted: bool) -> str | None:
 
 
 async def _with_activity(
-    conn: AsyncConnection, rows: list[IssueRow], now_ms: int
+    conn: AsyncConnection, rows: list[IssueRow], now_ms: int, hours: int = HOURS
 ) -> list[IssueRow]:
     ids = [row.id for row in rows]
-    hours = await row_hours(conn, ids, now_ms)
-    present = await row_presence(conn, ids, now_ms)
+    counts = await row_hours(conn, ids, now_ms, hours)
+    present = await row_presence(conn, ids, now_ms, hours)
     return [
-        dataclasses.replace(row, last_day=hours[row.id], present=present.get(row.id))
+        dataclasses.replace(row, last_day=counts[row.id], present=present.get(row.id))
         for row in rows
     ]
 
@@ -2276,19 +2276,20 @@ async def _bucket_page(
 @dataclass(frozen=True)
 class Timeline:
     first_hour_ms: int
-    # Each issue with when it was resolved, which a row does not carry.
+    # Each issue with when it was resolved, which a row does not carry. A row's `last_day` and
+    # `present` hold the timeline's hours, however many.
     issues: list[tuple[IssueRow, int | None]]
 
 
-async def read_timeline(conn: AsyncConnection, *, now_ms: int) -> Timeline:
-    """The issues the overview draws over the last 24 clock hours: what needs the owner, what is
-    still going on, and what the owner was alerted to in that time. What stopped by itself waits
+async def read_timeline(conn: AsyncConnection, *, now_ms: int, hours: int = HOURS) -> Timeline:
+    """The issues the overview draws over the last `hours` clock hours: what needs the owner, what
+    is still going on, and what the owner was alerted to in that time. What stopped by itself waits
     for the digest and what is set aside stays aside, so that a hub with hundreds of open issues
     still draws a timeline that can be read. What a maintenance window explained is drawn as the
     window's band, not issue by issue."""
     c = issues.c
     e = issue_events.c
-    first = first_hour(now_ms)
+    first = first_hour(now_ms, hours)
     alerted = (
         select(e.id).where(e.issue_id == c.id, e.type == "alert_sent", e.at_ms >= first).exists()
     )
@@ -2301,7 +2302,7 @@ async def read_timeline(conn: AsyncConnection, *, now_ms: int) -> Timeline:
         .limit(MAX_LIST)
     )
     rows = list(await conn.execute(query))
-    shown = await _with_activity(conn, [_issue_row(row, now_ms) for row in rows], now_ms)
+    shown = await _with_activity(conn, [_issue_row(row, now_ms) for row in rows], now_ms, hours)
     return Timeline(
         first, [(row, found.resolved_ms) for row, found in zip(shown, rows, strict=True)]
     )
