@@ -376,6 +376,7 @@ export function signedInRoutes(routes: Routes): Routes {
     },
     "GET /api/quiet-hours": { body: { zone: "UTC", quiet_hours: [] } },
     "GET /api/facts": { body: { facts: [] } },
+    "GET /api/stories": { body: { stories: [] } },
     ...routes,
   };
 }

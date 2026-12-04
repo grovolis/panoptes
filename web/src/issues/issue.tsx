@@ -1,3 +1,4 @@
+import { StoryPart } from "./story-part";
 import { type ComponentChildren, Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
@@ -84,6 +85,9 @@ export type IssueRow = {
   baseline_per_hour?: number | null;
   // The window of maintenance that explained how it began.
   maintenance?: MaintenanceRef | null;
+  // Its story, when two or more of the issues that began with it are open and
+  // not set aside; the title may be a model's, shown only as text.
+  story?: { id: number; shown: number; title: string } | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
@@ -1052,6 +1056,7 @@ function Loaded(props: {
           onDone={props.onDone}
         />
       </div>
+      <StoryPart story={issue.story} class="maint-after" />
       {issue.maintenance != null && (
         <p class="maint-after">
           {`${afterWords(issue.maintenance)}.`}{" "}

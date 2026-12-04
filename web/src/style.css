@@ -5343,6 +5343,99 @@ td.act {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
+/* A story: the issues that began together, one row with a lane for each. */
+.il-n {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+button.il-n,
+.it-open .il-n {
+  margin-left: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.il-n:hover,
+.it-open .il-n:hover {
+  border-color: var(--ink2);
+  color: var(--ink);
+}
+
+.il-lanes-more {
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-why {
+  max-width: 76ch;
+  padding: 6px 0 12px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.il-members {
+  margin: 0 -22px 14px -50px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.il-member {
+  width: 100%;
+  min-height: 40px;
+}
+
+.il-member + .il-member {
+  border-top: 1px solid var(--line);
+}
+
+.il-member:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+/* The mark at the left is a ground of its own, as the table's chosen row's
+   is, since a shadow here would be neither a depth nor a ring. */
+.il-member[aria-pressed="true"] {
+  background:
+    linear-gradient(90deg, var(--ink) 0 2px, transparent 2px),
+    color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.il-member .il-words {
+  display: block;
+  overflow: hidden;
+  padding: 0 16px 0 50px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.il-member .il-on {
+  color: var(--ink2);
+}
+
+.il-member .il-track {
+  height: 40px;
+}
+
+.il-part {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--ink2);
+}
+
 .il-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -5781,6 +5874,11 @@ td.act {
     background: color-mix(in srgb, var(--ink) 3%, transparent);
   }
 
+  .il-member[aria-pressed="true"] {
+    background:
+      linear-gradient(90deg, var(--ink) 0 2px, transparent 2px), var(--raised);
+  }
+
   .it-table tr.on td {
     background: color-mix(in srgb, var(--ink) 5%, transparent);
   }
@@ -5836,6 +5934,15 @@ td.act {
 
   .il-inside {
     padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .il-members {
+    margin-right: -14px;
+    margin-left: -14px;
+  }
+
+  .il-member .il-words {
     padding-left: 14px;
   }
 

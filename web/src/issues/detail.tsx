@@ -107,8 +107,13 @@ export function IssuePanel(props: {
   onAsk: (open: boolean) => void;
   onAct: Act;
   refresh: number;
+  // A story's members, which Resolve and Mute then act on together.
+  all?: IssueRow[];
+  // Said between the issue and what can be done to it.
+  part?: ComponentChildren;
 }) {
   const { issue, now } = props;
+  const acted = props.all ?? [issue];
   const read = useDetail(issue.id, props.refresh);
   const detail = read.state === "read" ? read.issue : null;
   const said = detail?.assessment ?? null;
@@ -120,7 +125,7 @@ export function IssuePanel(props: {
   );
   const tail = tailOf(issue, now);
   const since = tail.need ? tail.under : tail.lead;
-  const suggested = rowSuggestion(issue);
+  const suggested = props.all === undefined ? rowSuggestion(issue) : null;
   const extra =
     suggested !== null &&
     suggested.run !== "copy" &&
@@ -160,6 +165,7 @@ export function IssuePanel(props: {
           </div>
         )}
       </div>
+      {props.part}
       <div class="il-acts">
         {resolved ? (
           <button
@@ -192,16 +198,19 @@ export function IssuePanel(props: {
               type="button"
               class="btn primary"
               onClick={() => {
-                props.onAct([issue], { kind: "resolve" });
+                props.onAct(acted, { kind: "resolve" });
               }}
             >
-              Resolve <Key shown={props.keys}>E</Key>
+              {props.all === undefined
+                ? "Resolve"
+                : `Resolve all ${String(acted.length)}`}{" "}
+              <Key shown={props.keys}>E</Key>
             </button>
             <button
               type="button"
               class="btn"
               onClick={() => {
-                props.onAct([issue], MUTE_DAY);
+                props.onAct(acted, MUTE_DAY);
               }}
             >
               Mute <Key shown={props.keys}>M</Key>

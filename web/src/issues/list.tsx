@@ -10,7 +10,7 @@ import { useSources } from "../streams";
 import { RunContext } from "../tab";
 import { useToast } from "../toast";
 import { messageOf, useTitle } from "../ui";
-import { type ListGroup, TimeList, type Unit } from "./by-time";
+import { axisOf, type ListGroup, TimeList, type Unit } from "./by-time";
 import {
   type Act,
   Ask,
@@ -21,7 +21,7 @@ import {
 } from "./detail";
 import type { IssueRow } from "./issue";
 import { typing, useFinePointer, useKeysSetting } from "./keys";
-import { MAX_LIST, MAX_SEARCH } from "./kinds";
+import { MAX_LIST, MAX_SEARCH, typeOf } from "./kinds";
 import {
   fits,
   type ListAction,
@@ -29,10 +29,13 @@ import {
   rowSuggestion,
   runAction,
 } from "./list-actions";
-import { type Range, rangeHours } from "../dashboard/timeline-model";
+import { issueName, type Range, rangeHours } from "../dashboard/timeline-model";
 import { useIssueHours } from "./hours";
 import { WhereItHurts } from "./hurts";
 import { DRAWER_ID, type Grouping, IssueTable } from "./table";
+import { type Story, shownMembers } from "./stories";
+import { StoryPart } from "./story-part";
+import { StoryPanel } from "./story-panel";
 import { undoOf } from "./undo";
 import { type Bucket, SHOWN, type Sort, stateName, TITLES } from "./words";
 
@@ -56,8 +59,8 @@ export type Filters = {
   view: View;
   // The list's period, a day unless the week is asked for.
   range: Range;
-  // The row opened in place on the list: an issue's id, or a window's as
-  // `w` and its id.
+  // The row opened in place on the list: an issue's id, a window's as `w`
+  // and its id, or a story's as `s` and its id.
   open: string;
   // The issue in the table's panel.
   row: string;
@@ -97,6 +100,9 @@ type Data = {
   groups: Partial<Record<Bucket, GroupRead>>;
   // Not grouped by what to do: one list, paged by id.
   flat: GroupRead | null;
+  // The stories, each a row of the group of its most urgent member, which
+  // its members leave.
+  stories: Story[];
 };
 
 type Shown =
@@ -159,7 +165,9 @@ export function filtersOf(query: URLSearchParams): Filters {
   const severity = query.get("severity") ?? "";
   const group = query.get("group");
   const maintenance = query.get("maintenance") ?? "";
-  const open = query.get("open") ?? "";
+  // A story is opened by its own address, from the table and the panels.
+  const story = query.get("story") ?? "";
+  const open = ID.test(story) ? `s${story}` : (query.get("open") ?? "");
   const row = query.get("row") ?? "";
   return {
     status: status === "resolved" || status === "all" ? status : "open",
@@ -190,7 +198,7 @@ export function filtersOf(query: URLSearchParams): Filters {
           ? "where"
           : "list",
     range: query.get("range") === "168" ? 168 : 24,
-    open: /^w?[1-9]\d{0,15}$/.test(open) ? open : "",
+    open: /^[ws]?[1-9]\d{0,15}$/.test(open) ? open : "",
     row: ID.test(row) ? row : "",
   };
 }
@@ -270,6 +278,40 @@ function readKey(filters: Filters): string {
 // its own, and so is a window's, which the hub gives whole.
 function byGroup(filters: Filters): boolean {
   return filters.status === "open" && filters.maintenance === "";
+}
+
+// Stories are told over every open issue, so only while narrowed by no more
+// than the search and the chips. They are read whatever the view, since a
+// change of view reads nothing again.
+function storied(filters: Filters): boolean {
+  return byGroup(filters) && !narrowed(filters);
+}
+
+// A story's members, as the list draws them: open and not set aside.
+function membersOf(story: Story): IssueRow[] {
+  return shownMembers(story).flatMap((m) =>
+    m.issue === null ? [] : [m.issue],
+  );
+}
+
+// The search finds a story by its title or by any member, as the chips do by
+// any member's type.
+function storyMatches(story: Story, filters: Filters): boolean {
+  const members = membersOf(story);
+  const q = filters.q.toLowerCase();
+  const words = [
+    story.title,
+    ...members.map(
+      (m) =>
+        `${issueName(m)} ${m.title} ${m.source.name} ${m.stream?.name ?? ""}`,
+    ),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return (
+    (q === "" || words.includes(q)) &&
+    (filters.type === "" || members.some((m) => typeOf(m) === filters.type))
+  );
 }
 
 // Narrowed by more than the search and the chips: said in a line of its own,
@@ -588,6 +630,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
 
   async function read(signal: AbortSignal, had: Data | null): Promise<Data> {
     const asked = filtersOf(new URLSearchParams(window.location.search));
+    // Beside the groups, which hold the members too; the list takes them out.
+    const reading = storied(asked) ? readStories(signal) : Promise.resolve([]);
     if (!byGroup(asked)) {
       const page = await api<Page>(
         "GET",
@@ -601,6 +645,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         offset: (page.now_ms ?? Date.now()) - Date.now(),
         groups: {},
         flat: { rows: page.issues, cursor: cursorOf(page) },
+        stories: [],
       };
     }
     const buckets: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
@@ -615,6 +660,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       ),
     );
     const first = pages[0] as Page;
+    const fresh = await reading;
     const groups: Partial<Record<Bucket, GroupRead>> = {};
     buckets.forEach((bucket, i) => {
       const page = pages[i] as Page;
@@ -627,7 +673,24 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       offset: now - Date.now(),
       groups,
       flat: null,
+      stories: fresh,
     };
+  }
+
+  async function readStories(signal: AbortSignal): Promise<Story[]> {
+    try {
+      const found = await api<{ stories: Story[] }>(
+        "GET",
+        "/api/stories",
+        undefined,
+        signal,
+      );
+      return found.stories.filter((story) => story.group !== null);
+    } catch (caught) {
+      if (signal.aborted) throw caught;
+      // Without its stories the list is still whole, one issue to a row.
+      return [];
+    }
   }
 
   async function load(fresh: boolean) {
@@ -890,7 +953,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       return tableRows().filter((r) => picked.has(r.id));
     }
     const chosen = table ? filters.row : filters.open;
-    const id = Number(focusedRow() ?? chosen);
+    const key = focusedRow() ?? chosen;
+    if (key.startsWith("s") && data !== null) {
+      const story = data.stories.find((s) => `s${String(s.id)}` === key);
+      return story === undefined ? [] : membersOf(story);
+    }
+    const id = Number(key);
     const issue = Number.isInteger(id) && id > 0 ? issueOf(id) : null;
     return issue === null ? [] : [issue];
   }
@@ -1012,6 +1080,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
 
   const totals = data?.totals ?? null;
   const buckets = totals?.buckets;
+  // The line counts the rows each group shows: a story is one row of its own
+  // group, and its members are no longer rows of theirs.
+  function rowsIn(bucket: Bucket, issues: number): number {
+    const told = data?.stories ?? [];
+    const away = told
+      .flatMap(membersOf)
+      .filter((m) => m.bucket === bucket).length;
+    const own = told.filter((story) => story.group === bucket).length;
+    return Math.max(0, issues - away + own);
+  }
   const needing =
     (buckets?.needs ?? totals?.needs ?? 0) +
     (totals?.unread ?? 0) +
@@ -1032,6 +1110,29 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   function panelFor(unit: Unit) {
     if (unit.kind === "window")
       return <WindowPanel window={unit.window} now={now} />;
+    if (unit.kind === "story") {
+      return (
+        <StoryPanel
+          story={unit.story}
+          members={unit.members}
+          axis={axisOf(now, filters.range === 168 ? listWeek : null)}
+          keys={keys}
+          asking={
+            asking?.what === "row-ignore" &&
+            unit.members.some((m) => m.id === asking.id)
+          }
+          onAsk={(open) => {
+            setAsking(
+              open && unit.members[0] !== undefined
+                ? { what: "row-ignore", id: unit.members[0].id }
+                : null,
+            );
+          }}
+          onAct={onAct}
+          refresh={refresh}
+        />
+      );
+    }
     return (
       <IssuePanel
         issue={unit.issue}
@@ -1074,6 +1175,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     const found: ListGroup[] = [];
     const visible: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
     const told = explained(windows);
+    const inStories = new Set(
+      d.stories.flatMap((story) => membersOf(story).map((m) => m.id)),
+    );
     for (const bucket of visible) {
       if (bucket === "aside" && told.length > 0)
         found.push(explainedGroup(told));
@@ -1083,9 +1187,23 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         bucket === "needs" ? (d.totals.unread ?? 0) + (d.totals.down ?? 0) : 0;
       // Set aside is shown once its read has come.
       if (bucket === "aside" && read === undefined) continue;
-      if (total === 0 && extraNeeds === 0 && bucket !== "aside") continue;
-      const rows = (read?.rows ?? []).slice(0, depthOf(bucket));
-      const left = Math.max(0, total - rows.length);
+      const stories = d.stories.filter((story) => story.group === bucket);
+      if (
+        total === 0 &&
+        extraNeeds === 0 &&
+        stories.length === 0 &&
+        bucket !== "aside"
+      )
+        continue;
+      // A group shows as many of its own rows as ever, less those its
+      // members took into a story elsewhere, as the count beside it says.
+      const rows = (read?.rows ?? [])
+        .slice(0, depthOf(bucket))
+        .filter((issue) => !inStories.has(issue.id));
+      const elsewhere = d.stories
+        .flatMap(membersOf)
+        .filter((m) => m.bucket === bucket).length;
+      const left = Math.max(0, total - elsewhere - rows.length);
       const hasMore =
         left > 0 ||
         ((read?.cursor ?? null) !== null &&
@@ -1097,11 +1215,21 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         title: TITLES[bucket],
         note: groupNote(bucket, d.totals.next_digest_ms),
         need: bucket === "needs",
-        units: rows.map((issue) => ({
-          key: String(issue.id),
-          kind: "issue",
-          issue,
-        })),
+        units: [
+          ...stories
+            .filter((story) => storyMatches(story, filters))
+            .map((story): Unit => ({
+              key: `s${String(story.id)}`,
+              kind: "story",
+              story,
+              members: membersOf(story),
+            })),
+          ...rows.map((issue): Unit => ({
+            key: String(issue.id),
+            kind: "issue",
+            issue,
+          })),
+        ],
         more: hasMore
           ? {
               words:
@@ -1274,7 +1402,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   );
   const listWeek = useIssueHours(
     groups.flatMap((g) =>
-      g.units.flatMap((u) => (u.kind === "issue" ? [u.issue.id] : [])),
+      g.units.flatMap((u) =>
+        u.kind === "issue"
+          ? [u.issue.id]
+          : u.kind === "story"
+            ? u.members.map((m) => m.id)
+            : [],
+      ),
     ),
     !table && !where && filters.range === 168 ? weekHours : null,
   );
@@ -1312,7 +1446,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             <p class="il-counts">
               {COUNT_WORDS.map(([bucket, words], i) => (
                 <Fragment key={bucket}>
-                  <b>{count(buckets[bucket])}</b>
+                  <b>{count(rowsIn(bucket, buckets[bucket]))}</b>
                   {` ${words}${i < COUNT_WORDS.length - 1 ? ", " : "."}`}
                 </Fragment>
               ))}
@@ -1335,7 +1469,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                 choose({ view: "list", row: "" });
               }}
             >
-              List
+              Stories
             </button>
             <button
               type="button"
@@ -1680,6 +1814,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             }}
             onAct={onAct}
             refresh={refresh}
+            part={<StoryPart story={drawer.story} />}
           />
         </aside>
       )}

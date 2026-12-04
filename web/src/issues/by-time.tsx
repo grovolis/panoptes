@@ -15,6 +15,7 @@ import type { MaintenanceWindow } from "../maintenance";
 import { dense, type IssueHours } from "./hours";
 import type { IssueRow } from "./issue";
 import { kindText } from "./kinds";
+import { type Story, storyHosts } from "./stories";
 import {
   asTimeline,
   firstHour,
@@ -31,7 +32,18 @@ const NEAR_START = 0.4 * H;
 
 export type Unit =
   | { key: string; kind: "issue"; issue: IssueRow }
-  | { key: string; kind: "window"; window: MaintenanceWindow };
+  | { key: string; kind: "window"; window: MaintenanceWindow }
+  // The members are those the story draws: open and not set aside.
+  | { key: string; kind: "story"; story: Story; members: IssueRow[] };
+
+// A story draws this many lanes and counts the rest.
+const LANES = 8;
+// Where a story's first lane sits, how tall each is and how far apart, as
+// the reference draws them.
+const LANE_TOP = 13;
+const LANE_HEIGHT = 8;
+const LANE_GAP = 12;
+const ROW_HEIGHT = 58;
 
 export type ListGroup = {
   id: string;
@@ -68,9 +80,16 @@ const CHEVRON = (
 
 // The axis the rows share: the last 24 clock hours, or the week from
 // midnight six days ago with each row's hours over it once read.
-type Axis = { first: number; now: number; week: IssueHours | null };
+export type Axis = { first: number; now: number; week: IssueHours | null };
 
-function IssueTrack(props: { issue: IssueRow; axis: Axis }) {
+// The axis's own lane for a row of one issue, or one of a story's.
+type Lane = { top: number; height: number };
+
+export function IssueTrack(props: {
+  issue: IssueRow;
+  axis: Axis;
+  lane?: Lane;
+}) {
   const { first, now, week } = props.axis;
   // Over the week a row is drawn from its hours there, read apart from it.
   const issue =
@@ -82,7 +101,11 @@ function IssueTrack(props: { issue: IssueRow; axis: Axis }) {
           present: null,
         };
   const { bars, recurring } = onAxis(issue, now, first);
+  const lane = props.lane;
   if (bars.length === 0) {
+    // A story's quiet member keeps its lane empty rather than speak over the
+    // others'.
+    if (lane !== undefined) return null;
     return (
       <span class="il-earlier">{quietWords(issue, now, week !== null)}</span>
     );
@@ -100,7 +123,16 @@ function IssueTrack(props: { issue: IssueRow; axis: Axis }) {
           <i
             key={a}
             class={classes.join(" ")}
-            style={{ left: pct(left), width: pct(right - left) }}
+            style={{
+              left: pct(left),
+              width: pct(right - left),
+              ...(lane === undefined
+                ? {}
+                : {
+                    top: `${String(lane.top)}px`,
+                    height: `${String(lane.height)}px`,
+                  }),
+            }}
           />
         );
       })}
@@ -108,7 +140,10 @@ function IssueTrack(props: { issue: IssueRow; axis: Axis }) {
         <i
           class="il-pin"
           title="Alert sent"
-          style={{ left: pct(share(alert, first, now)) }}
+          style={{
+            left: pct(share(alert, first, now)),
+            ...(lane === undefined ? {} : { top: `${String(lane.top - 9)}px` }),
+          }}
         />
       )}
     </>
@@ -135,6 +170,8 @@ function UnitRow(props: {
   let under: ComponentChildren;
   let track: ComponentChildren;
   let tail: ComponentChildren;
+  let count_ = 0;
+  let trackHeight: number | null = null;
   if (unit.kind === "issue") {
     const { issue } = unit;
     const t = tailOf(issue, now);
@@ -156,6 +193,47 @@ function UnitRow(props: {
         {t.under}
       </>
     );
+  } else if (unit.kind === "story") {
+    const { story, members } = unit;
+    const drawn = members.slice(0, LANES);
+    const need = members.find((m) => m.bucket === "needs");
+    const leading = members[0];
+    const stopped = members.every((m) => m.bucket === "stopped");
+    name = story.title;
+    count_ = members.length;
+    under = `${storyHosts(story.hosts)}, began together`;
+    const height = Math.max(
+      ROW_HEIGHT,
+      LANE_TOP + (drawn.length - 1) * LANE_GAP + LANE_HEIGHT + LANE_TOP,
+    );
+    track = (
+      <>
+        {drawn.map((member, i) => (
+          <IssueTrack
+            key={member.id}
+            issue={member}
+            axis={axis}
+            lane={{ top: LANE_TOP + i * LANE_GAP, height: LANE_HEIGHT }}
+          />
+        ))}
+        {members.length > LANES && (
+          <span class="il-lanes-more">{`and ${String(members.length - LANES)} more`}</span>
+        )}
+      </>
+    );
+    trackHeight = height;
+    tail =
+      need !== undefined ? (
+        <>
+          <b class="need">Needs you</b>
+          {tailOf(need, now).under}
+        </>
+      ) : (
+        <>
+          <b>{leading === undefined ? "" : tailOf(leading, now).lead}</b>
+          {stopped ? "Recovered by themselves" : ""}
+        </>
+      );
   } else {
     const w = unit.window;
     const left = share(w.start_ms, first, now);
@@ -186,10 +264,22 @@ function UnitRow(props: {
           {CHEVRON}
           <b>
             <span class="il-t">{name}</span>
+            {count_ > 0 && (
+              <span class="il-n">{`${String(count_)} issues`}</span>
+            )}
           </b>
           <span>{under}</span>
         </span>
-        <span class="il-track">{track}</span>
+        <span
+          class="il-track"
+          style={
+            trackHeight === null
+              ? undefined
+              : { height: `${String(trackHeight)}px` }
+          }
+        >
+          {track}
+        </span>
         <span class="il-tail">{tail}</span>
       </button>
       {props.open && (
@@ -210,9 +300,7 @@ function AxisHead(props: { axis: Axis; long: boolean }) {
       );
   return (
     <div class="il-axis il-grid3" aria-hidden="true">
-      <div class="il-lab">
-        {props.long ? "The last 7 days" : "The last 24 hours"}
-      </div>
+      <div class="il-lab">Told together when they began together</div>
       <div class="il-track">
         {shown.map((t) => (
           <span
@@ -283,6 +371,14 @@ function Group(props: {
 
 // The open issues one to a row under their groups, every row on one time
 // axis over the last 24 clock hours, or over the week once its hours are read.
+export function axisOf(now: number, week: IssueHours | null): Axis {
+  return {
+    first: week !== null ? weekStart(now) : firstHour(now),
+    now,
+    week,
+  };
+}
+
 export function TimeList(props: {
   label: string;
   groups: ListGroup[];
@@ -296,11 +392,7 @@ export function TimeList(props: {
   foot: ComponentChildren;
 }) {
   const long = props.week !== null;
-  const axis: Axis = {
-    first: long ? weekStart(props.now) : firstHour(props.now),
-    now: props.now,
-    week: props.week,
-  };
+  const axis = axisOf(props.now, props.week);
   return (
     <section class="il-ledger" aria-label={props.label}>
       <AxisHead axis={axis} long={long} />

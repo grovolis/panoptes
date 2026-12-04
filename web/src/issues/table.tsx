@@ -1,3 +1,4 @@
+import { navigate } from "../router";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
@@ -177,6 +178,7 @@ export function IssueTable(props: {
     const on = props.chosen === issue.id;
     const type = issueType(asTimeline(issue));
     const name = issueName(issue);
+    const told = issue.story != null && issue.story.shown > 1;
     body.push(
       <tr
         key={issue.id}
@@ -206,7 +208,7 @@ export function IssueTable(props: {
             data-row={String(issue.id)}
             // The type and the name as they read, which their markup would
             // otherwise run together.
-            aria-label={`${kindText(issue)} ${name}`}
+            aria-label={`${kindText(issue)} ${name}${told ? `, one of a story of ${String(issue.story?.shown ?? 0)}` : ""}`}
             aria-expanded={on}
             aria-controls={on ? DRAWER_ID : undefined}
             onClick={() => {
@@ -217,6 +219,20 @@ export function IssueTable(props: {
                 as the rest of the row's text does. */}
             <span class={`il-type t-${type}`}>{kindText(issue)}</span>
             {name}
+            {/* In the name's button, so that it follows the name's last line
+                as the reference sets it; a press on it opens the story, which
+                the panel's link also leads to. */}
+            {told && (
+              <span
+                class="il-n"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate(`/issues?story=${String(issue.story?.id ?? "")}`);
+                }}
+              >
+                {`Story of ${String(issue.story?.shown ?? 0)}`}
+              </span>
+            )}
           </button>
         </td>
         <td>{issue.source.name}</td>

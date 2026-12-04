@@ -1,3 +1,4 @@
+import { StoryPart } from "../issues/story-part";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -202,6 +203,7 @@ function ChosenIssue(props: {
           ))}
         </div>
       )}
+      <StoryPart story={issue.story} />
       <div class="chosen-acts">
         {need && (
           <>

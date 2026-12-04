@@ -544,10 +544,9 @@ test("every view can be chosen, and the list's period only on the list", async (
   open();
   await listed();
   const views = screen.getByRole("group", { name: "View" });
-  expect(within(views).getByRole("button", { name: "List" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(
+    within(views).getByRole("button", { name: "Stories" }),
+  ).toHaveAttribute("aria-pressed", "true");
   const period = screen.getByRole("group", { name: "Period" });
   expect(
     within(period).getByRole("button", { name: "7 days" }),
@@ -617,30 +616,36 @@ test("over 7 days the list reads its rows' hours once and draws them on a week f
     "GET /api/issues/hours": hoursOf({ 6: [100, 99], 1: [0] }),
   });
   await listed();
-  await screen.findByText("The last 7 days");
-  const reads = fetched.calls.filter((c) =>
-    c.path.startsWith("/api/issues/hours"),
-  );
-  expect(reads).toHaveLength(1);
+  const hourReads = () =>
+    fetched.calls.filter((c) => c.path.startsWith("/api/issues/hours"));
+  await waitFor(() => {
+    expect(hourReads()).toHaveLength(1);
+  });
+  const reads = hourReads();
   const q = query(reads[0] as Call);
   expect(q.hours).toBe(String(week));
   expect(q.ids?.split(",").map(Number)).toEqual(
     expect.arrayContaining([1, 2, 3, 6, 7]),
   );
   // A tick for each midnight after the first, named by the day it begins.
-  const ticks = [...document.querySelectorAll(".il-tick")].map(
-    (t) => t.textContent,
-  );
-  expect(ticks).toHaveLength(6);
+  await waitFor(() => {
+    expect(document.querySelectorAll(".il-tick")).toHaveLength(6);
+  });
   // A stopped row seen days ago has its bar over the week, where its day had
   // none.
-  expect(rowButton("Stopped 6").querySelector(".il-span")).not.toBeNull();
+  await waitFor(() => {
+    expect(rowButton("Stopped 6").querySelector(".il-span")).not.toBeNull();
+  });
   expect(rowButton("Stopped 7").querySelector(".il-span")).toBeNull();
   expect(rowButton("Stopped 7").textContent).toContain("Earlier");
   const period = screen.getByRole("group", { name: "Period" });
   fireEvent.click(within(period).getByRole("button", { name: "24 hours" }));
   expect(window.location.search).toBe("");
-  await screen.findByText("The last 24 hours");
+  await waitFor(() => {
+    expect(
+      [...document.querySelectorAll(".il-tick")].map((t) => t.textContent),
+    ).toContain("12:00");
+  });
 });
 
 test("the table holds every open issue outside Set aside, sorted by what to do", async () => {
@@ -1135,7 +1140,7 @@ test("the page uses no deleted class and its select is the system's", async () =
   await screen.findByRole("table");
   expect(deletedClassesIn()).toEqual([]);
   expect(selectsOutOfSystem()).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "List" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stories" }));
   await listed();
   expect(deletedClassesIn()).toEqual([]);
 });
@@ -1509,4 +1514,234 @@ test("where it hurts with no trouble in the month says nothing stands out", asyn
   expect(
     screen.getByText("3 other services had no trouble in the last 30 days."),
   ).toBeInTheDocument();
+});
+
+// --- stories ------------------------------------------------------------------
+
+const BACKUP = row({
+  id: 31,
+  topic: "Backup running far longer than usual",
+  bucket: "live",
+  source: { id: 2, name: "db-1" },
+  stream: { id: 22, name: "backup" },
+  last_seen_ms: Date.now() - 9 * MIN,
+  story: {
+    id: 5,
+    shown: 3,
+    title: "Tonight's backup is filling the disk on db-1",
+  },
+});
+const LAG = row({
+  id: 32,
+  topic: "Replication lag over 30 seconds",
+  bucket: "wait",
+  source: { id: 2, name: "db-1" },
+  stream: { id: 23, name: "replica" },
+  story: {
+    id: 5,
+    shown: 3,
+    title: "Tonight's backup is filling the disk on db-1",
+  },
+});
+const DISK_TOLD = {
+  ...DISK,
+  story: {
+    id: 5,
+    shown: 3,
+    title: "Tonight's backup is filling the disk on db-1",
+  },
+};
+
+function member(issue: Body, joined: string, onset: number): Body {
+  return {
+    issue_id: issue.id,
+    title: issue.topic ?? issue.title,
+    joined_by: joined,
+    onset_ms: onset,
+    bucket: issue.bucket,
+    shown: true,
+    issue,
+  };
+}
+
+const STORY = {
+  id: 5,
+  title: "Tonight's backup is filling the disk on db-1",
+  hub_title: "3 issues began together on db-1",
+  cause:
+    "The backup is writing a second full copy, which is what is filling the disk.",
+  began_ms: Date.now() - 3 * H,
+  group: "needs",
+  hosts: ["db-1"],
+  rule: {
+    together: 2,
+    within_ms: 10_000,
+    began_ms: Date.now() - 3 * H,
+    hosts: ["db-1"],
+    named: null,
+    late: [{ issue_id: 32, title: "replication lag", after_ms: 55 * MIN }],
+  },
+  resolved_ms: null,
+  members: [
+    member(DISK_TOLD, "together", Date.now() - 3 * H),
+    member(BACKUP, "together", Date.now() - 3 * H + 10_000),
+    member(LAG, "late", Date.now() - 3 * H + 55 * MIN),
+  ],
+};
+
+// The hub with the story: its members still in their own groups' pages,
+// which the list leaves out of them.
+function storyHub(call: Call): Reply {
+  const q = query(call);
+  if (q.bucket === "needs") return page([DISK_TOLD]);
+  if (q.bucket === "live") return page([BACKUP, BILLING]);
+  if (q.bucket === "wait")
+    return page([LAG, ...WAIT_ALL].slice(0, Number(q.limit)));
+  return hub(call);
+}
+
+test("Stories is the default view, and a story is one row of its most urgent member's group", async () => {
+  const fetched = open(
+    "/issues",
+    { "GET /api/stories": { body: { stories: [STORY] } } },
+    storyHub,
+  );
+  await listed();
+  expect(screen.getByRole("button", { name: "Stories" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.queryByRole("button", { name: "List" })).toBeNull();
+  const story = rowButton("Tonight's backup is filling the disk on db-1");
+  expect(story.closest('[data-group="needs"]')).not.toBeNull();
+  expect(story.textContent).toContain("3 issues");
+  expect(story.textContent).toContain("On db-1, began together");
+  expect(within(story).getByText("Needs you")).toHaveClass("need");
+  expect(story.querySelectorAll(".il-span")).toHaveLength(3);
+  // Its members leave their own groups, which still show as many of the rest.
+  expect(
+    document
+      .querySelector('[data-group="needs"]')
+      ?.querySelectorAll(".il-unit"),
+  ).toHaveLength(1);
+  const live = document.querySelector('[data-group="live"]') as HTMLElement;
+  expect(live.textContent).not.toContain("Backup running");
+  const wait = document.querySelector('[data-group="wait"]') as HTMLElement;
+  // The three it shows, less the member told in the story, as the counts say.
+  expect(wait.querySelectorAll(".il-unit")).toHaveLength(2);
+  expect(wait.textContent).not.toContain("Replication lag");
+  expect(issueReads(fetched).find((q) => q.bucket === "wait")?.limit).toBe("3");
+  expect(document.querySelector(".il-counts")?.textContent).toBe(
+    "1 needs you, 0 still happening, 4 can wait, 2 stopped, 228 set aside.",
+  );
+});
+
+test("a story opens to why, its members on the axis, the chosen one and Resolve all with one Undo", async () => {
+  const fetched = open(
+    "/issues?story=5",
+    {
+      "GET /api/stories": { body: { stories: [STORY] } },
+      "GET /api/issues/1": detail(DISK_TOLD),
+      "GET /api/issues/31": detail(BACKUP),
+      "POST /api/issues/1/resolve": {
+        body: { ...DISK_TOLD, status: "resolved" },
+      },
+      "POST /api/issues/31/resolve": {
+        body: { ...BACKUP, status: "resolved" },
+      },
+      "POST /api/issues/32/resolve": { body: { ...LAG, status: "resolved" } },
+      "POST /api/issues/1/reopen": { body: DISK_TOLD },
+      "POST /api/issues/31/reopen": { body: BACKUP },
+      "POST /api/issues/32/reopen": { body: LAG },
+    },
+    storyHub,
+  );
+  await listed();
+  const why = await screen.findByText(/These two began in the same minute/);
+  expect(why.textContent).toContain(
+    "Replication lag over 30 seconds began 55 minutes later, while both were still going. The backup is writing a second full copy",
+  );
+  const members = [...document.querySelectorAll(".il-member")];
+  expect(members.map((m) => m.getAttribute("aria-pressed"))).toEqual([
+    "true",
+    "false",
+    "false",
+  ]);
+  fireEvent.click(members[1] as HTMLElement);
+  expect(
+    await screen.findByRole("heading", {
+      level: 3,
+      name: "Backup running far longer than usual",
+    }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Resolve all 3/ }));
+  expect(await screen.findByText("Resolved 3.")).toBeInTheDocument();
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/1/resolve",
+    "POST /api/issues/31/resolve",
+    "POST /api/issues/32/resolve",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByText("Undone.");
+  expect(posts(fetched).slice(3).sort()).toEqual([
+    "POST /api/issues/1/reopen",
+    "POST /api/issues/31/reopen",
+    "POST /api/issues/32/reopen",
+  ]);
+});
+
+test("the search finds a story by its title or a member's", async () => {
+  open(
+    "/issues?q=filling",
+    { "GET /api/stories": { body: { stories: [STORY] } } },
+    storyHub,
+  );
+  await listed();
+  expect(rowButton("Tonight's backup")).toBeInTheDocument();
+  cleanup();
+  open(
+    "/issues?q=nothing-like-it",
+    { "GET /api/stories": { body: { stories: [STORY] } } },
+    storyHub,
+  );
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(document.querySelector(".il-unit")).toBeNull();
+  });
+});
+
+test("a story that cannot be read leaves the list one issue to a row", async () => {
+  open("/issues", {
+    "GET /api/stories": { status: 500, body: { detail: "No." } },
+  });
+  await listed();
+  expect(rowButton("Disk nearly full")).toBeInTheDocument();
+});
+
+test("in the table a member says Story of n, which opens the story, and its panel names it", async () => {
+  open(
+    "/issues?view=table&row=31",
+    {
+      "GET /api/stories": { body: { stories: [STORY] } },
+      "GET /api/issues/31": detail(BACKUP),
+    },
+    storyHub,
+  );
+  const part = await screen.findByText(/One of 3 issues that began together/);
+  expect(part.textContent).toBe(
+    "One of 3 issues that began together: Tonight's backup is filling the disk on db-1. Read the story",
+  );
+  expect(
+    within(part).getByRole("link", { name: "Read the story" }),
+  ).toHaveAttribute("href", "/issues?story=5");
+  const marks = screen.getAllByText("Story of 3");
+  expect(marks).toHaveLength(3);
+  expect(
+    screen.getAllByRole("button", { name: /, one of a story of 3$/ }),
+  ).toHaveLength(3);
+  fireEvent.click(marks[0] as HTMLElement);
+  expect(
+    await screen.findByText(/These two began in the same minute/),
+  ).toBeInTheDocument();
+  expect(window.location.search).toBe("?story=5");
 });

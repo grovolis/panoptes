@@ -28,6 +28,8 @@ export type TimelineIssue = {
   last_day: number[];
   present: boolean[] | null;
   resolved_ms: number | null;
+  // Its story, when two or more of the issues that began with it are shown.
+  story?: { id: number; shown: number; title: string } | null;
 };
 
 export type TimelineBody = {
