@@ -731,7 +731,7 @@ async def test_a_sample_keeps_a_line_of_each_pattern(hub: Hub) -> None:
     shown = texts(body)
     assert len(shown) == 10 and body["truncated"] is True and body["matched"] == 81
     assert shown[0] == "WARNING disk at 94%"
-    # Each pattern's share, its newest lines, oldest first.
+    # Each pattern's share, spread over its lines from the newest, oldest first.
     assert shown.count("connection authorized: user=app") == 7
     assert shown.count("checkpoint complete in 12 ms") == 2
     assert [int(e["ts_ns"]) for e in body["events"]] == sorted(

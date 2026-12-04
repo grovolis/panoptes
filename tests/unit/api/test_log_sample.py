@@ -7,10 +7,15 @@ def test_a_read_within_the_limit_is_kept_whole() -> None:
 
 def test_rounding_up_the_rare_is_given_back_by_the_common() -> None:
     shapes = ["rare1", "rare2", "rare3"] + ["noise"] * 7
-    # Each rare pattern rounds up to one, so the noise keeps only what is left.
-    assert _sampled(list(range(10)), shapes, 5) == [0, 1, 2, 8, 9]
+    # Each rare pattern rounds up to one, so the noise keeps only what is left, spread back from
+    # its newest.
+    assert _sampled(list(range(10)), shapes, 5) == [0, 1, 2, 6, 9]
 
 
 def test_more_patterns_than_room_keeps_the_rarest_and_newest() -> None:
     shapes = ["a", "b", "b", "c", "c", "c"]
     assert _sampled(list(range(6)), shapes, 2) == [0, 2]
+
+
+def test_a_patterns_share_is_spread_over_the_period() -> None:
+    assert _sampled(list(range(12)), ["noise"] * 12, 4) == [3, 5, 8, 11]

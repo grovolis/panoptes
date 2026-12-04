@@ -206,9 +206,10 @@ def _matching(
 
 
 def _sampled(picked: list[int], shapes: list[str], limit: int) -> list[int]:
-    """Of the positions `picked`, oldest first, at most `limit`: the newest of each pattern, as
-    many of each as its share of them, and one at least of as many patterns as there is room for,
-    the rarest first, so that a line that comes once an hour is not lost among the noise."""
+    """Of the positions `picked`, oldest first, at most `limit`: lines of each pattern spread over
+    the period from its newest, as many of each as its share of them, and one at least of as many
+    patterns as there is room for, the rarest first, so that a line that comes once an hour is not
+    lost among the noise."""
     if len(picked) <= limit:
         return picked
     by_pattern: dict[str, list[int]] = {}
@@ -227,7 +228,14 @@ def _sampled(picked: list[int], shapes: list[str], limit: int) -> list[int]:
         given = min(over, share[fp] - 1)
         share[fp] -= given
         over -= given
-    return sorted(p for fp in rarest for p in by_pattern[fp][-share[fp] :])
+    return sorted(p for fp in rarest for p in _spread(by_pattern[fp], share[fp]))
+
+
+def _spread(positions: list[int], k: int) -> list[int]:
+    """`k` of `positions` spread evenly over them from the newest back, so that a pattern's sample
+    shows the whole period rather than its last minutes."""
+    n = len(positions)
+    return [positions[n - 1 - round(j * (n - 1) / k)] for j in range(k)]
 
 
 def _judged(
