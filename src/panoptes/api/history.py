@@ -12,14 +12,15 @@ from panoptes.store.activity import HOURS, first_hour
 from panoptes.store.history import (
     MAX_HOURS,
     MAX_IDS,
+    MAX_WEEK_HOURS,
+    MONTH_HOURS,
     issue_seen,
     read_trouble,
     volume_by_stream,
 )
 
-WEEK_HOURS = 7 * 24
 HOURS_PROBLEM = f"hours must be a whole number from 1 to {MAX_HOURS}."
-HOST_HOURS_PROBLEM = f"hours must be a whole number from 1 to {WEEK_HOURS}."
+HOST_HOURS_PROBLEM = f"hours must be a whole number from 1 to {MAX_WEEK_HOURS}."
 IDS_PROBLEM = f"ids must be from 1 to {MAX_IDS} issue ids, separated by commas."
 NO_SUCH_SOURCE = "No such source."
 
@@ -59,7 +60,7 @@ async def issue_hours(request: Request) -> JSONResponse:
 async def trouble(request: Request) -> JSONResponse:
     """Where it hurts: every issue seen in the last `hours` clock hours, a month unless asked, with
     the hours it was seen in, and the maintenance that explained the rest."""
-    hours = whole_number(request, "hours", 1, MAX_HOURS, HOURS_PROBLEM) or MAX_HOURS
+    hours = whole_number(request, "hours", 1, MAX_HOURS, HOURS_PROBLEM) or MONTH_HOURS
     async with request.app.state.engine.connect() as conn:
         found = await read_trouble(conn, now_ms=request.app.state.clock(), hours=hours)
     return JSONResponse(dataclasses.asdict(found))
@@ -70,7 +71,7 @@ async def source_hours(request: Request, source_id: str) -> JSONResponse:
     """Each of the host's streams with its lines read in each of the last `hours` clock hours, a
     day unless asked, the current one last."""
     wanted = path_id(source_id, NO_SUCH_SOURCE)
-    hours = whole_number(request, "hours", 1, WEEK_HOURS, HOST_HOURS_PROBLEM) or HOURS
+    hours = whole_number(request, "hours", 1, MAX_WEEK_HOURS, HOST_HOURS_PROBLEM) or HOURS
     now_ms: int = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         found = await volume_by_stream(conn, wanted, now_ms=now_ms, hours=hours)

@@ -1,10 +1,13 @@
 import { expect, test } from "vitest";
 
+import { inZone } from "../test-helpers";
+
 import {
   type TimelineIssue,
   hostWords,
   issueTail,
   issueType,
+  rangeHours,
   recurring,
   share,
   stateWord,
@@ -173,4 +176,18 @@ test("a host says what needs the owner, else why it is not read, else what can w
   expect(
     hostWords({ state: "healthy", learning_until_ms: NOW + H }, undefined, NOW),
   ).toEqual(["quiet", "Learning until 23:47"]);
+});
+
+test("a week never asks for more hours than the hub gives", () => {
+  // The Tuesday after the clocks went back, late: the week holds a day of 25 hours.
+  const back = Date.UTC(2026, 9, 27, 23, 30);
+  expect(inZone("Europe/London", () => rangeHours(168, back))).toBe(169);
+  // Half an hour off UTC's hours, the first clock hour begins before midnight.
+  const kolkata = Date.UTC(2026, 11, 4, 18, 10);
+  expect(inZone("Asia/Kolkata", () => rangeHours(168, kolkata))).toBe(169);
+  expect(inZone("Asia/Kolkata", () => new Date(kolkata).getHours())).toBe(23);
+  // Both at once would be 170, of which the oldest begins before the week does.
+  const both = Date.UTC(2026, 10, 4, 3, 10);
+  expect(inZone("America/St_Johns", () => rangeHours(168, both))).toBe(169);
+  expect(rangeHours(24, back)).toBe(24);
 });

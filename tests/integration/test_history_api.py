@@ -142,7 +142,7 @@ async def test_a_day_is_the_default_and_a_month_the_most(
         "ids=0",
         "ids=" + ",".join(str(n) for n in range(1, 202)),
         "ids=1&hours=0",
-        f"ids=1&hours={MONTH + 1}",
+        f"ids=1&hours={MONTH + 2}",
     ],
 )
 async def test_a_wrong_request_for_hours_is_refused(signed_in: AsyncClient, query: str) -> None:
@@ -251,8 +251,21 @@ async def test_where_it_hurts_counts_what_it_does_not_hold(
 async def test_where_it_hurts_takes_fewer_hours(signed_in: AsyncClient, seed: Seed) -> None:
     body = await got(signed_in, f"/api/issues/trouble?hours={WEEK}")
     assert body["hours"] == WEEK
-    for wrong in ("0", str(MONTH + 1), "x"):
+    for wrong in ("0", str(MONTH + 2), "x"):
         assert (await signed_in.get(f"/api/issues/trouble?hours={wrong}")).status_code == 422
+
+
+async def test_a_month_of_whole_days_may_hold_one_hour_more(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    # Counted from the page's midnight, a month holds 721 clock hours when the clocks go back in
+    # it, or in a zone half an hour off the hour just before midnight.
+    trouble = await got(signed_in, f"/api/issues/trouble?hours={MONTH + 1}")
+    assert trouble["hours"] == MONTH + 1
+    r = await signed_in.get(f"/api/issues/hours?ids=1&hours={MONTH + 1}")
+    assert r.status_code == 200, r.text
+    # Asked for nothing, it is still a month.
+    assert (await got(signed_in, "/api/issues/trouble"))["hours"] == MONTH
 
 
 # --- a stream's and a host's volume ------------------------------------------------------------
@@ -304,7 +317,8 @@ async def test_a_hosts_hours_default_to_a_day_and_need_a_host(
     host = await seed.source()
     assert (await got(signed_in, f"/api/sources/{host}/hours"))["hours"] == 24
     assert (await signed_in.get("/api/sources/99/hours")).status_code == 404
-    assert (await signed_in.get(f"/api/sources/{host}/hours?hours=169")).status_code == 422
+    assert (await got(signed_in, f"/api/sources/{host}/hours?hours={WEEK + 1}"))["hours"] == 169
+    assert (await signed_in.get(f"/api/sources/{host}/hours?hours={WEEK + 2}")).status_code == 422
 
 
 # --- the timeline and the maintenance over a week ----------------------------------------------
@@ -341,8 +355,10 @@ async def test_the_timeline_over_a_week_draws_what_was_alerted_in_it(
     assert drawn["id"] == oom
     assert len(drawn["last_day"]) == WEEK - 1
     assert drawn["last_day"][WEEK - 2 - 3 * 24] == 3
-    for wrong in ("0", str(WEEK + 1)):
+    for wrong in ("0", str(WEEK + 2)):
         assert (await signed_in.get(f"/api/timeline?hours={wrong}")).status_code == 422
+    # A week of whole days counted from the page's midnight may hold one hour more.
+    assert (await got(signed_in, f"/api/timeline?hours={WEEK + 1}"))["hours"] == WEEK + 1
 
 
 async def test_the_timeline_gives_the_lines_read_and_sent_each_hour(

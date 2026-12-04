@@ -53,11 +53,14 @@ export function weekStart(now: number): number {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6).getTime();
 }
 
-// How many clock hours a view asks the hub for, the current one included.
+// How many clock hours a view asks the hub for, the current one included. A
+// week from midnight holds 169 the week the clocks go back, or in a zone half
+// an hour off UTC's hours; both at once would be 170, more than the hub gives,
+// and the one left out begins before the week does.
 export function rangeHours(range: Range, now: number): number {
   if (range === 24) return 24;
   const current = now - (now % H);
-  return Math.round((current - weekStart(now)) / H) + 1;
+  return Math.min(range + 1, Math.round((current - weekStart(now)) / H) + 1);
 }
 
 // Values by the hour summed into columns of `step` hours, from the first.

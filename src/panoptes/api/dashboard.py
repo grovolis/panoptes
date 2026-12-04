@@ -13,15 +13,13 @@ from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
 from panoptes.store.activity import HOURS
-from panoptes.store.history import sent_by_hour, volume_by_source
+from panoptes.store.history import MAX_WEEK_HOURS, sent_by_hour, volume_by_source
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import read_dashboard, read_timeline
 
 DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
-# A week, the overview's longest view.
-TIMELINE_HOURS = 7 * 24
-TIMELINE_HOURS_PROBLEM = f"hours must be a whole number from 1 to {TIMELINE_HOURS}."
+TIMELINE_HOURS_PROBLEM = f"hours must be a whole number from 1 to {MAX_WEEK_HOURS}."
 _DAY_MS = 86_400_000
 _LOOK_BACK_MS = 2 * _DAY_MS
 
@@ -67,7 +65,7 @@ async def timeline(request: Request) -> JSONResponse:
     """The overview's timeline of the last `hours` clock hours, 24 unless asked, the current one
     last: its issues, each source's lines read and what was sent to the model in each hour."""
     now_ms: int = request.app.state.clock()
-    hours = whole_number(request, "hours", 1, TIMELINE_HOURS, TIMELINE_HOURS_PROBLEM) or HOURS
+    hours = whole_number(request, "hours", 1, MAX_WEEK_HOURS, TIMELINE_HOURS_PROBLEM) or HOURS
     async with request.app.state.engine.connect() as conn:
         found = await read_timeline(conn, now_ms=now_ms, hours=hours)
         volume = await volume_by_source(conn, now_ms=now_ms, hours=hours)

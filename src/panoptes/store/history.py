@@ -17,8 +17,13 @@ from panoptes.store.lanes import HOUR_MS
 from panoptes.store.maintenance import window_words
 from panoptes.store.views import Ref
 
-# A month of hours, the longest view.
-MAX_HOURS = 30 * 24
+# A month of hours, the longest view. A view of whole days counts its hours from the page's
+# midnight, so it may hold one more: the day the clocks go back has 25, and in a zone half an hour
+# off UTC's hours the first clock hour begins before midnight.
+MONTH_HOURS = 30 * 24
+MAX_HOURS = MONTH_HOURS + 1
+# The same for a week, the longest view of the overview and of a host.
+MAX_WEEK_HOURS = 7 * 24 + 1
 # The most issues one read of their hours names, which is a group of the Issues page.
 MAX_IDS = 200
 # The most issues where it hurts holds, the latest seen kept and the rest counted, so that a hub

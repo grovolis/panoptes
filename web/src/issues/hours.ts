@@ -32,10 +32,15 @@ export function midnight(now: number, back: number): number {
 }
 
 // The clock hours from midnight `days - 1` days ago to the current one, which
-// is what a view of so many whole days asks the hub for.
+// is what a view of so many whole days asks the hub for. The hub gives one
+// hour more than the days, for a change of the clocks or a zone half an hour
+// off UTC's hours; the hour a second one would add begins before the first day.
 export function hoursSince(now: number, days: number): number {
   const current = now - (now % H);
-  return Math.round((current - midnight(now, days - 1)) / H) + 1;
+  return Math.min(
+    days * 24 + 1,
+    Math.round((current - midnight(now, days - 1)) / H) + 1,
+  );
 }
 
 // Which of the last `days` days a moment falls on, oldest first, counted by

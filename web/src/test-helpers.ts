@@ -418,3 +418,14 @@ export function streamsDashboard(
 ): Reply {
   return { body: { sources } };
 }
+
+// Runs `read` as a page in `zone` would; the zone is read each time a date is
+// made, so it takes effect at once.
+export function inZone<T>(zone: string, read: () => T): T {
+  vi.stubEnv("TZ", zone);
+  try {
+    return read();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
