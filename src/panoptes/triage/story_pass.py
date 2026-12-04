@@ -127,10 +127,8 @@ def _level(level: int | None) -> str | None:
 
 def facts_of(detail: store.StoryDetail) -> StoryFacts:
     view = detail.view
-    shown = [m for m in view.members if m.shown]
-    told = shown if len(shown) >= 2 else list(view.members)
     members = []
-    for m in told:
+    for m in store.shown_members(view):
         summary, cause = detail.said.get(m.issue_id, (None, None))
         members.append(
             StoryIssue(

@@ -275,3 +275,38 @@ async def test_a_story_read_carries_each_members_row(seed: Seed, signed_in: Asyn
     assert [m["issue"]["id"] for m in story["members"]] == [a, b]
     assert story["members"][0]["title"] == "The first problem"
     assert story["members"][1]["issue"]["story"]["shown"] == 2
+
+
+async def test_a_storys_words_are_written_at_most_twice(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 60 * MIN
+    a = await began(seed, web, "a", t)
+    b = await began(seed, web, "b", t + MIN)
+    [story_id] = await judge(seed, a, b)
+
+    async def wanted() -> list[int]:
+        async with seed.engine.connect() as conn:
+            return await stories.to_word(conn, created_ms=seed.now_ms, grew=(), limit=5)
+
+    async def worded(members: int) -> None:
+        async with seed.engine.begin() as conn:
+            await stories.keep_words(
+                conn,
+                story_id,
+                title="t",
+                cause="c",
+                related=True,
+                members=members,
+                now_ms=seed.now_ms,
+            )
+
+    assert await wanted() == [story_id]
+    await worded(2)
+    assert await wanted() == []
+    c = await began(seed, web, "c", t + 2 * MIN)
+    await judge(seed, c)
+    assert await wanted() == [story_id]
+    await worded(3)
+    d = await began(seed, web, "d", t + 3 * MIN)
+    await judge(seed, d)
+    assert await wanted() == []

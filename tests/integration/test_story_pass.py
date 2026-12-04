@@ -268,3 +268,40 @@ async def test_words_the_model_says_are_unrelated_leave_the_hubs_own(world: Worl
     async with world.engine.connect() as conn:
         [view] = await stories.list_stories(conn, now_ms=T0)
     assert (view.title, view.cause) == ("2 issues began together on nas-a", None)
+
+
+async def test_a_story_with_a_member_set_aside_is_asked_about_once(world: World) -> None:
+    together(world)
+    world.add("cron", T0 - 18 * MIN, ["ERROR scheduler lost the database"])
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        members = list(await conn.scalars(sa.select(schema.story_members.c.issue_id)))
+        assert len(members) == 3
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == max(members))
+            .values(muted_until_ms=T0 + DAY)
+        )
+    await world.configure()
+    world.model.script_story(words("Two lost the database", "Both lost it."))
+    await world.run(T0 + 5 * MIN)
+    await world.run(T0 + 10 * MIN)
+    await world.run(T0 + 15 * MIN)
+    assert len(world.model.story_requests) == 1
+    assert len(json.loads(world.story_data())["members"]) == 2
+    assert (await world.story()).written_members == 2
+
+
+async def test_a_story_left_with_one_member_shown_is_not_asked_about(world: World) -> None:
+    together(world)
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        first = await conn.scalar(sa.select(sa.func.min(schema.story_members.c.issue_id)))
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == first)
+            .values(muted_until_ms=T0 + DAY)
+        )
+    await world.configure()
+    await world.run(T0 + 5 * MIN)
+    assert world.model.story_requests == []

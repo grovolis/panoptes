@@ -490,32 +490,47 @@ async def story_refs(
 MAX_TRIES = 3
 
 
+# The words are written when a story forms and once more after it grows, and never again.
+MAX_WORDINGS = 2
+
+
+def shown_members(view: StoryView) -> list[StoryMember]:
+    """The members a story's words are written for: those it draws."""
+    return [m for m in view.members if m.shown]
+
+
 async def to_word(
     conn: AsyncConnection, *, created_ms: int, grew: Collection[int], limit: int
 ) -> list[int]:
     """The stories to ask a model about, the newest first: those not yet worded, formed in the
-    pass that began at `created_ms` or left by an earlier one, and those that gained a member
-    since they were worded and gained none in this pass (`grew`), each while it is open and has
-    tries left."""
-    s, m = stories.c, story_members.c
-    members = (
-        select(func.count())
-        .select_from(story_members)
-        .join(issues, _current())
-        .where(m.story_id == s.id)
-        .scalar_subquery()
-    )
+    pass that began at `created_ms` or left by an earlier one, and those worded once that have
+    more members shown than their words were written for and gained none in this pass (`grew`),
+    each while it is open, has two members shown and has tries left. Shown members are counted
+    as the request counts them, so that words written for every member shown are never asked
+    for again."""
+    s = stories.c
     wanted = select(s.id).where(
         s.resolved_ms.is_(None),
         s.tries < MAX_TRIES,
-        members >= 2,
+        s.wordings < MAX_WORDINGS,
         or_(
             and_(s.written_ms.is_(None), or_(s.created_ms == created_ms, s.id.not_in(grew))),
-            and_(s.written_ms.is_not(None), s.written_members < members, s.id.not_in(grew)),
+            and_(s.written_ms.is_not(None), s.id.not_in(grew)),
         ),
     )
-    found = await conn.scalars(wanted.order_by(s.began_ms.desc(), s.id.desc()).limit(limit))
-    return list(found)
+    ids = list(await conn.scalars(wanted))
+    views = {v.id: v for v in await _views(conn, ids, created_ms)}
+    rows = await conn.execute(
+        select(s.id, s.written_members).where(s.id.in_(ids)).order_by(
+            s.began_ms.desc(), s.id.desc()
+        )
+    )
+    found = []
+    for row in rows:
+        shown = len(shown_members(views[row.id]))
+        if shown >= 2 and (row.written_members is None or row.written_members < shown):
+            found.append(row.id)
+    return found[:limit]
 
 
 @dataclass(frozen=True)
@@ -597,6 +612,7 @@ async def keep_words(
             related=related,
             written_ms=now_ms,
             written_members=members,
+            wordings=stories.c.wordings + 1,
         )
     )
 

@@ -776,8 +776,10 @@ stories = Table(
     Column("cause", Text),
     Column("related", Boolean),
     Column("written_ms", BigInteger),
-    # How many members the words were written for, so that a story that grew is worded again.
+    # How many members shown the words were written for, so that a story that grew is worded again.
     Column("written_members", Integer),
+    # How many times words were written, which is never more than twice.
+    Column("wordings", Integer, nullable=False, server_default="0"),
     Column("tries", Integer, nullable=False, server_default="0"),
     Column("resolved_ms", BigInteger),
     Column("created_ms", BigInteger, nullable=False),

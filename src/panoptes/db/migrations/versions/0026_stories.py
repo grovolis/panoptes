@@ -43,6 +43,7 @@ def upgrade() -> None:
         sa.Column("related", sa.Boolean()),
         sa.Column("written_ms", sa.BigInteger()),
         sa.Column("written_members", sa.Integer()),
+        sa.Column("wordings", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("tries", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("resolved_ms", sa.BigInteger()),
         sa.Column("created_ms", sa.BigInteger(), nullable=False),

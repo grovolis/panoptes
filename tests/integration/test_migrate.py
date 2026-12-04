@@ -1180,6 +1180,7 @@ def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
             "related",
             "written_ms",
             "written_members",
+            "wordings",
             "tries",
             "resolved_ms",
             "created_ms",
