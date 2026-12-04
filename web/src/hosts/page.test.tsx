@@ -203,7 +203,22 @@ async function openAt(path: string, routes: Routes = {}) {
           ],
         },
       },
-      "GET /api/sources/lanes": lanes({ 2: { 10: "down", 51: "maintenance" } }),
+      "GET /api/sources/lanes": lanes(),
+      "GET /api/sources/reach": {
+        body: {
+          from_ms: at(27, 0),
+          now_ms: NOW,
+          hosts: [
+            { source_id: 1, outages: [], maintenance: [] },
+            {
+              source_id: 2,
+              outages: [{ start_ms: at(1, 9, 20), end_ms: at(1, 10) }],
+              maintenance: [{ start_ms: at(2, 2), end_ms: at(2, 2, 20) }],
+            },
+            { source_id: 3, outages: [], maintenance: [] },
+          ],
+        },
+      },
       "GET /api/sources/1/changes": CHANGES,
       "GET /api/sources/2/changes": { body: { changes: [] } },
       "GET /api/sources/3/changes": { status: 500, body: { detail: "Busy." } },
@@ -245,7 +260,7 @@ test("the title says every host is read, and the sentence what is new, silent or
   const sum = document.querySelector(".hp-sum");
   await vi.waitFor(() => {
     expect(sum).toHaveTextContent(
-      "3 hosts and 7 services on 2 networks. 2 services are new this week, 1 is silent and 1 is gone.",
+      "3 hosts and 7 services on 2 networks. 2 services are new this week, 1 is silent and 1 is gone; web-1 was out of reach for 40 minutes on Tuesday.",
     );
   });
   expect(
@@ -300,15 +315,15 @@ test("the chosen host shows its figures, its reach and its services", async () =
   ]);
   expect(
     within(shown).getByRole("img", {
-      name: "db-1: In reach for the last 3 days.",
+      name: "db-1: In reach all week.",
     }),
   ).toBeInTheDocument();
   expect(shown.querySelector(".hp-tail")).toHaveTextContent(
-    "In reach for the last 3 days",
+    "In reach all week",
   );
   expect(
     [...shown.querySelectorAll(".hp-day")].map((d) => d.textContent),
-  ).toEqual(["Tue", "Wed", "Thu"]);
+  ).toEqual(["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]);
   // What changed or went silent first, then by open issues and lines.
   await vi.waitFor(() => {
     expect(serviceNames()).toEqual([
@@ -448,7 +463,7 @@ test("a host is chosen by its address, and the keys move between hosts", async (
   const shown = host();
   expect(
     within(shown).getByRole("img", {
-      name: /web-1: Out of reach for about 1 hour on Tuesday, with maintenance\./,
+      name: "web-1: Out of reach for 40 minutes on Tuesday, with maintenance.",
     }),
   ).toBeInTheDocument();
   expect(

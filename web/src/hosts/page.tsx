@@ -17,7 +17,15 @@ import {
   useHosts,
 } from "./agents";
 import { kindLine, knownNetworks } from "./frame";
-import { type Counts, hostCounts, weekParts } from "./model";
+import {
+  type Counts,
+  type HostReach,
+  hostCounts,
+  lastOutage,
+  type ReachBody,
+  reachFrame,
+  weekParts,
+} from "./model";
 import {
   HOME_ASSISTANT_KIND,
   HomeAssistantForm,
@@ -26,19 +34,34 @@ import {
   useSourceList,
 } from "./sources";
 
-// The reach line's hours: as many as the hub keeps of a host's outages.
-const REACH_HOURS = 72;
-const H = 3_600_000;
-const DAYS = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
+// The lanes give each host's words alone here, whatever their hours.
+const LANE_HOURS = 1;
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
+
+// Each host's periods out of reach and windows of maintenance over the line's
+// week. A failed read leaves the line out.
+function useReach(refresh: unknown): ReachBody | null {
+  const [body, setBody] = useState<ReachBody | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { from } = reachFrame(Date.now());
+    api<ReachBody>(
+      "GET",
+      `/api/sources/reach?from_ms=${String(from)}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (found) => {
+        setBody(found);
+      },
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [refresh]);
+  return body;
+}
 
 // Each host's state, figures and streams, which only the dashboard's answer
 // gives. The page stands without it: the roster and the host then leave out
@@ -100,9 +123,30 @@ function title(sources: Source[]): string {
   return "Every host is being read.";
 }
 
+// The week's outages that are over, named when one host had them.
+function reachClause(
+  sources: Source[],
+  reach: ReachBody | null,
+  now: number,
+): string | null {
+  const over = sources.flatMap((s) => {
+    const last = lastOutage(
+      reach?.hosts.find((h) => h.source_id === s.id),
+      now,
+    );
+    return last === null ? [] : [{ name: s.name, last }];
+  });
+  const [one] = over;
+  if (one === undefined) return null;
+  if (over.length > 1)
+    return `${count(over.length)} hosts were out of reach this week`;
+  return `${one.name} was out of reach for ${one.last.lasted} ${one.last.day}`;
+}
+
 function Summary(props: {
   sources: Source[];
   views: Map<number, SourceView> | null;
+  reach: ReachBody | null;
   networks: number;
   now: number;
 }) {
@@ -132,12 +176,21 @@ function Summary(props: {
     },
     { new: 0, silent: 0, gone: 0 },
   );
-  const parts = weekParts(counts);
+  const clause = reachClause(sources, props.reach, props.now);
+  // The outage closes the sentence, after a semicolon in place of its stop.
+  const close = (text: string) =>
+    clause === null ? text : text.replace(/\.$/, `; ${clause}.`);
+  const parts = weekParts(counts).map(
+    ([bold, after], i, all): [string, string] => [
+      bold,
+      i === all.length - 1 ? close(after) : after,
+    ],
+  );
   return (
     <p class="hp-sum">
       {`${hosts} and ${plural(streams.length, "service")}${nets}. `}
       {parts.length === 0
-        ? "None is new, silent or gone this week."
+        ? close("None is new, silent or gone this week.")
         : parts.map(([bold, after]) => (
             <span key={bold}>
               <b>{bold}</b>
@@ -151,8 +204,7 @@ function Summary(props: {
 // The roster's notes: what is new, silent or gone, and an outage that is over.
 function notesOf(
   view: SourceView | undefined,
-  lane: Lane | undefined,
-  firstHourMs: number,
+  reach: HostReach | undefined,
   now: number,
 ) {
   const notes: [string, string][] = [];
@@ -163,14 +215,8 @@ function notesOf(
       notes.push(["silent", `${count(counts.silent)} silent`]);
     if (counts.gone > 0) notes.push(["gone", `${count(counts.gone)} gone`]);
   }
-  const marks = lane?.marks ?? [];
-  const last = marks.lastIndexOf("down");
-  if (last !== -1 && last < marks.length - 1) {
-    const at = firstHourMs + last * H;
-    const day =
-      at >= midnight(now) ? "today" : `on ${DAYS[new Date(at).getDay()] ?? ""}`;
-    notes.push(["gone", `out of reach ${day}`]);
-  }
+  const last = lastOutage(reach, now);
+  if (last !== null) notes.push(["gone", `out of reach ${last.day}`]);
   return notes;
 }
 
@@ -259,7 +305,9 @@ export function HostsPage(props: { id?: string }) {
   // Bumped when a host joins or leaves, to read the figures again.
   const [round, setRound] = useState(0);
   const views = useViews(round);
-  const { lanes } = useLanes(REACH_HOURS);
+  const { lanes } = useLanes(LANE_HOURS);
+  const reach = useReach(round);
+  const reachOf = new Map((reach?.hosts ?? []).map((h) => [h.source_id, h]));
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // A notice the owner must act on reads as attention, not as done.
@@ -338,7 +386,7 @@ export function HostsPage(props: { id?: string }) {
 
   const context = {
     view: chosen === undefined ? undefined : views?.get(chosen.id),
-    lanes,
+    reach,
     networks,
     now,
   };
@@ -352,6 +400,7 @@ export function HostsPage(props: { id?: string }) {
             <Summary
               sources={sources}
               views={views}
+              reach={reach}
               networks={networks.length}
               now={now}
             />
@@ -400,15 +449,9 @@ export function HostsPage(props: { id?: string }) {
               >
                 {named && <h2>{group.network ?? "No network"}</h2>}
                 {group.hosts.map((source) => {
-                  const lane = byId.get(source.id);
                   const view = views?.get(source.id);
                   const [mark, word] = words.get(source.id) ?? ["quiet", ""];
-                  const notes = notesOf(
-                    view,
-                    lane,
-                    lanes?.first_hour_ms ?? 0,
-                    now,
-                  );
+                  const notes = notesOf(view, reachOf.get(source.id), now);
                   const on = !adding && chosen?.id === source.id;
                   return (
                     <button

@@ -1,6 +1,5 @@
 import type { StreamView } from "../dashboard/dashboard";
-import type { Lane } from "../dashboard/hosts";
-import { count, midnight, plural } from "../format";
+import { count, midnight, plural, times } from "../format";
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -185,54 +184,88 @@ export type Reach = {
   words: string;
 };
 
-// A day is named under the line where enough of it is drawn to hold its name.
-const NAMED_HOURS = 6;
+// A period, or a window of maintenance, as the hub returns it; a period
+// still going has no end.
+export type Period = { start_ms: number; end_ms: number | null };
+export type HostReach = {
+  source_id: number;
+  outages: Period[];
+  maintenance: Period[];
+};
+export type ReachBody = { from_ms: number; now_ms: number; hosts: HostReach[] };
 
-// The last hours of out-of-reach and maintenance marks as stretches along
-// the line, each a share of it, with the days named at their middles.
-export function reachOf(
-  lane: Lane | undefined,
-  firstHourMs: number,
-  hours: number,
+// The line's week: from midnight six days back to the coming midnight.
+export function reachFrame(now: number): { from: number; to: number } {
+  const from = midnight(midnight(now) - 6 * DAY + 2 * H);
+  return { from, to: midnight(midnight(now) + DAY + 2 * H) };
+}
+
+// How long a period lasted, in the words the line ends with.
+export function lasted(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return plural(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `about ${plural(hours, "hour")}`;
+  return `about ${plural(Math.round(hours / 24), "day")}`;
+}
+
+function onDay(ms: number, now: number): string {
+  const day = dayName(ms, now);
+  return day === "today" || day === "yesterday" ? day : `on ${day}`;
+}
+
+// The latest period over within the week, how long it lasted and on which
+// day ("40 minutes", "on Monday"); null when there was none or one is still
+// going.
+export function lastOutage(
+  host: HostReach | undefined,
   now: number,
-): Reach {
-  const marks = lane?.marks ?? [];
-  const stretches: Stretch[] = [];
-  marks.forEach((mark, i) => {
-    const kind =
-      mark === "down" ? "gap" : mark === "maintenance" ? "mnt" : null;
-    if (kind === null) return;
-    const prev = stretches.at(-1);
-    if (prev !== undefined && prev.kind === kind && prev.to === i / hours) {
-      prev.to = (i + 1) / hours;
-    } else {
-      stretches.push({ from: i / hours, to: (i + 1) / hours, kind });
-    }
+): { lasted: string; day: string } | null {
+  const { from } = reachFrame(now);
+  const periods = (host?.outages ?? []).filter(
+    (p) => p.end_ms === null || p.end_ms >= from,
+  );
+  const last = periods.at(-1);
+  if (last === undefined || last.end_ms === null) return null;
+  return {
+    lasted: lasted(last.end_ms - last.start_ms),
+    day: onDay(last.start_ms, now),
+  };
+}
+
+// The week's periods out of reach and windows of maintenance as stretches
+// along the line, each a share of it, with each day named at its middle.
+export function reachOf(host: HostReach | undefined, now: number): Reach {
+  const { from, to } = reachFrame(now);
+  const span = to - from;
+  const share = (ms: number) => Math.min(1, Math.max(0, (ms - from) / span));
+  const stretch = (p: Period, kind: Stretch["kind"]): Stretch => ({
+    from: share(p.start_ms),
+    to: share(p.end_ms ?? now),
+    kind,
   });
-  const down = marks.filter((mark) => mark === "down").length;
-  const lastDown = marks.lastIndexOf("down");
+  const inWeek = (p: Period) =>
+    (p.end_ms === null || p.end_ms >= from) && p.start_ms <= to;
+  const outages = (host?.outages ?? []).filter(inWeek);
+  const stretches = [
+    ...(host?.maintenance ?? []).filter(inWeek).map((p) => stretch(p, "mnt")),
+    ...outages.map((p) => stretch(p, "gap")),
+  ];
   const days: { label: string; at: number }[] = [];
-  const end = firstHourMs + hours * H;
-  for (
-    let start = midnight(firstHourMs);
-    start < end;
-    start = midnight(start + DAY + 2 * H)
-  ) {
-    const from = Math.max(start, firstHourMs);
-    const to = Math.min(midnight(start + DAY + 2 * H), end);
-    if (to - from < NAMED_HOURS * H) continue;
+  for (let start = from; start < to; start = midnight(start + DAY + 2 * H)) {
+    const end = Math.min(midnight(start + DAY + 2 * H), to);
     days.push({
       label: (DAYS[new Date(start).getDay()] ?? "").slice(0, 3),
-      at: ((from + to) / 2 - firstHourMs) / (hours * H),
+      at: ((start + end) / 2 - from) / span,
     });
   }
-  const span = `the last ${plural(Math.round(hours / 24), "day")}`;
-  let words = `In reach for ${span}`;
-  if (lastDown !== -1 && lastDown === marks.length - 1) {
-    words = "Out of reach now";
-  } else if (lastDown !== -1) {
-    const at = firstHourMs + lastDown * H;
-    words = `Out of reach for about ${plural(down, "hour")} ${dayName(at, now) === "today" ? "today" : `on ${dayName(at, now)}`}`;
+  const last = lastOutage(host, now);
+  let words = "In reach all week";
+  if (outages.at(-1)?.end_ms === null) words = "Out of reach now";
+  else if (last !== null && outages.length > 1) {
+    words = `Out of reach ${times(outages.length)} this week, last for ${last.lasted} ${last.day}`;
+  } else if (last !== null) {
+    words = `Out of reach for ${last.lasted} ${last.day}`;
   }
   return { stretches, days, words };
 }

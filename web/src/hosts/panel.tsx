@@ -3,7 +3,6 @@ import { useEffect, useId, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView, StreamView } from "../dashboard/dashboard";
-import type { Lane, LanesBody } from "../dashboard/hosts";
 import { clock, count, longDate, plural } from "../format";
 import { dayIndex, hoursSince } from "../issues/hours";
 import { Link } from "../router";
@@ -12,6 +11,7 @@ import {
   changeWords,
   firstRead,
   type HostChange,
+  type ReachBody,
   reachOf,
   type Service,
   serviceState,
@@ -26,7 +26,7 @@ import type { Source } from "./sources";
 export type HostContext = {
   // Its state, figures and streams, which the page stands without.
   view: SourceView | undefined;
-  lanes: LanesBody | null;
+  reach: ReachBody | null;
   // The networks already used, offered when one is changed.
   networks: string[];
   now: number;
@@ -123,24 +123,21 @@ function Facts(props: { view: SourceView | undefined; now: number }) {
 }
 
 function ReachLine(props: {
-  lane: Lane | undefined;
-  lanes: LanesBody | null;
+  source: number;
+  body: ReachBody | null;
   name: string;
   now: number;
 }) {
-  const { lanes } = props;
-  if (lanes === null) return null;
+  const { body } = props;
+  if (body === null) return null;
   const reach = reachOf(
-    props.lane,
-    lanes.first_hour_ms,
-    lanes.hours,
+    body.hosts.find((h) => h.source_id === props.source),
     props.now,
   );
-  const days = Math.round(lanes.hours / 24);
   return (
     <>
       <div class="hp-reach">
-        <span>{`In reach, last ${String(days)} days`}</span>
+        <span>In reach, last 7 days</span>
         <div
           class="hp-track"
           role="img"
@@ -494,7 +491,7 @@ function Changed(props: { changes: Changes; now: number }) {
 export function HostPanel(props: {
   source: Source;
   view: SourceView | undefined;
-  lanes: LanesBody | null;
+  reach: ReachBody | null;
   now: number;
   waiting?: boolean;
   acts: ComponentChildren;
@@ -503,10 +500,9 @@ export function HostPanel(props: {
   connActs?: ComponentChildren;
   connBoxes?: ComponentChildren;
 }) {
-  const { source, view, lanes, now } = props;
+  const { source, view, now } = props;
   const changes = useChanges(source.id);
   const id = useId();
-  const lane = lanes?.lanes.find((l) => l.source_id === source.id);
   return (
     <section class="hp-host" aria-labelledby={id}>
       <div class="hp-top">
@@ -523,7 +519,12 @@ export function HostPanel(props: {
       )}
       <div class="hp-boxes">{props.boxes}</div>
       <Facts view={view} now={now} />
-      <ReachLine lane={lane} lanes={lanes} name={source.name} now={now} />
+      <ReachLine
+        source={source.id}
+        body={props.reach}
+        name={source.name}
+        now={now}
+      />
       <Services
         source={source.id}
         streams={view?.streams ?? []}

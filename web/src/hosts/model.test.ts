@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 
 import type { StreamView } from "../dashboard/dashboard";
-import type { Lane } from "../dashboard/hosts";
 import {
   changeWords,
   type HostChange,
   hostCounts,
+  type HostReach,
+  lastOutage,
+  reachFrame,
   reachOf,
   serviceState,
   sortServices,
@@ -160,60 +162,99 @@ test("the page's sentence names each count once, the first with what it counts",
 });
 
 describe("the reach line", () => {
-  // 72 hours that end with the current one, Thursday 22:00.
-  const FIRST = at(30, 23);
-  function lane(marks: Record<number, Lane["marks"][number]>): Lane {
-    return {
-      source_id: 1,
-      events: [],
-      marks: Array.from({ length: 72 }, (_, i) => marks[i] ?? null),
-      need: null,
-      can_wait: 0,
-    };
+  // Friday 27 November at midnight to the midnight after Thursday.
+  const FROM = at(27, 0);
+  const TO = new Date(2026, 11, 4).getTime();
+  function host(
+    outages: HostReach["outages"],
+    maintenance: HostReach["maintenance"] = [],
+  ): HostReach {
+    return { source_id: 1, outages, maintenance };
   }
 
-  test("names the days that hold enough of the line at their middles", () => {
-    const reach = reachOf(lane({}), FIRST, 72, NOW);
-    expect(reach.days.map((d) => d.label)).toEqual(["Tue", "Wed", "Thu"]);
-    expect(reach.days.map((d) => Math.round(d.at * 72 * 10) / 10)).toEqual([
-      13, 37, 60.5,
+  test("draws the week from midnight six days back, each day named at its middle", () => {
+    expect(reachFrame(NOW)).toEqual({ from: FROM, to: TO });
+    const reach = reachOf(host([]), NOW);
+    expect(reach.days.map((d) => d.label)).toEqual([
+      "Fri",
+      "Sat",
+      "Sun",
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+    ]);
+    expect(reach.days.map((d) => Math.round(d.at * 14))).toEqual([
+      1, 3, 5, 7, 9, 11, 13,
     ]);
     expect(reach.stretches).toEqual([]);
-    expect(reach.words).toBe("In reach for the last 3 days");
+    expect(reach.words).toBe("In reach all week");
   });
 
-  test("draws maintenance and outages as stretches, the hours of each run together", () => {
+  test("draws each period and window to the minute, and names the last period", () => {
+    const span = TO - FROM;
     const reach = reachOf(
-      lane({
-        10: "down",
-        11: "down",
-        12: "maintenance",
-        51: "maintenance",
-        60: "now",
-      }),
-      FIRST,
-      72,
+      host(
+        [{ start_ms: at(30, 9, 20), end_ms: at(30, 10) }],
+        [{ start_ms: at(29, 3), end_ms: at(29, 4) }],
+      ),
       NOW,
     );
     expect(reach.stretches).toEqual([
-      { from: 10 / 72, to: 12 / 72, kind: "gap" },
-      { from: 12 / 72, to: 13 / 72, kind: "mnt" },
-      { from: 51 / 72, to: 52 / 72, kind: "mnt" },
+      {
+        from: (at(29, 3) - FROM) / span,
+        to: (at(29, 4) - FROM) / span,
+        kind: "mnt",
+      },
+      {
+        from: (at(30, 9, 20) - FROM) / span,
+        to: (at(30, 10) - FROM) / span,
+        kind: "gap",
+      },
     ]);
-    expect(reach.words).toBe("Out of reach for about 2 hours on Tuesday");
+    expect(reach.words).toBe("Out of reach for 40 minutes on Monday");
+    expect(
+      lastOutage(host([{ start_ms: at(30, 9, 20), end_ms: at(30, 10) }]), NOW),
+    ).toEqual({
+      lasted: "40 minutes",
+      day: "on Monday",
+    });
   });
 
-  test("says when a host is out of reach now or was today", () => {
-    expect(reachOf(lane({ 71: "down" }), FIRST, 72, NOW).words).toBe(
-      "Out of reach now",
+  test("clips what began before the week, and leaves out what ended before it", () => {
+    const reach = reachOf(
+      host([
+        { start_ms: at(20, 0), end_ms: at(21, 0) },
+        { start_ms: at(26, 22), end_ms: at(27, 2) },
+      ]),
+      NOW,
     );
-    expect(reachOf(lane({ 60: "down" }), FIRST, 72, NOW).words).toBe(
-      "Out of reach for about 1 hour today",
-    );
+    expect(reach.stretches.map((s) => [s.from, s.kind])).toEqual([[0, "gap"]]);
   });
 
-  test("is empty without a lane", () => {
-    expect(reachOf(undefined, FIRST, 72, NOW).stretches).toEqual([]);
+  test("says when a host is out of reach now, was today, or was more than once", () => {
+    expect(
+      reachOf(host([{ start_ms: NOW - H, end_ms: null }]), NOW).words,
+    ).toBe("Out of reach now");
+    expect(
+      lastOutage(host([{ start_ms: NOW - H, end_ms: null }]), NOW),
+    ).toBeNull();
+    expect(
+      reachOf(host([{ start_ms: at(3, 8), end_ms: at(3, 11) }]), NOW).words,
+    ).toBe("Out of reach for about 3 hours today");
+    expect(
+      reachOf(
+        host([
+          { start_ms: at(28, 8), end_ms: at(28, 8, 5) },
+          { start_ms: at(2, 8), end_ms: at(2, 8, 1) },
+        ]),
+        NOW,
+      ).words,
+    ).toBe("Out of reach 2 times this week, last for 1 minute yesterday");
+  });
+
+  test("is empty without the host", () => {
+    expect(reachOf(undefined, NOW).stretches).toEqual([]);
   });
 });
 

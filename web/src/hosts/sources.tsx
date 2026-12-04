@@ -484,7 +484,7 @@ export function HomeHost(props: {
     <HostPanel
       source={source}
       view={context.view}
-      lanes={context.lanes}
+      reach={context.reach}
       now={context.now}
       acts={
         <>
