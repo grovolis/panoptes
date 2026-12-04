@@ -457,6 +457,34 @@ test("the keys move between rows, resolve the one focused, undo it and go to the
   expect(posts(fetched)).toHaveLength(2);
 });
 
+test("a key acts on the focused row before the open one", async () => {
+  const fetched = open("/issues?open=2", {
+    "GET /api/issues/2": detail(BILLING),
+    "POST /api/issues/1/resolve": { body: { ...DISK, status: "resolved" } },
+    "POST /api/issues/1/mute": { body: { ...DISK, muted: true } },
+  });
+  await listed();
+  await screen.findByRole("button", { name: /^Mute for a week/ });
+  rowButton("Disk nearly full").focus();
+  fireEvent.keyDown(document.activeElement as Element, { key: "e" });
+  await screen.findByText("Resolved 1.");
+  expect(posts(fetched)).toEqual(["POST /api/issues/1/resolve"]);
+});
+
+test("a key with no row focused acts on the open one", async () => {
+  const fetched = open("/issues?open=2", {
+    "GET /api/issues/2": detail(BILLING),
+    "POST /api/issues/2/mute": { body: { ...BILLING, muted: true } },
+  });
+  await listed();
+  await screen.findByRole("button", { name: /^Mute for a week/ });
+  (document.activeElement as HTMLElement | null)?.blur();
+  fireEvent.keyDown(document.body, { key: "m" });
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/2/mute"]);
+  });
+});
+
 test("the shortcuts can be turned off, and then no letter acts", async () => {
   const fetched = open();
   await listed();

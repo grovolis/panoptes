@@ -878,14 +878,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     }
   }
 
-  // What a key or a button acts on: the ticked rows, else the panel's issue,
-  // else the open row's, else the row that holds the focus.
+  // What a key or a button acts on: the ticked rows, else the row that holds
+  // the focus, since the keys move it, else the panel's issue or the open
+  // row's.
   function targets(): IssueRow[] {
     if (table && picked.size > 0) {
       return tableRows().filter((r) => picked.has(r.id));
     }
     const chosen = table ? filters.row : filters.open;
-    const id = Number(chosen !== "" ? chosen : (focusedRow() ?? ""));
+    const id = Number(focusedRow() ?? chosen);
     const issue = Number.isInteger(id) && id > 0 ? issueOf(id) : null;
     return issue === null ? [] : [issue];
   }
