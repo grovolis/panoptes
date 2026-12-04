@@ -1018,14 +1018,15 @@ _SAYINGS = (
     ("{}: skipped, the previous run had not finished", "A run of the {} was skipped."),
     ("{}: clock is <n> ms behind the host", "The {} has a clock that drifts a little."),
 )
-# For each host, how many can wait and how many are set aside: 42 and 225, which with the named
-# issues make the 45 and the 228 the reference pages count.
+# For each host, how many can wait, how many are set aside and how many of those its assessment
+# suggests ignoring: 42, 225 and 72, which with the named issues make the 45 and the 228 the
+# reference pages count, and the 72 ignore rules the Issues page offers.
 _FILLERS = {
-    "db-1": (10, 50),
-    "web-1": (13, 60),
-    "Home Assistant": (9, 50),
-    "build-1": (4, 30),
-    "files-1": (6, 35),
+    "db-1": (10, 50, 16),
+    "web-1": (13, 60, 19),
+    "Home Assistant": (9, 50, 16),
+    "build-1": (4, 30, 10),
+    "files-1": (6, 35, 11),
 }
 
 
@@ -1033,7 +1034,7 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
     today = now - _SINCE_MIDNIGHT
     hours: list[dict[str, int]] = []
-    for host, (waiting, aside) in _FILLERS.items():
+    for host, (waiting, aside, ignorable) in _FILLERS.items():
         parts = _PARTS[host]
         # Each part with each saying once, and never the same of either twice running.
         said = [
@@ -1045,12 +1046,16 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
         places = [p for p in scene.streams if p.startswith(host + "/") and _logs_today(now, p)]
         for n, (part, (title, summary)) in enumerate(said[: waiting + aside]):
             place = places[n % len(places)]
+            action = "none"
             if n < waiting:
-                # Seen today and quiet for an hour or more, which is what can wait.
-                seen = now - (65 + n * 37 % 600) * MIN
+                # Seen today and quiet for an hour or more, which is what can wait, and before the
+                # export's last failure at 17:08, so that the named issues lead their group.
+                seen = now - (350 + n * 37 % 300) * MIN
                 began = max(today, seen - (1 + n % 5) * 35 * MIN)
                 severity, level, count = "digest", (30, 30, 40, 30)[n % 4], 3 + n % 9
             else:
+                if n - waiting < ignorable:
+                    action = "ignore_pattern"
                 seen = now - (5 + n * 97 % (6 * 24 * 60)) * MIN
                 began = seen - (3 + n % 20) * DAY
                 severity, level, count = "ignore", (20, 10, 20, 30)[n % 4], 20 + n * 13 % 400
@@ -1069,7 +1074,9 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 episode_started_ms=began,
                 count=count,
                 topic="",
-                verdict=_verdict(severity, began + MIN, summary=summary.format(part)),
+                verdict=_verdict(
+                    severity, began + MIN, summary=summary.format(part), action=action
+                ),
                 triaged_ms=began + MIN,
             )
             hours.append({"issue_id": issue_id, "hour_ms": _hour(seen), "count": min(count, 6)})

@@ -331,63 +331,63 @@ const at = (clock, day = 0) => { const [h, m] = clock.split(":").map(Number); re
 const TYPES = { obs: "Observation", error: "Error", warning: "Warning", info: "Info" };
 
 const ISSUES = {
-  disk: { title: "Disk nearly full", host: "db-1", svc: "postgres", type: "obs", need: true, segs: [[at("19:10"), 0]], pin: at("22:40"), since: "Since 19:10",
+  disk: { title: "Disk nearly full", host: "db-1", svc: "postgres", type: "obs", need: true, segs: [[at("19:00"), 0]], pin: at("22:40"), since: "Since 19:10",
     say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
     trail: [["2,140", "lines read"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
     lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
-  backup: { title: "Backup running far longer than usual", host: "db-1", svc: "backup", type: "warning", segs: [[at("19:10"), 0]], since: "Since 19:10",
+  backup: { title: "Backup running far longer than usual", host: "db-1", svc: "backup", type: "warning", segs: [[at("19:00"), 0]], since: "3 h 37 min so far",
     say: "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40. It is writing a second full copy beside the first.",
     trail: [["412", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["22:38:04", "backup", "writing base backup 2 of 2 to /var/lib/postgresql/backup"], ["19:10:11", "backup", "previous backup kept: retention is set to 2"]] },
-  lag: { title: "Replication lag over 30 seconds", host: "db-1", svc: "replica", type: "warning", segs: [[at("13:20"), at("13:50")], [at("20:05"), at("20:40")]], since: "Twice today",
+  lag: { title: "Replication lag over 30 seconds", host: "db-1", svc: "replica", type: "warning", segs: [[at("13:00"), at("14:00")], [at("20:00"), at("21:00")]], since: "Last seen 20:40",
     say: "The replica fell more than 30 seconds behind twice today and caught up by itself each time. The second time falls inside the long backup.",
     trail: [["38", "lines read"], ["1", "pattern, seen before"], ["0", "alerts"]],
     lines: [["20:05:41", "replica", "replication lag 34 s exceeds threshold 30 s"], ["20:40:02", "replica", "replication lag back under threshold"]] },
-  billing: { title: "Upstream timeouts to the billing API", host: "web-1", svc: "app", type: "warning", rec: true, segs: [[at("00:00", -9), 0]], since: "Every 15 min",
+  billing: { title: "Upstream timeouts to the billing API", host: "web-1", svc: "app", type: "warning", rec: true, segs: [[at("00:00", -9), 0]], since: "About 4 an hour",
     say: "The app times out reaching the billing API about every 15 minutes. It has done so at the same rate for nine days and is no worse today.",
     trail: [["278", "lines read today"], ["1", "pattern, known for 9 days"], ["0", "alerts"]],
     lines: [["22:45:10", "app", "upstream timed out (110) while connecting to billing.example.org"]] },
-  bt: { title: "Bluetooth proxy transaction failures", host: "Home Assistant", svc: "bluetooth proxy", type: "warning", rec: true, segs: [[at("00:00", -30), 0]], since: "About 100 a day",
+  bt: { title: "Bluetooth proxy transaction failures", host: "Home Assistant", svc: "bluetooth proxy", type: "warning", rec: true, segs: [[at("00:00", -30), 0]], since: "About 4 an hour",
     say: "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks. It is a candidate for an ignore rule.",
     trail: [["104", "lines read today"], ["1", "pattern, known for 30 days"], ["0", "alerts"]],
     lines: [["22:41:55", "bluetooth proxy", "transaction failed: device did not respond in 10 s"]] },
-  slow: { title: "Queries slower than 2 seconds", host: "db-1", svc: "postgres", type: "warning", segs: [[at("14:00", -5), at("14:30", -5)], [at("10:00", -3), at("10:50", -3)], [at("15:00", -2), at("16:20", -2)], [at("09:30", -1), at("11:40", -1)], [at("14:00"), at("17:10")]], since: "Longer each day",
+  slow: { title: "Queries slower than 2 seconds", host: "db-1", svc: "postgres", type: "warning", segs: [[at("14:00", -5), at("14:30", -5)], [at("10:00", -3), at("10:50", -3)], [at("15:00", -2), at("16:20", -2)], [at("09:30", -1), at("11:40", -1)], [at("14:00"), at("18:00")]], since: "Last seen 17:10",
     say: "Slow queries have appeared on five of the last seven days, and for longer each time: half an hour on Saturday, three hours today. Nothing has failed yet.",
     trail: [["186", "lines read this week"], ["1", "pattern, seen since Saturday"], ["0", "alerts"]],
     lines: [["16:58:20", "postgres", "duration: 2841.337 ms  statement: SELECT * FROM invoices WHERE ..."]] },
-  export: { title: "Invoice export gave up after three tries", host: "web-1", svc: "worker", type: "error", segs: [[at("16:02"), at("16:10")], [at("16:32"), at("16:40")], [at("17:02"), at("17:10")]], since: "3 times today",
+  export: { title: "Invoice export gave up after three tries", host: "web-1", svc: "worker", type: "error", segs: [[at("16:00"), at("18:00")]], since: "Last seen 17:08",
     say: "The invoice export job failed three times this afternoon and has not run since 17:02. Nothing else depends on it tonight.",
     trail: [["9", "lines read"], ["1", "pattern, new at 16:02"], ["0", "alerts"]],
     lines: [["17:02:44", "worker", "job invoice_export failed: retries exhausted (3 of 3)"]] },
-  renew: { title: "Certificate for files.example.org renews in 12 days", host: "web-1", svc: "caddy", type: "info", segs: [[at("06:00"), at("06:20")]], since: "Once today",
+  renew: { title: "Certificate for files.example.org renews in 12 days", host: "web-1", svc: "caddy", type: "info", segs: [[at("06:00"), at("07:00")]], since: "Last seen 06:20",
     say: "Caddy will renew this certificate by itself. It is listed only because the mail certificate failed to renew this morning.",
     trail: [["1", "line read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["06:00:03", "caddy", "certificate for files.example.org: 12 days until renewal window"]] },
-  refused: { title: "Database connection refused", host: "web-1", svc: "app", type: "error", segs: [[at("02:10", -2), at("02:40", -2)]], since: "Tuesday 02:10",
+  refused: { title: "Database connection refused", host: "web-1", svc: "app", type: "error", segs: [[at("02:10", -2), at("02:40", -2)]], since: "Last seen Tue 02:40",
     say: "The app could not reach Postgres for two minutes early on Tuesday.",
     trail: [["44", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["02:10:31", "app", "could not connect to server: Connection refused (db-1:5432)"]] },
-  paused: { title: "Jobs paused: database unavailable", host: "web-1", svc: "worker", type: "error", segs: [[at("02:10", -2), at("02:45", -2)]], since: "Tuesday 02:10",
+  paused: { title: "Jobs paused: database unavailable", host: "web-1", svc: "worker", type: "error", segs: [[at("02:10", -2), at("02:45", -2)]], since: "Last seen Tue 02:45",
     say: "The worker paused every queue while Postgres was away and resumed them by itself.",
     trail: [["12", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["02:10:33", "worker", "pausing all queues: database unavailable (db-1)"]] },
-  missed: { title: "Scheduler missed two runs", host: "web-1", svc: "scheduler", type: "warning", segs: [[at("02:11", -2), at("02:50", -2)]], since: "Tuesday 02:11",
+  missed: { title: "Scheduler missed two runs", host: "web-1", svc: "scheduler", type: "warning", segs: [[at("02:11", -2), at("02:50", -2)]], since: "Last seen Tue 02:50",
     say: "Two scheduled runs were skipped during the same two minutes and were not repeated.",
     trail: [["4", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["02:11:00", "scheduler", "skipped run nightly_cleanup: no database connection to db-1"]] },
-  cache: { title: "Build cache nearly full", host: "build-1", svc: "runner-1", type: "warning", segs: [[at("08:00", -2), at("11:00", -1)]], since: "Until Wednesday",
+  cache: { title: "Build cache nearly full", host: "build-1", svc: "runner-1", type: "warning", segs: [[at("08:00", -2), at("11:00", -1)]], since: "Last seen Wed 11:00",
     say: "The build cache passed 90 % on Tuesday morning and was pruned by its own schedule on Wednesday.",
     trail: [["27", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["08:00:14", "runner-1", "cache volume at 91%, eviction will start at 95%"]] },
-  logins: { title: "Login failures from one address", host: "files-1", svc: "nextcloud", type: "warning", segs: [[at("21:00", -5), at("23:30", -5)]], since: "Saturday evening",
+  logins: { title: "Login failures from one address", host: "files-1", svc: "nextcloud", type: "warning", segs: [[at("21:00", -5), at("23:30", -5)]], since: "Last seen Sat 23:30",
     say: "One address failed to sign in 212 times on Saturday evening and was blocked by the rate limiter. It has not returned.",
     trail: [["212", "lines read"], ["1", "pattern"], ["0", "alerts"]],
     lines: [["21:14:09", "nextcloud", "Login failed: 'admin' (Remote IP: 192.0.2.44)"]] },
-  ha: { title: "Home Assistant updated 2026.11.0 to 2026.12.0", host: "Home Assistant", svc: "the whole instance", burst: 123, segs: [[at("12:08"), at("12:40")]], since: "Today 12:12",
+  ha: { title: "Home Assistant Core updated 2026.11.0 → 2026.12.0", host: "Home Assistant", svc: "the whole instance", burst: 123, segs: [[at("12:08"), at("12:26")]], since: "Today 12:12",
     say: "Home Assistant updated itself at 12:12. 123 issues began in the next two minutes and all 123 stopped by 12:19, which is what an update looks like, so no alert was sent.",
     trail: [["2,140", "lines read"], ["131", "patterns, 126 new"], ["123", "issues began and stopped"], ["0", "alerts"]],
     lines: [["12:12:04", "core", "Stopping Home Assistant Core for an update"], ["12:12:31", "supervisor", "Updating core from 2026.11.0 to 2026.12.0"]] },
-  runner: { title: "runner-2 recreated on build-1", host: "build-1", svc: "runner-2", burst: 24, segs: [[at("02:09"), at("02:40")]], since: "Today 02:14",
+  runner: { title: "runner-2 recreated on build-1", host: "build-1", svc: "runner-2", burst: 24, segs: [[at("02:09"), at("02:22")]], since: "Today 02:14",
     say: "The runner-2 container was removed and created again at 02:14. 24 issues began and stopped with it, so no alert was sent.",
     trail: [["310", "lines read"], ["26", "patterns, 24 new"], ["24", "issues began and stopped"], ["0", "alerts"]],
     lines: [["02:14:07", "runner-2", "Runner listener exited, container will be recreated"]] },
@@ -395,22 +395,24 @@ const ISSUES = {
 
 // A unit is what one row tells: a story of issues that began together, or one issue.
 const UNITS = [
-  { id: "u-disk", group: "need", members: ["disk", "backup", "lag"], title: "Tonight's backup is filling the disk on db-1",
-    why: "These three began together: the backup and the disk warning in the same minute at 19:10, and the second replication lag an hour later, while both were still going. The backup is writing a second full copy, which is what is filling the disk." },
+  { id: "u-disk", group: "need", members: ["disk"] },
   { id: "u-billing", group: "now", members: ["billing"] },
   { id: "u-bt", group: "now", members: ["bt"] },
+  { id: "u-backup", group: "now", members: ["backup"] },
+  { id: "u-lag", group: "wait", members: ["lag"] },
   { id: "u-slow", group: "wait", members: ["slow"] },
   { id: "u-export", group: "wait", members: ["export"] },
-  { id: "u-renew", group: "wait", members: ["renew"] },
-  { id: "u-db", group: "stopped", members: ["refused", "paused", "missed"], title: "Three services lost the database for two minutes",
-    why: "All three began within one minute of each other on Tuesday at 02:10, on the same host, and each names db-1. Postgres was restarting; they recovered by themselves when it came back." },
+  { id: "u-renew", group: "stopped", members: ["renew"] },
   { id: "u-cache", group: "stopped", members: ["cache"] },
+  { id: "u-missed", group: "stopped", members: ["missed"] },
+  { id: "u-paused", group: "stopped", members: ["paused"] },
+  { id: "u-refused", group: "stopped", members: ["refused"] },
   { id: "u-logins", group: "stopped", members: ["logins"] },
   { id: "u-ha", group: "explained", members: ["ha"] },
   { id: "u-runner", group: "explained", members: ["runner"] },
 ];
 const GROUPS = [
-  { id: "need", name: "Needs you", note: "New or getting worse. You were alerted." },
+  { id: "need", name: "Needs you", note: "You were alerted about these, or they changed since they were assessed." },
   { id: "now", name: "Still happening", note: "Seen in the last hour. The digest at 08:00 covers them." },
   { id: "wait", name: "Can wait", note: "Seen today and quiet now. The digest at 08:00 covers them.", more: 42 },
   { id: "stopped", name: "Stopped", note: "Not seen for 12 hours or more. Any that come back will say so.", all: true },
@@ -418,9 +420,9 @@ const GROUPS = [
 ];
 
 // How often each was seen; in the app the hub counts this.
-const SEEN = { disk: 126, backup: 412, lag: 38, billing: 2496, bt: 3104, slow: 186, export: 9, renew: 1, refused: 44, paused: 12, missed: 4, cache: 27, logins: 212, ha: 123, runner: 24 };
+const SEEN = { disk: 44, backup: 412, lag: 38, billing: 955, bt: 3104, slow: 186, export: 9, renew: 1, refused: 44, paused: 12, missed: 4, cache: 27, logins: 212, ha: 123, runner: 24 };
 // A member can wait while the story it belongs to needs the owner.
-const OWN = { backup: "wait", lag: "wait" };
+const OWN = {};
 const ORDER = { need: 0, now: 1, wait: 2, stopped: 3, explained: 4 };
 const NAMES = { need: "Needs you", now: "Still happening", wait: "Can wait", stopped: "Stopped", explained: "Explained" };
 
@@ -498,7 +500,7 @@ function stories() {
     if (g.more && !state.q && !state.type) h += `<div class="rest"><span>${g.more} more can wait, each on its own.</span><button type="button" class="btn" data-todo>Show them</button></div>`;
     h += "</div>";
   }
-  return h + `<div class="group"><div class="rest" style="border-top:0"><span><b style="color:var(--ink)">${state.aside} set aside.</b> Judged harmless, or muted. 72 of them repeat every day.</span><button type="button" class="btn" data-todo>Add 72 suggested ignore rules</button></div></div>`;
+  return h + `<div class="group"><div class="rest" style="border-top:0"><span><b style="color:var(--ink)">${state.aside} set aside.</b> Judged harmless, muted, or on a host you turned off. Panoptes suggests an ignore rule for 72 of them.</span><button type="button" class="btn" data-todo>Add 72 suggested ignore rules</button></div></div>`;
 }
 
 // Seven bars, one a day: how many hours of each day the issue was seen.

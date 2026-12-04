@@ -134,6 +134,27 @@ async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
     assert body["folds"] == []
 
 
+async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    names = {issue_id: name for name, issue_id in scene.issues.items()}
+    first = {
+        "needs": ["disk"],
+        "live": ["billing", "bt", "backup"],
+        # The named issues come before the 42 others that can wait, as the reference tells them.
+        "wait": ["lag", "slow", "export"],
+        "stopped": ["renew", "cache", "missed", "paused", "refused", "logins"],
+    }
+    for bucket, told in first.items():
+        body = (
+            await client.get("/api/issues", params={"bucket": bucket, "limit": len(told)})
+        ).json()
+        assert [names.get(i["id"]) for i in body["issues"]] == told, bucket
+    # Set aside holds the patterns the page offers to add ignore rules for together.
+    assert body["totals"]["suggested_ignores"] == 72
+
+
 async def test_a_named_issue_has_its_type_its_name_and_its_lines(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
