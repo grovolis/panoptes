@@ -455,3 +455,42 @@ async def test_an_alert_pin_stands_until_the_issue_is_cleared(seed: Seed) -> Non
     assert await stands(seed.engine, stream, "alert", later)
     await clear(seed, issue, NOW + DAY)
     assert not await stands(seed.engine, stream, "alert", later)
+
+
+def test_a_week_the_clocks_go_back_is_an_hour_longer() -> None:
+    week = week_before(instant(date(2026, 10, 26), time(3, 30), LONDON), LONDON)
+    assert (week.first, week.last) == (date(2026, 10, 19), date(2026, 10, 25))
+    assert week.to_ms - week.from_ms == 169 * H
+
+
+async def test_the_week_takes_its_first_instant_and_not_its_end(seed: Seed) -> None:
+    source, stream, _ = await quietened(seed)
+    at_start = await verdicted(seed, source, stream, "at start")
+    await event(seed, at_start, "resolved", WEEK.from_ms, by="owner")
+    at_end = await verdicted(seed, source, stream, "at end")
+    await event(seed, at_end, "resolved", WEEK.to_ms, by="owner")
+    one = await only(seed.engine)
+    assert one.acted == 3
+    did = {i.issue_id: i.did for i in one.issues}
+    assert (did[at_start], did[at_end]) == (("resolved",), ())
+
+
+async def test_an_alert_pin_lowered_in_the_week_withholds_the_digest(seed: Seed) -> None:
+    source, stream, _ = await quietened(seed)
+    issue = await verdicted(seed, source, stream, "changed mind", pin="digest")
+    await event(seed, issue, "pinned", WEEK.from_ms + 4 * DAY, by="owner", pin="alert")
+    await event(seed, issue, "pinned", WEEK.from_ms + 5 * DAY, by="owner", pin="digest")
+    one = await only(seed.engine)
+    assert one.floor == Floor(2, 2, 0)
+    assert one.may_pin is None
+    assert not await stands(seed.engine, stream, "digest", NOW)
+
+
+async def test_an_alert_pin_after_the_week_withholds_the_digest(seed: Seed) -> None:
+    _, stream, [first, _] = await quietened(seed)
+    await event(seed, first, "pinned", WEEK.to_ms + H, by="owner", pin="alert")
+    await seed.update(schema.issues, first, pin="alert")
+    one = await only(seed.engine)
+    assert one.floor == Floor(2, 2, 0)
+    assert one.may_pin is None
+    assert not await stands(seed.engine, stream, "digest", NOW)

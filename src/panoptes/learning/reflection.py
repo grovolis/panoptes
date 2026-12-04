@@ -266,10 +266,37 @@ async def _calibrating(conn: AsyncConnection) -> set[int]:
     return {stream_id for stream_id in found if stream_id is not None}
 
 
-def _may_pin(stream: Any, floor: Floor, blocked: Collection[int]) -> Pin | None:
+async def _wanting_alert(
+    conn: AsyncConnection, stream_ids: Collection[int], week: Week, now_ms: int
+) -> set[int]:
+    """The streams of which the owner has pinned an issue to alert since the week began. The
+    floor counts only an alert pin that still holds and ends with the week, but one cleared since,
+    or made after the week, still says the digest is not what the owner wants."""
+    e = issue_events.c
+    found = await conn.scalars(
+        select(issues.c.stream_id)
+        .join(issue_events, e.issue_id == issues.c.id)
+        .where(
+            _counted(stream_ids),
+            e.type == "pinned",
+            func.json_extract(e.detail, "$.pin") == "alert",
+            _by_owner(e.detail),
+            e.at_ms >= week.from_ms,
+            e.at_ms <= now_ms,
+        )
+        .distinct()
+    )
+    return {stream_id for stream_id in found if stream_id is not None}
+
+
+def _may_pin(
+    stream: Any, floor: Floor, blocked: Collection[int], wanting_alert: Collection[int]
+) -> Pin | None:
     pin = wanted(floor)
     # A pin the owner chose is never second-guessed.
     if pin is None or stream.pin_origin == "owner" or stream.pin == pin or stream.id in blocked:
+        return None
+    if pin == "digest" and stream.id in wanting_alert:
         return None
     return pin
 
@@ -345,6 +372,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
     floors = await _floors(conn, [stream.id for stream in sent], week)
     pins_dismissed, removals_dismissed = await _remembered(conn, now_ms)
     blocked = pins_dismissed | await _calibrating(conn)
+    wanting_alert = await _wanting_alert(conn, [stream.id for stream in sent], week, now_ms)
     week_streams = sorted(
         (
             WeekStream(
@@ -356,7 +384,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
                 pin=stream.pin,
                 pin_origin=stream.pin_origin,
                 floor=floors[stream.id],
-                may_pin=_may_pin(stream, floors[stream.id], blocked),
+                may_pin=_may_pin(stream, floors[stream.id], blocked, wanting_alert),
                 issues=tuple(issue for _, issue in sorted(held[stream.id], key=lambda p: p[0])),
                 acted=acted[stream.id],
             )
@@ -378,22 +406,4 @@ async def pin_stands(
     floor = (await _floors(conn, [stream_id], week))[stream_id]
     if wanted(floor) != pin:
         return False
-    if pin != "digest":
-        return True
-    e = issue_events.c
-    # The week's tally ends with the week, but the owner asking since for one of the stream's
-    # issues to alert says the digest is not what they want.
-    wants_alert = await conn.scalar(
-        select(e.id)
-        .join(issues, issues.c.id == e.issue_id)
-        .where(
-            _counted([stream_id]),
-            e.type == "pinned",
-            func.json_extract(e.detail, "$.pin") == "alert",
-            _by_owner(e.detail),
-            e.at_ms >= week.from_ms,
-            e.at_ms <= now_ms,
-        )
-        .limit(1)
-    )
-    return wants_alert is None
+    return pin != "digest" or not await _wanting_alert(conn, [stream_id], week, now_ms)
