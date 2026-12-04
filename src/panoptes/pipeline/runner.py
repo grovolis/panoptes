@@ -87,6 +87,7 @@ from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
 from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
 from panoptes.triage.request import Sample
+from panoptes.triage.story_pass import StoryTally, story_pass
 from panoptes.triage.tidy import TAKEN_OVER as TIDY_TAKEN_OVER
 from panoptes.triage.tidy import TidyTally, tidy_pass
 
@@ -173,14 +174,18 @@ class _Tally:
     began: list[int] = field(default_factory=list)
     triage: TriageTally | None = None
     tidy: TidyTally | None = None
+    # The stories an issue joined or formed in the pass, and what wording them did.
+    grew: set[int] = field(default_factory=set)
+    story: StoryTally | None = None
+
+    def _steps(self) -> tuple[TriageTally | TidyTally | StoryTally, ...]:
+        return tuple(step for step in (self.triage, self.tidy, self.story) if step is not None)
 
     def cost_micro(self) -> int:
-        return sum(step.cost_micro for step in (self.triage, self.tidy) if step is not None)
+        return sum(step.cost_micro for step in self._steps())
 
     def calls(self) -> tuple[int, ...]:
-        return tuple(
-            call for step in (self.triage, self.tidy) if step is not None for call in step.calls
-        )
+        return tuple(call for step in self._steps() for call in step.calls)
 
     def add(self, other: _Tally) -> None:
         self.events_read += other.events_read
@@ -360,6 +365,20 @@ async def run_once(
             # stay true after a long pass.
             planned_ms = started_ms + int((time.monotonic() - clock) * 1000)
             completed = await _plan_alerts(engine, run, planned_ms, tally)
+            if completed:
+                # After the alerts, so that no alert waits on a story's words.
+                tally.story = await story_pass(
+                    engine,
+                    box,
+                    now_ms=started_ms,
+                    run_id=None,
+                    grew=tally.grew,
+                    redactor=run.redactor,
+                    dry_run_sink=dry_run_sink,
+                    dry_run=dry_run,
+                    renew=functools.partial(_still_held, run),
+                )
+                tally.errors += tally.story.errors
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -376,8 +395,8 @@ async def _tell_stories(engine: AsyncEngine, tally: _Tally, now_ms: int) -> None
     hosts, and say which stories are over. A failure costs the pass its stories and nothing else."""
     try:
         async with engine.begin() as conn:
-            await stories.first_pass(conn, now_ms=now_ms)
-            await stories.judge_began(conn, tally.began, now_ms=now_ms)
+            tally.grew = await stories.first_pass(conn, now_ms=now_ms)
+            tally.grew |= await stories.judge_began(conn, tally.began, now_ms=now_ms)
             await stories.settle(conn, now_ms=now_ms)
     except Exception as exc:
         tally.errors.append(f"Stories were not told. {_sentence(exc, 'the stories')}")

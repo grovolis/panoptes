@@ -247,7 +247,9 @@ async def test_two_topics_named_in_one_pass_merge_before_alerts(world: World) ->
     async with world.engine.connect() as conn:
         calls = (await conn.execute(sa.select(schema.model_calls))).all()
         run = (await conn.execute(sa.select(schema.runs))).one()
-    assert len(calls) == 3 and {c.run_id for c in calls} == {s.run_id}
+    # Triage's two, the tidy-up's and the words of the story the two issues began together in.
+    assert [c.job for c in calls] == ["triage", "triage", "triage", "story"]
+    assert {c.run_id for c in calls} == {s.run_id}
     assert run.model_cost_micro == sum(c.cost_micro for c in calls) == s.model_cost_micro
 
 

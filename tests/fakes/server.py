@@ -149,6 +149,11 @@ def group_ids(data: str) -> list[str]:
 # How a tidy-up's request is told from triage's: the first words of its instructions.
 _TIDY = b"You are the tidy-up step of Panoptes"
 NO_MERGES = json.dumps({"merges": []})
+# And a story's, which by default the model words as related.
+_STORY = b"You are the storyteller of Panoptes"
+STORY_WORDS = json.dumps(
+    {"title": "A synthetic story", "cause": "A synthetic shared cause.", "related": True}
+)
 
 
 def default_verdicts(data: str) -> str:
@@ -186,6 +191,9 @@ class FakeProvider:
         # that tidies its topics leaves a test's script and its count of requests as they were.
         self.tidy_requests: list[RecordedRequest] = []
         self._tidy_script: deque[Reply] = deque()
+        # And so are a story's.
+        self.story_requests: list[RecordedRequest] = []
+        self._story_script: deque[Reply] = deque()
         self._server: uvicorn.Server | None = None
         self._task: asyncio.Task[None] | None = None
         self.base_url = ""
@@ -195,6 +203,9 @@ class FakeProvider:
 
     def script_tidy(self, *replies: Reply) -> None:
         self._tidy_script.extend(replies)
+
+    def script_story(self, *replies: Reply) -> None:
+        self._story_script.extend(replies)
 
     def data_of(self, body: Any) -> str:
         raise NotImplementedError
@@ -246,7 +257,10 @@ class FakeProvider:
         raw = b"".join(chunks)
         body = json.loads(raw) if raw else None
         tidying = _TIDY in raw
-        (self.tidy_requests if tidying else self.requests).append(
+        telling = _STORY in raw
+        (
+            self.tidy_requests if tidying else self.story_requests if telling else self.requests
+        ).append(
             RecordedRequest(
                 method=scope["method"],
                 path=scope["path"],
@@ -254,10 +268,12 @@ class FakeProvider:
                 json=body,
             )
         )
-        script = self._tidy_script if tidying else self._script
+        script = self._tidy_script if tidying else self._story_script if telling else self._script
         reply = script.popleft() if script else None
         if tidying and reply is None:
             answer: Answer | None = Answer(text=NO_MERGES)
+        elif telling and reply is None:
+            answer = Answer(text=STORY_WORDS)
         elif scope["method"] == "GET" and scope["path"].endswith("/models"):
             answer = (
                 await self._answer(reply, body, receive)

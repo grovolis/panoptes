@@ -4,8 +4,8 @@ notifications.
 Every request here has been through the redactor and the privacy level already, so what is shown
 is what would have left the machine; a key is never read for a dry run, so it cannot be shown.
 The model's own instructions are the same bytes in every request of a job and are told once for
-each job. A request without a stream is the digest's or the topic tidy-up's, told apart by its
-instructions.
+each job. A request without a stream is the digest's, the topic tidy-up's or a story's, told
+apart by its instructions.
 """
 
 import logging
@@ -13,6 +13,7 @@ from typing import Any
 
 from panoptes.display import shown
 from panoptes.triage.request import BuiltRequest, StreamRef
+from panoptes.triage.story_request import FIXED as STORY_FIXED
 from panoptes.triage.tidy import FIXED as TIDY_FIXED
 
 logger = logging.getLogger(__name__)
@@ -21,12 +22,17 @@ logger = logging.getLogger(__name__)
 def _job(stream: StreamRef | None, built: BuiltRequest) -> str:
     if stream is not None:
         return "triage"
+    if built.request.fixed == STORY_FIXED:
+        return "story"
     return "tidy-up" if built.request.fixed == TIDY_FIXED else "digest"
+
+
+_PLACES = {"tidy-up": "the topic tidy-up", "story": "a story's words", "digest": "the digest"}
 
 
 def _where(stream: StreamRef | None, built: BuiltRequest) -> str:
     if stream is None:
-        return "the topic tidy-up" if _job(stream, built) == "tidy-up" else "the digest"
+        return _PLACES[_job(stream, built)]
     return stream.source if stream.stream is None else f"{stream.source} / {stream.stream}"
 
 

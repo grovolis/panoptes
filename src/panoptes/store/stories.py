@@ -154,7 +154,7 @@ async def _late_candidates(conn: AsyncConnection, onset_ms: int) -> list[Story]:
 
 async def _judge_one(
     conn: AsyncConnection, issue: _Issue, hosts: dict[int, str], now_ms: int
-) -> bool:
+) -> int | None:
     c = issues.c
     already = await conn.scalar(
         select(story_members.c.story_id).where(
@@ -162,7 +162,7 @@ async def _judge_one(
         )
     )
     if already is not None:
-        return False
+        return None
     around = [
         _issue(row)
         for row in await conn.execute(
@@ -193,14 +193,13 @@ async def _judge_one(
     new = Began(issue.id, issue.source_id, issue.onset_ms, named[issue.id])
     decided = judge(new, others, list(told.values()))
     if decided is None:
-        return False
-    await _write(conn, decided, issue, {o.id: o for o in around}, now_ms)
-    return True
+        return None
+    return await _write(conn, decided, issue, {o.id: o for o in around}, now_ms)
 
 
 async def _write(
     conn: AsyncConnection, decided: Join, issue: _Issue, around: dict[int, _Issue], now_ms: int
-) -> None:
+) -> int:
     s = stories.c
     if decided.story_id is not None:
         story_id = decided.story_id
@@ -220,6 +219,7 @@ async def _write(
         story_id = int(result.scalar_one())
         await _add_member(conn, story_id, partner.id, partner.onset_ms, decided)
     await _add_member(conn, story_id, issue.id, issue.onset_ms, decided)
+    return story_id
 
 
 async def _add_member(
@@ -236,27 +236,32 @@ async def _add_member(
     )
 
 
-async def judge_began(conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int) -> int:
+async def judge_began(
+    conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int
+) -> set[int]:
     """Judge each issue at its present onset, earliest first, so that a cascade chains as it
-    unrolled; return how many joined or formed a story. An issue gone since is skipped."""
+    unrolled; return the stories an issue joined or formed. An issue gone since is skipped."""
     if not issue_ids:
-        return 0
+        return set()
     rows = await conn.execute(_issue_query(now_ms).where(issues.c.id.in_(list(set(issue_ids)))))
     began = sorted((_issue(row) for row in rows), key=lambda i: (i.onset_ms, i.id))
     hosts = await _hosts(conn)
-    joined = 0
+    joined: set[int] = set()
     for issue in began:
-        if not issue.left_out and await _judge_one(conn, issue, hosts, now_ms):
-            joined += 1
+        if issue.left_out:
+            continue
+        story_id = await _judge_one(conn, issue, hosts, now_ms)
+        if story_id is not None:
+            joined.add(story_id)
     return joined
 
 
-async def first_pass(conn: AsyncConnection, *, now_ms: int) -> int:
+async def first_pass(conn: AsyncConnection, *, now_ms: int) -> set[int]:
     """Once after the upgrade that brought stories: judge the open issues that began in the last
     day, so that the page has its stories at once."""
     marked = await conn.scalar(select(settings.c.key).where(settings.c.key == FIRST_PASS_KEY))
     if marked is None:
-        return 0
+        return set()
     c = issues.c
     ids = await conn.scalars(
         select(c.id).where(c.status != _RESOLVED, c.onset_ms >= now_ms - LOOKBACK_MS)
@@ -477,3 +482,126 @@ async def story_refs(
             continue
         refs[issue_id] = StoryRef(view.id, sum(m.shown for m in view.members), view.title)
     return refs
+
+
+# --- the model's words -------------------------------------------------------------------------
+
+# A request that fails counts a try, and after this many the story keeps the hub's words.
+MAX_TRIES = 3
+
+
+async def to_word(
+    conn: AsyncConnection, *, created_ms: int, grew: Collection[int], limit: int
+) -> list[int]:
+    """The stories to ask a model about, the newest first: those not yet worded, formed in the
+    pass that began at `created_ms` or left by an earlier one, and those that gained a member
+    since they were worded and gained none in this pass (`grew`), each while it is open and has
+    tries left."""
+    s, m = stories.c, story_members.c
+    members = (
+        select(func.count())
+        .select_from(story_members)
+        .join(issues, _current())
+        .where(m.story_id == s.id)
+        .scalar_subquery()
+    )
+    wanted = select(s.id).where(
+        s.resolved_ms.is_(None),
+        s.tries < MAX_TRIES,
+        members >= 2,
+        or_(
+            and_(s.written_ms.is_(None), or_(s.created_ms == created_ms, s.id.not_in(grew))),
+            and_(s.written_ms.is_not(None), s.written_members < members, s.id.not_in(grew)),
+        ),
+    )
+    found = await conn.scalars(wanted.order_by(s.began_ms.desc(), s.id.desc()).limit(limit))
+    return list(found)
+
+
+@dataclass(frozen=True)
+class StoryDetail:
+    """What a request for a story's words carries of each member, by onset."""
+
+    view: StoryView
+    images: dict[int, str | None]
+    kinds: dict[int, str]
+    levels: dict[int, int | None]
+    titles: dict[int, str]
+    said: dict[int, tuple[str | None, str | None]]
+    samples: dict[int, str | None]
+
+
+async def story_detail(conn: AsyncConnection, story_id: int, *, now_ms: int) -> StoryDetail | None:
+    view = await read_story(conn, story_id, now_ms=now_ms)
+    if view is None:
+        return None
+    ids = [member.issue_id for member in view.members]
+    c = issues.c
+    rows = list(
+        await conn.execute(
+            select(
+                c.id,
+                c.kind,
+                c.level,
+                c.title,
+                func.json_extract(c.verdict, "$.summary").label("summary"),
+                func.json_extract(c.verdict, "$.cause").label("cause"),
+                streams.c.image,
+            )
+            .outerjoin(streams, streams.c.id == c.stream_id)
+            .where(c.id.in_(ids))
+        )
+    )
+    newest = (
+        select(issue_samples.c.text)
+        .where(issue_samples.c.issue_id == c.id)
+        .order_by(issue_samples.c.at_ms.desc(), issue_samples.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    samples = {
+        row.id: row.sample
+        for row in await conn.execute(select(c.id, newest.label("sample")).where(c.id.in_(ids)))
+    }
+
+    def text(value: Any) -> str | None:
+        return value if isinstance(value, str) and value else None
+
+    return StoryDetail(
+        view=view,
+        images={row.id: row.image for row in rows},
+        kinds={row.id: row.kind for row in rows},
+        levels={row.id: row.level for row in rows},
+        titles={row.id: row.title for row in rows},
+        said={row.id: (text(row.summary), text(row.cause)) for row in rows},
+        samples=samples,
+    )
+
+
+async def keep_words(
+    conn: AsyncConnection,
+    story_id: int,
+    *,
+    title: str | None,
+    cause: str | None,
+    related: bool,
+    members: int,
+    now_ms: int,
+) -> None:
+    await conn.execute(
+        update(stories)
+        .where(stories.c.id == story_id)
+        .values(
+            title=title,
+            cause=cause,
+            related=related,
+            written_ms=now_ms,
+            written_members=members,
+        )
+    )
+
+
+async def count_try(conn: AsyncConnection, story_id: int) -> None:
+    await conn.execute(
+        update(stories).where(stories.c.id == story_id).values(tries=stories.c.tries + 1)
+    )

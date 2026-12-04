@@ -357,7 +357,8 @@ async def test_invalid_reply_is_retried_once_then_digest_with_a_note(
     assert killed.verdict["note"] == FALLBACK_NOTE
     assert killed.verdict["summary"] == "The container was stopped for running out of memory."
     assert (await world.verdict_events(killed.id))[0]["alert"] is True
-    calls = await world.rows(schema.model_calls)
+    # The two issues began together, so the pass also asks for their story's words.
+    calls = [c for c in await world.rows(schema.model_calls) if c.job == "triage"]
     assert len(calls) == 2
 
 
@@ -782,7 +783,8 @@ async def test_a_request_past_the_placeholder_limit_is_not_sent(
     monkeypatch.setattr(phase, "prepare_placeholders", full)
     s = await world.run(T0)
     assert s.errors == (phase.TOO_MANY_PLACEHOLDERS,)
-    assert world.model.requests == [] and await world.rows(schema.model_calls) == []
+    triaged = [c for c in await world.rows(schema.model_calls) if c.job == "triage"]
+    assert world.model.requests == [] and triaged == []
     assert (await world.issue("ERROR db cannot reach <ip>")).status == "untriaged"
     assert (await world.issue("obs:oom_killed")).verdict["by"] == "template"
 

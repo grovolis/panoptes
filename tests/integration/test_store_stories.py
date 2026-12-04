@@ -39,7 +39,7 @@ async def sample(seed: Seed, issue_id: int, text: str) -> None:
     )
 
 
-async def judge(seed: Seed, *ids: int) -> int:
+async def judge(seed: Seed, *ids: int) -> set[int]:
     async with seed.engine.begin() as conn:
         return await stories.judge_began(conn, ids, now_ms=seed.now_ms)
 
@@ -72,7 +72,7 @@ async def test_three_on_one_host_that_name_another_are_one_story(seed: Seed) -> 
     await sample(seed, paused, "pausing all queues: database unavailable (db-1)")
     await sample(seed, missed, "skipped run nightly_cleanup: no database connection to db-1")
     # Judged in any order, they chain by onset.
-    assert await judge(seed, missed, refused, paused) == 2
+    assert await judge(seed, missed, refused, paused) == {1}
     assert await members(seed) == [
         (1, refused, "together", db),
         (1, paused, "together", db),
@@ -100,8 +100,8 @@ async def test_judging_again_changes_nothing(seed: Seed) -> None:
     web = await seed.source("web-1")
     a = await began(seed, web, "a", seed.now_ms - 10 * MIN)
     b = await began(seed, web, "b", seed.now_ms - 9 * MIN)
-    assert await judge(seed, a, b) == 1
-    assert await judge(seed, a, b) == 0
+    assert await judge(seed, a, b) == {1}
+    assert await judge(seed, a, b) == set()
     assert len(await members(seed)) == 2
 
 
@@ -111,7 +111,7 @@ async def test_a_late_member_joins_while_two_are_going(seed: Seed) -> None:
     disk = await began(seed, db, "Disk nearly full", t)
     backup = await began(seed, db, "Backup running far longer than usual", t + 20_000)
     lag = await began(seed, db, "Replication lag over 30 seconds", t + 55 * MIN)
-    assert await judge(seed, disk, backup, lag) == 2
+    assert await judge(seed, disk, backup, lag) == {1}
     assert [(row[1], row[2]) for row in await members(seed)] == [
         (disk, "together"),
         (backup, "together"),
@@ -137,7 +137,7 @@ async def test_left_out_are_a_windows_issues_and_a_learning_sources(
     explained = await began(seed, web, "restarted", t, maintenance_id=window)
     other = await began(seed, web, "other", t + MIN)
     fresh = await began(seed, learning, "learning web-1", t + MIN)
-    assert await judge(seed, explained, other, fresh) == 0
+    assert await judge(seed, explained, other, fresh) == set()
     assert await members(seed) == []
 
 
@@ -203,8 +203,8 @@ async def test_the_first_pass_judges_the_last_days_open_issues_once(seed: Seed) 
     await began(seed, web, "c", old)
     await began(seed, web, "d", old + MIN)
     async with seed.engine.begin() as conn:
-        assert await stories.first_pass(conn, now_ms=seed.now_ms) == 1
-        assert await stories.first_pass(conn, now_ms=seed.now_ms) == 0
+        assert await stories.first_pass(conn, now_ms=seed.now_ms) == {1}
+        assert await stories.first_pass(conn, now_ms=seed.now_ms) == set()
     assert len(await members(seed)) == 2
 
 
