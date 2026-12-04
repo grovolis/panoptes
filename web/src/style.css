@@ -440,8 +440,10 @@ footer.hub {
     grid-template-rows: auto 1fr;
   }
 
+  /* Relative, so that the words out of sight in its counts stay within the
+     bar it scrolls rather than widen the page. */
   .rail {
-    position: static;
+    position: relative;
     height: auto;
     flex-direction: row;
     align-items: center;

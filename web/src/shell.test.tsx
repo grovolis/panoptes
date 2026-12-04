@@ -431,7 +431,9 @@ test("below 860 px the sidebar is a bar across the top that scrolls sideways wit
   // A short page gives its spare height to the page, not to the bar.
   expect(shell).toMatch(/grid-template-rows: auto 1fr;/);
   const bar = ruleOf(".rail", narrow);
-  expect(bar).toMatch(/position: static;/);
+  // Relative, so that the words out of sight in its counts stay inside it
+  // rather than widen the page.
+  expect(bar).toMatch(/position: relative;/);
   expect(bar).toMatch(/flex-direction: row;/);
   expect(bar).toMatch(/overflow-x: auto;/);
   expect(bar).toMatch(/border-bottom: 1px solid var\(--line\);/);
