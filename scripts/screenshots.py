@@ -55,10 +55,16 @@ async def _open_first_row(page: Page) -> None:
 
 
 SHOTS = [
-    Shot("overview", lambda s: "/"),
+    # What needs the owner, the disk on db-1, is chosen on the timeline until something else is.
+    # Tall enough for its panel under the timeline.
+    Shot("overview", lambda s: "/", viewport=(1440, 1280)),
     Shot("issues", lambda s: "/issues", prepare=_open_first_row),
     Shot("issue", lambda s: f"/issues/{s.issues['disk']}"),
-    Shot("hosts", lambda s: "/hosts", prepare=_add_host),
+    # Tall enough for what changed and the routines under the services, with the sidebar whole.
+    Shot("hosts", lambda s: f"/hosts/{s.sources['db-1']}", viewport=(1440, 1400)),
+    Shot("hosts-add", lambda s: "/hosts", prepare=_add_host),
+    # Tall enough to reach the disk's warning at 22:38 among the hour's ignored connections.
+    Shot("logs", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=(1440, 1240)),
     Shot("notifications", lambda s: "/settings/notifications"),
     Shot("sign-in", lambda s: "/", signed_in=False),
     Shot("issues-phone", lambda s: "/issues", viewport=PHONE),
