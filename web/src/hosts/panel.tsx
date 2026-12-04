@@ -4,7 +4,8 @@ import { useEffect, useId, useState } from "preact/hooks";
 import { api } from "../api";
 import type { SourceView, StreamView } from "../dashboard/dashboard";
 import type { Lane, LanesBody } from "../dashboard/hosts";
-import { clock, count, longDate } from "../format";
+import { clock, count, longDate, plural } from "../format";
+import { dayIndex, hoursSince } from "../issues/hours";
 import { Link } from "../router";
 import { kindLine } from "./frame";
 import {
@@ -182,16 +183,108 @@ const COLUMNS: [SortKey | null, string, boolean][] = [
   ["state", "State", false],
   ["rate", "Lines an hour", true],
   ["issues", "Open issues", true],
+  [null, "Last 7 days", false],
   [null, "Last line", false],
 ];
 
+const H = 3_600_000;
+const WEEK = 7;
+// The tallest a day's bar is drawn, in pixels.
+const TALLEST = 18;
+
+type Volume = {
+  first_hour_ms: number;
+  hours: number;
+  streams: Map<number, number[]>;
+};
+
+// Each of the host's streams with its lines by the hour over the week from
+// midnight six days ago, read once for the whole table.
+function useVolume(id: number, now: number): Volume | null {
+  const hours = hoursSince(now, WEEK);
+  const [read, setRead] = useState<{ key: string; found: Volume } | null>(null);
+  const key = `${String(id)}:${String(hours)}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{
+      first_hour_ms: number;
+      hours: number;
+      streams: { id: number; events: number[] }[];
+    }>(
+      "GET",
+      `/api/sources/${String(id)}/hours?hours=${String(hours)}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (body) => {
+        if (controller.signal.aborted) return;
+        setRead({
+          key,
+          found: {
+            first_hour_ms: body.first_hour_ms,
+            hours: body.hours,
+            streams: new Map(body.streams.map((s) => [s.id, s.events])),
+          },
+        });
+      },
+      // Without it the column stays empty, as before it came.
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [key]);
+  return read !== null && read.key === key ? read.found : null;
+}
+
+// A day's lines summed from its hours, oldest day first.
+function daily(events: number[], volume: Volume, now: number): number[] {
+  const found = Array.from({ length: WEEK }, () => 0);
+  events.forEach((n, offset) => {
+    const day = dayIndex(volume.first_hour_ms + offset * H, now, WEEK);
+    if (day !== null) found[day] = (found[day] ?? 0) + n;
+  });
+  return found;
+}
+
+// Seven bars, a day each, each as tall as its lines against the busiest.
+function Week(props: { days: number[] | null }) {
+  if (props.days === null) return null;
+  const days = props.days;
+  const busiest = Math.max(1, ...days);
+  const logged = days.filter((v) => v > 0).length;
+  return (
+    <span
+      class="hp-week"
+      role="img"
+      aria-label={
+        logged === 0
+          ? "No lines in the last 7 days"
+          : `${count(days.reduce((a, v) => a + v, 0))} lines on ${plural(logged, "day")} of the last 7`
+      }
+    >
+      {days.map((v, i) => (
+        <i
+          key={i}
+          class={v > 0 ? undefined : "z"}
+          style={{
+            height: `${String(v > 0 ? Math.max(4, Math.round((v / busiest) * TALLEST)) : 2)}px`,
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
 function Services(props: {
+  source: number;
   streams: StreamView[];
   changes: HostChange[];
   waiting: boolean;
   now: number;
 }) {
   const { streams, now } = props;
+  const volume = useVolume(props.source, now);
   const [only, setOnly] = useState(false);
   const [sort, setSort] = useState<Sort>({ key: "look", dir: 1 });
   const id = useId();
@@ -322,6 +415,19 @@ function Services(props: {
                       "0"
                     )}
                   </td>
+                  <td>
+                    <Week
+                      days={
+                        volume === null
+                          ? null
+                          : daily(
+                              volume.streams.get(stream.id) ?? [],
+                              volume,
+                              now,
+                            )
+                      }
+                    />
+                  </td>
                   <td class="hp-last">
                     {stream.last_event_ms === null ? (
                       "None yet"
@@ -419,6 +525,7 @@ export function HostPanel(props: {
       <Facts view={view} now={now} />
       <ReachLine lane={lane} lanes={lanes} name={source.name} now={now} />
       <Services
+        source={source.id}
         streams={view?.streams ?? []}
         changes={changes.kind === "shown" ? changes.changes : []}
         waiting={props.waiting === true}

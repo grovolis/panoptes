@@ -4165,6 +4165,7 @@ a.btn.quiet:hover {
   .tl-col,
   .tl-sent,
   .it-week i,
+  .hp-week i,
   .wh-key i,
   .wh-cell {
     forced-color-adjust: none;
@@ -6622,6 +6623,25 @@ button.wh-cell.mnt {
   color: var(--ink2);
   font-weight: 500;
   text-decoration: line-through;
+}
+
+/* A service's last seven days, a bar a day as tall as its lines. */
+.hp-week {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+
+.hp-week i {
+  width: 7px;
+  min-height: 2px;
+  border-radius: 1px;
+  background: rgba(var(--cell), 0.5);
+}
+
+.hp-week i.z {
+  background: var(--line2);
 }
 
 .hp-last {

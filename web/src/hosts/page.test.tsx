@@ -341,12 +341,57 @@ test("the chosen host shows its figures, its reach and its services", async () =
     (t) => t.textContent,
   );
   expect(times).toEqual(["Fri 21:02", "22:46", "22:46", "Tue 16:40", "22:46"]);
-  // The seven days of volume and the last line's text ship later.
+  // The last line's text ships later.
   expect(
     within(shown)
       .getAllByRole("columnheader")
       .map((c) => c.textContent),
-  ).toEqual(["Service", "State", "Lines an hour", "Open issues", "Last line"]);
+  ).toEqual([
+    "Service",
+    "State",
+    "Lines an hour",
+    "Open issues",
+    "Last 7 days",
+    "Last line",
+  ]);
+});
+
+test("each service's last seven days are a bar a day, from one read of the host's hours", async () => {
+  // From Friday's midnight to the current hour, 22:00 today.
+  const hours = 6 * 24 + 23;
+  const first = at(27, 0);
+  const events = (byDay: number[]) =>
+    Array.from({ length: hours }, (_, i) =>
+      i % 24 === 12 ? (byDay[Math.floor(i / 24)] ?? 0) : 0,
+    );
+  const fetched = await openAt("/hosts", {
+    "GET /api/sources/1/hours": {
+      body: {
+        first_hour_ms: first,
+        hours,
+        streams: [
+          { id: 1, events: events([5, 6, 5, 6, 7, 7, 9]) },
+          { id: 5, events: events([0, 0, 0, 0, 0, 0, 0]) },
+        ],
+      },
+    },
+  });
+  const postgres = await screen.findByRole("img", {
+    name: "45 lines on 7 days of the last 7",
+  });
+  expect(
+    [...postgres.querySelectorAll<HTMLElement>("i")].map((i) => i.style.height),
+  ).toEqual(["10px", "12px", "10px", "12px", "14px", "14px", "18px"]);
+  const quiet = screen.getAllByRole("img", {
+    name: "No lines in the last 7 days",
+  });
+  expect(quiet.length).toBeGreaterThan(0);
+  expect(quiet[0]?.querySelector("i")?.className).toBe("z");
+  expect(
+    fetched.calls
+      .filter((c) => c.path.startsWith("/api/sources/1/hours"))
+      .map((c) => c.path),
+  ).toEqual([`/api/sources/1/hours?hours=${String(hours)}`]);
 });
 
 test("the services can be narrowed to those that changed or went silent, and sorted", async () => {
