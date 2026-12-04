@@ -57,12 +57,13 @@ _DAYS_BACK = {"Thu": 0, "Wed": 1, "Tue": 2, "Mon": 3, "Sun": 4, "Sat": 5, "Fri":
 @dataclass
 class Scene:
     """The ids the screenshots and the tests go to: hosts by name, streams as `host/stream`,
-    the named issues and the maintenance windows."""
+    the named issues, the maintenance windows and the routines by name."""
 
     sources: dict[str, int] = field(default_factory=dict)
     streams: dict[str, int] = field(default_factory=dict)
     issues: dict[str, int] = field(default_factory=dict)
     windows: dict[str, int] = field(default_factory=dict)
+    routines: dict[str, int] = field(default_factory=dict)
 
 
 def _at(now_ms: int, moment: str) -> int:
@@ -125,6 +126,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _postgres(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
+    await _routines(seed, scene)
     await _suggestions(seed, scene)
     await _stories(seed, scene)
     return scene
@@ -1551,6 +1553,114 @@ async def _history(seed: Seed, scene: Scene) -> None:
         )
     await _passes(seed, {hour: sum(by_place.values()) for hour, by_place in volume.items()})
     await _patterns(seed, scene)
+
+
+# --- routines -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Routine:
+    place: str
+    # The owner's name for it, which for WAL archive is not the stream's.
+    name: str
+    period_minutes: int
+    phase_minute: int
+    tolerance_minutes: int
+    usual_minutes: int
+    # Lines in a run.
+    lines: int
+
+
+# db-1's three routines, as the hosts reference draws them, accepted three weeks ago: the backup
+# every evening, still going tonight; the WAL archiver every hour, quiet since Friday at 21:02;
+# and the vacuum every night at 03:30. Their runs come from the same jobs that write the streams'
+# hours, so that the two agree.
+_ROUTINES = (
+    _Routine("db-1/backup", "Backup", 1440, 19 * 60 + 10, 10, 40, 207),
+    _Routine("db-1/wal-archiver", "WAL archive", 60, 0, 2, 2, 60),
+    _Routine("db-1/vacuum", "Vacuum", 1440, 3 * 60 + 30, 5, 1, 8),
+)
+
+
+def _routine_runs(now_ms: int, spec: _Routine) -> list[tuple[int, int | None, int | None, str]]:
+    """Each slot from Friday's midnight to the last one judged: (slot, start, end, state)."""
+    last = _at(now_ms, _PLACES[spec.place].last)
+    runs: list[tuple[int, int | None, int | None, str]] = []
+    slot = _at(now_ms, "Fri 00:00") + spec.phase_minute * MIN
+    while slot + (spec.tolerance_minutes + 15) * MIN <= now_ms:
+        start = slot + 11_000
+        later = slot + spec.period_minutes * MIN
+        if start > last:
+            runs.append((slot, None, None, "missed"))
+        elif later > now_ms and now_ms - last < 20 * MIN:
+            # Its last line is still within a run's gap of now.
+            runs.append((slot, start, None, "running"))
+        else:
+            runs.append((slot, start, min(start + spec.usual_minutes * MIN, last), "ok"))
+        slot = later
+    return runs
+
+
+async def _routines(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    for spec in _ROUTINES:
+        stream = scene.streams[spec.place]
+        routine = await seed.insert(
+            schema.routines,
+            source_id=scene.sources[spec.place.split("/")[0]],
+            stream_id=stream,
+            fingerprint="",
+            members=[],
+            name=spec.name,
+            period_minutes=spec.period_minutes,
+            weekdays=0b1111111,
+            phase_minute=spec.phase_minute,
+            tolerance_minutes=spec.tolerance_minutes,
+            usual_minutes=spec.usual_minutes,
+            long_minutes=spec.usual_minutes + 5,
+            on_miss="digest",
+            origin="suggestion",
+            created_ms=_at(now, "21d 08:00"),
+            judged_ms=now,
+        )
+        runs = _routine_runs(now, spec)
+        async with seed.engine.begin() as conn:
+            await conn.execute(
+                sa.insert(schema.routine_runs),
+                [
+                    {
+                        "routine_id": routine,
+                        "slot_ms": slot,
+                        "start_ms": start,
+                        "end_ms": end,
+                        "state": state,
+                    }
+                    for slot, start, end, state in runs
+                ],
+            )
+            closed = [(start, end) for _, start, end, state in runs if state == "ok"]
+            if closed:
+                await conn.execute(
+                    sa.insert(schema.bursts),
+                    [
+                        {
+                            "stream_id": stream,
+                            "fingerprint": "",
+                            "start_ms": start,
+                            "end_ms": end,
+                            "lines": spec.lines,
+                        }
+                        for start, end in closed
+                    ],
+                )
+            going = [start for _, start, _, state in runs if state == "running"]
+            if going:
+                await conn.execute(
+                    sa.update(schema.streams)
+                    .where(schema.streams.c.id == stream)
+                    .values(burst_start_ms=going[0], burst_lines=spec.lines)
+                )
+        scene.routines[spec.name] = routine
 
 
 def _sent(now_ms: int, hour: int) -> int:

@@ -501,3 +501,34 @@ async def test_where_it_hurts_holds_the_month_of_the_named_issues(
     # Each window on every service its issues were on.
     assert {w["id"] for w in body["maintenance"]} == set(scene.windows.values())
     assert body["services"] == 26 and body["more"] == 0
+
+
+async def test_db_1_has_the_three_routines_of_the_hosts_reference(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    from_ms = MIDNIGHT - 6 * 24 * H
+    body = (
+        await client.get(f"/api/sources/{scene.sources['db-1']}/routines?from_ms={from_ms}")
+    ).json()
+    told = {r["name"]: r for r in body["routines"]}
+    assert list(told) == ["Backup", "WAL archive", "Vacuum"]
+    backup, wal, vacuum = told.values()
+    assert backup["schedule"] == {
+        "period_minutes": 1440,
+        "weekdays": 127,
+        "phase_minute": 19 * 60 + 10,
+        "tolerance_minutes": 10,
+    }
+    assert [r["state"] for r in backup["runs"]] == ["ok"] * 6 + ["running"]
+    assert backup["runs"][-1]["start_ms"] == MIDNIGHT + 19 * H + 10 * MIN + 11_000
+    assert wal["stream"]["name"] == "wal-archiver"
+    friday = MIDNIGHT - 6 * 24 * H
+    assert wal["last_run"]["start_ms"] == friday + 21 * H + 11_000
+    assert {r["state"] for r in wal["runs"] if r["slot_ms"] > friday + 21 * H} == {"missed"}
+    assert wal["runs"][-1]["slot_ms"] == MIDNIGHT + 22 * H
+    assert [r["state"] for r in vacuum["runs"]] == ["ok"] * 7
+    assert body["offered"] == []
+    for name in ("web-1", "Home Assistant", "build-1", "files-1"):
+        other = (await client.get(f"/api/sources/{scene.sources[name]}/routines")).json()
+        assert other["routines"] == [] and other["offered"] == []
