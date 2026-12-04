@@ -63,6 +63,7 @@ from panoptes.learning.decisions import (
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Night, Produced
 from panoptes.learning.reflection_request import (
+    MAX_ISSUES,
     BuiltReflection,
     Idea,
     Parsed,
@@ -405,7 +406,7 @@ async def _calibrating(conn: AsyncConnection) -> set[int]:
 
 
 async def _wanting_alert(
-    conn: AsyncConnection, stream_ids: Collection[int], from_ms: int, now_ms: int
+    conn: AsyncConnection, stream_ids: Collection[int], from_ms: int
 ) -> set[int]:
     """The streams of which the owner has pinned an issue to alert since the week began. The
     floor counts only an alert pin that still holds and ends with the week, but one cleared since,
@@ -419,8 +420,8 @@ async def _wanting_alert(
             e.type == "pinned",
             func.json_extract(e.detail, "$.pin") == "alert",
             _by_owner(e.detail),
+            # No upper bound, so that a pin made while the night runs counts too.
             e.at_ms >= from_ms,
-            e.at_ms <= now_ms,
         )
         .distinct()
     )
@@ -510,7 +511,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
     floors = await _floors(conn, [stream.id for stream in sent], week.from_ms, week.to_ms)
     pins_dismissed, removals_dismissed = await _remembered(conn, now_ms)
     blocked = pins_dismissed | await _calibrating(conn)
-    wanting_alert = await _wanting_alert(conn, [stream.id for stream in sent], week.from_ms, now_ms)
+    wanting_alert = await _wanting_alert(conn, [stream.id for stream in sent], week.from_ms)
     week_streams = sorted(
         (
             WeekStream(
@@ -541,13 +542,18 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
 
 
 async def pin_stands(
-    conn: AsyncConnection, stream_id: int, pin: str, *, from_ms: int, to_ms: int, now_ms: int
+    conn: AsyncConnection, stream_id: int, pin: str, *, from_ms: int, to_ms: int
 ) -> bool:
     # The week by its instants, since a card keeps those and not the zone they were found in.
     floor = (await _floors(conn, [stream_id], from_ms, to_ms))[stream_id]
     if wanted(floor) != pin:
         return False
-    return pin != "digest" or not await _wanting_alert(conn, [stream_id], from_ms, now_ms)
+    return pin != "digest" or not await _wanting_alert(conn, [stream_id], from_ms)
+
+
+def _shown(stream: WeekStream) -> int:
+    """How many of the stream's issues acted on the model was shown, which a why may count."""
+    return min(stream.acted, MAX_ISSUES)
 
 
 def _issues(n: int) -> str:
@@ -555,7 +561,7 @@ def _issues(n: int) -> str:
 
 
 async def pin_premise(
-    conn: AsyncConnection, proposal: Mapping[str, Any], evidence: Mapping[str, Any], now_ms: int
+    conn: AsyncConnection, proposal: Mapping[str, Any], evidence: Mapping[str, Any]
 ) -> str | None:
     """Why a pin card no longer holds, or None while it does. Accept, the nightly sweep and the
     offer itself ask this one question, so that none can keep what another would refuse."""
@@ -576,13 +582,14 @@ async def pin_premise(
     ).one_or_none()
     if found is None or found.gone:
         return calibration.GONE
-    if await conn.scalar(select(s.id).where(s.id == stream_id, _stream_open())) is None:
-        return PIN_IGNORED
     # A pin set since, by the owner or by a calibration card accepted first, is not the pin the
-    # card was offered over.
+    # card was offered over. Asked before whether the stream is open, since a pin to ignore set
+    # by hand closes it, and Accept would replace that pin, not leave it doing nothing.
     if (found.pin, found.pin_origin) != (evidence.get("pin_before"), evidence.get("origin_before")):
         return calibration.CHANGED
-    if not await pin_stands(conn, stream_id, pin, from_ms=from_ms, to_ms=to_ms, now_ms=now_ms):
+    if await conn.scalar(select(s.id).where(s.id == stream_id, _stream_open())) is None:
+        return PIN_IGNORED
+    if not await pin_stands(conn, stream_id, pin, from_ms=from_ms, to_ms=to_ms):
         return calibration.STALE
     return None
 
@@ -634,7 +641,7 @@ async def removal_premise(conn: AsyncConnection, proposal: Mapping[str, Any]) ->
     return None
 
 
-async def expire_unfounded(conn: AsyncConnection, now_ms: int, at_ms: int) -> None:
+async def expire_unfounded(conn: AsyncConnection, at_ms: int) -> None:
     """Expire the open reflection cards whose premise no longer holds, or whose subject another
     producer now has. The caller holds the write lock."""
     su = suggestions.c
@@ -656,7 +663,7 @@ async def expire_unfounded(conn: AsyncConnection, now_ms: int, at_ms: int) -> No
         if action == "pin":
             unfounded = (
                 int_or_none(evidence.get("stream_id")) in calibrating
-                or await pin_premise(conn, proposal, evidence, now_ms) is not None
+                or await pin_premise(conn, proposal, evidence) is not None
             )
         elif action == "add":
             unfounded = await addition_premise(conn, proposal) is not None
@@ -735,7 +742,7 @@ class Reflection:
         at = functools.partial(stamps.at, now_ms)
         # Every night, since a card's premise can change on any day of the week.
         async with write_locked(engine) as conn:
-            await expire_unfounded(conn, now_ms, at())
+            await expire_unfounded(conn, at())
         async with engine.connect() as conn:
             zone = digest_zone_or_utc(await get_notification_settings(conn))
             week = week_before(now_ms, zone)
@@ -886,9 +893,11 @@ class _Week:
                     if made is not None:
                         proposed.append(made)
                 proposed = await _as_offered(conn, proposed)
-                # The model has seen the week whole and these are what it gives now; a card it
-                # does not give again would only outlive what it was offered from. An answer that
-                # could not be read says nothing of them.
+                # What the answer gives replaces last week's cards, so that a week's answer leaves
+                # at most five open. A card it does not give again goes even when the model never
+                # saw its subject, a stream not acted on this week or a fact past the budget: the
+                # price of the bound is that a card left undecided for a week goes unless given
+                # again. An answer that could not be read says nothing of them.
                 await retire(conn, KIND, {p.dedupe_key for p in proposed}, at)
             outcome = await offer_counted(conn, KIND, proposed, at)
             await advance_unless_crowded(
@@ -952,7 +961,7 @@ class _Week:
             "pinned": stream.floor.pinned,
             "call_id": made.call_id,
         }
-        if await pin_premise(conn, proposal, evidence, self.now_ms) is not None:
+        if await pin_premise(conn, proposal, evidence) is not None:
             return None
         name = _cut(stream.name)
         words = {
@@ -1008,7 +1017,7 @@ class _Week:
             "week": week_words(made.week),
             "stream": _cut(about[0].name),
             "host": _cut(about[0].host),
-            "issues": _issues(sum(stream.acted for stream in about)),
+            "issues": _issues(sum(_shown(stream) for stream in about)),
         }
         digest = hashlib.sha256(normalised(text).encode()).hexdigest()[:16]
         named = words["stream"] if stream_id is not None else words["host"]
@@ -1028,7 +1037,7 @@ class _Week:
                 **made.span,
                 # A stream's issues come acted on first.
                 "issue_ids": [
-                    issue.issue_id for stream in about for issue in stream.issues[: stream.acted]
+                    issue.issue_id for stream in about for issue in stream.issues[: _shown(stream)]
                 ],
                 "call_id": made.call_id,
             },
@@ -1098,7 +1107,7 @@ class Reflected:
         proposal, evidence = suggestion.proposal, suggestion.evidence
         action = proposal.get("action")
         if action == "pin":
-            refusal = await pin_premise(conn, proposal, evidence, now_ms)
+            refusal = await pin_premise(conn, proposal, evidence)
             if refusal is not None:
                 raise NotApplicable(refusal)
             pinned = await set_stream_pin(

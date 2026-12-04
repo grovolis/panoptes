@@ -296,7 +296,7 @@ def test_under_strict_addresses_and_names_are_hidden_everywhere() -> None:
         ),
         (fact(5, "syntheticnode serves the calendar.", stream_id=11),),
     )
-    data = strict(week, hide_names={"syntheticnode"})
+    data = strict(week)
     sent = json.dumps(data)
     assert "syntheticnode" not in sent.lower()
     assert "192.0.2.10" not in sent
@@ -309,22 +309,17 @@ def test_under_strict_addresses_and_names_are_hidden_everywhere() -> None:
     assert first["facts"][0]["text"] == "host-1 serves the calendar."
 
 
-def test_under_strict_a_name_in_other_facts_and_a_title_is_hidden() -> None:
+def test_under_strict_another_sources_name_in_other_facts_and_a_title_is_hidden() -> None:
     week = gathered(
-        (
-            stream(
-                11,
-                host="syntheticnode",
-                issues=(issue(1, title="syntheticnode: upstream refused"),),
-            ),
-        ),
+        (stream(11, issues=(issue(1, title="syntheticnode: upstream refused"),)),),
         (fact(5, "The syntheticnode disks spin down.", stream_id=11),),
         unlabelled=frozenset({5}),
     )
     data = strict(week, hide_names={"syntheticnode"})
     assert "syntheticnode" not in json.dumps(data).lower()
-    assert data["other_facts"] == ["The host-1 disks spin down."]
-    assert data["hosts"][0]["streams"][0]["issues"][0]["title"] == "host-1: upstream refused"
+    assert data["hosts"][0]["name"] == "host-1"
+    assert data["other_facts"] == ["The host-2 disks spin down."]
+    assert data["hosts"][0]["streams"][0]["issues"][0]["title"] == "host-2: upstream refused"
 
 
 def test_a_known_secret_in_names_and_other_facts_is_redacted() -> None:

@@ -60,6 +60,7 @@ from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import APPLIERS, CAPS, Outcome, accept, get, undo
 from panoptes.triage import phase
+from panoptes.triage.privacy import TooManyPlaceholders
 from seed import DAY, H, Seed
 
 LONDON = ZoneInfo("Europe/London")
@@ -138,11 +139,9 @@ async def only(engine: AsyncEngine, now_ms: int = NOW) -> WeekStream:
     return stream
 
 
-async def stands(engine: AsyncEngine, stream: int, pin: str, now_ms: int) -> bool:
+async def stands(engine: AsyncEngine, stream: int, pin: str) -> bool:
     async with engine.connect() as conn:
-        return await pin_stands(
-            conn, stream, pin, from_ms=WEEK.from_ms, to_ms=WEEK.to_ms, now_ms=now_ms
-        )
+        return await pin_stands(conn, stream, pin, from_ms=WEEK.from_ms, to_ms=WEEK.to_ms)
 
 
 def test_the_kind_has_its_own_cap() -> None:
@@ -474,19 +473,17 @@ async def test_facts_another_card_would_remove_or_a_removal_dismissed_go_unlabel
 
 async def test_a_digest_pin_stands_until_the_owner_wants_an_issue_alerted(seed: Seed) -> None:
     _, stream, [first, _] = await quietened(seed)
-    later = NOW + 2 * DAY
-    assert await stands(seed.engine, stream, "digest", later)
-    assert not await stands(seed.engine, stream, "alert", later)
+    assert await stands(seed.engine, stream, "digest")
+    assert not await stands(seed.engine, stream, "alert")
     await event(seed, first, "pinned", NOW + DAY, by="owner", pin="alert")
-    assert not await stands(seed.engine, stream, "digest", later)
+    assert not await stands(seed.engine, stream, "digest")
 
 
 async def test_an_alert_pin_stands_until_the_issue_is_cleared(seed: Seed) -> None:
     stream, issue = await pinned_to_alert(seed)
-    later = NOW + 2 * DAY
-    assert await stands(seed.engine, stream, "alert", later)
+    assert await stands(seed.engine, stream, "alert")
     await clear(seed, issue, NOW + DAY)
-    assert not await stands(seed.engine, stream, "alert", later)
+    assert not await stands(seed.engine, stream, "alert")
 
 
 def test_a_week_the_clocks_go_back_is_an_hour_longer() -> None:
@@ -515,7 +512,7 @@ async def test_an_alert_pin_lowered_in_the_week_withholds_the_digest(seed: Seed)
     one = await only(seed.engine)
     assert one.floor == Floor(2, 2, 0)
     assert one.may_pin is None
-    assert not await stands(seed.engine, stream, "digest", NOW)
+    assert not await stands(seed.engine, stream, "digest")
 
 
 async def test_an_alert_pin_after_the_week_withholds_the_digest(seed: Seed) -> None:
@@ -525,7 +522,18 @@ async def test_an_alert_pin_after_the_week_withholds_the_digest(seed: Seed) -> N
     one = await only(seed.engine)
     assert one.floor == Floor(2, 2, 0)
     assert one.may_pin is None
-    assert not await stands(seed.engine, stream, "digest", NOW)
+    assert not await stands(seed.engine, stream, "digest")
+
+
+@pytest.mark.parametrize(("offset", "withheld"), [(0, True), (-1, False)])
+async def test_an_alert_pin_withholds_the_digest_from_the_weeks_first_instant(
+    seed: Seed, offset: int, withheld: bool
+) -> None:
+    _, stream, [first, _] = await quietened(seed)
+    await event(seed, first, "pinned", WEEK.from_ms + offset, by="owner", pin="alert")
+    one = await only(seed.engine)
+    assert one.may_pin == (None if withheld else "digest")
+    assert await stands(seed.engine, stream, "digest") is not withheld
 
 
 # --- the night -----------------------------------------------------------------------------------
@@ -990,6 +998,27 @@ async def test_under_strict_a_host_is_hidden_and_stored_by_its_name(
     assert add.proposal["text"] == "app on host-app is restarted every night."
 
 
+async def test_under_strict_another_sources_name_is_hidden_in_a_title_and_a_fact(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box, privacy="strict")
+    ids = await week_of_app(seed)
+    await seed.source(name="vaultbox")
+    issue = await verdicted(seed, ids["source"], ids["stream"], "copy to vaultbox refused")
+    await event(seed, issue, "resolved", WEEK.from_ms + 4 * DAY, by="owner")
+    await fact(
+        seed, "Backups of app go to vaultbox.", source_id=ids["source"], stream_id=ids["stream"]
+    )
+    provider.script(reply())
+    await night(box, engine)
+    data = sent(provider)
+    assert "vaultbox" not in json.dumps(provider.requests[0].json).lower()
+    stream = data["hosts"][0]["streams"][0]
+    title = next(i["title"] for i in stream["issues"] if i["title"].startswith("copy to "))
+    assert title.split()[2].startswith("host-")
+    assert any(f["text"].startswith("Backups of app go to host-") for f in stream["facts"])
+
+
 async def _known(seed: Seed, ids: dict[str, Any]) -> str:
     return FACT.upper()
 
@@ -1079,6 +1108,170 @@ async def test_a_forget_of_a_fact_edited_during_the_call_is_dropped(
     await night(box, engine)
     assert await cards(engine) == []
     assert await marker(engine) == WEEK.to_ms
+
+
+def meddle(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: FakeAnthropic,
+    meanwhile: Callable[[], Awaitable[None]],
+) -> None:
+    def build(preset: Any, job: Any, key: str | None) -> Provider:
+        return Meddling(AnthropicProvider(base_url=provider.base_url, key=key), meanwhile)
+
+    monkeypatch.setattr(phase, "build_provider", build)
+
+
+async def test_a_pin_of_a_stream_pinned_by_hand_during_the_call_is_dropped(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    ids = await week_of_app(seed)
+
+    async def pin_by_hand() -> None:
+        async with engine.begin() as conn:
+            await set_stream_pin(conn, ids["stream"], "alert", NOW + 60_000)
+
+    meddle(monkeypatch, provider, pin_by_hand)
+    provider.script(reply(entry("pin", "s1", pin="digest")))
+    await night(box, engine)
+    assert sent(provider)["hosts"][0]["streams"][0]["may_pin"] == "digest"
+    assert await cards(engine) == []
+    assert await marker(engine) == WEEK.to_ms
+
+
+async def test_an_alert_pin_made_during_the_call_withholds_the_digest_card(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    ids = await week_of_app(seed)
+
+    async def pin_an_issue() -> None:
+        # Later than the night's start, as after an hour of decisions and upgrades.
+        await _alert_wanted(seed, ids)
+
+    meddle(monkeypatch, provider, pin_an_issue)
+    provider.script(reply(entry("pin", "s1", pin="digest")))
+    await night(box, engine)
+    assert sent(provider)["hosts"][0]["streams"][0]["may_pin"] == "digest"
+    assert await cards(engine) == []
+    assert await marker(engine) == WEEK.to_ms
+
+
+async def test_an_add_card_names_only_the_issues_the_model_was_shown(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    source, stream, _ = await quietened(seed)
+    for n in range(7):
+        await muted_alert(seed, source, stream, f"app more {n}", day=4)
+    provider.script(
+        reply(entry("fact", "s1", text=NEW), entry("fact", "h1", text="The host runs backups."))
+    )
+    await night(box, engine)
+    shown = sent(provider)["hosts"][0]["streams"][0]
+    assert (len(shown["issues"]), shown["more"]) == (8, 1)
+    for add in await cards(engine):
+        assert "what you did with 8 issues" in add.why
+        assert len(add.evidence["issue_ids"]) == 8
+
+
+async def test_an_undo_during_the_call_that_takes_room_leaves_the_marker(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box)
+    ids = await week_of_app(seed)
+    await quietened(seed, "other")
+    last_week = await open_add_card(seed, ids)
+
+    async def take_room() -> None:
+        # As an Undo during the call would: one more of the day's five is taken.
+        await seed.suggestion(KIND, "pin:999", created_ms=NOW)
+
+    meddle(monkeypatch, provider, take_room)
+    provider.script(
+        reply(
+            entry("pin", "s1", pin="digest"),
+            entry("pin", "s2", pin="digest"),
+            entry("fact", "s1", text=NEW),
+            entry("fact", "s2", text="The other container restarts at noon."),
+            entry("forget", "f1"),
+        )
+    )
+    with caplog.at_level(logging.INFO, logger="panoptes"):
+        await night(box, engine)
+    assert sent(provider)["most"] == 5
+    rows = await cards(engine)
+    # The answer was read, so last week's card it does not give again is expired all the same.
+    assert {row.id: row.status for row in rows}[last_week] == "expired"
+    offered = [row for row in rows if row.created_ms > NOW and row.status == "open"]
+    assert len(offered) == 4
+    assert await marker(engine) is None
+    assert "room for the weekly reflection's suggestions ran out" in logged(caplog)
+
+
+async def test_too_many_placeholders_send_nothing_and_leave_the_marker(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box, privacy="strict")
+    await week_of_app(seed)
+
+    async def full(*args: Any, **kwargs: Any) -> Any:
+        raise TooManyPlaceholders
+
+    monkeypatch.setattr(reflection, "prepare_placeholders", full)
+    with caplog.at_level(logging.WARNING, logger="panoptes"):
+        await night(box, engine)
+    assert provider.requests == []
+    assert await calls(engine) == []
+    assert await cards(engine) == []
+    assert await marker(engine) is None
+    assert "too many addresses and hostnames" in logged(caplog)
+
+
+@pytest.mark.parametrize("failing", ["offer_counted", "advance"])
+async def test_an_answer_that_cannot_be_recorded_offers_nothing_and_leaves_the_marker(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing: str,
+) -> None:
+    await configure(engine, box)
+    await week_of_app(seed)
+
+    async def locked(*arguments: Any, **keywords: Any) -> Any:
+        raise sa.exc.OperationalError("INSERT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(reflection, failing, locked)
+    provider.script(reply(*THREE))
+    with caplog.at_level(logging.WARNING, logger="panoptes"):
+        await night(box, engine)
+    assert await cards(engine) == []
+    assert await marker(engine) is None
+    [call] = await calls(engine)
+    assert call.outcome == "ok"
+    assert len(provider.requests) == 1
+    assert "could not be recorded" in logged(caplog)
 
 
 async def test_cards_made_in_the_last_20_hours_leave_less_room(
@@ -1368,6 +1561,10 @@ async def _alert_wanted(seed: Seed, ids: dict[str, Any]) -> None:
     await seed.update(schema.issues, issue, pin="alert")
 
 
+async def _pinned_to_ignore(seed: Seed, ids: dict[str, Any]) -> None:
+    await seed.update(schema.streams, ids["stream"], pin="ignore", pin_origin="owner")
+
+
 async def _gone(seed: Seed, ids: dict[str, Any]) -> None:
     await seed.update(schema.streams, ids["stream"], gone=True)
 
@@ -1376,6 +1573,8 @@ async def _gone(seed: Seed, ids: dict[str, Any]) -> None:
     ("change", "sentence"),
     [
         (_pinned_by_hand, calibration.CHANGED),
+        # Accepted, the pin would replace the owner's ignore pin, so it is not that it does nothing.
+        (_pinned_to_ignore, calibration.CHANGED),
         (_alert_wanted, calibration.STALE),
         (_gone, calibration.GONE),
         (_ignored, PIN_IGNORED),
@@ -1393,7 +1592,7 @@ async def test_accept_of_a_pin_refuses_once_its_premise_has_changed(
     before = await pin_of(engine, ids["stream"])
     await change(seed, ids)
     await refused(engine, pin.id, sentence)
-    if change is not _pinned_by_hand:
+    if change not in (_pinned_by_hand, _pinned_to_ignore):
         assert await pin_of(engine, ids["stream"]) == before
 
 
