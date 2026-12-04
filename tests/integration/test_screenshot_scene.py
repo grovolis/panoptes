@@ -226,7 +226,7 @@ async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
     names = {issue_id: name for name, issue_id in scene.issues.items()}
     first = {
         "needs": ["disk"],
-        "live": ["billing", "bt", "backup"],
+        "live": ["backup", "billing", "bt"],
         # The named issues come before the 42 others that can wait, as the reference tells them.
         "wait": ["lag", "slow", "export"],
         "stopped": ["renew", "cache", "missed", "paused", "refused", "logins"],

@@ -302,7 +302,7 @@ const SPANS = [
     say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when tonight's backup began writing a second copy. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
     trail: [["44", "lines"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
     lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
-  { id: "backup", host: "db-1", svc: "backup", type: "warning", storm: true, title: "Backup running far longer than usual", segs: [[at("19:00"), 0]], state: "Can wait", tail: "3 h 37 min so far",
+  { id: "backup", host: "db-1", svc: "backup", type: "obs", storm: true, title: "Backup running far longer than usual", segs: [[at("19:00"), 0]], state: "Can wait", tail: "3 h 37 min so far",
     say: "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40. It is writing a second full copy beside the first, which is what is filling the disk.",
     trail: [["412", "lines read"], ["1", "pattern"], ["0", "alerts: the disk alert covers it"]],
     lines: [["22:38:04", "backup", "writing base backup 2 of 2 to /var/lib/postgresql/backup"], ["19:10:11", "backup", "previous backup kept: retention is set to 2"]] },

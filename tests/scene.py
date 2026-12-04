@@ -121,12 +121,12 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     phone = await _settings(engine, box, now_ms)
     await _hosts(seed, scene)
     await _home_assistant_token(engine, box, scene, now_ms)
+    await _routines(seed, scene)
     await _issues(seed, scene, phone)
     await _fillers(seed, scene)
     await _postgres(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
-    await _routines(seed, scene)
     await _suggestions(seed, scene)
     await _stories(seed, scene)
     return scene
@@ -467,6 +467,8 @@ class _Issue:
     resolved: str | None = None
     # What the owner said when they resolved it.
     reason: str | None = None
+    # For a routine's run that overran, the routine, whose observation it is.
+    routine: str | None = None
 
 
 _ISSUES = (
@@ -494,8 +496,9 @@ _ISSUES = (
     _Issue(
         "backup",
         "db-1/backup",
+        # The routine's overrun, which the hub titles by its stream's name.
         "Backup running far longer than usual",
-        Level.WARNING,
+        None,
         (("19:10", "now"),),
         412,
         "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40.",
@@ -504,6 +507,7 @@ _ISSUES = (
             ("22:38:04", "writing base backup 2 of 2 to /var/lib/postgresql/backup"),
             ("19:10:11", "previous backup kept: retention is set to 2"),
         ),
+        routine="Backup",
     ),
     _Issue(
         "lag",
@@ -914,8 +918,11 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
         if spec.resolved is not None:
             values |= {"status": "resolved", "resolved_ms": _at(now, spec.resolved)}
         if spec.level is None:
+            key = spec.name
+            if spec.routine is not None:
+                key = f"routine_overran:{scene.routines[spec.routine]}"
             issue_id = await seed.observation(
-                source_id, stream_id, spec.name, title=spec.called, topic="", **values
+                source_id, stream_id, key, title=spec.called, topic="", **values
             )
         else:
             shape = template(spec.lines[0][1])
