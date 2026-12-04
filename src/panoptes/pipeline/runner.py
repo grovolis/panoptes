@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
+from panoptes.pipeline.bursts import WHOLE, Gather
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
@@ -69,6 +70,7 @@ from panoptes.sources.base import (
     StreamInfo,
     UsesSettings,
 )
+from panoptes.store import bursts as burst_store
 from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
@@ -147,6 +149,8 @@ class RunSummary:
     errors: tuple[str, ...]
     # Distinct problems past a stream's cap on new issues, counted but not made issues.
     problems_not_recorded: int = 0
+    # Bursts of patterns past a stream's daily cap on them, counted but not written.
+    bursts_not_recorded: int = 0
     # What triage did: issues the model gave a verdict, what it cost in millionths of a dollar,
     # and the digest items and alerts the verdicts made.
     triaged: int = 0
@@ -169,6 +173,7 @@ class _Tally:
     # Issues left alone because the clock is behind the time they were last seen.
     clock_behind: int = 0
     problems_not_recorded: int = 0
+    bursts_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
     # The issues that began in the pass, for the rule of stories to judge once all are read.
     began: list[int] = field(default_factory=list)
@@ -196,6 +201,7 @@ class _Tally:
         self.truncated_streams += other.truncated_streams
         self.clock_behind += other.clock_behind
         self.problems_not_recorded += other.problems_not_recorded
+        self.bursts_not_recorded += other.bursts_not_recorded
         self.errors += other.errors
         self.began += other.began
 
@@ -478,6 +484,7 @@ def _summary(
         truncated_streams=tally.truncated_streams,
         errors=tuple(tally.errors),
         problems_not_recorded=tally.problems_not_recorded,
+        bursts_not_recorded=tally.bursts_not_recorded,
         triaged=0 if triaged is None else triaged.triaged,
         model_cost_micro=tally.cost_micro(),
         digest_items=0 if triaged is None else triaged.digest_items,
@@ -1090,6 +1097,8 @@ class _Sorted:
     candidates: int = 0
     latest_ms: int | None = None
     patterns: dict[str, PatternCount] = field(default_factory=dict)
+    # The bursts of each pattern and of the stream as a whole.
+    bursts: Gather = field(default_factory=Gather)
     # Events and candidates per hour of event time.
     hours: dict[int, tuple[int, int]] = field(default_factory=dict)
     groups: dict[str, _Group] = field(default_factory=dict)
@@ -1128,6 +1137,8 @@ def _sort(
         out.events += 1
         out.latest_ms = at_ms if out.latest_ms is None else max(out.latest_ms, at_ms)
         out.patterns[fp] = _counted(out.patterns.get(fp), event.level, at_ms)
+        out.bursts.add(fp, at_ms)
+        out.bursts.add(WHOLE, at_ms)
         events, candidates = out.hours.get(_hour(at_ms), (0, 0))
         out.hours[_hour(at_ms)] = (events + 1, candidates + candidate)
         if not candidate:
@@ -1235,8 +1246,9 @@ async def _record_logs(
     tally.candidates += sorted_.candidates
     tally.patterns += len(sorted_.ignored | groups.keys())
     tally.known_or_ignored += len(sorted_.ignored - groups.keys())
-    await store.add_patterns(
-        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream
+    found = sorted_.bursts.found
+    closed = await store.add_patterns(
+        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
@@ -1278,7 +1290,10 @@ async def _record_logs(
         read_whole=not (catching_up or unavailable),
     )
     if sorted_.latest_ms is not None:
-        await store.save_last_event(conn, stream_id, sorted_.latest_ms)
+        whole = await store.save_last_event(
+            conn, stream_id, sorted_.latest_ms, found.get(WHOLE, ())
+        )
+        tally.bursts_not_recorded += await burst_store.add_bursts(conn, stream_id, whole, closed)
     return not_recorded
 
 

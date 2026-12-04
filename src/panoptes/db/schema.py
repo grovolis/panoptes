@@ -130,6 +130,10 @@ streams = Table(
     Column("pin", Text),
     # `owner` or `suggestion`: who set the pin, null exactly when there is none.
     Column("pin_origin", Text),
+    # The start of the stream's present burst, and its lines so far, null until its first line
+    # after revision 0027; see `bursts`.
+    Column("burst_start_ms", BigInteger),
+    Column("burst_lines", Integer),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
     sqlite_autoincrement=True,
 )
@@ -176,6 +180,8 @@ patterns = Table(
     Column("count", Integer, nullable=False),
     Column("first_seen_ms", BigInteger, nullable=False),
     Column("last_seen_ms", BigInteger, nullable=False),
+    Column("burst_start_ms", BigInteger),
+    Column("burst_lines", Integer),
 )
 
 issues = Table(
@@ -791,4 +797,65 @@ story_members = Table(
     Column("named_source_id", Integer, ForeignKey("sources.id", ondelete="SET NULL")),
     Index("ix_story_members_issue_id", "issue_id"),
     Index("ix_story_members_named_source_id", "named_source_id"),
+)
+
+# A closed burst of a stream's lines, or of one pattern's (`fingerprint` empty for the stream as a
+# whole): from a line that came after a gap of `pipeline.bursts.GAP_MS` or more to the last line
+# before the next such gap. They are what a routine is found from and judged by.
+bursts = Table(
+    "bursts",
+    metadata,
+    _id(),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger, nullable=False),
+    Column("lines", Integer, nullable=False),
+    Index("ix_bursts_stream_id_fingerprint_start_ms", "stream_id", "fingerprint", "start_ms"),
+    Index("ix_bursts_start_ms", "start_ms"),
+    sqlite_autoincrement=True,
+)
+
+# A job that logs on a schedule, watched once the owner accepted it. Slots fall at `phase_minute`
+# minutes after midnight in the digest's time zone, and every `period_minutes` after that within
+# the day when the period is under a day, on the days `weekdays` holds (a bit set with Monday as
+# bit 0); a weekly routine has a period of 10080 and one day. `fingerprint` is empty for a
+# routine of the stream as a whole. `on_miss` is `digest` or `alert`, `origin` `suggestion` or
+# `owner`; `judged_ms` is the end of the latest slot the pass has judged.
+routines = Table(
+    "routines",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("members", JSON, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("period_minutes", Integer, nullable=False),
+    Column("weekdays", Integer, nullable=False),
+    Column("phase_minute", Integer, nullable=False),
+    Column("tolerance_minutes", Integer, nullable=False),
+    Column("usual_minutes", Integer, nullable=False),
+    Column("long_minutes", Integer, nullable=False),
+    Column("on_miss", Text, nullable=False),
+    Column("origin", Text, nullable=False),
+    Column("suggestion_id", Integer, ForeignKey("suggestions.id", ondelete="SET NULL")),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("judged_ms", BigInteger),
+    UniqueConstraint("stream_id", "fingerprint", name="uq_routines_stream_id_fingerprint"),
+    Index("ix_routines_source_id", "source_id"),
+    Index("ix_routines_suggestion_id", "suggestion_id"),
+    sqlite_autoincrement=True,
+)
+
+# Each judged slot of a routine: `slot_ms` the expected start, the run that filled it if any, and
+# `ok`, `late`, `missed`, `unknown` or `running`.
+routine_runs = Table(
+    "routine_runs",
+    metadata,
+    Column("routine_id", Integer, _fk("routines.id"), primary_key=True),
+    Column("slot_ms", BigInteger, primary_key=True),
+    Column("start_ms", BigInteger),
+    Column("end_ms", BigInteger),
+    Column("state", Text, nullable=False),
 )

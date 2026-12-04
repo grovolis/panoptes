@@ -57,6 +57,9 @@ TABLES = [
     "outages",
     "stories",
     "story_members",
+    "bursts",
+    "routines",
+    "routine_runs",
 ]
 
 
@@ -762,6 +765,28 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         joined_by="names",
         named_source_id=source,
     )
+    await _insert(
+        engine, schema.bursts, stream_id=stream, fingerprint="", start_ms=1, end_ms=2, lines=3
+    )
+    routine = await _insert(
+        engine,
+        schema.routines,
+        source_id=source,
+        stream_id=stream,
+        fingerprint="",
+        members=[],
+        name="Backup",
+        period_minutes=1440,
+        weekdays=127,
+        phase_minute=1150,
+        tolerance_minutes=10,
+        usual_minutes=40,
+        long_minutes=55,
+        on_miss="digest",
+        origin="owner",
+        created_ms=1,
+    )
+    await _insert(engine, schema.routine_runs, routine_id=routine, slot_ms=1, state="missed")
     async with engine.begin() as conn:
         await conn.execute(
             sa.update(schema.issues)
@@ -978,6 +1003,8 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "facts",
         "outages",
         "stories",
+        "bursts",
+        "routines",
         "model_calls",
         "spend_events",
         "channels",

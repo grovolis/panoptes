@@ -356,6 +356,8 @@ async def test_every_event_is_counted_in_the_pattern_index(env: Env) -> None:
         "count",
         "first_seen_ms",
         "last_seen_ms",
+        "burst_start_ms",
+        "burst_lines",
     }
     [issue] = await env.issues()
     assert issue.title == "ERROR job <n> failed"
@@ -2346,3 +2348,41 @@ async def test_a_failure_to_tell_stories_costs_the_pass_nothing_else(
     summary = await env.run(T0)
     assert summary.new_issues == 2
     assert any(e.startswith("Stories were not told.") for e in summary.errors)
+
+
+async def test_bursts_are_written_only_once_a_gap_closes_them(env: Env) -> None:
+    backup = env.fake.add("backup")
+    # A backlog read in one batch: one run, and the start of the next.
+    for at, text in (
+        (T0 - 90 * MIN, "backup started"),
+        (T0 - 88 * MIN, "backup done"),
+        (T0 - 40 * MIN, "backup started"),
+        (T0 - 38 * MIN, "backup done"),
+    ):
+        env.fake.stamp(backup, at, info(text))
+    await env.run(T0)
+    stream = await env.stream("backup")
+    started = fingerprint(env.source_id, "backup", "INFO backup started")
+    done = fingerprint(env.source_id, "backup", "INFO backup done")
+    bursts = {(b.fingerprint, b.start_ms, b.end_ms, b.lines) for b in await env.rows(schema.bursts)}
+    assert bursts == {
+        ("", T0 - 90 * MIN, T0 - 88 * MIN, 2),
+        (started, T0 - 90 * MIN, T0 - 90 * MIN, 1),
+        (done, T0 - 88 * MIN, T0 - 88 * MIN, 1),
+    }
+    assert (stream.burst_start_ms, stream.burst_lines) == (T0 - 40 * MIN, 2)
+    [pattern] = await env.rows(schema.patterns, schema.patterns.c.fingerprint == started)
+    assert (pattern.burst_start_ms, pattern.burst_lines) == (T0 - 40 * MIN, 1)
+    # Within the gap the burst goes on and nothing is written.
+    env.fake.stamp(backup, T0 - 30 * MIN, info("backup done"))
+    await env.run(T0 + 5 * MIN)
+    assert len(await env.rows(schema.bursts)) == 3
+    stream = await env.stream("backup")
+    assert (stream.burst_start_ms, stream.burst_lines) == (T0 - 40 * MIN, 3)
+    env.fake.stamp(backup, T0 + 6 * MIN, info("backup started"))
+    await env.run(T0 + 10 * MIN)
+    whole = await env.rows(schema.bursts, schema.bursts.c.fingerprint == "")
+    assert [(b.start_ms, b.end_ms, b.lines) for b in whole] == [
+        (T0 - 90 * MIN, T0 - 88 * MIN, 2),
+        (T0 - 40 * MIN, T0 - 30 * MIN, 3),
+    ]
