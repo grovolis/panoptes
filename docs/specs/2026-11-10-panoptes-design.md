@@ -274,6 +274,12 @@ As built:
 - **Keeping.** A story is over once every issue whose story it is has resolved, and the nightly step deletes it `keep_resolved_days` after. The rebuild document carries none.
 - **The words.** After a pass has triaged and planned its alerts, it asks for the words of at most five stories, one request each, under triage's spending cap with triage's provider and model, recorded in `model_calls` as `story`. A request that fails counts a try, and after three the story keeps the hub's words. Strict hides every source's name and every address, and the answer's placeholders are put back. The words are shown as text on the Issues page and carried by no notification.
 
+### 6.10 Routines (departure, 4 Dec)
+
+This section is not in the first design, whose only sense of time in a stream is the silent observation and, later, quiet hours. A job that logs on a schedule is now found and, once the owner accepts it, watched, by [2026-12-04-web-redesign-routines.md](2026-12-04-web-redesign-routines.md), whose section 10 says how it was built.
+
+As built: each stream and pattern keeps the burst its lines are in, and the bursts a gap closes are kept for `keep_runs_days` (revision 0027). Each night `learning/routines.py` offers a stream whose bursts keep to a schedule as a `routine` suggestion, without a model. The pass judges an accepted routine's slots once the stream is read to now and raises two observations that section 6.4's lifecycle carries like any other: `routine_missed`, decided without the model as the digest or, if the owner chose, an alert, on the silent observation's rung, and not raised while its stream is silent; and `routine_overran`, triaged as any observation and beginning, for stories, at its run's start. The silence check does not run for a stream whose routine runs less often than `silence_after_hours`. Pattern routines are not built.
+
 ## 7. The model layer
 
 ### 7.1 Providers
@@ -398,6 +404,8 @@ As built, the overview and the Issues page of the December redesign also draw a 
 As built, the hub also keeps each period a host could not be read, from its first failed read to the read that reached it again, in a table of its own (`outages`, revision 0025, filled at the upgrade from the observations of a host out of reach that were stored), where before only the present outage and its observation's events were kept. Turning a host off ends its period. A period is kept for `keep_runs_days` after it ended, and one still going for good. The hosts page draws a host's reach over the last seven days from it, and the overview lists what was handled in its 24 hours, each window of maintenance and each alert whose issues have resolved since, from the link between an alert and its issues the notifier already stored.
 
 As built, the Issues page of the December redesign opens on its stories (section 5.3 of [2026-12-04-web-redesign.md](2026-12-04-web-redesign.md), and section 6.9 above): a story is one row in the group of its most urgent member, with a lane for each member, and its members leave their own groups, whose counts on the page's line count rows. In the table a member's name says "Story of n", and the table's panel, the overview's panel and the issue's page say which story an issue is one of.
+
+As built, the Hosts page of the December redesign shows the routines a host has learned beside what changed there (section 5.4 of [2026-12-04-web-redesign.md](2026-12-04-web-redesign.md)): each accepted routine by its name and cadence, a line on how it has run and a dot for each of the week's days, amber only for an overrun that needs the owner, and those offered on the Learning page after them. A routine's name opens it in place to rename it, choose whether a miss is told at once or in the digest, or forget it.
 
 ### Authentication (Decided: strong by default, TOTP and passkeys)
 
