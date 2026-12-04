@@ -1,5 +1,6 @@
 """The dashboard in one read: the verdict, what needs attention, every source and stream, today's
-funnel, the recent activity, what can wait and when the next digest comes."""
+funnel, the recent activity, what can wait and when the next digest comes; and the issues its
+timeline draws."""
 
 import dataclasses
 
@@ -11,9 +12,10 @@ from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
+from panoptes.store.activity import HOURS
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import get_pipeline_settings
-from panoptes.store.views import read_dashboard
+from panoptes.store.views import read_dashboard, read_timeline
 
 DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
 _DAY_MS = 86_400_000
@@ -53,4 +55,23 @@ async def dashboard(request: Request) -> JSONResponse:
     return JSONResponse(
         dataclasses.asdict(found)
         | {"model": dataclasses.asdict(status), "next_digest_ms": digest_ms, "heartbeat": beat}
+    )
+
+
+@router.get("/api/timeline")
+async def timeline(request: Request) -> JSONResponse:
+    """The overview's timeline of the last 24 clock hours, the current one last."""
+    now_ms: int = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        found = await read_timeline(conn, now_ms=now_ms)
+    return JSONResponse(
+        {
+            "first_hour_ms": found.first_hour_ms,
+            "hours": HOURS,
+            "now_ms": now_ms,
+            "issues": [
+                dataclasses.asdict(row) | {"resolved_ms": resolved_ms}
+                for row, resolved_ms in found.issues
+            ],
+        }
     )

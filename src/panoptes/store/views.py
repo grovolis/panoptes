@@ -27,7 +27,7 @@ from panoptes.db.schema import (
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
-from panoptes.store.activity import HOURS, row_hours, row_presence
+from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
     ACTIVITY,
     HOSTS_PREFIX,
@@ -2127,6 +2127,40 @@ async def _bucket_page(
         folds,
         totals,
         None if last is None else encode_cursor([last._mapping[f"k{n}"] for n in range(len(key))]),
+    )
+
+
+@dataclass(frozen=True)
+class Timeline:
+    first_hour_ms: int
+    # Each issue with when it was resolved, which a row does not carry.
+    issues: list[tuple[IssueRow, int | None]]
+
+
+async def read_timeline(conn: AsyncConnection, *, now_ms: int) -> Timeline:
+    """The issues the overview draws over the last 24 clock hours: what needs the owner, what is
+    still going on, and what the owner was alerted to in that time. What stopped by itself waits
+    for the digest and what is set aside stays aside, so that a hub with hundreds of open issues
+    still draws a timeline that can be read. What a maintenance window explained is drawn as the
+    window's band, not issue by issue."""
+    c = issues.c
+    e = issue_events.c
+    first = first_hour(now_ms)
+    alerted = (
+        select(e.id).where(e.issue_id == c.id, e.type == "alert_sent", e.at_ms >= first).exists()
+    )
+    going = and_(c.status != _RESOLVED, bucket_case(now_ms).in_(("needs", "live")))
+    query = (
+        _row_query(now_ms)
+        .add_columns(c.resolved_ms)
+        .where(or_(going, and_(alerted, c.maintenance_id.is_(None))))
+        .order_by(c.first_seen_ms, c.id)
+        .limit(MAX_LIST)
+    )
+    rows = list(await conn.execute(query))
+    shown = await _with_activity(conn, [_issue_row(row, now_ms) for row in rows], now_ms)
+    return Timeline(
+        first, [(row, found.resolved_ms) for row, found in zip(shown, rows, strict=True)]
     )
 
 
