@@ -2518,6 +2518,8 @@ class LogTarget:
     # Why the stream's logs are not read, or None when they are.
     no_logs: str | None
     source_kind: str
+    # The stream's key, which its fingerprints are made with.
+    stream_key: str = ""
 
 
 async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
@@ -2527,6 +2529,7 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
         await conn.execute(
             select(
                 c.source_id,
+                c.key,
                 c.container_id,
                 c.gone,
                 c.ignored,
@@ -2550,4 +2553,5 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
             ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
         ),
         source_kind=row.kind,
+        stream_key=row.key,
     )

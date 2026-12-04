@@ -29,14 +29,13 @@ from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
-import regex
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
-from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
+from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
     RHYTHM_SEVERITIES,
     Policy,
@@ -97,8 +96,6 @@ _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
 _STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
-# Ignore patterns are user-written; reading only the start of an event bounds what one costs.
-_IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
 # What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
 # more than anyone reads or a model should be sent.
@@ -196,16 +193,6 @@ class _Tally:
 
 
 @dataclass
-class _RuleUse:
-    """What the regex rules have cost this run, across its streams."""
-
-    # Rules that ran out of time, or cannot be used, passed over for the rest of the run.
-    passed_over: set[int] = field(default_factory=set)
-    # Seconds each rule has spent matching.
-    spent: dict[int, float] = field(default_factory=dict)
-
-
-@dataclass
 class _Seen:
     """What a source's streams said this pass that may be maintenance, kept until all of them
     are read, since a restart of Docker is told only from all its containers together."""
@@ -228,7 +215,7 @@ class _Run:
     quiet_open: list[quiet_hours.Open] = field(default_factory=list, compare=False)
     zone: tzinfo = UTC
     # Only the worker thread of one stream at a time touches it.
-    rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
+    rule_use: RuleUse = field(default_factory=RuleUse, compare=False)
     # For each source, filled as its streams are committed.
     seen: dict[int, _Seen] = field(default_factory=dict, compare=False)
 
@@ -1107,7 +1094,7 @@ def _sort(
         if not candidate:
             continue
         out.candidates += 1
-        rule_id = _ignored_by(rules, fp, title, text, run.rule_use, out)
+        rule_id = ignored_by(rules, fp, title, text, run.rule_use)
         if rule_id is not None:
             out.ignored.add(fp)
             out.matched[rule_id] = out.matched.get(rule_id, 0) + 1
@@ -1116,6 +1103,9 @@ def _sort(
         if group is None:
             group = out.groups[fp] = _Group(title, [], deque(maxlen=settings.samples_recent))
         group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
+    # Marked in the stream's transaction, so taken from the run's tally of them here.
+    out.timed_out, run.rule_use.timed_out = run.rule_use.timed_out, []
+    out.unusable, run.rule_use.unusable = run.rule_use.unusable, []
     if in_order:
         # Only for the samples kept, which are known once the whole batch is sorted.
         for group in out.groups.values():
@@ -1272,57 +1262,6 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
         min(previous.first_seen_ms, at_ms),
         max(previous.last_seen_ms, at_ms),
     )
-
-
-def _ignored_by(
-    rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
-) -> int | None:
-    if rules.whole_stream is not None:
-        return rules.whole_stream
-    if fp in rules.fingerprints:
-        return rules.fingerprints[fp]
-    if title in rules.titles:
-        return rules.titles[title]
-    head = text[:_IGNORE_REGEX_CHARS]
-    for rule in rules.regexes:
-        if rule.id in use.passed_over:
-            continue
-        compiled = _compiled(rule.pattern)
-        if compiled is None:
-            use.passed_over.add(rule.id)
-            out.unusable.append(rule.id)
-            continue
-        started = time.perf_counter()
-        try:
-            found = patterns.search(compiled, head)
-        except TimeoutError:
-            found = None
-        # Each line is held to a limit of its own, and the run to a budget for each rule, so
-        # that a pattern just under the limit on every line cannot hold the run either.
-        spent = use.spent[rule.id] = use.spent.get(rule.id, 0.0) + time.perf_counter() - started
-        # Whether or not it matched: a pattern that matches slowly costs the run as much.
-        if found is None or spent > patterns.RULE_BUDGET_S:
-            use.passed_over.add(rule.id)
-            out.timed_out.append(rule.id)
-            # Neither the pattern nor the line: both may be what the owner would rather not log.
-            logger.warning(
-                "Ignore rule %d took too long on log lines, so it is passed over for the rest "
-                "of the run.",
-                rule.id,
-            )
-        if found:
-            return rule.id
-    return None
-
-
-@functools.lru_cache(maxsize=1024)
-def _compiled(pattern: str) -> regex.Pattern[str] | None:
-    try:
-        return patterns.compile_user_pattern(pattern)
-    except patterns.PatternProblem:
-        # Cached, so this is said once and not for every event.
-        logger.warning("An ignore rule's pattern cannot be used, so the rule is passed over.")
-        return None
 
 
 # --- issues ------------------------------------------------------------------------------------

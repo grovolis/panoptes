@@ -14,6 +14,7 @@ from panoptes.api.app import create_app
 from panoptes.api.logs import NO_LIVE
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.home_assistant import VIEW_ENTRIES, HomeAssistantSource
 from panoptes.store.secrets import put_secret
@@ -139,6 +140,10 @@ async def test_logs_api_live_tail_after_ns(hub: Hub) -> None:
         "until_ns": str(newest),
         "matched": 0,
         "cut": False,
+        "patterns": [],
+        "fold": {"lines": 0, "patterns": 0, "in_issue": 0, "ignored": 0},
+        "rules": {},
+        "issues": {},
     }
     later = hub.log(1 * MIN, "after")
     # A range given with a tail position is left aside.
@@ -552,3 +557,201 @@ async def test_a_home_assistant_log_cannot_be_followed_live(ha_hub: HaHub) -> No
     assert r.status_code == 422
     assert r.json() == {"detail": NO_LIVE}
     assert [x for x in ha_hub.fake.requests if x.path.startswith("/api/hassio/")] == []
+
+
+# --- what became of a line --------------------------------------------------------------------
+
+
+def _fp(hub: Hub, text: str) -> str:
+    # The pipeline's own functions, which a pass would have made the stored keys with.
+    return fingerprint(hub.source_id, "name:app", template(text))
+
+
+def _verdict(base: str) -> dict[str, Any]:
+    return {"summary": "Made up.", "by": "model", "base": base, "model_severity": base}
+
+
+async def _story(hub: Hub) -> dict[str, int]:
+    """A rule for the connections, an issue that needs the owner, one judged harmless, one not
+    judged yet and a pattern seen for days."""
+    rule = await hub.seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        stream_id=hub.stream_id,
+        value="^connection authorized",
+        note="Routine connections",
+        created_ms=hub.now_ms - DAY,
+    )
+    disk = await hub.seed.issue(
+        hub.source_id,
+        hub.stream_id,
+        "WARNING disk at <n>",
+        key=_fp(hub, "WARNING disk at 91%"),
+        level=30,
+        topic="Disk nearly full",
+        status="open",
+        severity="alert",
+        verdict=_verdict("alert"),
+        triaged_ms=hub.now_ms - 30 * MIN,
+    )
+    temp = await hub.seed.issue(
+        hub.source_id,
+        hub.stream_id,
+        "temporary file of size <n>",
+        key=_fp(hub, "temporary file of size 4"),
+        level=None,
+        topic="",
+        status="open",
+        severity="ignore",
+        verdict=_verdict("ignore"),
+        triaged_ms=hub.now_ms - 30 * MIN,
+    )
+    fresh = await hub.seed.issue(
+        hub.source_id,
+        hub.stream_id,
+        "ERROR replica gone",
+        key=_fp(hub, "ERROR replica gone"),
+        level=40,
+        topic=None,
+    )
+    for text, first in (("checkpoint complete in 3 ms", 9 * DAY), ("vacuum began", 5 * MIN)):
+        await hub.seed.put(
+            schema.patterns,
+            stream_id=hub.stream_id,
+            fingerprint=_fp(hub, text),
+            level=None,
+            count=40,
+            first_seen_ms=hub.now_ms - first,
+            last_seen_ms=hub.now_ms - MIN,
+        )
+    return {"rule": rule, "disk": disk, "temp": temp, "fresh": fresh}
+
+
+async def test_each_line_says_what_became_of_it(hub: Hub) -> None:
+    ids = await _story(hub)
+    hub.log(9 * MIN, "connection authorized: user=app")
+    hub.log(8 * MIN, "WARNING disk at 94%")
+    hub.log(7 * MIN, "temporary file of size 77")
+    hub.log(6 * MIN, "ERROR replica gone")
+    hub.log(5 * MIN, "checkpoint complete in 12 ms")
+    hub.log(4 * MIN, "vacuum began")
+    hub.log(3 * MIN, "a line never seen before")
+    body = await hub.logs()
+    assert [e["made"] for e in body["events"]] == [
+        {"kind": "ignored", "rule": ids["rule"]},
+        {"kind": "issue", "issue": ids["disk"]},
+        {"kind": "harmless", "issue": ids["temp"]},
+        # Not judged yet, so new whatever it is.
+        {"kind": "new", "issue": ids["fresh"]},
+        {"kind": "known"},
+        # First seen within the period read.
+        {"kind": "new"},
+        {"kind": "new"},
+    ]
+    assert body["events"][1]["pattern"] == _fp(hub, "WARNING disk at 91%")
+    assert body["rules"] == {str(ids["rule"]): {"note": "Routine connections"}}
+    assert body["issues"][str(ids["disk"])] == {
+        "name": "Disk nearly full",
+        "level": 30,
+        "needs": True,
+    }
+    # The model's name, else the title; only what needs the owner says so.
+    assert body["issues"][str(ids["temp"])]["name"] == "temporary file of size <n>"
+    assert body["issues"][str(ids["temp"])]["needs"] is False
+    assert body["issues"][str(ids["fresh"])]["name"] == "ERROR replica gone"
+
+
+async def test_a_resolved_issue_leaves_its_pattern_to_what_is_stored(hub: Hub) -> None:
+    await hub.seed.issue(
+        hub.source_id,
+        hub.stream_id,
+        "ERROR replica gone",
+        key=_fp(hub, "ERROR replica gone"),
+        status="resolved",
+        resolved_ms=hub.now_ms - DAY,
+        verdict=_verdict("alert"),
+    )
+    hub.log(3 * MIN, "ERROR replica gone")
+    assert [e["made"] for e in (await hub.logs())["events"]] == [{"kind": "new"}]
+
+
+async def test_the_lines_fold_into_their_patterns(hub: Hub) -> None:
+    ids = await _story(hub)
+    for n in range(6):
+        hub.log(10 * MIN - n * 1000, f"connection authorized: user=app{n}")
+    hub.log(8 * MIN, "WARNING disk at 93%")
+    hub.log(7 * MIN, "WARNING disk at 94%")
+    hub.log(5 * MIN, "checkpoint complete in 12 ms")
+    body = await hub.logs()
+    by_text = {p["text"]: p for p in body["patterns"]}
+    disk = by_text["WARNING disk at <n>"]
+    assert disk["lines"] == 2 and disk["level"] == 30
+    assert disk["made"] == {"kind": "issue", "issue": ids["disk"]}
+    assert disk["last_ms"] == hub.now_ms - 7 * MIN
+    # Never stored, as the seeded issue left its pattern out.
+    assert disk["first_seen_ms"] is None
+    checkpoint = by_text["checkpoint complete in <n> ms"]
+    assert checkpoint["first_seen_ms"] == hub.now_ms - 9 * DAY
+    # What is worth a look comes first.
+    assert body["patterns"][0]["text"] == "WARNING disk at <n>"
+    connections = [p for p in body["patterns"] if p["made"]["kind"] == "ignored"]
+    assert sum(p["lines"] for p in connections) == 6
+    assert body["fold"] == {
+        "lines": 9,
+        "patterns": len(body["patterns"]),
+        "in_issue": 1,
+        "ignored": 6,
+    }
+
+
+async def test_only_what_is_new_or_part_of_an_issue_is_found_before_the_limit(hub: Hub) -> None:
+    await _story(hub)
+    hub.log(30 * MIN, "a line never seen before", stderr=True)
+    hub.log(20 * MIN, "WARNING disk at 94%")
+    for n in range(40):
+        hub.log(10 * MIN - n * 1000, "connection authorized: user=app")
+    hub.log(1 * MIN, "checkpoint complete in 12 ms")
+    narrowed = await hub.logs(from_ms=hub.now_ms - 60 * MIN, limit=5, only=1)
+    assert texts(narrowed) == ["a line never seen before", "WARNING disk at 94%"]
+    assert narrowed["matched"] == 2 and narrowed["truncated"] is False
+    # The folds still count every line, so that the page can say what the rest were.
+    assert narrowed["fold"]["lines"] == 43
+    every = await hub.logs(from_ms=hub.now_ms - 60 * MIN, limit=5)
+    assert "WARNING disk at 94%" not in texts(every) and every["matched"] == 43
+
+
+async def test_a_sample_keeps_a_line_of_each_pattern(hub: Hub) -> None:
+    await _story(hub)
+    hub.log(30 * MIN, "WARNING disk at 94%")
+    for n in range(60):
+        hub.log(20 * MIN - n * 1000, "connection authorized: user=app")
+    for n in range(20):
+        hub.log(10 * MIN - n * 1000, "checkpoint complete in 12 ms")
+    body = await hub.logs(from_ms=hub.now_ms - 60 * MIN, limit=10, sample=1)
+    shown = texts(body)
+    assert len(shown) == 10 and body["truncated"] is True and body["matched"] == 81
+    assert shown[0] == "WARNING disk at 94%"
+    # Each pattern's share, its newest lines, oldest first.
+    assert shown.count("connection authorized: user=app") == 7
+    assert shown.count("checkpoint complete in 12 ms") == 2
+    assert [int(e["ts_ns"]) for e in body["events"]] == sorted(
+        int(e["ts_ns"]) for e in body["events"]
+    )
+    assert body["events"][-1]["ts_ns"] == str(hub.at(10 * MIN - 19 * 1000))
+
+
+async def test_a_tail_counts_as_new_what_was_first_seen_in_the_period(hub: Hub) -> None:
+    await _story(hub)
+    newest = hub.log(3 * MIN, "vacuum began")
+    hub.log(1 * MIN, "vacuum began")
+    # From its position, first seen five minutes back is not new.
+    tail = await hub.logs(after_ns=str(newest))
+    assert [e["made"] for e in tail["events"]] == [{"kind": "known"}]
+    within = await hub.logs(after_ns=str(newest), from_ms=hub.now_ms - 15 * MIN)
+    assert [e["made"] for e in within["events"]] == [{"kind": "new"}]
+
+
+@pytest.mark.parametrize("name", ["only", "sample"])
+async def test_a_flag_is_0_or_1(hub: Hub, name: str) -> None:
+    r = await hub.get(**{name: "yes"})
+    assert r.status_code == 422 and r.json()["detail"] == f"{name} must be 0 or 1."
