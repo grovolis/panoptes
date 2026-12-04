@@ -69,3 +69,35 @@ async def test_the_twenty_four_clock_hours_to_now_oldest_first(
     assert by_hour[current - 2 * H] == (1200, True)
     assert by_hour[current - 23 * H] == (7, False)
     assert by_hour[current - 3 * H] == (0, False)
+
+
+async def test_an_hour_is_capped_by_the_worst_issue_seen_in_it(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    current = now - now % H
+    host = await seed.source()
+    app = await seed.stream(host, "app")
+    other = await seed.stream(host, "other")
+    verdict = {"summary": "Made up.", "by": "model", "base": "alert"}
+    needs = await seed.issue(
+        host, app, "disk", level=30, status="open", severity="alert", verdict=verdict
+    )
+    warning = await seed.issue(host, app, "slow", level=30, status="open", severity="digest")
+    error = await seed.issue(host, app, "failed", level=40, status="resolved", severity="digest")
+    info = await seed.issue(host, app, "chatter", level=20, status="open", severity="digest")
+    aside = await seed.issue(host, app, "noise", level=40, status="open", severity="ignore")
+    elsewhere = await seed.issue(host, other, "theirs", level=40, status="open")
+    for issue_id, hour in (
+        (needs, current),
+        (warning, current),
+        (warning, current - H),
+        (error, current - H),
+        (warning, current - 2 * H),
+        (info, current - 3 * H),
+        (aside, current - 4 * H),
+        (elsewhere, current - 5 * H),
+    ):
+        await seed.insert(schema.issue_hours, issue_id=issue_id, hour_ms=hour, count=2)
+    caps = {(current - h["hour_ms"]) // H: h["cap"] for h in await hours(signed_in, app)}
+    assert [caps[k] for k in range(7)] == ["needs", "error", "warning", None, None, None, None]

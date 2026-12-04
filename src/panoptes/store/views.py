@@ -12,6 +12,7 @@ from panoptes.db.schema import (
     deliveries,
     digests,
     issue_events,
+    issue_hours,
     issue_samples,
     issues,
     maintenance_events,
@@ -28,6 +29,7 @@ from panoptes.db.schema import (
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
+from panoptes.pipeline.types import Level
 from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
     ACTIVITY,
@@ -1202,6 +1204,9 @@ class VolumeHour:
     events: int
     # Whether the hour was read whole: an hour not read says nothing of how busy it was.
     read: bool
+    # The worst of the stream's issues seen in the hour, not counting what is set aside:
+    # `needs` for one that needs the owner, else `error` or `warning` by its level.
+    cap: str | None = None
 
 
 async def stream_volume(
@@ -1230,10 +1235,46 @@ async def stream_volume(
             )
         ).scalars()
     )
+    caps = await _caps(conn, stream_id, first, current, now_ms)
     return [
-        VolumeHour(hour_ms=hour, events=int(events.get(hour, 0)), read=hour in read)
+        VolumeHour(
+            hour_ms=hour, events=int(events.get(hour, 0)), read=hour in read, cap=caps.get(hour)
+        )
         for hour in range(first, current + 1, _HOUR_MS)
     ]
+
+
+_CAPS = ("needs", "error", "warning")
+
+
+async def _caps(
+    conn: AsyncConnection, stream_id: int, first: int, current: int, now_ms: int
+) -> dict[int, str]:
+    i, c = issue_hours.c, issues.c
+    bucket = bucket_case(now_ms)
+    worst = case(
+        (bucket == "needs", 0),
+        (c.level >= Level.ERROR, 1),
+        (c.level >= Level.WARNING, 2),
+        else_=None,
+    )
+    rows = await conn.execute(
+        select(i.hour_ms, func.min(worst))
+        .select_from(
+            issue_hours.join(issues, issues.c.id == i.issue_id)
+            .join(sources, sources.c.id == c.source_id)
+            .outerjoin(streams, streams.c.id == c.stream_id)
+        )
+        .where(
+            c.stream_id == stream_id,
+            i.hour_ms >= first,
+            i.hour_ms <= current,
+            i.count > 0,
+            bucket != "aside",
+        )
+        .group_by(i.hour_ms)
+    )
+    return {int(hour): _CAPS[rank] for hour, rank in rows if rank is not None}
 
 
 # --- what changed on a host -------------------------------------------------------------------

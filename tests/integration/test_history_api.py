@@ -265,7 +265,12 @@ async def test_a_streams_hours_over_a_week(signed_in: AsyncClient, seed: Seed) -
     await seed.hours(app, current - (WEEK - 1) * H, 9)
     found = (await got(signed_in, f"/api/streams/{app}/hours?hours={WEEK}"))["hours"]
     assert len(found) == WEEK
-    assert found[0] == {"hour_ms": current - (WEEK - 1) * H, "events": 9, "read": False}
+    assert found[0] == {
+        "hour_ms": current - (WEEK - 1) * H,
+        "events": 9,
+        "read": False,
+        "cap": None,
+    }
     for wrong in ("0", str(WEEK + 1)):
         r = await signed_in.get(f"/api/streams/{app}/hours?hours={wrong}")
         assert r.status_code == 422
