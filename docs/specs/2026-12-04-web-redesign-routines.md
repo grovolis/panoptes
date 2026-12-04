@@ -1,0 +1,119 @@
+# Panoptes: routines
+
+Status: proposed on 4 December 2026, awaiting the owner's approval. Nothing here is built.
+
+This is the design that item 7.2 of `2026-12-04-web-redesign.md` asks for. It covers the hub's side of routines and the Hosts panel that shows them (5.4), and it departs from `2026-11-10-panoptes-design.md` only where section 4 adds two observations; each departure is noted there when its slice is built.
+
+## 1. What a routine is
+
+A routine is a job that logs on a schedule: a backup every evening, an archiver every hour, a clean-up on Wednesdays. Panoptes recognises it from when its lines begin, and then notices when a run does not come or does not end.
+
+- **Its lines.** Either a whole stream that is idle between runs (a `backup` container), or one pattern of a stream that logs all the time (the line that opens a nightly clean-up inside an application's log). The first is a stream routine, the second a pattern routine.
+- **Its schedule.** A period and a phase: every hour (or every 2, 3, 4, 6, 8 or 12 hours) at a minute past the hour; every day, or every weekday, at a time; once a week on a day at a time. Times of day are in the digest's time zone, as quiet hours are, so that a job kept by local time keeps its time across a change of the clocks. An hour is the finest period, as it is for the hub's other rhythms.
+- **A run.** A burst of its lines: from a line that comes after at least 20 minutes without one, to the last line before the next such gap. A run is *running* while its last line is less than 20 minutes old.
+- **Missed.** No run began by the end of its slot: the expected time plus the tolerance (section 2) plus a grace of a quarter of the period, at least 15 minutes and at most two hours. A backup expected at about 19:10 is missed at about 21:25.
+- **Late.** A run that began after its slot but before the next one, or that took more than twice its usual length. Late is drawn, never raised.
+- **Overran.** A run still running after three times its usual length and 30 minutes more than it, whichever is later, and at least 15 minutes.
+
+It differs from the two things the hub already knows.
+
+- **Quiet hours** (`learning/rhythms.py`) hold back alerts in hours that are loud by design. They say when a stream is noisy; a routine says when it must be heard from. The two can sit on the same stream.
+- **A silent stream** (`pipeline/runner.py`'s `silent` observation) is one that logged in almost every hour and has stopped for `silence_after_hours`. It knows nothing of a job that runs once a day, which is what a routine adds. Where both apply, section 4 says which wins.
+
+## 2. Detection
+
+### 2.1 What is stored for it
+
+Nothing the hub keeps today tells runs apart. `stream_hours` counts lines by the clock hour, which cannot say "19:10" or how long a run took, and a pattern keeps only its count and its first and last sighting. A new record is needed, and it is kept cheap by writing only when something begins after a gap.
+
+- `patterns` and `streams` each gain `burst_start_ms` and `burst_lines`: the start of the present burst and its lines. The pass already writes a pattern's `last_seen_ms` and a stream's `last_event_ms`; in the same statement, when a line comes 20 minutes or more after the stored last sighting, the burst that ended there is written to `bursts` and a new one begins.
+- `bursts` holds each closed burst: the stream, the fingerprint (empty for the stream as a whole), its start, its end and its lines. A pattern that logs all day makes one burst; one that logs hourly makes 24 a day. A stream writes at most 500 bursts a day, and its patterns' bursts past that are counted in the run's funnel rather than written, since a stream whose patterns come and go that often has no routine to find among them.
+
+The times are the lines' own, so a read that catches up after an outage or a restart of the hub records the runs that happened meanwhile.
+
+### 2.2 The search
+
+A new producer, `learning/routines.py`, runs in the nightly step after rhythms. It reads the bursts of the last 28 days in one query, and for each series (a stream as a whole, or one pattern) takes the starts and tries each period in turn: the divisors of a day from an hour up, a day, weekdays, a week. The first that fits wins.
+
+- **Phase.** The circular median of the starts, by minute of the period in the digest's time zone.
+- **Tolerance.** Three times the median distance of the starts from the phase, rounded up to five minutes, between 5 and 30 minutes (2 and 10 for periods under a day). Over five minutes the cadence is worded "at about".
+- **Hits.** A slot is judged only when every clock hour it touches was read whole (`stream_read_hours`) and its host has no `outages` row across it. A judged slot is hit when a start falls within the tolerance of the phase.
+- **Enough history.** Hourly: three days, with at least 90 % of the judged slots hit. Daily: ten hits in the last 14 days and at least 80 % of the judged days. Weekdays: the same over weekdays, with no runs on two weekends. Weekly: four weeks of four.
+- **A schedule, not chatter.** At most 10 % of the series' starts fall outside the slots. A stream routine also needs the stream to be idle between runs: at most 10 % of its lines outside its bursts in the slots.
+- **One job, one routine.** A job that writes several patterns each run would be found once for each. Pattern series whose hit starts fall within 20 minutes of each other on the same days are one routine, named by its earliest pattern, and a stream routine absorbs the pattern series of its own stream.
+- **Its length.** The median and the 90th percentile of the closed runs' lengths, from the earliest start to the latest end of its members.
+
+A stream routine is preferred to a pattern routine. The search is a few thousand starts at most and runs in well under a second; it needs the 28 days, so like rhythms it waits while `keep_runs_days` is under 30 and says so in a sentence on the Learning page.
+
+### 2.3 No model
+
+The model is not involved. A routine's default name is its stream's name with a capital ("backup" becomes "Backup"), and a pattern routine shows the pattern it begins with, as the redacted template the hub already keeps, rendered as text. No log text leaves the hub for this, so the privacy levels are untouched.
+
+## 3. Learning
+
+- **Suggested, not assumed.** A routine found is offered as a suggestion of kind `routine` in the existing inbox, with its dedupe key the stream and fingerprint, its evidence the hits and the length, and the producer's usual cap of three a day, the strongest first. Accepting writes a `routines` row with `origin` `suggestion`; undoing deletes it. Nothing is noticed of a routine the owner has not accepted, since a wrong schedule would make a false miss every day, and Panoptes is built to stay quiet.
+- **Seen before accepted.** The Hosts panel lists an offered routine under the accepted ones as "Offered on the Learning page", so that the panel shows what has been found from the first night.
+- **Naming.** Accepted under its default name; the owner renames it on the Hosts panel. A name is at most 60 printable characters after trimming, is refused when the redactor would change it, and like a network label is never sent to a model or put in a notification. Notifications name the stream.
+- **Editing.** The owner can rename a routine, choose whether a miss alerts or waits for the digest (section 4), and forget it. Forgetting deletes it and its runs, and the routine is not offered again for 90 days, as a dismissed suggestion is not.
+- **Keeping it current.** The usual length is updated each night from the last 14 closed runs; it is a figure, not a rule, and changes nothing the owner chose. A schedule that has moved (the starts fit a new phase and miss the old one for seven days) is offered as a new suggestion replacing the routine. One missed for 14 judged slots in a row, or for 14 days if it is hourly, is offered for forgetting with the reason in words ("Not seen since Friday 21:02").
+
+## 4. Noticing
+
+The pass judges each accepted routine of every stream it read, for the slots whose end has passed since it last judged them, and writes each slot's outcome to `routine_runs`. Two observations come from it, each keyed by the routine (`routine:<id>`), so that one routine has one issue at a time.
+
+- **`routine_missed`**, "Backup was missed". Opened when a slot is missed; it stays open while slots keep being missed and resolves when a run begins. Its severity is decided without the model, as the silent observation's is: `digest` unless the owner chose for this routine that a miss alerts. A miss has no lines to judge.
+- **`routine_overran`**, "Backup running far longer than usual". Opened when a run overruns, with its start and usual length in its detail ("Running for 3 hours 37 minutes; it usually takes 40"), and resolved when the run ends. It goes to triage as other observations do, with the stream's recent sample lines, since what the job is doing decides whether it matters, as the scene's full disk shows.
+- **Out of reach.** A slot is not judged while its host is out of reach or an hour it touches has not been read whole; it is judged when the stream has been read past its end, so that a run found in the backlog counts. A slot whose hours were never read whole, as when the source kept no logs that far back, is recorded as unknown and never as missed.
+- **Maintenance.** A miss or an overrun is an observation that is not a hard rule, so one that begins in a window of maintenance is linked and held like any other issue (section 6.8 of the first design). A slot that falls inside a window is still judged; a container restarted mid-run often kills its job, which is worth the digest.
+- **Quiet hours.** They hold a routine's alert as they hold any alert of its stream, until the hours end. A job inside its own quiet hours is therefore told of when they end.
+- **A silent stream.** When a stream routine's stream has an open `silent` observation, its misses are drawn on the panel but raise no `routine_missed`, so that one silence is one issue. When a stream has an accepted stream routine whose period is longer than `silence_after_hours`, the silence check does not run for it, since the routine knows when to expect it.
+- **Severity order.** `routine_missed` takes the silent observation's rung in `triage/severity.py`; the issue's and the stream's pins still win over it.
+
+## 5. Storage
+
+One migration, the next revision after the history of reach (0025, or later if stories lands first).
+
+- `patterns.burst_start_ms`, `patterns.burst_lines`, `streams.burst_start_ms`, `streams.burst_lines`, nullable. The upgrade leaves them empty and the first line of each begins a burst.
+- `bursts`: `id`, `stream_id`, `fingerprint` (empty for the stream), `start_ms`, `end_ms`, `lines`, indexed by stream, fingerprint and start.
+- `routines`: `id`, `source_id`, `stream_id`, `fingerprint`, `members` (JSON, up to 20 fingerprints), `name`, `period_minutes`, `weekdays` (a bit set with Monday as bit 0, as quiet hours have it), `phase_minute`, `tolerance_minutes`, `usual_minutes`, `long_minutes`, `on_miss` (`digest` or `alert`), `origin` (`suggestion` or `owner`), `suggestion_id`, `created_ms`, `judged_ms`. Unique by stream and fingerprint.
+- `routine_runs`: `routine_id`, `slot_ms` (the expected start), `start_ms`, `end_ms`, `state` (`ok`, `late`, `missed`, `unknown`, `running`), keyed by routine and slot.
+
+Bursts and runs are pruned with the stream hours after `keep_runs_days`. A routine is deleted with its stream. The rebuild document gains `routines` on a stream entry, as quiet hours are: the name, the fingerprint, the schedule and `on_miss`; its runs and bursts are history and are not exported, and a restored routine starts judging from the restore. The nightly copy holds everything, as before. `docs/backups.md` says so.
+
+## 6. Routes and the web
+
+- `GET /api/sources/<id>/routines?from_ms=` answers the host's accepted routines and its open `routine` suggestions: each with its name, stream, the pattern it begins with when it has one, its schedule as numbers, its state now, its last run's start and length, its usual length, the open issue if any, and one mark for each day from `from_ms` (the page's midnight six days back, eight days at most). The words are the page's, not the route's.
+- `PATCH /api/routines/<id>` takes a name or `on_miss`; `DELETE /api/routines/<id>` forgets. Both are behind a session, as every route is.
+
+The panel is the reference's "Routines it has learned", Friday to Thursday.
+
+- **The cadence.** The name and the schedule in words: "every hour", "every 6 hours", "every evening at about 19:10", "every night at 03:30", "every weekday at 07:00", "Wednesdays at 11:00". The part of the day is night before 05:00 and from 22:00, morning to 12:00, afternoon to 17:00 and evening to 22:00.
+- **The line under it.** Chosen in this order: "Tonight's is still running after 3 h 37 min" for an overrun; "Missed on Tuesday; ran 6 of the last 7 nights"; "Last ran 6 days ago" when nothing ran in the week; "Took 14 minutes last night; it usually takes 5" for a late run; "Ran 7 of the last 7 nights" otherwise; "Ran this week" for a weekly one.
+- **The dots.** One for each day: filled for a day it ran, hollow for a miss, ringed for late, nothing on a day it was not due, and nothing with a word for a screen reader for unknown. A routine of a period under a day is filled on a day it ran in at least 90 % of the judged slots, hollow when it ran in none and ringed otherwise. Today's dot while a run is going is the amber mark only when its overrun needs the owner, since amber is only that; an ordinary run in progress is the ringed mark with "Running now". The row is named for a screen reader ("Ran on 6 of the last 7 days, missed Tuesday").
+- **Elsewhere.** The issues are ordinary observations, so the overview, the Issues page, the digest and alerts show them as they show the rest, under the stream's name. The Learning page shows the `routine` suggestion with its cadence and evidence. The services table of 5.4 is unchanged.
+
+## 7. Tests and acceptance
+
+- Unit tests over synthetic bursts for each period, a weekday job, a job that drifts by a few minutes, a job that moved, chatter that is not a schedule, a stream routine absorbing its patterns, a slot over an outage (unknown, never missed), a run found in a backlog, the change of the clocks in Europe/London, and the cadence words.
+- The pass: bursts written only after a gap, the daily cap, `routine_runs` outcomes, both observations opening and resolving, the silent observation winning, and a miss inside a window of maintenance held.
+- An integration journey from a stream that runs a job each evening, through the suggestion, its acceptance, a miss reaching the digest, an alert when `on_miss` is `alert`, a rename, a forget and the rebuild document.
+- The scene holds db-1's three routines as the reference has them, accepted: Backup every evening at about 19:10, running since 19:10 and overrunning, its overrun the issue the scene now seeds as a log issue, so that the reference's other pages keep its title; WAL archive (renamed by the owner) every hour, last run Friday 21:02, its misses under the muted silent observation; Vacuum every night at 03:30, seven of seven. Its bursts come from the same jobs that write its stream hours, so the two agree.
+- `make compare` on Hosts differs from the reference only where its data is amended: the other hosts' lines that need a run's text ("Failed today after three tries", "Skipped last night: a push was in progress", "Skipped on Tuesday, when the database was away") take the hub's words.
+
+## 8. Slices
+
+Each is one pull request, tests first.
+
+1. Bursts: the columns, the table, the pass writing them, pruning. Nothing shown.
+2. The producer and the suggestion, stream routines only, with the Learning page's card and the routes; the Hosts panel with its cadence, line and dots, the scene's three routines and the comparison.
+3. Noticing: `routine_runs` judged by the pass, both observations, the silent rule, `on_miss`, rename and forget, the rebuild document.
+4. Pattern routines: grouping, the pattern on the panel.
+5. Moved and gone: the two follow-up suggestions.
+
+## 9. Open questions
+
+1. **Suggested or learned silently?** Recommended: suggested, and watched only once accepted, with offered routines shown on the panel. A silent routine that alerts on a wrong schedule is the noise Panoptes exists to remove.
+2. **Should a miss alert by default?** Recommended: no, the digest, with an alert chosen per routine. A missed backup matters, but the owner knows which ones do, and "Tell me at once" is one choice on the panel.
+3. **Should the model name a routine?** Recommended: no. The stream's name is right for stream routines, which are most of them; a pattern routine shows its first line, and the owner renames it once.
+4. **Pattern routines in the first cut?** Recommended: after stream routines (slice 4). The reference's three routines on db-1 are all streams, and a stream routine is cheaper and surer.
+5. **Telling why a run failed or was skipped**, as three of the reference's lines do? Recommended: not planned. It needs the text of a run's lines and the model's reading of it; a failed run's errors already make log issues of their own.
