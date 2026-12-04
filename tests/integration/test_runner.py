@@ -2366,18 +2366,16 @@ async def test_bursts_are_written_only_once_a_gap_closes_them(env: Env) -> None:
     started = fingerprint(env.source_id, "backup", "INFO backup started")
     done = fingerprint(env.source_id, "backup", "INFO backup done")
     bursts = {(b.fingerprint, b.start_ms, b.end_ms, b.lines) for b in await env.rows(schema.bursts)}
-    assert bursts == {
-        ("", T0 - 90 * MIN, T0 - 88 * MIN, 2),
-        (started, T0 - 90 * MIN, T0 - 90 * MIN, 1),
-        (done, T0 - 88 * MIN, T0 - 88 * MIN, 1),
-    }
+    # Only the stream's: nothing reads a pattern's bursts until pattern routines are built.
+    assert bursts == {("", T0 - 90 * MIN, T0 - 88 * MIN, 2)}
     assert (stream.burst_start_ms, stream.burst_lines) == (T0 - 40 * MIN, 2)
-    [pattern] = await env.rows(schema.patterns, schema.patterns.c.fingerprint == started)
-    assert (pattern.burst_start_ms, pattern.burst_lines) == (T0 - 40 * MIN, 1)
+    for fp in (started, done):
+        [pattern] = await env.rows(schema.patterns, schema.patterns.c.fingerprint == fp)
+        assert (pattern.burst_start_ms, pattern.burst_lines) == (None, None)
     # Within the gap the burst goes on and nothing is written.
     env.fake.stamp(backup, T0 - 30 * MIN, info("backup done"))
     await env.run(T0 + 5 * MIN)
-    assert len(await env.rows(schema.bursts)) == 3
+    assert len(await env.rows(schema.bursts)) == 1
     stream = await env.stream("backup")
     assert (stream.burst_start_ms, stream.burst_lines) == (T0 - 40 * MIN, 3)
     env.fake.stamp(backup, T0 + 6 * MIN, info("backup started"))

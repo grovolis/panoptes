@@ -1190,7 +1190,7 @@ class _Sorted:
     candidates: int = 0
     latest_ms: int | None = None
     patterns: dict[str, PatternCount] = field(default_factory=dict)
-    # The bursts of each pattern and of the stream as a whole.
+    # The bursts of the stream as a whole.
     bursts: Gather = field(default_factory=Gather)
     # Events and candidates per hour of event time.
     hours: dict[int, tuple[int, int]] = field(default_factory=dict)
@@ -1230,7 +1230,8 @@ def _sort(
         out.events += 1
         out.latest_ms = at_ms if out.latest_ms is None else max(out.latest_ms, at_ms)
         out.patterns[fp] = _counted(out.patterns.get(fp), event.level, at_ms)
-        out.bursts.add(fp, at_ms)
+        # Only the stream's bursts: a pattern's would be read only by pattern routines, which are
+        # not built, and they turn on with them, starting with no history.
         out.bursts.add(WHOLE, at_ms)
         events, candidates = out.hours.get(_hour(at_ms), (0, 0))
         out.hours[_hour(at_ms)] = (events + 1, candidates + candidate)
