@@ -1564,28 +1564,32 @@ function member(issue: Body, joined: string, onset: number): Body {
   };
 }
 
+// At the start of a minute, so that the two that began 10 s apart began in the
+// same minute whenever the test runs.
+const BEGAN = Math.floor((Date.now() - 3 * H) / MIN) * MIN;
+
 const STORY = {
   id: 5,
   title: "Tonight's backup is filling the disk on db-1",
   hub_title: "3 issues began together on db-1",
   cause:
     "The backup is writing a second full copy, which is what is filling the disk.",
-  began_ms: Date.now() - 3 * H,
+  began_ms: BEGAN,
   group: "needs",
   hosts: ["db-1"],
   rule: {
     together: 2,
     within_ms: 10_000,
-    began_ms: Date.now() - 3 * H,
+    began_ms: BEGAN,
     hosts: ["db-1"],
     named: null,
     late: [{ issue_id: 32, title: "replication lag", after_ms: 55 * MIN }],
   },
   resolved_ms: null,
   members: [
-    member(DISK_TOLD, "together", Date.now() - 3 * H),
-    member(BACKUP, "together", Date.now() - 3 * H + 10_000),
-    member(LAG, "late", Date.now() - 3 * H + 55 * MIN),
+    member(DISK_TOLD, "together", BEGAN),
+    member(BACKUP, "together", BEGAN + 10_000),
+    member(LAG, "late", BEGAN + 55 * MIN),
   ],
 };
 
