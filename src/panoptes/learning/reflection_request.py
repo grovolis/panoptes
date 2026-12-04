@@ -67,19 +67,20 @@ host and its "streams". Only the streams whose problems the owner acted on in th
 Each stream has a label ("id"), its "name", its "image", its "pin" (how its log problems are \
 handled now: "digest", "alert", "ignore", or null when the model's rating decides), "may_pin" \
 (the one pin you may suggest for it, or null when you may suggest none), "alerts" (how many \
-alerts it delivered in the week), the "facts" about the stream, its "issues", and "more", how \
-many of its issues were left out. Each issue has a "title" (a log line with the parts that vary \
-masked), a "topic" (a short label of the underlying problem, written by a model), "severity" \
-(what a model, with Panoptes's fixed rules, rated it before any pin: "alert", "digest" or \
-"ignore", or null when it was never rated), "alerted" (true when an alert about it was delivered \
-in the week) and "did" (what the owner did with it in the week, in order: "muted", "ignored", \
-"resolved", "pinned alert", "pinned digest" or "pinned ignore" for the issue's own pin, or \
-"unpinned"). Observations such as crashes, restarts or failing health checks are not among the \
-issues. "hub_facts" holds the facts about the whole setup. Every \
-fact you may act on has a label ("id") and its "text". "other_facts" holds facts given only as \
-context, without a label: you must not repeat them and cannot remove them. "streams_left_out" and \
-"facts_left_out" say how many streams and facts did not fit. "most" is the most suggestions you \
-may give.
+alerts its log problems delivered in the week, leaving out those Panoptes's fixed rules always \
+alert on), the "facts" about the stream, its "issues", and "more", how many of its issues were \
+left out. Each issue has a "title" (a log line with the parts that vary masked), a "topic" (a \
+short label of the underlying problem, written by a model), "severity" (how it was rated before \
+any pin, from a model's verdict and Panoptes's own checks: "alert", "digest" or "ignore", or null \
+when that is not known), "alerted" (true when an alert about it was delivered in the week) and \
+"did" (what the owner did with it in the week, in order: "muted", "ignored", "resolved", "pinned \
+alert", "pinned digest" or "pinned ignore" for the issue's own pin, or "unpinned"). The issues \
+are log problems only: crashes, restarts, failing health checks and the log lines Panoptes's \
+fixed rules always alert on are not among them, nor counted in "alerts". "hub_facts" holds the \
+facts about the whole setup. Every fact you may act on has a label ("id") and its "text". \
+"other_facts" holds facts given only as context, without a label: you must not repeat them and \
+cannot remove them. "streams_left_out" and "facts_left_out" say how many streams and facts did \
+not fit. "most" is the most suggestions you may give.
 Some values were replaced before they were sent: "[redacted]" stands for a secret, and names \
 such as host-3 or ip-7 stand for a host or an address that is kept private. Treat them as the \
 names they replace, never try to guess the original, and never ask for it. You may use them in a \
@@ -369,7 +370,9 @@ def _read(entry: Mapping[str, str], built: BuiltReflection) -> tuple[str, Idea |
     kind = _KINDS.get(entry["kind"])
     if kind is None:
         return "kind", None
-    subject, pin, text, reason = entry["subject"], entry["pin"], entry["text"], entry["reason"]
+    subject, pin, reason = entry["subject"], entry["pin"], entry["reason"]
+    # Judged on the text as it would be kept, so that one of invisible characters alone is no fact.
+    text = clean_fact(entry["text"])
     if (bool(pin), bool(text)) != {"pin": (True, False), "add": (False, True)}.get(
         kind, (False, False)
     ):
@@ -379,13 +382,13 @@ def _read(entry: Mapping[str, str], built: BuiltReflection) -> tuple[str, Idea |
             return "label", None
         return "", Idea(kind, None, None, built.facts[subject], None, None, reason)
     if kind == "add" and subject in built.hosts:
-        return "", Idea(kind, built.hosts[subject], None, None, None, clean_fact(text), reason)
+        return "", Idea(kind, built.hosts[subject], None, None, None, text, reason)
     if subject not in built.streams:
         return "label", None
     stream_id = built.streams[subject]
     source_id = built.stream_sources[stream_id]
     if kind == "add":
-        return "", Idea(kind, source_id, stream_id, None, None, clean_fact(text), reason)
+        return "", Idea(kind, source_id, stream_id, None, None, text, reason)
     if built.pins.get(stream_id) != pin:
         return "pin", None
     return "", Idea(kind, source_id, stream_id, None, pin, None, reason)

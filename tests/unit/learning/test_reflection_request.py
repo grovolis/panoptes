@@ -31,6 +31,7 @@ from panoptes.triage.request import TOPIC_BYTES
 
 REDACTOR = Redactor()
 MS = 1_800_000_000_000
+KNOWN = "hunter2-synthetic"
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
 WEEK = Week(MS, MS + 7 * 86_400_000, date(2026, 11, 30), date(2026, 12, 6))
 
@@ -308,6 +309,39 @@ def test_under_strict_addresses_and_names_are_hidden_everywhere() -> None:
     assert first["facts"][0]["text"] == "host-1 serves the calendar."
 
 
+def test_under_strict_a_name_in_other_facts_and_a_title_is_hidden() -> None:
+    week = gathered(
+        (
+            stream(
+                11,
+                host="syntheticnode",
+                issues=(issue(1, title="syntheticnode: upstream refused"),),
+            ),
+        ),
+        (fact(5, "The syntheticnode disks spin down.", stream_id=11),),
+        unlabelled=frozenset({5}),
+    )
+    data = strict(week, hide_names={"syntheticnode"})
+    assert "syntheticnode" not in json.dumps(data).lower()
+    assert data["other_facts"] == ["The host-1 disks spin down."]
+    assert data["hosts"][0]["streams"][0]["issues"][0]["title"] == "host-1: upstream refused"
+
+
+def test_a_known_secret_in_names_and_other_facts_is_redacted() -> None:
+    secret = KNOWN
+    week = gathered(
+        (stream(11, host=f"nas-{secret}", name=f"web-{secret}"),),
+        (fact(5, f"The key is {secret}.", stream_id=11),),
+        unlabelled=frozenset({5}),
+    )
+    data, _ = build(week, redactor=Redactor(literals=[secret]))
+    assert secret not in json.dumps(data)
+    host = data["hosts"][0]
+    assert REDACTED in host["name"]
+    assert REDACTED in host["streams"][0]["name"]
+    assert REDACTED in data["other_facts"][0]
+
+
 @pytest.mark.parametrize("most", [0, 6])
 def test_most_is_between_one_and_five(most: int) -> None:
     with pytest.raises(ValueError):
@@ -335,6 +369,8 @@ def test_the_fixed_part_says_what_it_must() -> None:
         '"facts_left_out"',
         "acted on",
         "crashes",
+        "fixed rules always alert on",
+        "log problems only",
         "no tools",
         "daily digest",
         "losing contact",
@@ -424,6 +460,7 @@ def test_an_empty_reply_is_valid() -> None:
         (entry("pin", "s1", pin="digest", text="Also this."), "shape"),
         (entry("fact", "s1"), "shape"),
         (entry("forget", "f1", pin="digest"), "shape"),
+        (entry("fact", "s1", text=" \u200b\u2060 "), "shape"),
         (entry("pin", "s9", pin="digest"), "label"),
         (entry("pin", "h1", pin="digest"), "label"),
         (entry("forget", "s1"), "label"),
