@@ -614,9 +614,42 @@ test("a routine is renamed, told at once of a miss, and forgotten", async () => 
   fireEvent.click(
     within(host()).getByRole("button", { name: "Forget this routine" }),
   );
+  // It leaves the list at once, and is forgotten once its Undo has gone.
+  await vi.waitFor(() => {
+    expect(
+      within(host()).queryByRole("button", {
+        name: "Vacuum, every night at 03:30",
+      }),
+    ).toBeNull();
+  });
+  expect(await screen.findByText("Routine forgotten.")).toBeInTheDocument();
+  expect(fetched.calls.some((c) => c.method === "DELETE")).toBe(false);
+  await vi.advanceTimersByTimeAsync(10_000);
   await vi.waitFor(() => {
     expect(fetched.calls.some((c) => c.method === "DELETE")).toBe(true);
   });
+});
+
+test("forgetting a routine is undone from its toast, and nothing is deleted", async () => {
+  const fetched = await openAt("/hosts", {
+    "DELETE /api/routines/7": { status: 204 },
+  });
+  fireEvent.click(
+    await within(host()).findByRole("button", {
+      name: "Vacuum, every night at 03:30",
+    }),
+  );
+  fireEvent.click(
+    within(host()).getByRole("button", { name: "Forget this routine" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(
+    await within(host()).findByRole("button", {
+      name: "Vacuum, every night at 03:30",
+    }),
+  ).toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(fetched.calls.some((c) => c.method === "DELETE")).toBe(false);
 });
 
 test("a host without routines says so, and one whose routines fail says that", async () => {

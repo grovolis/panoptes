@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
+import { UNDO_SHOWN_MS, useToast } from "../toast";
 import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
 import { reachFrame } from "./model";
 import {
@@ -57,6 +58,7 @@ const MISS_CHOICES: [string, string][] = [
 function Editor(props: {
   routine: Routine;
   onDone: (changed: boolean) => void;
+  onForget: () => void;
 }) {
   const { routine } = props;
   const [name, setName] = useState(routine.name);
@@ -115,13 +117,7 @@ function Editor(props: {
         >
           Cancel
         </Button>
-        <Button
-          quiet
-          disabled={busy}
-          onClick={() => {
-            void act(() => api("DELETE", path));
-          }}
-        >
+        <Button quiet disabled={busy} onClick={props.onForget}>
           Forget this routine
         </Button>
       </div>
@@ -135,6 +131,7 @@ function Row(props: {
   editing: boolean;
   onEdit: (open: boolean) => void;
   onChanged: () => void;
+  onForget: () => void;
 }) {
   const { routine, now } = props;
   const days = marks(routine, now);
@@ -176,6 +173,7 @@ function Row(props: {
             props.onEdit(false);
             if (changed) props.onChanged();
           }}
+          onForget={props.onForget}
         />
       )}
     </li>
@@ -188,10 +186,42 @@ function Row(props: {
 export function Routines(props: { source: number; now: number }) {
   const [shown, reload] = useRoutines(props.source, props.now);
   const [editing, setEditing] = useState<number | null>(null);
+  const [forgotten, setForgotten] = useState<readonly number[]>([]);
+  const toast = useToast();
   const id = useId();
-  const body = shown.kind === "shown" ? shown.body : null;
+  const read = shown.kind === "shown" ? shown.body : null;
+  const body =
+    read === null
+      ? null
+      : {
+          ...read,
+          routines: read.routines.filter((r) => !forgotten.includes(r.id)),
+        };
   const empty =
     body !== null && body.routines.length === 0 && body.offered.length === 0;
+
+  // A forgotten routine leaves the list at once, and is deleted only once its
+  // Undo has gone, since its runs cannot be had back.
+  function forget(routine: Routine) {
+    setEditing(null);
+    setForgotten((was) => [...was, routine.id]);
+    const keep = () => {
+      setForgotten((was) => was.filter((n) => n !== routine.id));
+    };
+    const timer = setTimeout(() => {
+      api("DELETE", `/api/routines/${String(routine.id)}`).then(
+        reload,
+        (caught: unknown) => {
+          keep();
+          toast(messageOf(caught));
+        },
+      );
+    }, UNDO_SHOWN_MS);
+    toast("Routine forgotten.", () => {
+      clearTimeout(timer);
+      keep();
+    });
+  }
   return (
     <section class="hp-routines" aria-labelledby={id}>
       <div class="hp-sec">
@@ -219,6 +249,9 @@ export function Routines(props: { source: number; now: number }) {
                 setEditing(open ? routine.id : null);
               }}
               onChanged={reload}
+              onForget={() => {
+                forget(routine);
+              }}
             />
           ))}
           {body.offered.map((offered) => (

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 const SHOWN_MS = 5000;
 // Long enough to take back an action whose row has already left the list.
-const UNDO_SHOWN_MS = 10_000;
+export const UNDO_SHOWN_MS = 10_000;
 
 // `reason` keeps the owner's reason for what was just done and answers what
 // to say once it is kept.
