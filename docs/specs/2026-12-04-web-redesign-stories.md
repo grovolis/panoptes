@@ -1,6 +1,6 @@
 # Panoptes: stories
 
-Status: approved on 4 December 2026. Nothing here is built yet.
+Status: approved on 4 December 2026, and built on the branch of the web redesign; section 9 says where the build departs.
 
 This is the design that section 7.1 of `2026-12-04-web-redesign.md` asks for before stories are built, and it answers the question about keeping a story that section 10 of that document leaves open. When a slice is built, its departures from the first release's design are noted there as a section beside 6.8, and 7.1 gains its "As built".
 
@@ -117,3 +117,16 @@ The owner answered all four on 4 December 2026, each as recommended.
 2. **The model writes the title too, not only the sentence.** Answered: yes. With no answer, Panoptes's own title and sentence show.
 3. **The thresholds as constants.** Answered: fixed at 5, 60 and 15 minutes and two hours, constants in the module, to be looked at again after a month on a real hub.
 4. **Taking an issue out of a story by hand.** Answered: not now.
+
+## 9. As built
+
+Built in the three slices of section 7, with these departures.
+
+- **Event times.** The lifecycle's own times are the pass's, so an onset is the first line of the batch the issue began in, never later than the pass; a health check begins at its pass. The two hours of quiet are counted from the pass that last saw the issue to that line. "Still going", for a late member, is a line in the 15 minutes before its onset by the newest sample's time, which is a line's, where `last_seen_ms` would be the pass's and make a host read late look busy.
+- **Names.** The sources' names only, as section 2.2 says; the local Docker host's source takes Docker's own name for the host when it is first listed. A host naming itself is no link. Joining on one host keeps the host both name for the words, so that the reference's Tuesday story says "each names db-1".
+- **What is judged.** An issue is judged against those whose onset is within five minutes either side of its own, so that one read late joins those that began after it by event time; the late rule takes a story that began within the hour before it. A story the issue's partner already belongs to is preferred to forming a new one, then the story that began first. A window's issue is left out while its onset is no later than the window's limit; an issue of a source turned off is left out too.
+- **The first pass** after the upgrade is told by a mark revision 0026 leaves in `settings`, which the pass removes.
+- **The rule's sentence** is made in the browser from the facts the hub returns (how many began together and within how long, when, on which hosts, the host they all name, and each late member with how long after), so that its times are in the browser's zone: "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1." Two in one clock minute "began in the same minute". The hub's title is made on the hub.
+- **Routes.** `GET /api/stories` and `GET /api/stories/<id>` return each member with its row as the list shows it, so that a story's lanes and opening need no other read. An issue's `story` carries the title too, for the panels.
+- **The page.** A group shows as many of its first rows as before less the members a story took, and the line under the verdict counts rows, a story as one, as the reference counts its units. "Story of n" sits inside the table's name button and opens the story when pressed; the button's name says the issue is one of a story, and the panel's "Read the story" is the way to it from the keyboard.
+- **The words.** `triage/story_request.py` builds and parses the request and `triage/story_pass.py` sends it after the pass's alerts, recorded in `model_calls` as `story`. The stories asked are those not yet worded, formed in the pass or left by an earlier one (a story at the cap or with no model is asked again later, without counting a try), and those that grew since their words and gained no member in the pass, so a story that keeps growing over several passes may be worded more than twice. A provider's error and an answer that cannot be read each count a try. The answer's strings are cut on a word, once as answered and again once Strict's placeholders are put back. The reference's titles and causes are the scene's stored words.

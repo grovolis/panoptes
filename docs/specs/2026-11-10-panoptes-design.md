@@ -263,6 +263,17 @@ As built:
 
 Gaps, stated in the docs: a Home Assistant Core restart with no version change is not detected; a host reboot with no new kernel reads as "Docker restarted, or <host> rebooted", since both restart every container and Docker does not report the host's uptime; a failure while recording one pass's maintenance loses that pass's restarts, with one sentence in the run's errors; and the stored digest and its page in the web app do not carry the maintenance lines, which only the notification does.
 
+### 6.9 Stories (departure, 4 Dec)
+
+This section is not in the first design, which tells every issue on its own. Issues that began together are now told as one story, by the rule of [2026-12-04-web-redesign-stories.md](2026-12-04-web-redesign-stories.md), and the model words a story once the rule has told it.
+
+As built:
+
+- **Onset.** Each issue keeps `onset_ms`, when it last began: created, returned, worse, or seen again after two hours of quiet, though a flapping issue never begins again by returning. It is the time of the first line of the batch it began in, never later than the pass, since the lifecycle's own times are the pass's; a health check begins at its pass. Revision 0026 fills it at the upgrade from the episode or its getting worse.
+- **The rule.** Once every source of a pass is read, each issue that began is judged by `pipeline/stories.py`: it joins an issue that began within five minutes of it on its host, or that names its host, is named by it or names the same host (a source's name as a whole word, three characters or more and not only digits, in its title or samples); or a story on its host or one it names that began within the hour before it, while two of its members had a line in the 15 minutes before its onset (the newest sample's time, which is a line's). The earliest story wins, and stories never merge or split. An issue a window explained at its onset, and one of a source still learning, are left out. The first pass after the upgrade judges the open issues of the last day once.
+- **Keeping.** A story is over once every issue whose story it is has resolved, and the nightly step deletes it `keep_resolved_days` after. The rebuild document carries none.
+- **The words.** After a pass has triaged and planned its alerts, it asks for the words of at most five stories, one request each, under triage's spending cap with triage's provider and model, recorded in `model_calls` as `story`. A request that fails counts a try, and after three the story keeps the hub's words. Strict hides every source's name and every address, and the answer's placeholders are put back. The words are shown as text on the Issues page and carried by no notification.
+
 ## 7. The model layer
 
 ### 7.1 Providers
@@ -385,6 +396,8 @@ As built, the Logs page of the December redesign (section 5.5 of the same docume
 As built, the overview and the Issues page of the December redesign also draw a week, from midnight six days back, and the Issues page draws where it hurt over the last 30 days, a service a row and a day a cell, from the hours the hub already keeps; the hosts page draws each service's lines on each of the last seven days. A month is whole only while resolved issues, stream hours and passes are each kept for 30 days or more.
 
 As built, the hub also keeps each period a host could not be read, from its first failed read to the read that reached it again, in a table of its own (`outages`, revision 0025, filled at the upgrade from the observations of a host out of reach that were stored), where before only the present outage and its observation's events were kept. Turning a host off ends its period. A period is kept for `keep_runs_days` after it ended, and one still going for good. The hosts page draws a host's reach over the last seven days from it, and the overview lists what was handled in its 24 hours, each window of maintenance and each alert whose issues have resolved since, from the link between an alert and its issues the notifier already stored.
+
+As built, the Issues page of the December redesign opens on its stories (section 5.3 of [2026-12-04-web-redesign.md](2026-12-04-web-redesign.md), and section 6.9 above): a story is one row in the group of its most urgent member, with a lane for each member, and its members leave their own groups, whose counts on the page's line count rows. In the table a member's name says "Story of n", and the table's panel, the overview's panel and the issue's page say which story an issue is one of.
 
 ### Authentication (Decided: strong by default, TOTP and passkeys)
 
