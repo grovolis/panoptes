@@ -2015,8 +2015,6 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* The Lanes / List control: two buttons in a sunk pill, the pressed one
-   raised. It sits in the verdict's row. */
 /* The verdict is the title, with the view's switch at the end of its row. */
 .verdict-head {
   display: flex;
