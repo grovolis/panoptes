@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from panoptes.api.params import MAX_ID, path_id, whole_number
 from panoptes.pipeline.normalise import KEY_BLOCK_LINES, may_be_inside_key, to_events
 from panoptes.pipeline.redact import Redactor
-from panoptes.pipeline.types import LogEvent, RawLine
+from panoptes.pipeline.types import Level, LogEvent, RawLine
 from panoptes.sources.base import ContainerGone, LogRead, Source, SourceUnreachable
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings
@@ -42,6 +42,13 @@ MAX_RANGE_MS = 7 * 86_400_000
 DEFAULT_LIMIT = 500
 MAX_LIMIT = 1_000
 MAX_FILTER_CHARS = 200
+# The levels the view filters by, each with those it stands for: few lines say Debug or Critical,
+# so they are shown with their neighbours rather than offered on their own.
+LEVELS: dict[str, frozenset[int]] = {
+    "info": frozenset({Level.DEBUG, Level.INFO}),
+    "warning": frozenset({Level.WARNING}),
+    "error": frozenset({Level.ERROR, Level.CRITICAL}),
+}
 # Twice the most events a request returns, so that a trace or a filter still fills a page. At the
 # line cap below that is 32 MiB of lines, the pipeline's own default budget for one read, held
 # once as Docker sent them and once as text, so with the context read about 65 MiB at worst.
@@ -86,6 +93,18 @@ def _range(request: Request) -> tuple[int, int | None]:
     return start_ms * _MS - 1, until_ns
 
 
+def _levels(request: Request) -> frozenset[int] | None:
+    """The levels asked for, as a set of the pipeline's numbers, or None for every line."""
+    raw = request.query_params.get("level")
+    if raw is None:
+        return None
+    names = raw.split(",")
+    if not all(name in LEVELS for name in names):
+        known = ", ".join(LEVELS)
+        raise HTTPException(status_code=422, detail=f"level must be among {known}.")
+    return frozenset().union(*(LEVELS[name] for name in names))
+
+
 def _stream_events(
     lines: list[RawLine], stderr: bool, max_line_bytes: int, *, drop_first: bool
 ) -> tuple[list[tuple[LogEvent, bool]], bool]:
@@ -116,9 +135,11 @@ def _events(
     start_ns: int,
     cut: bool,
     redactor: Redactor = _REDACTOR,
-) -> tuple[list[dict[str, Any]], bool]:
-    """The newest `limit` events that begin after `start_ns` and whose redacted text holds
-    `query`, oldest first, and whether any were left out, by the limit or at a cut.
+    levels: frozenset[int] | None = None,
+) -> tuple[list[dict[str, Any]], bool, int]:
+    """The newest `limit` events that begin after `start_ns`, whose redacted text holds `query`
+    and whose level is among `levels` when given, oldest first; whether any were left out, by the
+    limit or at a cut; and how many matched in all.
 
     With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
     stream's first event is left out, whatever it holds, and any that could be the rest of a
@@ -135,6 +156,9 @@ def _events(
         # Begun before the window, so read only for its context.
         if event.ts_ns <= start_ns:
             continue
+        # A line that names no level is in none of them.
+        if levels is not None and (event.level is None or int(event.level) not in levels):
+            continue
         text = redactor.redact(event.text)
         # On the redacted text, so that a filter cannot find a secret the view does not show.
         if wanted and wanted not in text.casefold():
@@ -142,7 +166,7 @@ def _events(
         matched += 1
         level = None if event.level is None else int(event.level)
         kept.append({"ts_ns": str(event.ts_ns), "stderr": stderr, "level": level, "text": text})
-    return list(kept), matched > limit or out_skipped or err_skipped
+    return list(kept), matched > limit or out_skipped or err_skipped, matched
 
 
 async def _redactor(request: Request) -> Redactor:
@@ -201,6 +225,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"Keep the filter to {MAX_FILTER_CHARS} characters."
         )
+    levels = _levels(request)
     async with request.app.state.engine.connect() as conn:
         target = await log_target(conn, wanted)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
@@ -235,7 +260,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     joined = lines if context is None else context.lines + lines
     cut = window.cut or (context is not None and context.cut)
     # Joining and redacting a full read takes long enough to hold up other requests.
-    events, limited = await asyncio.to_thread(
+    events, limited, matched = await asyncio.to_thread(
         _events,
         joined,
         line_bytes,
@@ -244,6 +269,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         start_ns=since_ns,
         cut=cut,
         redactor=await _redactor(request),
+        levels=levels,
     )
     # Where the next tail reads from: past every line read, shown or filtered out.
     position = max(
@@ -254,5 +280,8 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
             "events": events,
             "truncated": limited or cut,
             "until_ns": str(position),
+            # Of the lines read, which a cut read leaves short of the range.
+            "matched": matched,
+            "cut": cut,
         }
     )

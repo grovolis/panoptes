@@ -133,7 +133,13 @@ async def test_logs_api_live_tail_after_ns(hub: Hub) -> None:
     assert body["until_ns"] == str(newest)
     # Nothing new: the position stays where it was.
     again = await hub.logs(after_ns=body["until_ns"])
-    assert again == {"events": [], "truncated": False, "until_ns": str(newest)}
+    assert again == {
+        "events": [],
+        "truncated": False,
+        "until_ns": str(newest),
+        "matched": 0,
+        "cut": False,
+    }
     later = hub.log(1 * MIN, "after")
     # A range given with a tail position is left aside.
     tail = await hub.logs(after_ns=str(newest), from_ms=hub.now_ms - DAY - 1, to_ms=0)
@@ -170,7 +176,44 @@ async def test_a_read_that_reaches_the_line_cap_says_more_may_exist(
     body = await hub.logs()
     # The oldest of the four kept may be the middle of an event, so its event is left out.
     assert texts(body) == [f"line {i}" for i in range(3, 6)] and body["truncated"] is True
+    # Cut short of the range, so that the page does not take the lines read for all of them.
+    assert body["cut"] is True and body["matched"] == 3
     assert "tail=4" in hub.fake.requests[-1][1]
+
+
+async def test_matched_counts_every_event_the_filter_kept_before_the_limit(hub: Hub) -> None:
+    for i in range(12):
+        hub.log(10 * MIN - i * 1000, f"line {i}" if i % 3 else f"other {i}")
+    body = await hub.logs(limit=5)
+    assert body["matched"] == 12 and len(body["events"]) == 5 and body["cut"] is False
+    assert (await hub.logs(q="other", limit=2))["matched"] == 4
+
+
+async def test_lines_can_be_narrowed_to_levels(hub: Hub) -> None:
+    hub.log(6 * MIN, "DEBUG cache warmed")
+    hub.log(5 * MIN, "INFO request served")
+    hub.log(4 * MIN, "WARNING disk at 91%")
+    hub.log(3 * MIN, "ERROR write failed")
+    hub.log(2 * MIN, "CRITICAL shutting down")
+    hub.log(1 * MIN, "a line that names no level")
+    assert len(texts(await hub.logs())) == 6
+    assert texts(await hub.logs(level="warning")) == ["WARNING disk at 91%"]
+    # Debug is shown with Info, and Critical with Error; a line without a level with neither.
+    assert texts(await hub.logs(level="info")) == ["DEBUG cache warmed", "INFO request served"]
+    assert texts(await hub.logs(level="error,warning")) == [
+        "WARNING disk at 91%",
+        "ERROR write failed",
+        "CRITICAL shutting down",
+    ]
+    body = await hub.logs(level="error", q="write")
+    assert texts(body) == ["ERROR write failed"] and body["matched"] == 1
+
+
+@pytest.mark.parametrize("level", ["loud", "info,", "INFO", ""])
+async def test_an_unknown_level_is_refused(hub: Hub, level: str) -> None:
+    r = await hub.get(level=level)
+    assert r.status_code == 422
+    assert "level" in r.json()["detail"]
 
 
 async def test_nanosecond_positions_are_strings(hub: Hub) -> None:

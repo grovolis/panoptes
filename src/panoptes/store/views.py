@@ -22,6 +22,7 @@ from panoptes.db.schema import (
     sources,
     stream_changes,
     stream_hours,
+    stream_read_hours,
     streams,
 )
 from panoptes.model.spend import usd_text
@@ -1187,6 +1188,52 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
             )
     items.sort(key=lambda a: a.at_ms, reverse=True)
     return items[:MAX_ACTIVITY]
+
+
+# --- a stream's hours of volume ---------------------------------------------------------------
+
+VOLUME_HOURS = 24
+_HOUR_MS = 3_600_000
+
+
+@dataclass(frozen=True)
+class VolumeHour:
+    hour_ms: int
+    events: int
+    # Whether the hour was read whole: an hour not read says nothing of how busy it was.
+    read: bool
+
+
+async def stream_volume(
+    conn: AsyncConnection, stream_id: int, *, now_ms: int
+) -> list[VolumeHour] | None:
+    """The stream's stored events in each of the 24 clock hours up to the current one, oldest
+    first, or None for no such stream."""
+    if (await conn.execute(select(streams.c.id).where(streams.c.id == stream_id))).first() is None:
+        return None
+    current = now_ms - now_ms % _HOUR_MS
+    first = current - (VOLUME_HOURS - 1) * _HOUR_MS
+    h = stream_hours.c
+    rows = await conn.execute(
+        select(h.hour_ms, h.events).where(
+            h.stream_id == stream_id, h.hour_ms >= first, h.hour_ms <= current
+        )
+    )
+    events = {int(hour): int(count) for hour, count in rows}
+    r = stream_read_hours.c
+    read = set(
+        (
+            await conn.execute(
+                select(r.hour_ms).where(
+                    r.stream_id == stream_id, r.hour_ms >= first, r.hour_ms <= current
+                )
+            )
+        ).scalars()
+    )
+    return [
+        VolumeHour(hour_ms=hour, events=int(events.get(hour, 0)), read=hour in read)
+        for hour in range(first, current + 1, _HOUR_MS)
+    ]
 
 
 # --- what changed on a host -------------------------------------------------------------------
