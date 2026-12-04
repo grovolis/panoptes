@@ -1746,8 +1746,7 @@ async def test_remove_fact_refuses_a_fact_whose_words_or_scope_differ(
 
 def test_registered() -> None:
     assert isinstance(APPLIERS["upgrade"], UpgradeChange)
-    producer = registry.producers(BOX)[-1]
-    assert isinstance(producer, Upgrades)
+    [producer] = [p for p in registry.producers(BOX) if isinstance(p, Upgrades)]
     assert (producer.name, producer.kind, producer.timeout_s, producer.retires) == (
         "upgrades",
         "upgrade",

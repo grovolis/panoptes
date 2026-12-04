@@ -111,12 +111,13 @@ async def open_additions(conn: AsyncConnection) -> set[tuple[int | None, str, in
     return found
 
 
-async def open_removals(conn: AsyncConnection) -> set[int]:
-    """The id of every fact an open suggestion of any kind would remove."""
+async def open_removals(conn: AsyncConnection, *, except_kind: str | None = None) -> set[int]:
+    """The id of every fact an open suggestion of any kind but `except_kind` would remove."""
     found: set[int] = set()
-    for proposal in await conn.scalars(
-        select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
-    ):
+    query = select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
+    if except_kind is not None:
+        query = query.where(suggestions.c.kind != except_kind)
+    for proposal in await conn.scalars(query):
         if not isinstance(proposal, dict):
             continue
         deleting = proposal.get("delete_facts")
