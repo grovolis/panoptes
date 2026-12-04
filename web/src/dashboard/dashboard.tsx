@@ -14,6 +14,7 @@ import { Chosen } from "./chosen";
 import { Day } from "./day";
 import { useLanes } from "./hosts";
 import { Timeline, useTimeline } from "./timeline";
+import { type Range, rangeHours } from "./timeline-model";
 
 export type Ref = { id: number; name: string };
 
@@ -368,31 +369,53 @@ function recoveryNotice(left: number): string {
   return `You have ${plural(left, "recovery code")} left.`;
 }
 
-// The bar or band chosen on the timeline, kept in the address so that it can
-// be linked to and survives a reload: `issue:12`, `window:3`, "none" once the
-// owner has put down what was chosen, or null for what the page chooses.
-function useChosen(): [string | null, (id: string) => void] {
+// The address of the overview with one of its two settings changed, the
+// other kept.
+function overviewPath(range: Range, chosen: string | null): string {
+  const query = new URLSearchParams();
+  if (range === 168) query.set("range", "168");
+  const [kind, value] = (chosen ?? "").split(":");
+  if (chosen === "none") query.set("chosen", "none");
+  else if (kind !== undefined && value !== undefined) query.set(kind, value);
+  const text = query.toString();
+  return text === "" ? "/" : `/?${text}`;
+}
+
+// The view and the bar or band chosen on the timeline, kept in the address so
+// that they can be linked to and survive a reload: `issue:12`, `window:3`,
+// "none" once the owner has put down what was chosen, or null for what the
+// page chooses.
+function useView(): {
+  range: Range;
+  chosen: string | null;
+  choose: (id: string) => void;
+  setRange: (range: Range) => void;
+} {
   const query = useQuery();
+  const range: Range = query.get("range") === "168" ? 168 : 24;
   const issue = query.get("issue");
   const window = query.get("window");
   let chosen: string | null = null;
   if (issue !== null) chosen = `issue:${issue}`;
   else if (window !== null) chosen = `window:${window}`;
   else if (query.get("chosen") === "none") chosen = "none";
-  function choose(id: string) {
-    const [kind, value] = id.split(":");
-    const path =
-      kind === undefined || value === undefined
-        ? "/?chosen=none"
-        : `/?${kind}=${value}`;
-    navigate(path, { replace: true });
-  }
-  return [chosen, choose];
+  return {
+    range,
+    chosen,
+    choose: (id) => {
+      navigate(overviewPath(range, id.includes(":") ? id : "none"), {
+        replace: true,
+      });
+    },
+    setRange: (next) => {
+      navigate(overviewPath(next, chosen), { replace: true });
+    },
+  };
 }
 
-// The 7-day view needs a route over the hours of each issue, which the hub
-// has not got yet, so its button is there but cannot be pressed.
 function Controls(props: {
+  range: Range;
+  onRange: (range: Range) => void;
   networks: string[];
   network: string;
   onNetwork: (network: string) => void;
@@ -400,12 +423,18 @@ function Controls(props: {
   return (
     <div class="ov-controls">
       <div class="seg" role="group" aria-label="Period">
-        <button type="button" aria-pressed="true">
-          24 hours
-        </button>
-        <button type="button" aria-pressed="false" disabled>
-          7 days
-        </button>
+        {([24, 168] as const).map((range) => (
+          <button
+            key={range}
+            type="button"
+            aria-pressed={props.range === range}
+            onClick={() => {
+              props.onRange(range);
+            }}
+          >
+            {range === 24 ? "24 hours" : "7 days"}
+          </button>
+        ))}
       </div>
       {props.networks.length > 0 && (
         <Select
@@ -436,12 +465,12 @@ export function Dashboard(props: {
     props.onNeeds,
     props.onRun,
   );
+  const { range, chosen, choose, setRange } = useView();
   // Read beside the dashboard, not after it, and again with each of its reads.
   const { lanes } = useLanes(24, round);
-  const { timeline, failed } = useTimeline(round);
-  const windows = useMaintenance();
+  const { timeline, failed } = useTimeline(round, rangeHours(range, now));
+  const windows = useMaintenance(range);
   const [network, setNetwork] = useState("");
-  const [chosen, choose] = useChosen();
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
   const networks = [
@@ -489,6 +518,8 @@ export function Dashboard(props: {
         </div>
         {body !== undefined && (
           <Controls
+            range={range}
+            onRange={setRange}
             networks={networks}
             network={network}
             onNetwork={setNetwork}
@@ -531,6 +562,7 @@ export function Dashboard(props: {
       ) : (
         <>
           <Timeline
+            range={range}
             sources={loaded.body.sources.filter(
               (s) => s.enabled && (network === "" || s.network === network),
             )}
@@ -538,7 +570,6 @@ export function Dashboard(props: {
             timeline={timeline}
             failed={failed}
             windows={windows}
-            sent={loaded.body.pipeline.triaged}
             lastReadMs={loaded.body.verdict.last_run_ms}
             now={now}
             chosen={shown}

@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import { Fragment, type JSX } from "preact";
 import {
   useEffect,
   useId,
@@ -14,17 +14,22 @@ import { State } from "../ui";
 import type { SourceView } from "./dashboard";
 import type { LanesBody } from "./hosts";
 import {
+  columns,
+  dayTicks,
   hostWords,
   issueName,
   issueTail,
   issueType,
+  type Range,
   recurring,
   share,
   stateWord,
   stretches,
+  type Tick,
   type TimelineBody,
   type TimelineIssue,
   ticks,
+  WEEKDAYS,
 } from "./timeline-model";
 
 const H = 3_600_000;
@@ -38,12 +43,16 @@ const COLUMN = 44;
 const DRAWN_MS = 1600;
 
 // Read apart from the dashboard, so that the verdict never waits for it, and
-// again with each of the dashboard's reads.
-export function useTimeline(refresh: unknown): {
+// again with each of the dashboard's reads. A body counts only for the hours
+// it was read for, so that a change of view never draws the other's.
+export function useTimeline(
+  refresh: unknown,
+  hours = 24,
+): {
   timeline: TimelineBody | null;
   failed: boolean;
 } {
-  const [timeline, setTimeline] = useState<TimelineBody | null>(null);
+  const [read, setRead] = useState<TimelineBody | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -51,11 +60,13 @@ export function useTimeline(refresh: unknown): {
     const timer = window.setTimeout(() => {
       controller.abort();
     }, READ_TIMEOUT_MS);
-    api<TimelineBody>("GET", "/api/timeline", undefined, controller.signal)
+    const path =
+      hours === 24 ? "/api/timeline" : `/api/timeline?hours=${String(hours)}`;
+    api<TimelineBody>("GET", path, undefined, controller.signal)
       .then(
         (body) => {
           if (left) return;
-          setTimeline(body);
+          setRead(body);
           setFailed(false);
         },
         () => {
@@ -70,8 +81,11 @@ export function useTimeline(refresh: unknown): {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [refresh]);
-  return { timeline, failed };
+  }, [refresh, hours]);
+  return {
+    timeline: read !== null && read.hours === hours ? read : null,
+    failed,
+  };
 }
 
 // Not every browser the tests stand in for has matchMedia.
@@ -110,6 +124,12 @@ function burstWords(window: MaintenanceWindow): string {
 }
 
 type Axis = { first: number; now: number };
+
+// On a phone a week's ticks are every other day, counted back from today's.
+function everyOther(found: Tick[], narrow: boolean): Tick[] {
+  if (!narrow) return found;
+  return found.filter((_, i) => (found.length - 1 - i) % 2 === 0);
+}
 
 function pct(n: number): string {
   return `${String(Math.round(n * 1000) / 1000)}%`;
@@ -340,45 +360,75 @@ function Host(props: {
   );
 }
 
-// The strip of lines read in each clock hour across the hosts shown.
-function columns(
-  sources: SourceView[],
-  lanes: LanesBody | null,
-  hours: number,
-): number[] {
+// The lines read in each clock hour across the hosts shown.
+function linesRead(sources: SourceView[], timeline: TimelineBody): number[] {
   const wanted = new Set(sources.map((s) => s.id));
-  const sums = Array.from({ length: hours }, () => 0);
-  for (const lane of lanes?.lanes ?? []) {
-    if (!wanted.has(lane.source_id)) continue;
-    const tail = lane.events.slice(-hours);
-    const offset = hours - tail.length;
-    tail.forEach((v, i) => {
-      sums[offset + i] = (sums[offset + i] ?? 0) + (v ?? 0);
+  const sums = Array.from({ length: timeline.hours }, () => 0);
+  for (const found of timeline.volume) {
+    if (!wanted.has(found.source_id)) continue;
+    found.events.forEach((v, i) => {
+      sums[i] = (sums[i] ?? 0) + v;
     });
   }
   return sums;
 }
 
-type Pointed = { x: number; y: number; hour: number; share: number };
+// The strip's columns: an hour each over a day, six over a week, each with
+// the lines read and what was sent to the model.
+type Strip = { step: number; lines: number[]; sent: number[] };
 
-// What the hour under the pointer held. It follows the pointer alone and is
-// hidden from assistive technology, whose bars keep their spoken labels.
+function strip(
+  sources: SourceView[],
+  timeline: TimelineBody | null,
+  range: Range,
+): Strip {
+  const step = range === 24 ? 1 : 6;
+  if (timeline === null) return { step, lines: [], sent: [] };
+  return {
+    step,
+    lines: columns(linesRead(sources, timeline), step),
+    sent: columns(timeline.sent, step),
+  };
+}
+
+// What the strip's second track says of a column: the more sent, the
+// stronger, and never quite gone, so that the track reads as one.
+function sentOpacity(sent: number): string {
+  return String(Math.min(1, 0.18 + sent / 90));
+}
+
+function dayClock(ms: number, now: number): string {
+  const day = new Date(ms);
+  const today = new Date(now);
+  const same =
+    day.getFullYear() === today.getFullYear() &&
+    day.getMonth() === today.getMonth() &&
+    day.getDate() === today.getDate();
+  const time = clock(ms, ms);
+  return same ? time : `${WEEKDAYS[day.getDay()] ?? ""} ${time}`;
+}
+
+type Pointed = { x: number; y: number; column: number; share: number };
+
+// What the column under the pointer held. It follows the pointer alone and
+// is hidden from assistive technology, whose bars keep their spoken labels.
 function Readout(props: {
   at: Pointed;
   axis: Axis;
-  lines: number[];
+  strip: Strip;
   issues: TimelineIssue[];
   windows: MaintenanceWindow[];
 }) {
   const { at, axis } = props;
-  const from = axis.first + at.hour * H;
-  const to = Math.min(from + H, axis.now);
+  const span = props.strip.step * H;
+  const from = axis.first + at.column * span;
+  const to = Math.min(from + span, axis.now);
   const began = [
     ...props.windows
-      .filter((w) => beganAt(w) >= from && beganAt(w) < from + H)
+      .filter((w) => beganAt(w) >= from && beganAt(w) < from + span)
       .map((w) => w.words),
     ...props.issues
-      .filter((i) => i.first_seen_ms >= from && i.first_seen_ms < from + H)
+      .filter((i) => i.first_seen_ms >= from && i.first_seen_ms < from + span)
       .map((i) => `${issueName(i)} began on ${i.source.name}`),
   ];
   const left = Math.min(at.x + 16, window.innerWidth - 220);
@@ -388,10 +438,14 @@ function Readout(props: {
       aria-hidden="true"
       style={{ left: `${String(left)}px`, top: `${String(at.y + 18)}px` }}
     >
-      <b>{`${clock(from, axis.now)} to ${clock(to, to)}`}</b>
+      <b>{`${dayClock(from, axis.now)} to ${clock(to, to)}`}</b>
       <div>
         <span>Lines read</span>
-        <span>{count(props.lines[at.hour] ?? 0)}</span>
+        <span>{count(props.strip.lines[at.column] ?? 0)}</span>
+      </div>
+      <div>
+        <span>Sent to the model</span>
+        <span>{count(props.strip.sent[at.column] ?? 0)}</span>
       </div>
       {began.length > 0 && (
         <p>
@@ -405,12 +459,12 @@ function Readout(props: {
 }
 
 export function Timeline(props: {
+  range: Range;
   sources: SourceView[];
   lanes: LanesBody | null;
   timeline: TimelineBody | null;
   failed: boolean;
   windows: MaintenanceWindow[];
-  sent: number;
   lastReadMs: number | null;
   now: number;
   chosen: string | null;
@@ -431,16 +485,21 @@ export function Timeline(props: {
     };
   }, []);
   const order = { n: 0 };
-  const hours = props.timeline?.hours ?? 24;
+  const week = props.range === 168;
   const first =
     props.timeline?.first_hour_ms ??
-    props.lanes?.first_hour_ms ??
+    (week ? null : props.lanes?.first_hour_ms) ??
     props.now - (props.now % H) - 23 * H;
   const axis: Axis = { first, now: Math.max(props.now, first + 1) };
-  const lines = columns(props.sources, props.lanes, hours);
-  const busiest = Math.max(1, ...lines);
-  const width = (100 * H) / (axis.now - axis.first);
-  const marks = ticks(axis.first, axis.now, narrow ? 6 : 3);
+  const shown = strip(props.sources, props.timeline, props.range);
+  const busiest = Math.max(1, ...shown.lines);
+  const width = (100 * shown.step * H) / (axis.now - axis.first);
+  const marks = week
+    ? everyOther(dayTicks(axis.first, axis.now), narrow)
+    : ticks(axis.first, axis.now, narrow ? 6 : 3);
+  // A day's tick may sit nearer the time's tag than an hour's, which the
+  // layout effect below hides if they meet.
+  const nearNow = week ? 0 : H;
   const issues = props.timeline?.issues ?? [];
   const windows = props.windows.filter((w) => w.end_ms > axis.first);
   const named = props.sources.some((s) => s.network !== null);
@@ -489,11 +548,14 @@ export function Timeline(props: {
       0,
       Math.min(0.9999, (event.clientX - box.left) / box.width),
     );
-    const span = (axis.now - axis.first) / H;
+    const span = (axis.now - axis.first) / (shown.step * H);
     setAt({
       x: event.clientX,
       y: event.clientY,
-      hour: Math.min(hours - 1, Math.floor(part * span)),
+      column: Math.min(
+        Math.max(0, shown.lines.length - 1),
+        Math.floor(part * span),
+      ),
       share: part * 100,
     });
   }
@@ -545,31 +607,49 @@ export function Timeline(props: {
         }}
       >
         <div class="tl-row tl-vol">
-          <div class="tl-lab">Lines read each hour</div>
+          <div class="tl-lab">
+            {week ? "Lines read each 6 hours" : "Lines read each hour"}
+            <br />
+            Sent to the model
+          </div>
           <div class="tl-track" aria-hidden="true">
-            {props.lanes !== null &&
-              lines.map((v, i) => (
-                <i
-                  key={i}
-                  class="tl-col"
-                  style={{
-                    left: `calc(${pct(i * width)} + 1px)`,
-                    width: `calc(${pct(width)} - 2px)`,
-                    height: `${String(Math.max(2, (v / busiest) * COLUMN))}px`,
-                  }}
-                />
-              ))}
+            {shown.lines.map((v, i) => {
+              const place = {
+                left: `calc(${pct(i * width)} + 1px)`,
+                width: `calc(${pct(width)} - 2px)`,
+              };
+              return (
+                <Fragment key={i}>
+                  <i
+                    class="tl-col"
+                    style={{
+                      ...place,
+                      height: `${String(Math.max(2, (v / busiest) * COLUMN))}px`,
+                    }}
+                  />
+                  <i
+                    class="tl-sent"
+                    style={{
+                      ...place,
+                      opacity: sentOpacity(shown.sent[i] ?? 0),
+                    }}
+                  />
+                </Fragment>
+              );
+            })}
           </div>
           <div class="tl-tail">
-            <b>{count(lines.reduce((a, v) => a + v, 0))}</b>
-            {count(props.sent)} sent
+            <b>{count(shown.lines.reduce((a, v) => a + v, 0))}</b>
+            {count(shown.sent.reduce((a, v) => a + v, 0))} sent
           </div>
         </div>
         <div class="tl-row tl-axis" aria-hidden="true">
           <div class="tl-lab" />
           <div class="tl-track">
             {marks
-              .filter((t) => t.at > axis.first + 0.4 * H && t.at < axis.now - H)
+              .filter(
+                (t) => t.at > axis.first + 0.4 * H && t.at < axis.now - nearNow,
+              )
               .map((t) => (
                 <span
                   key={t.at}
@@ -630,7 +710,7 @@ export function Timeline(props: {
         <Readout
           at={at}
           axis={axis}
-          lines={lines}
+          strip={shown}
           issues={issues}
           windows={windows}
         />

@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { clock } from "../format";
+import { clock, count } from "../format";
 import css from "../style.css?raw";
 import { navigate } from "../router";
 import {
@@ -206,10 +206,29 @@ function issue(overrides: Body = {}): Body {
   };
 }
 
-function timeline(issues: Body[] = []): Reply {
+function timeline(issues: Body[] = [], extra: Body = {}): Reply {
   return {
-    body: { first_hour_ms: firstHour(), hours: 24, now_ms: Date.now(), issues },
+    body: {
+      first_hour_ms: firstHour(),
+      hours: 24,
+      now_ms: Date.now(),
+      issues,
+      volume: [{ source_id: 1, events: Array.from({ length: 24 }, () => 0) }],
+      sent: Array.from({ length: 24 }, () => 0),
+      ...extra,
+    },
   };
+}
+
+// Midnight six days before today's, where the week view begins.
+function weekStart(): number {
+  const at = new Date();
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6).getTime();
+}
+
+function weekHours(): number {
+  const now = Date.now();
+  return Math.round((now - (now % H) - weekStart()) / H) + 1;
 }
 
 function detail(overrides: Body = {}): Reply {
@@ -956,13 +975,73 @@ test("the hosts are grouped by network and the network can be chosen", async () 
   expect(within(watch).getByText("build-1")).toBeInTheDocument();
 });
 
-test("the 7-day view is not there yet, so its button cannot be pressed", async () => {
-  open(dashboard());
+test("the 7-day view reads the week from midnight six days ago, by the day, and keeps what is chosen", async () => {
+  const hours = weekHours();
+  const oom = issue({
+    id: 7,
+    topic: "Out of memory, container restarted",
+    status: "resolved",
+    bucket: null,
+    first_seen_ms: Date.now() - 3 * 24 * H,
+    last_day: Array.from({ length: hours }, (_, i) =>
+      i === hours - 1 - 72 ? 61 : 0,
+    ),
+    resolved_ms: Date.now() - 3 * 24 * H + 30 * MIN,
+  });
+  const week = timeline([oom], {
+    first_hour_ms: weekStart(),
+    hours,
+    volume: [{ source_id: 1, events: Array.from({ length: hours }, () => 10) }],
+    sent: Array.from({ length: hours }, (_, i) => (i === 0 ? 5 : 0)),
+  });
+  const fetched = open(dashboard(), {
+    "GET /api/timeline": (call) =>
+      call.path === "/api/timeline" ? timeline() : week,
+  });
   const period = await screen.findByRole("group", { name: "Period" });
+  const day = within(period).getByRole("button", { name: "24 hours" });
+  const seven = within(period).getByRole("button", { name: "7 days" });
+  expect(day).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(seven);
+  expect(seven).toHaveAttribute("aria-pressed", "true");
+  expect(window.location.search).toBe("?range=168");
+  await screen.findByRole("button", {
+    name: "Out of memory, container restarted, Resolved",
+  });
+  expect(fetched.to("GET /api/timeline").at(-1)?.path).toBe(
+    `/api/timeline?hours=${String(hours)}`,
+  );
+  expect(fetched.to("GET /api/maintenance").at(-1)?.path).toBe(
+    "/api/maintenance?hours=168",
+  );
+  // Resolved earlier in the week, it says on which day.
   expect(
-    within(period).getByRole("button", { name: "24 hours" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  expect(within(period).getByRole("button", { name: "7 days" })).toBeDisabled();
+    screen.getByText(
+      `Resolved ${new Date(Date.now() - 3 * 24 * H + 30 * MIN).toLocaleDateString("en-GB", { weekday: "long" })}`,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Lines read each 6 hours/)).toBeInTheDocument();
+  expect(document.querySelectorAll(".tl-col")).toHaveLength(
+    Math.ceil(hours / 6),
+  );
+  expect(screen.getByText(count(hours * 10))).toBeInTheDocument();
+  expect(screen.getByText("5 sent")).toBeInTheDocument();
+  // A tick for each midnight after the first, named by the day it begins.
+  const ticks = [...document.querySelectorAll(".tl-tick")].map(
+    (t) => t.textContent,
+  );
+  expect(ticks).toHaveLength(6);
+  expect(ticks.at(-1)).toBe(
+    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()],
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Out of memory, container restarted, Resolved",
+    }),
+  );
+  expect(window.location.search).toBe("?range=168&issue=7");
+  fireEvent.click(day);
+  expect(window.location.search).toBe("?issue=7");
 });
 
 test("the strip sums the lines read each hour, and a host's quiet services fold under one button", async () => {
@@ -978,13 +1057,24 @@ test("the strip sums the lines read each hour, and a host's quiet services fold 
       ],
     }),
     {
-      "GET /api/sources/lanes": lanes([
-        lane(1, { events: Array.from({ length: 24 }, () => 100) }),
-      ]),
+      "GET /api/timeline": timeline([], {
+        volume: [
+          { source_id: 1, events: Array.from({ length: 24 }, () => 100) },
+          // A host not shown counts for nothing.
+          { source_id: 9, events: Array.from({ length: 24 }, () => 7) },
+        ],
+        sent: Array.from({ length: 24 }, (_, i) => (i === 23 ? 90 : 1)),
+      }),
     },
   );
   expect(await screen.findByText("2,400")).toBeInTheDocument();
+  expect(screen.getByText("113 sent")).toBeInTheDocument();
   expect(document.querySelectorAll(".tl-col")).toHaveLength(24);
+  // What each hour sent to the model is a second track under the lines.
+  const sent = [...document.querySelectorAll<HTMLElement>(".tl-sent")];
+  expect(sent).toHaveLength(24);
+  expect(sent[23]?.style.opacity).toBe("1");
+  expect(Number(sent[0]?.style.opacity)).toBeLessThan(0.3);
   const more = screen.getByRole("button", { name: "2 more, all quiet" });
   expect(more).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(more);

@@ -2275,6 +2275,15 @@ textarea.input {
   background: rgba(var(--cell), 0.2);
 }
 
+/* What each column sent to the model, stronger the more it sent. */
+.tl-sent {
+  position: absolute;
+  bottom: 0;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--link);
+}
+
 .tl-axis {
   min-height: 28px;
   border-top: 1px solid var(--line);
@@ -4153,7 +4162,8 @@ a.btn.quiet:hover {
   .tl-bar,
   .tl-pin,
   .tl-mnt,
-  .tl-col {
+  .tl-col,
+  .tl-sent {
     forced-color-adjust: none;
   }
 

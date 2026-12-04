@@ -58,8 +58,9 @@ function lineText(window: MaintenanceWindow, now: number): string {
 }
 
 // Read on arrival, after each of the hub's reads and when the window comes
-// back into focus; a failed read keeps what was shown.
-export function useMaintenance(): MaintenanceWindow[] {
+// back into focus; a failed read keeps what was shown. The overview's week
+// asks for more than the day's lines do.
+export function useMaintenance(hours: number = HOURS): MaintenanceWindow[] {
   const [windows, setWindows] = useState<MaintenanceWindow[]>([]);
   const run = useContext(RunContext);
   const lastRun = run?.lastMs ?? null;
@@ -77,7 +78,7 @@ export function useMaintenance(): MaintenanceWindow[] {
     const controller = new AbortController();
     api<{ windows: MaintenanceWindow[] }>(
       "GET",
-      `/api/maintenance?hours=${String(HOURS)}`,
+      `/api/maintenance?hours=${String(hours)}`,
       undefined,
       controller.signal,
     ).then(
@@ -89,7 +90,7 @@ export function useMaintenance(): MaintenanceWindow[] {
     return () => {
       controller.abort();
     };
-  }, [lastRun, focused]);
+  }, [lastRun, focused, hours]);
   return windows;
 }
 

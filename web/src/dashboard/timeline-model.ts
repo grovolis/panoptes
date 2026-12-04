@@ -24,7 +24,7 @@ export type TimelineIssue = {
   flapping: boolean;
   alert_sent_ms: number | null;
   bucket: string | null;
-  // Its last 24 clock hours, the current one last.
+  // Its hours on the timeline, as many as the body's, the current one last.
   last_day: number[];
   present: boolean[] | null;
   resolved_ms: number | null;
@@ -35,7 +35,59 @@ export type TimelineBody = {
   hours: number;
   now_ms: number;
   issues: TimelineIssue[];
+  // Each source's lines read in each hour, and what each hour sent to the
+  // model across them all.
+  volume: { source_id: number; events: number[] }[];
+  sent: number[];
 };
+
+// The overview's two views, by the hours each draws at most.
+export type Range = 24 | 168;
+
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// Midnight where the page is, six days before today's: the week view starts
+// on a whole day, as its ticks do.
+export function weekStart(now: number): number {
+  const at = new Date(now);
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6).getTime();
+}
+
+// How many clock hours a view asks the hub for, the current one included.
+export function rangeHours(range: Range, now: number): number {
+  if (range === 24) return 24;
+  const current = now - (now % H);
+  return Math.round((current - weekStart(now)) / H) + 1;
+}
+
+// Values by the hour summed into columns of `step` hours, from the first.
+export function columns(values: number[], step: number): number[] {
+  const found: number[] = [];
+  values.forEach((v, i) => {
+    const at = Math.floor(i / step);
+    found[at] = (found[at] ?? 0) + v;
+  });
+  return found;
+}
+
+// The midnights after the first hour, each named by the day it begins.
+export function dayTicks(firstHourMs: number, nowMs: number): Tick[] {
+  const found: Tick[] = [];
+  const at = new Date(firstHourMs);
+  for (let d = 1; ; d += 1) {
+    const midnight = new Date(
+      at.getFullYear(),
+      at.getMonth(),
+      at.getDate() + d,
+    ).getTime();
+    if (midnight >= nowMs) break;
+    found.push({
+      at: midnight,
+      label: WEEKDAYS[new Date(midnight).getDay()] ?? "",
+    });
+  }
+  return found;
+}
 
 export type IssueType = "obs" | "error" | "warning" | "info";
 
@@ -139,6 +191,26 @@ function often(issue: TimelineIssue, nowMs: number): string {
   return `About ${count(Math.max(1, Math.round(perDay)))} a day`;
 }
 
+const DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+// Today by its time, else this week by its day, as the week's view says it.
+function resolvedWhen(ms: number, nowMs: number): string {
+  const at = new Date(ms);
+  const now = new Date(nowMs);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (ms >= today.getTime()) return clock(ms, nowMs);
+  if (ms >= today.getTime() - 6 * DAY) return DAY_NAMES[at.getDay()] ?? "";
+  return clock(ms, nowMs);
+}
+
 // The words at the end of an issue's row.
 export function issueTail(
   issue: TimelineIssue,
@@ -146,7 +218,7 @@ export function issueTail(
   nowMs: number,
 ): string {
   if (issue.status === "resolved") {
-    return `Resolved ${clock(issue.resolved_ms ?? issue.last_seen_ms, nowMs)}`;
+    return `Resolved ${resolvedWhen(issue.resolved_ms ?? issue.last_seen_ms, nowMs)}`;
   }
   if (issue.bucket === "needs") {
     return `Since ${clock(issue.first_seen_ms, nowMs)}`;
