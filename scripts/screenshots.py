@@ -49,8 +49,9 @@ async def _add_host(page: Page) -> None:
 
 
 async def _open_first_row(page: Page) -> None:
-    await page.locator(".il-words", has_text="Disk nearly full").first.click()
-    await page.locator(".il-unit.open").first.wait_for()
+    # The disk's story, which leads the page.
+    await page.locator(".il-unit > button").first.click()
+    await page.locator(".il-unit.open .il-why").first.wait_for()
 
 
 SHOTS = [
