@@ -48,8 +48,16 @@ _URGENCY = {name: n for n, name in enumerate(BUCKETS)}
 _SHOWN = ("needs", "live", "wait", "stopped")
 
 
+def _explained() -> Any:
+    """An issue a maintenance window explains at its onset: the window's to tell, never a
+    story's, though the window was found after the issue was judged."""
+    c, w = issues.c, maintenance_windows.c
+    return select(w.id).where(w.id == c.maintenance_id, c.onset_ms <= w.limit_ms).exists()
+
+
 def _current() -> Any:
-    """The memberships that are their issue's story now."""
+    """The memberships at their issue's present onset; those the queries count are also not
+    `_explained()`, which a join's condition cannot hold."""
     return and_(
         story_members.c.issue_id == issues.c.id, story_members.c.onset_ms == issues.c.onset_ms
     )
@@ -74,11 +82,9 @@ async def _hosts(conn: AsyncConnection) -> dict[int, str]:
 
 
 def _issue_query(now_ms: int) -> Any:
-    c, w = issues.c, maintenance_windows.c
-    # An issue a window explained at its onset is the window's to tell, and one of a source still
-    # learning is not yet anyone's.
-    explained = select(w.id).where(w.id == c.maintenance_id, c.onset_ms <= w.limit_ms).exists()
-    left_out = or_(explained, sources.c.learning_until_ms > now_ms, ~sources.c.enabled)
+    c = issues.c
+    # One of a source still learning is not yet anyone's.
+    left_out = or_(_explained(), sources.c.learning_until_ms > now_ms, ~sources.c.enabled)
     return select(
         c.id, c.source_id, c.onset_ms, c.last_seen_ms, c.title, left_out.label("left_out")
     ).join(sources, sources.c.id == c.source_id)
@@ -106,7 +112,7 @@ async def _story_of(conn: AsyncConnection, ids: Collection[int]) -> dict[int, in
     rows = await conn.execute(
         select(story_members.c.issue_id, story_members.c.story_id)
         .join(issues, _current())
-        .where(issues.c.id.in_(list(ids)))
+        .where(issues.c.id.in_(list(ids)), ~_explained())
     )
     return {row.issue_id: row.story_id for row in rows}
 
@@ -117,7 +123,12 @@ async def _late_candidates(conn: AsyncConnection, onset_ms: int) -> list[Story]:
         select(s.id, s.began_ms, issues.c.id.label("issue_id"), issues.c.source_id)
         .join(story_members, m.story_id == s.id)
         .join(issues, _current())
-        .where(s.began_ms >= onset_ms - LATE_MS, s.began_ms <= onset_ms, s.resolved_ms.is_(None))
+        .where(
+            s.began_ms >= onset_ms - LATE_MS,
+            s.began_ms <= onset_ms,
+            s.resolved_ms.is_(None),
+            ~_explained(),
+        )
     )
     members: dict[int, list[Any]] = defaultdict(list)
     began: dict[int, int] = {}
@@ -381,7 +392,7 @@ async def settle(conn: AsyncConnection, *, now_ms: int) -> None:
     open_member = (
         select(story_members.c.story_id)
         .join(issues, _current())
-        .where(story_members.c.story_id == s.id, issues.c.status != _RESOLVED)
+        .where(story_members.c.story_id == s.id, issues.c.status != _RESOLVED, ~_explained())
         .exists()
     )
     await conn.execute(
@@ -458,6 +469,7 @@ def _member_query(now_ms: int) -> Any:
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
         .outerjoin(named, named.c.id == m.named_source_id)
+        .where(~_explained())
     )
 
 
@@ -551,7 +563,7 @@ async def list_stories(conn: AsyncConnection, *, now_ms: int) -> list[StoryView]
         select(story_members.c.story_id)
         .join(issues, _current())
         .join(stories, s.id == story_members.c.story_id)
-        .where(issues.c.status != _RESOLVED, s.resolved_ms.is_(None))
+        .where(issues.c.status != _RESOLVED, s.resolved_ms.is_(None), ~_explained())
         .group_by(story_members.c.story_id)
         .having(func.count() >= 2)
     )

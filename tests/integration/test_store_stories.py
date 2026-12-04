@@ -369,3 +369,30 @@ async def test_the_rules_facts_are_true_of_the_members_shown(seed: Seed) -> None
     # Counted from when the story began, which is no shown member's onset.
     assert none["began_ms"] == t
     assert [late["after_ms"] for late in none["late"]] == [30 * MIN, 55 * MIN]
+
+
+async def test_a_member_a_window_explains_since_leaves_its_story(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 60 * MIN
+    a = await began(seed, web, "a", t)
+    b = await began(seed, web, "b", t + MIN)
+    c = await began(seed, web, "c", t + 2 * MIN)
+    await judge(seed, a, b, c)
+    # A window found late, as a change read after the pass, links the issue that began in it.
+    window = await seed.insert(
+        schema.maintenance_windows, start_ms=t + MIN, end_ms=t + 3 * MIN, limit_ms=t + 30 * MIN
+    )
+    await seed.update(schema.issues, c, maintenance_id=window)
+    async with seed.engine.connect() as conn:
+        [story] = await stories.list_stories(conn, now_ms=seed.now_ms)
+        refs = await stories.story_refs(conn, [a, b, c], now_ms=seed.now_ms)
+    assert [m.issue_id for m in story.members] == [a, b]
+    assert story.rule["together"] == 2
+    assert set(refs) == {a, b} and refs[a].shown == 2
+    await seed.update(schema.issues, b, maintenance_id=window)
+    async with seed.engine.connect() as conn:
+        assert await stories.list_stories(conn, now_ms=seed.now_ms) == []
+    # Nor does a story of explained members take a late one.
+    late = await began(seed, web, "late", t + 40 * MIN)
+    await seed.update(schema.issues, a, maintenance_id=window)
+    assert await judge(seed, late) == set()
