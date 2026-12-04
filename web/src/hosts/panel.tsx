@@ -20,6 +20,7 @@ import {
   sortServices,
   weekTime,
 } from "./model";
+import { Routines } from "./routines-panel";
 import type { Source } from "./sources";
 
 // What the page knows of the chosen host beyond the source itself.
@@ -532,7 +533,10 @@ export function HostPanel(props: {
         waiting={props.waiting === true}
         now={now}
       />
-      <Changed changes={changes} now={now} />
+      <div class="hp-two">
+        <Changed changes={changes} now={now} />
+        <Routines source={source.id} now={now} />
+      </div>
       <div class="hp-conn">
         <p>{props.conn}</p>
         {props.connActs !== undefined && (

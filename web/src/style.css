@@ -6875,6 +6875,104 @@ button.wh-cell.mnt {
   font-size: 13px;
 }
 
+/* What changed and the routines, side by side as the reference sets them,
+   one above the other below 1180 px. */
+.hp-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+
+.hp-two > .hp-changes {
+  border-top: 0;
+}
+
+.hp-two > .hp-routines {
+  border-left: 1px solid var(--line);
+}
+
+.hp-routines ul {
+  margin: 0;
+  padding: 0 24px 16px;
+  list-style: none;
+}
+
+.hp-routine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.hp-routine:first-child {
+  border-top: 0;
+}
+
+.hp-routine b {
+  font-weight: 600;
+}
+
+.hp-routine small {
+  display: block;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hp-routine-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hp-routine-name:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.hp-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.hp-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(var(--cell), 0.55);
+}
+
+.hp-dots i.miss {
+  border: 1.5px solid var(--ink3);
+  background: none;
+}
+
+.hp-dots i.late {
+  border: 2px solid rgba(var(--cell), 0.55);
+  background: none;
+}
+
+.hp-dots i.run {
+  background: var(--amber-mark);
+}
+
+.hp-dots i.none {
+  visibility: hidden;
+}
+
+.hp-routine-edit {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 12px;
+  padding: 8px 0 4px;
+}
+
 .hp-conn {
   display: flex;
   flex-wrap: wrap;
@@ -6920,6 +7018,15 @@ button.wh-cell.mnt {
     grid-column: 1 / -1;
     padding-top: 6px;
     text-align: left;
+  }
+
+  .hp-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hp-two > .hp-routines {
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 }
 

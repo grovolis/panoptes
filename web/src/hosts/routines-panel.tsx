@@ -1,0 +1,241 @@
+import { useEffect, useId, useState } from "preact/hooks";
+
+import { api, ApiError } from "../api";
+import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
+import { reachFrame } from "./model";
+import {
+  cadence,
+  line,
+  marks,
+  marksLabel,
+  type Routine,
+  type RoutinesBody,
+  weekWords,
+} from "./routines";
+
+type Shown =
+  | { kind: "loading" }
+  | { kind: "failed" }
+  | { kind: "shown"; body: RoutinesBody };
+
+function useRoutines(id: number, now: number): [Shown, () => void] {
+  const [shown, setShown] = useState<Shown>({ kind: "loading" });
+  const [asked, setAsked] = useState(0);
+  const from = reachFrame(now).from;
+  useEffect(() => {
+    const controller = new AbortController();
+    api<RoutinesBody>(
+      "GET",
+      `/api/sources/${String(id)}/routines?from_ms=${String(from)}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (body) => {
+        setShown({ kind: "shown", body });
+      },
+      () => {
+        if (!controller.signal.aborted) setShown({ kind: "failed" });
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [id, from, asked]);
+  return [
+    shown,
+    () => {
+      setAsked((n) => n + 1);
+    },
+  ];
+}
+
+const MISS_CHOICES: [string, string][] = [
+  ["digest", "Tell me in the daily digest"],
+  ["alert", "Tell me at once"],
+];
+
+function Editor(props: {
+  routine: Routine;
+  onDone: (changed: boolean) => void;
+}) {
+  const { routine } = props;
+  const [name, setName] = useState(routine.name);
+  const [onMiss, setOnMiss] = useState<string>(routine.on_miss);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | undefined>();
+  async function act(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    setNameError(undefined);
+    try {
+      await action();
+      props.onDone(true);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.fields?.name !== undefined)
+        setNameError(caught.fields.name);
+      else setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const path = `/api/routines/${String(routine.id)}`;
+  return (
+    <form
+      class="hp-routine-edit"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy)
+          void act(() => api("PATCH", path, { name, on_miss: onMiss }));
+      }}
+    >
+      <TextField
+        label="Name"
+        value={name}
+        onInput={setName}
+        hint={`Shown here only. Alerts and the digest name the service, ${routine.stream.name}.`}
+        error={nameError}
+      />
+      <SelectField
+        label="When a run does not come"
+        value={onMiss}
+        options={MISS_CHOICES}
+        onChange={setOnMiss}
+      />
+      <ErrorAlert message={error} />
+      <div class="hp-acts">
+        <Button type="submit" primary disabled={busy}>
+          Save
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            props.onDone(false);
+          }}
+        >
+          Cancel
+        </Button>
+        <Button
+          quiet
+          disabled={busy}
+          onClick={() => {
+            void act(() => api("DELETE", path));
+          }}
+        >
+          Forget this routine
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Row(props: {
+  routine: Routine;
+  now: number;
+  editing: boolean;
+  onEdit: (open: boolean) => void;
+  onChanged: () => void;
+}) {
+  const { routine, now } = props;
+  const days = marks(routine, now);
+  return (
+    <li class="hp-routine">
+      <span>
+        <button
+          type="button"
+          class="hp-routine-name"
+          aria-expanded={props.editing}
+          onClick={() => {
+            props.onEdit(!props.editing);
+          }}
+        >
+          <b>
+            {routine.name}, {cadence(routine.schedule)}
+          </b>
+        </button>
+        <small>{line(routine, now)}</small>
+      </span>
+      <span class="hp-dots" role="img" aria-label={marksLabel(days)}>
+        {days.map((d) => (
+          <i
+            key={d.label}
+            class={
+              d.mark === "" || d.mark === "unknown"
+                ? "none"
+                : d.mark === "going"
+                  ? "late"
+                  : d.mark
+            }
+          />
+        ))}
+      </span>
+      {props.editing && (
+        <Editor
+          routine={routine}
+          onDone={(changed) => {
+            props.onEdit(false);
+            if (changed) props.onChanged();
+          }}
+        />
+      )}
+    </li>
+  );
+}
+
+// "Routines it has learned": each routine the owner accepted, with its
+// cadence, a line on how it has run and a dot for each day of the week, and
+// those found and offered on the Learning page, not yet watched.
+export function Routines(props: { source: number; now: number }) {
+  const [shown, reload] = useRoutines(props.source, props.now);
+  const [editing, setEditing] = useState<number | null>(null);
+  const id = useId();
+  const body = shown.kind === "shown" ? shown.body : null;
+  const empty =
+    body !== null && body.routines.length === 0 && body.offered.length === 0;
+  return (
+    <section class="hp-routines" aria-labelledby={id}>
+      <div class="hp-sec">
+        <h3 id={id}>Routines it has learned</h3>
+        <span class="hp-aside">{weekWords(props.now)}</span>
+      </div>
+      {shown.kind === "failed" && (
+        <p class="hp-empty">The routines could not be read.</p>
+      )}
+      {empty && (
+        <p class="hp-empty">
+          None yet. A job that logs on a schedule is offered on the Learning
+          page once it has run for two weeks.
+        </p>
+      )}
+      {body !== null && !empty && (
+        <ul>
+          {body.routines.map((routine) => (
+            <Row
+              key={routine.id}
+              routine={routine}
+              now={props.now}
+              editing={editing === routine.id}
+              onEdit={(open) => {
+                setEditing(open ? routine.id : null);
+              }}
+              onChanged={reload}
+            />
+          ))}
+          {body.offered.map((offered) => (
+            <li
+              key={`offered-${String(offered.suggestion_id)}`}
+              class="hp-routine"
+            >
+              <span>
+                <b>
+                  {offered.name}, {cadence(offered.schedule)}
+                </b>
+                <small>Offered on the Learning page</small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

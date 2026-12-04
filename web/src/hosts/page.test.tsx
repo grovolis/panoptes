@@ -139,6 +139,50 @@ function lanes(marks: Record<number, Record<number, string>> = {}) {
   };
 }
 
+const ROUTINES = {
+  body: {
+    from_ms: at(27, 0),
+    now_ms: NOW,
+    routines: [
+      {
+        id: 7,
+        name: "Vacuum",
+        stream: { id: 8, name: "vacuum" },
+        schedule: {
+          period_minutes: 1440,
+          weekdays: 127,
+          phase_minute: 210,
+          tolerance_minutes: 5,
+        },
+        usual_minutes: 1,
+        long_minutes: 1,
+        on_miss: "digest",
+        runs: [27, 28, 29, 30, 1, 2, 3].map((d) => ({
+          slot_ms: at(d, 3, 30),
+          start_ms: at(d, 3, 30),
+          end_ms: at(d, 3, 31),
+          state: "ok",
+        })),
+        last_run: null,
+        issue: null,
+      },
+    ],
+    offered: [
+      {
+        suggestion_id: 4,
+        name: "Backup",
+        stream: { id: 2, name: "backup" },
+        schedule: {
+          period_minutes: 1440,
+          weekdays: 127,
+          phase_minute: 19 * 60 + 10,
+          tolerance_minutes: 10,
+        },
+      },
+    ],
+  },
+};
+
 const CHANGES = {
   body: {
     changes: [
@@ -220,6 +264,11 @@ async function openAt(path: string, routes: Routes = {}) {
         },
       },
       "GET /api/sources/1/changes": CHANGES,
+      "GET /api/sources/1/routines": ROUTINES,
+      "GET /api/sources/2/routines": {
+        body: { from_ms: at(27, 0), now_ms: NOW, routines: [], offered: [] },
+      },
+      "GET /api/sources/3/routines": { status: 500, body: { detail: "Busy." } },
       "GET /api/sources/2/changes": { body: { changes: [] } },
       "GET /api/sources/3/changes": { status: 500, body: { detail: "Busy." } },
       ...routes,
@@ -516,4 +565,69 @@ test("the page keeps to the window on a phone: the table scrolls inside its box"
   expect(plain).toMatch(
     /@media \(max-width: 1180px\) \{ \.hp-split \{ grid-template-columns: minmax\(0, 1fr\); \}/,
   );
+});
+
+test("the routines it has learned are listed with their dots, then those offered", async () => {
+  await openAt("/hosts");
+  const items = await vi.waitFor(() => {
+    const found = [...host().querySelectorAll(".hp-routines li")];
+    expect(found).toHaveLength(2);
+    return found;
+  });
+  expect(items.map((li) => li.textContent)).toEqual([
+    "Vacuum, every night at 03:30Ran 7 of the last 7 nights",
+    "Backup, every evening at about 19:10Offered on the Learning page",
+  ]);
+  expect(
+    within(host()).getByRole("img", { name: "Ran on 7 of the last 7 days" }),
+  ).toBeInTheDocument();
+});
+
+test("a routine is renamed, told at once of a miss, and forgotten", async () => {
+  const fetched = await openAt("/hosts", {
+    "PATCH /api/routines/7": { status: 204 },
+    "DELETE /api/routines/7": { status: 204 },
+  });
+  fireEvent.click(
+    await within(host()).findByRole("button", {
+      name: "Vacuum, every night at 03:30",
+    }),
+  );
+  fireEvent.input(within(host()).getByLabelText("Name"), {
+    target: { value: "Nightly vacuum" },
+  });
+  fireEvent.change(within(host()).getByLabelText("When a run does not come"), {
+    target: { value: "alert" },
+  });
+  fireEvent.click(within(host()).getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => {
+    expect(fetched.calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      name: "Nightly vacuum",
+      on_miss: "alert",
+    });
+  });
+  fireEvent.click(
+    await within(host()).findByRole("button", {
+      name: "Vacuum, every night at 03:30",
+    }),
+  );
+  fireEvent.click(
+    within(host()).getByRole("button", { name: "Forget this routine" }),
+  );
+  await vi.waitFor(() => {
+    expect(fetched.calls.some((c) => c.method === "DELETE")).toBe(true);
+  });
+});
+
+test("a host without routines says so, and one whose routines fail says that", async () => {
+  await openAt("/hosts/2");
+  expect(
+    await within(host()).findByText(
+      /^None yet\. A job that logs on a schedule/,
+    ),
+  ).toBeInTheDocument();
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(
+    await within(host()).findByText("The routines could not be read."),
+  ).toBeInTheDocument();
 });
