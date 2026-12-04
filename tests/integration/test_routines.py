@@ -13,8 +13,8 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.learning.routines import KIND, ROUTINES, SKIPPED
 from panoptes.pipeline.bursts import WHOLE, Gather
-from panoptes.store.bursts import add_bursts
 from panoptes.store import routines as routine_store
+from panoptes.store.bursts import add_bursts
 from panoptes.store.notify import set_notification_settings
 from panoptes.store.pipeline import save_last_event
 from panoptes.store.settings import set_pipeline_settings

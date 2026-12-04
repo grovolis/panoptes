@@ -68,19 +68,60 @@ def _usable(name: str) -> bool:
     return len(name) >= MIN_NAME_CHARS and not name.isdigit()
 
 
-def names_in(texts: Iterable[str], hosts: Mapping[int, str]) -> set[int]:
+_BEFORE = r"(?<![a-z0-9_\-])"
+_AFTER = r"(?![a-z0-9_\-])"
+_WORD = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+@dataclass(frozen=True)
+class HostNames:
+    """The usable names of the hosts as one pattern, compiled once for every text judged."""
+
+    # Zero-width, so that it finds a name at every place one begins, overlapping or not.
+    pattern: re.Pattern[str] | None
+    hosts: Mapping[str, frozenset[int]]
+    # The shorter names a match of a longer one also is, as `db-1` is of `db-1.lan`: the
+    # pattern takes one name at each place, the longest first.
+    within: Mapping[str, tuple[str, ...]]
+
+
+def host_names(hosts: Mapping[int, str]) -> HostNames:
+    by_name: dict[str, set[int]] = {}
+    for host, name in hosts.items():
+        if _usable(name):
+            by_name.setdefault(name.lower(), set()).add(host)
+    if not by_name:
+        return HostNames(None, {}, {})
+    names = sorted(by_name, key=lambda n: (-len(n), n))
+    alternation = "|".join(re.escape(name) for name in names)
+    within = {
+        name: tuple(
+            other
+            for other in names
+            if len(other) < len(name) and name.startswith(other) and name[len(other)] not in _WORD
+        )
+        for name in names
+    }
+    return HostNames(
+        re.compile(rf"{_BEFORE}(?=({alternation}){_AFTER})"),
+        {name: frozenset(ids) for name, ids in by_name.items()},
+        within,
+    )
+
+
+def names_in(texts: Iterable[str], hosts: Mapping[int, str] | HostNames) -> set[int]:
     """The hosts, by id, whose names appear in `texts` as a whole word, case aside: no letter,
     digit, `-` or `_` directly before or after, though a `.` may follow, as in `db-1.lan`."""
-    usable = {host: name for host, name in hosts.items() if _usable(name)}
-    if not usable:
+    found_names = hosts if isinstance(hosts, HostNames) else host_names(hosts)
+    if found_names.pattern is None:
         return set()
     joined = "\n".join(texts).lower()
-    found = set()
-    for host, name in usable.items():
-        pattern = rf"(?<![a-z0-9_\-]){re.escape(name.lower())}(?![a-z0-9_\-])"
-        if re.search(pattern, joined):
-            found.add(host)
-    return found
+    seen: set[str] = set()
+    for match in found_names.pattern.finditer(joined):
+        name = match.group(1)
+        seen.add(name)
+        seen.update(found_names.within[name])
+    return {host for name in seen for host in found_names.hosts[name]}
 
 
 def begins_again(last_seen_ms: int, first_line_ms: int, *, flapping: bool) -> bool:

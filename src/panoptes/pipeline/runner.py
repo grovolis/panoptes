@@ -402,9 +402,15 @@ async def _tell_stories(engine: AsyncEngine, tally: _Tally, now_ms: int) -> None
     """Judge what began in the pass once every source is read, since the rule groups issues across
     hosts, and say which stories are over. A failure costs the pass its stories and nothing else."""
     try:
+        # The names each issue holds are found in a thread, and before the write transaction
+        # opens, as a batch's text is, since a cascade can bring many issues at once.
+        async with engine.connect() as conn:
+            wanted = set(tally.began) | set(await stories.first_pass_ids(conn, now_ms=now_ms))
+            texts = await stories.read_texts(conn, wanted, now_ms=now_ms)
+        named = await asyncio.to_thread(stories.name_hosts, texts)
         async with engine.begin() as conn:
-            tally.grew = await stories.first_pass(conn, now_ms=now_ms)
-            tally.grew |= await stories.judge_began(conn, tally.began, now_ms=now_ms)
+            tally.grew = await stories.first_pass(conn, now_ms=now_ms, named=named)
+            tally.grew |= await stories.judge_began(conn, tally.began, now_ms=now_ms, named=named)
             await stories.settle(conn, now_ms=now_ms)
     except Exception as exc:
         tally.errors.append(f"Stories were not told. {_sentence(exc, 'the stories')}")

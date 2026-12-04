@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, sign_in
 from panoptes.db import schema
+from panoptes.pipeline.stories import names_in
 from panoptes.store import stories
 from panoptes.store.housekeeping import housekeep
 from seed import DAY, MIN, Seed
@@ -310,3 +311,34 @@ async def test_a_storys_words_are_written_at_most_twice(seed: Seed) -> None:
     d = await began(seed, web, "d", t + 3 * MIN)
     await judge(seed, d)
     assert await wanted() == []
+
+
+async def test_the_hosts_an_issue_names_are_worked_once_for_each_issue(
+    seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = await seed.source("web-1")
+    await seed.source("db-1")
+    t = seed.now_ms - 60 * MIN
+    ids = [await began(seed, web, f"lost db-1 ({n})", t + n * 1_000) for n in range(30)]
+    calls = 0
+
+    def counted(texts: Any, hosts: Any) -> set[int]:
+        nonlocal calls
+        calls += 1
+        return names_in(texts, hosts)
+
+    monkeypatch.setattr(stories, "names_in", counted)
+    async with seed.engine.connect() as conn:
+        texts = await stories.read_texts(conn, ids, now_ms=seed.now_ms)
+    named = stories.name_hosts(texts)
+    assert calls == 30
+    async with seed.engine.begin() as conn:
+        assert await stories.judge_began(conn, ids, now_ms=seed.now_ms, named=named) == {1}
+    assert calls == 30
+    # Without them, each issue's are worked once in the transaction, not once for each issue
+    # judged beside it.
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.delete(schema.stories))
+        assert await stories.judge_began(conn, ids, now_ms=seed.now_ms) == {2}
+    assert calls == 60
+    assert len(await members(seed)) == 30

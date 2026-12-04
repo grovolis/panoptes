@@ -6,7 +6,7 @@ begins again leaves its story without anything being written.
 """
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,9 +30,11 @@ from panoptes.pipeline.stories import (
     LOOKBACK_MS,
     TOGETHER_MS,
     Began,
+    HostNames,
     Join,
     Member,
     Story,
+    host_names,
     judge,
     names_in,
     story_title,
@@ -152,8 +154,96 @@ async def _late_candidates(conn: AsyncConnection, onset_ms: int) -> list[Story]:
     ]
 
 
+@dataclass(frozen=True)
+class Texts:
+    """What the hosts an issue names are found in: its title and samples, and the names of the
+    hosts, read before the pass's write transaction opens."""
+
+    hosts: dict[int, str]
+    texts: dict[int, list[str]]
+    host_of: dict[int, int]
+
+
+def _spans(onsets: Iterable[int]) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for onset in sorted(onsets):
+        lo, hi = onset - TOGETHER_MS, onset + TOGETHER_MS
+        if spans and lo <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], hi)
+        else:
+            spans.append((lo, hi))
+    return spans
+
+
+async def read_texts(conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int) -> Texts:
+    """The texts of `issue_ids` and of every issue that began around one of them, which are the
+    issues judging them reads the names of."""
+    hosts = await _hosts(conn)
+    if not issue_ids:
+        return Texts(hosts, {}, {})
+    c = issues.c
+    began = [
+        _issue(row)
+        for row in await conn.execute(_issue_query(now_ms).where(c.id.in_(list(set(issue_ids)))))
+    ]
+    judged = [issue for issue in began if not issue.left_out]
+    if not judged:
+        return Texts(hosts, {}, {})
+    spans = _spans(issue.onset_ms for issue in judged)
+    wanted = {issue.id: issue for issue in judged}
+    for start in range(0, len(spans), _SPANS):
+        rows = await conn.execute(
+            _issue_query(now_ms).where(
+                or_(*(c.onset_ms.between(lo, hi) for lo, hi in spans[start : start + _SPANS]))
+            )
+        )
+        for row in rows:
+            issue = _issue(row)
+            if not issue.left_out:
+                wanted[issue.id] = issue
+    return Texts(
+        hosts, await _texts(conn, wanted.values()), {i.id: i.source_id for i in wanted.values()}
+    )
+
+
+def name_hosts(found: Texts) -> dict[int, frozenset[int]]:
+    """The hosts each issue names, worked once for each issue with one pattern for every name.
+    A host naming itself, as a container's lines often do, is no link to anything."""
+    compiled = host_names(found.hosts)
+    return {
+        i: frozenset(names_in(texts, compiled) - {found.host_of[i]})
+        for i, texts in found.texts.items()
+    }
+
+
+# Ranges of onsets in one query, well under SQLite's limit on a statement's terms.
+_SPANS = 200
+
+
+@dataclass
+class _Names:
+    """The hosts each issue names, as worked before the transaction, and for an issue that began
+    since, worked here once."""
+
+    hosts: dict[int, str]
+    known: dict[int, frozenset[int]]
+    compiled: HostNames | None = None
+
+    async def of(
+        self, conn: AsyncConnection, wanted: Sequence[_Issue]
+    ) -> dict[int, frozenset[int]]:
+        missing = [issue for issue in wanted if issue.id not in self.known]
+        if missing:
+            if self.compiled is None:
+                self.compiled = host_names(self.hosts)
+            host_of = {issue.id: issue.source_id for issue in missing}
+            for i, texts in (await _texts(conn, missing)).items():
+                self.known[i] = frozenset(names_in(texts, self.compiled) - {host_of[i]})
+        return {issue.id: self.known[issue.id] for issue in wanted}
+
+
 async def _judge_one(
-    conn: AsyncConnection, issue: _Issue, hosts: dict[int, str], now_ms: int
+    conn: AsyncConnection, issue: _Issue, names: _Names, now_ms: int
 ) -> int | None:
     c = issues.c
     already = await conn.scalar(
@@ -174,12 +264,7 @@ async def _judge_one(
         )
     ]
     around = [other for other in around if not other.left_out]
-    host_of = {other.id: other.source_id for other in (issue, *around)}
-    # A host naming itself, as a container's lines often do, is no link to anything.
-    named = {
-        i: frozenset(names_in(t, hosts) - {host_of[i]})
-        for i, t in (await _texts(conn, [issue, *around])).items()
-    }
+    named = await names.of(conn, [issue, *around])
     their_story = await _story_of(conn, [other.id for other in around])
     others = [
         Began(o.id, o.source_id, o.onset_ms, named[o.id], their_story.get(o.id)) for o in around
@@ -237,36 +322,54 @@ async def _add_member(
 
 
 async def judge_began(
-    conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int
+    conn: AsyncConnection,
+    issue_ids: Collection[int],
+    *,
+    now_ms: int,
+    named: Mapping[int, frozenset[int]] | None = None,
 ) -> set[int]:
     """Judge each issue at its present onset, earliest first, so that a cascade chains as it
-    unrolled; return the stories an issue joined or formed. An issue gone since is skipped."""
+    unrolled; return the stories an issue joined or formed. An issue gone since is skipped.
+    `named` is what `name_hosts` worked out before the transaction opened; an issue it lacks has
+    its names worked here."""
     if not issue_ids:
         return set()
     rows = await conn.execute(_issue_query(now_ms).where(issues.c.id.in_(list(set(issue_ids)))))
     began = sorted((_issue(row) for row in rows), key=lambda i: (i.onset_ms, i.id))
-    hosts = await _hosts(conn)
+    names = _Names(await _hosts(conn), dict(named or {}))
     joined: set[int] = set()
     for issue in began:
         if issue.left_out:
             continue
-        story_id = await _judge_one(conn, issue, hosts, now_ms)
+        story_id = await _judge_one(conn, issue, names, now_ms)
         if story_id is not None:
             joined.add(story_id)
     return joined
 
 
-async def first_pass(conn: AsyncConnection, *, now_ms: int) -> set[int]:
+async def first_pass_ids(conn: AsyncConnection, *, now_ms: int) -> list[int]:
+    """The issues the first pass after the upgrade judges, none once it has run."""
+    marked = await conn.scalar(select(settings.c.key).where(settings.c.key == FIRST_PASS_KEY))
+    if marked is None:
+        return []
+    c = issues.c
+    return list(
+        await conn.scalars(
+            select(c.id).where(c.status != _RESOLVED, c.onset_ms >= now_ms - LOOKBACK_MS)
+        )
+    )
+
+
+async def first_pass(
+    conn: AsyncConnection, *, now_ms: int, named: Mapping[int, frozenset[int]] | None = None
+) -> set[int]:
     """Once after the upgrade that brought stories: judge the open issues that began in the last
     day, so that the page has its stories at once."""
     marked = await conn.scalar(select(settings.c.key).where(settings.c.key == FIRST_PASS_KEY))
     if marked is None:
         return set()
-    c = issues.c
-    ids = await conn.scalars(
-        select(c.id).where(c.status != _RESOLVED, c.onset_ms >= now_ms - LOOKBACK_MS)
-    )
-    joined = await judge_began(conn, list(ids), now_ms=now_ms)
+    ids = await first_pass_ids(conn, now_ms=now_ms)
+    joined = await judge_began(conn, ids, now_ms=now_ms, named=named)
     await conn.execute(delete(settings).where(settings.c.key == FIRST_PASS_KEY))
     return joined
 
@@ -521,9 +624,9 @@ async def to_word(
     ids = list(await conn.scalars(wanted))
     views = {v.id: v for v in await _views(conn, ids, created_ms)}
     rows = await conn.execute(
-        select(s.id, s.written_members).where(s.id.in_(ids)).order_by(
-            s.began_ms.desc(), s.id.desc()
-        )
+        select(s.id, s.written_members)
+        .where(s.id.in_(ids))
+        .order_by(s.began_ms.desc(), s.id.desc())
     )
     found = []
     for row in rows:

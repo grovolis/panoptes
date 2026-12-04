@@ -11,6 +11,7 @@ from panoptes.pipeline.stories import (
     Member,
     Story,
     begins_again,
+    host_names,
     judge,
     names_in,
     story_title,
@@ -229,3 +230,29 @@ def test_the_hubs_title_names_the_hosts() -> None:
     assert (
         story_title(4, ["web-1", "db-1", "nas"]) == "4 issues began together on web-1, db-1 and nas"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "hosts", "expected"),
+    [
+        ("reached db-1.lan", {1: "db-1", 2: "db-1.lan"}, {1, 2}),
+        ("reached db-1 then db-1.lan", {1: "db-1.lan", 2: "db-1"}, {1, 2}),
+        ("living room is down", {1: "living", 2: "living room"}, {1, 2}),
+        ("living-room is down", {1: "living", 2: "living room"}, set()),
+        ("DB-1 and Db-1", {1: "db-1", 2: "DB-1"}, {1, 2}),
+        ("web-10 only", {1: "web-1", 2: "web-10"}, {2}),
+    ],
+    ids=[
+        "a name within a longer one",
+        "both apart",
+        "a space after",
+        "a dash after",
+        "case",
+        "a longer name",
+    ],
+)
+def test_names_that_overlap_are_each_found(
+    text: str, hosts: dict[int, str], expected: set[int]
+) -> None:
+    assert names_in([text], hosts) == expected
+    assert names_in([text], host_names(hosts)) == expected
