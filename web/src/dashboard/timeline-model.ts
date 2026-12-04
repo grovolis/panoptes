@@ -202,7 +202,7 @@ const DAY_NAMES = [
 ];
 
 // Today by its time, else this week by its day, as the week's view says it.
-function resolvedWhen(ms: number, nowMs: number): string {
+export function resolvedWhen(ms: number, nowMs: number): string {
   const at = new Date(ms);
   const now = new Date(nowMs);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());

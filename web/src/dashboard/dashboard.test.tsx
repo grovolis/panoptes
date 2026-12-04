@@ -12,6 +12,7 @@ import { App } from "../app";
 import { clock, count } from "../format";
 import css from "../style.css?raw";
 import { navigate } from "../router";
+import { resolvedWhen } from "./timeline-model";
 import {
   authState,
   fill,
@@ -277,6 +278,33 @@ function maintenanceWindow(overrides: Body = {}): Body {
   };
 }
 
+function handled(extra: Body = {}): Reply {
+  return {
+    body: {
+      first_hour_ms: Date.now() - 23 * H,
+      hours: 24,
+      alerts: [],
+      windows: [],
+      ...extra,
+    },
+  };
+}
+
+function alerted(overrides: Body = {}): Body {
+  return {
+    id: 7,
+    title: "certificate expires in <n> days",
+    topic: "Certificate for mail.example.org expires in 3 days",
+    kind: "log",
+    status: "resolved",
+    resolved_ms: Date.now() - 2 * H,
+    role: "sent",
+    source: { id: 2, name: "web-1" },
+    stream: { id: 5, name: "caddy" },
+    ...overrides,
+  };
+}
+
 function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
   window.history.replaceState(null, "", "/");
   const fetched = stubApi({
@@ -289,6 +317,7 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
     "GET /api/sources/lanes": lanes(),
     "GET /api/maintenance": { body: { windows: [] } },
     "GET /api/timeline": timeline(),
+    "GET /api/handled": handled(),
     ...extra,
   });
   render(<App />);
@@ -1113,6 +1142,77 @@ test("the day's figures say what can wait for the digest and what left the netwo
       "Only the 436 new patterns left your network, at a cost of $0.14.",
     ),
   ).toBeInTheDocument();
+});
+
+test("handled today lists the windows and the alerts whose issues resolved, newest first", async () => {
+  const now = Date.now();
+  open(dashboard(), {
+    "GET /api/handled": handled({
+      alerts: [
+        {
+          id: 3,
+          at_ms: now - 10 * MIN,
+          sent_ms: now - 9 * MIN,
+          issues: [alerted({ id: 9, status: "open", resolved_ms: null })],
+        },
+        {
+          id: 2,
+          at_ms: now - 5 * H,
+          sent_ms: now - 5 * H,
+          issues: [alerted()],
+        },
+        {
+          id: 1,
+          at_ms: now - 8 * H,
+          sent_ms: null,
+          issues: [
+            alerted({ id: 11, topic: null, title: "Queue backed up" }),
+            alerted({ id: 12, role: "cool_down", resolved_ms: now - 6 * H }),
+          ],
+        },
+      ],
+      windows: [
+        {
+          id: 4,
+          start_ms: now - 3 * H,
+          end_ms: now - 3 * H + 18 * MIN,
+          holds_until_ms: now - 2 * H,
+          settled: true,
+          events: [
+            {
+              kind: "ha_updated",
+              words: "Home Assistant updated",
+              source_id: 3,
+              host: "Home Assistant",
+              at_ms: now - 3 * H + 4 * MIN,
+            },
+          ],
+          more_events: 0,
+          began: 123,
+          stopped: 123,
+          still: 0,
+          words: "Home Assistant updated",
+        },
+      ],
+    }),
+  });
+  const day = await screen.findByRole("region", {
+    name: "Handled today without you",
+  });
+  const rows = await within(day).findAllByRole("button");
+  expect(rows.map((r) => r.textContent)).toEqual([
+    `${clock(now - 3 * H + 4 * MIN, now)}Home Assistant updated123 issues began and stopped with it. No alert.`,
+    `${clock(now - 5 * H, now)}Alert sent: certificate for mail.example.org expires in 3 daysResolved ${resolvedWhen(now - 2 * H, now)}.`,
+    `${clock(now - 8 * H, now)}Alert sent: queue backed up and 1 moreAll resolved by ${resolvedWhen(now - 2 * H, now)}.`,
+  ]);
+  fireEvent.click(rows[1] as HTMLElement);
+  await vi.waitFor(() => {
+    expect(window.location.search).toBe("?issue=7");
+  });
+  fireEvent.click(rows[0] as HTMLElement);
+  await vi.waitFor(() => {
+    expect(window.location.search).toBe("?window=4");
+  });
 });
 
 test("without a model the day says so in place of what left the network", async () => {

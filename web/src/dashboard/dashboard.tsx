@@ -11,7 +11,7 @@ import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
 import type { RunTiming } from "../run";
 import { Button, ErrorAlert, messageOf, PageHead, Select, State } from "../ui";
 import { Chosen } from "./chosen";
-import { Day } from "./day";
+import { Day, useHandled } from "./day";
 import { useLanes } from "./hosts";
 import { Timeline, useTimeline } from "./timeline";
 import { type Range, rangeHours } from "./timeline-model";
@@ -470,6 +470,7 @@ export function Dashboard(props: {
   const { lanes } = useLanes(24, round);
   const { timeline, failed } = useTimeline(round, rangeHours(range, now));
   const windows = useMaintenance(range);
+  const handled = useHandled(round);
   const [network, setNetwork] = useState("");
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
@@ -585,7 +586,12 @@ export function Dashboard(props: {
                 void load();
               }}
             />
-            <Day body={loaded.body} now={now} />
+            <Day
+              body={loaded.body}
+              handled={handled}
+              now={now}
+              onChoose={choose}
+            />
           </div>
         </>
       )}

@@ -2718,6 +2718,48 @@ textarea.input {
   font-weight: 400;
 }
 
+.ov-handled {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ov-handled li button {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ov-handled li button:hover {
+  background: var(--raised);
+}
+
+/* The raised ground is the panel's own in the light. */
+@media (prefers-color-scheme: light) {
+  .ov-handled li button:hover {
+    background: var(--sunk);
+  }
+}
+
+.ov-handled time,
+.ov-handled small {
+  color: var(--ink2);
+}
+
+.ov-handled small {
+  display: block;
+  font-size: 13px;
+}
+
 .ov-waits {
   display: flex;
   flex-wrap: wrap;
