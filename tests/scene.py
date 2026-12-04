@@ -1112,6 +1112,16 @@ _FILLERS = {
 }
 
 
+# The services of each host that what can wait comes from.
+_TROUBLED = {
+    "db-1": ("postgres", "replica"),
+    "web-1": ("app", "worker"),
+    "Home Assistant": ("bluetooth proxy",),
+    "build-1": ("runner-1",),
+    "files-1": ("nextcloud",),
+}
+
+
 async def _fillers(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
     today = now - _SINCE_MIDNIGHT
@@ -1126,8 +1136,11 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
         ]
         # Only what logged today can have said any of it.
         places = [p for p in scene.streams if p.startswith(host + "/") and _logs_today(now, p)]
+        # What can wait comes from services that had trouble earlier in the month, as small
+        # trouble gathers where the large is, so that most services had none.
+        troubled = [f"{host}/{name}" for name in _TROUBLED[host]]
         for n, (part, (title, summary)) in enumerate(said[: waiting + aside]):
-            place = places[n % len(places)]
+            place = troubled[n % len(troubled)] if n < waiting else places[n % len(places)]
             action = "none"
             if n < waiting:
                 # Seen today and quiet for an hour or more, which is what can wait, and before the
