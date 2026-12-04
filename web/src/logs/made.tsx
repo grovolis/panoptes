@@ -23,6 +23,50 @@ export type Fold = {
   ignored: number;
 };
 
+// The patterns and their sum once a live read's are added: a tail's answer
+// counts only the lines it read, so a pattern seen before keeps when it was
+// first seen and adds its lines, and one not seen before joins the list.
+export function followed(
+  was: { patterns: Pattern[]; fold: Fold | null },
+  added: { patterns?: Pattern[]; fold?: Fold },
+): { patterns: Pattern[]; fold: Fold | null } {
+  const found = added.patterns ?? [];
+  if (found.length === 0 && added.fold === undefined) return was;
+  const known = new Map(was.patterns.map((p) => [p.fingerprint, p]));
+  const isIssue = (p: Pattern) => p.made.kind === "issue";
+  let fresh = 0;
+  let inIssue = 0;
+  for (const p of found) {
+    const old = known.get(p.fingerprint);
+    if (old === undefined) {
+      fresh += 1;
+      inIssue += isIssue(p) ? 1 : 0;
+      known.set(p.fingerprint, p);
+      continue;
+    }
+    inIssue += (isIssue(p) ? 1 : 0) - (isIssue(old) ? 1 : 0);
+    known.set(p.fingerprint, {
+      ...p,
+      lines: old.lines + p.lines,
+      level:
+        old.level === null || (p.level !== null && p.level > old.level)
+          ? p.level
+          : old.level,
+      first_seen_ms: old.first_seen_ms ?? p.first_seen_ms,
+    });
+  }
+  const fold =
+    was.fold === null || added.fold === undefined
+      ? (was.fold ?? added.fold ?? null)
+      : {
+          lines: was.fold.lines + added.fold.lines,
+          patterns: was.fold.patterns + fresh,
+          in_issue: Math.max(0, was.fold.in_issue + inIssue),
+          ignored: was.fold.ignored + added.fold.ignored,
+        };
+  return { patterns: [...known.values()], fold };
+}
+
 export type LineIssue = { name: string; level: number | null; needs: boolean };
 export type Named = {
   rules: Record<string, { note: string | null }>;

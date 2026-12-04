@@ -20,6 +20,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { followed, type Pattern, seenWords } from "./made";
 
 const MIN = 60_000;
 const MS = 1_000_000n;
@@ -606,6 +607,115 @@ test("logs live tail asks with after_ns, puts new lines on top and stops when hi
     await vi.advanceTimersByTimeAsync(9_000);
   });
   expect(reads()).toHaveLength(4);
+});
+
+test("following live keeps the patterns and the summary up to date", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const start = Date.now() - MIN;
+  open("/logs?stream=11&live=1&view=patterns", [
+    logs(
+      [
+        event(start, {
+          text: "WARNING: disk at 94%",
+          pattern: DISK,
+          made: { kind: "issue", issue: 7 },
+        }),
+      ],
+      {
+        patterns: [
+          pattern(DISK, {
+            text: "WARNING: disk at <n>",
+            level: 30,
+            last_ms: start,
+            made: { kind: "issue", issue: 7 },
+          }),
+        ],
+        fold: { lines: 1, patterns: 1, in_issue: 1, ignored: 0 },
+        issues: { "7": { name: "Disk nearly full", level: 30, needs: true } },
+      },
+    ),
+    logs(
+      [
+        event(start + 1, {
+          text: "WARNING: disk at 95%",
+          level: 40,
+          pattern: DISK,
+          made: { kind: "issue", issue: 7 },
+        }),
+        event(start + 2, {
+          text: "vacuum began",
+          pattern: VAC,
+          made: { kind: "new" },
+        }),
+      ],
+      {
+        patterns: [
+          pattern(DISK, {
+            text: "WARNING: disk at <n>",
+            level: 40,
+            first_seen_ms: null,
+            last_ms: start + 1,
+            made: { kind: "issue", issue: 7 },
+          }),
+          pattern(VAC, {
+            text: "vacuum began",
+            first_seen_ms: null,
+            last_ms: start + 2,
+            made: { kind: "new" },
+          }),
+        ],
+        fold: { lines: 2, patterns: 2, in_issue: 1, ignored: 0 },
+      },
+    ),
+    { hang: true },
+  ]);
+  const summary = await screen.findByText(/come down to|comes down to/);
+  expect(summary).toHaveTextContent("comes down to 1 pattern");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  await screen.findByText("vacuum began");
+  expect(screen.getByText(/come down to/).closest("p")).toHaveTextContent(
+    "3 lines in the last hour come down to 2 patterns. 1 of them belongs to an open issue.",
+  );
+  const rows = screen.getAllByRole("row").slice(1);
+  const cell = (row: Element | undefined, name: string) =>
+    row?.querySelector(`td.${name}`)?.textContent;
+  expect(rows.map((r) => cell(r, "lg-pat"))).toEqual([
+    "WARNING: disk at n",
+    "vacuum began",
+  ]);
+  // The disk pattern counts both its lines, keeps when it was first seen, and
+  // takes the higher level.
+  expect(cell(rows[0], "num")).toBe("2");
+  expect(cell(rows[0], "lg-seen")).toBe(
+    seenWords(Date.now() - 40 * 24 * H, Date.now()),
+  );
+  expect(cell(rows[0], "lg-plv")).toBe("Error");
+  expect(cell(rows[1], "num")).toBe("1");
+});
+
+test("a pattern that joins an issue while following is counted in it once", () => {
+  const was = {
+    patterns: [pattern(VAC, { made: { kind: "new" } })] as Pattern[],
+    fold: { lines: 4, patterns: 3, in_issue: 1, ignored: 2 },
+  };
+  expect(followed(was, { patterns: [] })).toBe(was);
+  const joined = followed(was, {
+    patterns: [
+      pattern(VAC, { made: { kind: "issue", issue: 9 } }),
+    ] as Pattern[],
+    fold: { lines: 1, patterns: 1, in_issue: 1, ignored: 0 },
+  });
+  expect(joined.fold).toEqual({
+    lines: 5,
+    patterns: 3,
+    in_issue: 2,
+    ignored: 2,
+  });
+  expect(joined.patterns.map((p) => [p.lines, p.made.kind])).toEqual([
+    [2, "issue"],
+  ]);
 });
 
 test("a live read in flight is never doubled", async () => {

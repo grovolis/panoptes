@@ -9,6 +9,7 @@ import { StreamOptions, useSources } from "../streams";
 import { ErrorAlert, messageOf, useTitle } from "../ui";
 import {
   type Fold,
+  followed,
   type Made,
   MadeWords,
   madeClasses,
@@ -268,6 +269,17 @@ function useLogs(choice: Choice, hidden: boolean) {
   const [sampled, setSampled] = useState(false);
   const [patterns, setPatterns] = useState<Pattern[]>([]);
   const [fold, setFold] = useState<Fold | null>(null);
+  // What a tail adds to, as of the last answer rather than the last render.
+  const patternsNow = useRef<Pattern[]>([]);
+  const foldNow = useRef<Fold | null>(null);
+  function keepPatterns(next: Pattern[]) {
+    patternsNow.current = next;
+    setPatterns(next);
+  }
+  function keepFold(next: Fold | null) {
+    foldNow.current = next;
+    setFold(next);
+  }
   const [rulesCut, setRulesCut] = useState(false);
   const [named, setNamed] = useState<Named>({ rules: {}, issues: {} });
   const start = useRef(0);
@@ -298,8 +310,8 @@ function useLogs(choice: Choice, hidden: boolean) {
     setDropped(false);
     setTailError(null);
     setSampled(false);
-    setPatterns([]);
-    setFold(null);
+    keepPatterns([]);
+    keepFold(null);
     setRulesCut(false);
     setNamed({ rules: {}, issues: {} });
     if (choice.stream === "") {
@@ -324,8 +336,8 @@ function useLogs(choice: Choice, hidden: boolean) {
       setMatched(answer.matched ?? answer.events.length);
       setCut(answer.cut ?? false);
       setSampled(answer.truncated && !(answer.cut ?? false));
-      setPatterns(answer.patterns ?? []);
-      setFold(answer.fold ?? null);
+      keepPatterns(answer.patterns ?? []);
+      keepFold(answer.fold ?? null);
       setRulesCut(answer.rules_cut_short ?? false);
       setNamed({ rules: answer.rules ?? {}, issues: answer.issues ?? {} });
       setState({ kind: "shown" });
@@ -356,6 +368,12 @@ function useLogs(choice: Choice, hidden: boolean) {
         rules: { ...was.rules, ...answer.rules },
         issues: { ...was.issues, ...answer.issues },
       }));
+      const merged = followed(
+        { patterns: patternsNow.current, fold: foldNow.current },
+        answer,
+      );
+      keepPatterns(merged.patterns);
+      keepFold(merged.fold);
       if (answer.truncated) setSkipped(true);
       if (answer.rules_cut_short === true) setRulesCut(true);
       if (answer.events.length > 0) {
