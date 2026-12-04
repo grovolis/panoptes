@@ -89,7 +89,6 @@ from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
     CAPS,
-    DAY_MS,
     DISMISS_MEMORY_MS,
     NotApplicable,
     Proposed,
@@ -111,7 +110,8 @@ from panoptes.triage.privacy import (
 logger = logging.getLogger(__name__)
 
 KIND = "reflection"
-# The `to_ms` of the last week decided.
+# The Monday on which the last week decided ends, in ISO form: a week is known by its date, since
+# a change of zone moves its instants by up to a day.
 SINCE = "learning.reflection_week"
 MAX_IDEAS = 5
 KEEP_DAYS = 14
@@ -120,8 +120,6 @@ MIN_ACTED = 2
 MIN_QUIETED = 2
 QUIET_SHARE = 0.5
 MIN_PINNED = 1
-# Less than a week, so that a week's end moved by a change of zone is still the week decided.
-WEEK_GAP_MS = 6 * DAY_MS
 
 JOB = "learning"
 # One request a week, up to the model's time-out.
@@ -269,7 +267,11 @@ def week_words(week: Week) -> str:
     return f"{first.day} {_MONTHS[first.month - 1]} to {last.day} {_MONTHS[last.month - 1]}"
 
 
-async def read_marker(conn: AsyncConnection) -> int | None:
+def _ends(week: Week) -> date:
+    return week.last + timedelta(days=1)
+
+
+async def read_marker(conn: AsyncConnection, zone: tzinfo) -> date | None:
     raw = (
         await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == SINCE))
     ).scalar()
@@ -277,15 +279,25 @@ async def read_marker(conn: AsyncConnection) -> int | None:
         held = None if raw is None else json.loads(raw)
     except ValueError, RecursionError:
         return None
-    return int_or_none(held)
+    if isinstance(held, str):
+        try:
+            return date.fromisoformat(held) if len(held) == 10 else None
+        except ValueError:
+            return None
+    # A marker from before held the week's end as an instant.
+    ended = int_or_none(held)
+    try:
+        return None if ended is None else datetime.fromtimestamp(ended / 1000, zone).date()
+    except OverflowError, OSError, ValueError:
+        return None
 
 
-def due(held: int | None, week: Week) -> bool:
-    return held is None or week.to_ms - held >= WEEK_GAP_MS
+def due(held: date | None, week: Week) -> bool:
+    return held is None or held < _ends(week)
 
 
 async def advance(conn: AsyncConnection, week: Week) -> None:
-    await set_setting(conn, SINCE, week.to_ms)
+    await set_setting(conn, SINCE, _ends(week).isoformat())
 
 
 async def retained(conn: AsyncConnection) -> bool:
@@ -772,7 +784,7 @@ class Reflection:
         async with engine.connect() as conn:
             zone = digest_zone_or_utc(await get_notification_settings(conn))
             week = week_before(now_ms, zone)
-            if not due(await read_marker(conn), week):
+            if not due(await read_marker(conn, zone), week):
                 return Produced()
             if not await retained(conn):
                 return Produced(skipped=SKIPPED)

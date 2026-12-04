@@ -6,7 +6,7 @@ is synthetic."""
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -68,6 +68,8 @@ LONDON = ZoneInfo("Europe/London")
 # Monday 7 December 2026, the night after the week of 30 November.
 NOW = instant(date(2026, 12, 7), time(3, 30), LONDON)
 WEEK = week_before(NOW, LONDON)
+# The marker of WEEK: the Monday it ends on.
+DECIDED = date(2026, 12, 7)
 
 
 @pytest.fixture
@@ -85,7 +87,8 @@ async def read(
     every = list(range(week.from_ms, week.to_ms, H))
     rows = [{"stream_id": stream, "hour_ms": hour} for hour in every[:hours]]
     async with engine.begin() as conn:
-        await conn.execute(sa.insert(schema.stream_read_hours), rows)
+        # Weeks of two zones can overlap.
+        await conn.execute(sa.insert(schema.stream_read_hours).prefix_with("OR IGNORE"), rows)
 
 
 async def watched(seed: Seed, name: str = "app", **values: Any) -> tuple[int, int]:
@@ -178,24 +181,43 @@ def test_the_week_is_bounded_by_local_midnights() -> None:
 
 def test_a_week_is_due_once() -> None:
     assert due(None, WEEK)
-    assert not due(WEEK.to_ms, WEEK)
-    assert due(WEEK.to_ms - 7 * DAY, WEEK)
-    # A change of zone can move the week's end by hours, never into a second week.
-    assert not due(WEEK.to_ms - 5 * DAY, WEEK)
+    assert not due(DECIDED, WEEK)
+    assert due(DECIDED - timedelta(days=7), WEEK)
+    assert not due(DECIDED + timedelta(days=7), WEEK)
 
 
-async def test_the_marker_moves_to_the_weeks_end(engine: AsyncEngine) -> None:
+async def test_the_marker_moves_to_the_monday_the_week_ends(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        assert await read_marker(conn) is None
+        assert await read_marker(conn, LONDON) is None
         await advance(conn, WEEK)
-        assert await read_marker(conn) == WEEK.to_ms
+        assert await read_marker(conn, LONDON) == DECIDED
+        raw = await conn.scalar(
+            sa.select(sa.cast(schema.settings.c.value, sa.Text)).where(
+                schema.settings.c.key == SINCE
+            )
+        )
+    assert raw is not None
+    assert json.loads(raw) == "2026-12-07"
 
 
-@pytest.mark.parametrize("raw", ["{not json", '"12"', "true", "1.5", "[1]"])
-async def test_a_marker_that_is_not_an_integer_is_none(engine: AsyncEngine, raw: str) -> None:
+async def test_a_marker_from_before_is_read_in_the_digests_zone(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO settings (key, value) VALUES (?, ?)", (SINCE, str(WEEK.to_ms))
+        )
+        assert await read_marker(conn, LONDON) == DECIDED
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["{not json", '"12"', '"2026-13-01"', '"2026-12-07T00:00"', "true", "1.5", "[1]", "9" * 30],
+)
+async def test_a_marker_that_is_neither_a_date_nor_an_integer_is_none(
+    engine: AsyncEngine, raw: str
+) -> None:
     async with engine.begin() as conn:
         await conn.exec_driver_sql("INSERT INTO settings (key, value) VALUES (?, ?)", (SINCE, raw))
-        assert await read_marker(conn) is None
+        assert await read_marker(conn, LONDON) is None
 
 
 async def test_retained_needs_two_weeks_of_runs_and_resolved_issues(engine: AsyncEngine) -> None:
@@ -612,9 +634,9 @@ async def statuses(engine: AsyncEngine) -> list[str]:
     return [row.status for row in await cards(engine)]
 
 
-async def marker(engine: AsyncEngine) -> int | None:
+async def marker(engine: AsyncEngine) -> date | None:
     async with engine.connect() as conn:
-        return await read_marker(conn)
+        return await read_marker(conn, LONDON)
 
 
 async def calls(engine: AsyncEngine) -> list[Any]:
@@ -738,7 +760,7 @@ async def test_a_week_gets_one_call_and_its_suggestions_are_offered(
     for row in (pin, add, forget):
         assert (row.status, row.source_id, row.stream_id) == ("open", source, stream)
         assert row.created_ms == NOW + 90_000
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_an_alert_pin_and_a_host_fact_have_their_own_words(
@@ -824,6 +846,65 @@ async def test_a_hub_down_on_monday_asks_on_wednesday_once(
     assert len(provider.requests) == 1
 
 
+WEST = ZoneInfo("Etc/GMT+12")
+EAST = ZoneInfo("Pacific/Kiritimati")
+
+
+async def test_a_zone_moved_east_by_a_day_still_asks_about_the_next_week(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Etc/GMT+12"})
+    source, stream, _ = await quietened(seed)
+    provider.script(reply(), reply())
+    first = instant(date(2026, 12, 7), time(3, 30), WEST)
+    await night(box, engine, first)
+    assert len(provider.requests) == 1
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Pacific/Kiritimati"})
+    later = instant(date(2026, 12, 14), time(3, 30), EAST)
+    following = week_before(later, EAST)
+    # Its end is 142 hours after the end of the week decided in the west.
+    assert following.to_ms - week_before(first, WEST).to_ms == 142 * H
+    await read(engine, stream, following)
+    await muted_alert(seed, source, stream, "app third", day=9)
+    await muted_alert(seed, source, stream, "app fourth", day=10)
+    await night(box, engine, later)
+    assert len(provider.requests) == 2
+    assert sent(provider, 1)["week"] == {"from": "2026-12-07", "to": "2026-12-13"}
+
+
+async def test_a_zone_moved_west_by_a_day_does_not_ask_twice(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Pacific/Kiritimati"})
+    await quietened(seed)
+    provider.script(reply())
+    first = instant(date(2026, 12, 7), time(3, 30), EAST)
+    await night(box, engine, first)
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Etc/GMT+12"})
+    for hours in range(6, 7 * 24, 6):
+        await night(box, engine, first + hours * H)
+    assert len(provider.requests) == 1
+
+
+async def test_a_marker_from_before_still_holds_the_week_decided(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await week_of_app(seed)
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO settings (key, value) VALUES (?, ?)", (SINCE, str(WEEK.to_ms))
+        )
+    await night(box, engine)
+    assert provider.requests == []
+
+
 async def test_dry_run_on_monday_waits_for_thursday_to_ask_about_the_same_week(
     engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
 ) -> None:
@@ -840,7 +921,7 @@ async def test_dry_run_on_monday_waits_for_thursday_to_ask_about_the_same_week(
         await night(box, engine, NOW + day * DAY)
     assert len(provider.requests) == 1
     assert sent(provider)["week"] == WEEK_SENT
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_a_week_capped_throughout_is_never_asked_about(
@@ -861,7 +942,7 @@ async def test_a_week_capped_throughout_is_never_asked_about(
     await night(box, engine, NOW + 7 * DAY)
     assert len(provider.requests) == 1
     assert sent(provider)["week"] == {"from": "2026-12-07", "to": "2026-12-13"}
-    assert await marker(engine) == following.to_ms
+    assert await marker(engine) == DECIDED + timedelta(days=7)
 
 
 async def _no_provider(engine: AsyncEngine, box: SecretBox) -> None:
@@ -932,7 +1013,7 @@ async def test_a_week_whose_resolved_issues_were_pruned_is_decided_unasked(
     assert produced.skipped is None
     assert read_ == []
     assert provider.requests == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_a_hub_that_keeps_resolved_issues_long_asks_after_housekeeping(
@@ -991,7 +1072,7 @@ async def test_a_full_hub_with_no_pin_or_fact_to_offer_is_decided_unasked(
     await night(box, engine)
     assert len(provider.requests) == int(asked)
     assert read_ == ([1] if asked else [])
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def _half_read(seed: Seed) -> None:
@@ -1023,7 +1104,7 @@ async def test_a_week_with_nothing_to_compare_sends_nothing_and_is_decided(
     assert produced.skipped is None
     assert read_ == []
     assert provider.requests == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 # --- what is refused -----------------------------------------------------------------------------
@@ -1051,7 +1132,7 @@ async def test_a_pin_the_week_does_not_support_is_dropped_and_logged_without_tex
     text = logged(caplog)
     assert "pin 1" in text
     assert "only noise" not in text
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_an_ordering_fact_is_refused_and_logged_without_text(
@@ -1166,7 +1247,7 @@ async def test_a_fact_already_known_or_already_offered_is_dropped(
     provider.script(reply(entry("fact", "s1", text=await held(seed, ids))))
     await night(box, engine)
     assert await cards(engine) == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 class Meddling:
@@ -1208,7 +1289,7 @@ async def test_a_forget_of_a_fact_edited_during_the_call_is_dropped(
     provider.script(reply(entry("forget", "f1")))
     await night(box, engine)
     assert await cards(engine) == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 def meddle(
@@ -1241,7 +1322,7 @@ async def test_a_pin_of_a_stream_pinned_by_hand_during_the_call_is_dropped(
     await night(box, engine)
     assert sent(provider)["hosts"][0]["streams"][0]["may_pin"] == "digest"
     assert await cards(engine) == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_an_alert_pin_made_during_the_call_withholds_the_digest_card(
@@ -1263,7 +1344,7 @@ async def test_an_alert_pin_made_during_the_call_withholds_the_digest_card(
     await night(box, engine)
     assert sent(provider)["hosts"][0]["streams"][0]["may_pin"] == "digest"
     assert await cards(engine) == []
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
 
 
 async def test_an_add_card_names_only_the_issues_the_model_was_shown(
@@ -1425,7 +1506,7 @@ async def test_an_unreadable_reply_moves_the_marker_and_keeps_the_open_cards(
     provider.script(RawText("not json at all"))
     await night(box, engine)
     assert await statuses(engine) == ["open"]
-    assert await marker(engine) == WEEK.to_ms
+    assert await marker(engine) == DECIDED
     [call] = await calls(engine)
     assert call.outcome == "invalid"
 
