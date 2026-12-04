@@ -211,6 +211,24 @@ test("says how many lines it does not show, and when there are more than it read
   ).toBeVisible();
 });
 
+test("the periods of older addresses open the nearest period that holds them", async () => {
+  for (const old of ["6h", "1d"]) {
+    const fetched = open(`/logs?stream=11&range=${old}`, logs([]));
+    const read = await waitFor(() => {
+      const [first] = fetched.to("GET /api/streams/11/logs");
+      expect(first).toBeDefined();
+      return first as Call;
+    });
+    const from = Number(query(read).from_ms);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(24 * H);
+    expect(Date.now() - from).toBeLessThan(24 * H + MIN);
+    expect(
+      screen.getByRole("button", { name: "24 hours", pressed: true }),
+    ).toBeInTheDocument();
+    cleanup();
+  }
+});
+
 function cleanupAndOpen(path: string, read: Reply) {
   cleanup();
   open(path, read);

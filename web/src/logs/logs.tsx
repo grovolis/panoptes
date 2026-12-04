@@ -78,6 +78,10 @@ const RANGES: [Range, string, string, number][] = [
   ["24h", "24 hours", "the last 24 hours", 1440 * MIN],
 ];
 const DEFAULT_RANGE: Range = "1h";
+// Periods the page offered before, by the one now offered that holds all of
+// it, so that an old link shows no fewer lines: six hours and a day both open
+// the last 24 hours, since an hour would leave most of six hours out.
+const OLD_RANGES: Record<string, Range> = { "6h": "24h", "1d": "24h" };
 const VIEWS: [View, string][] = [
   ["lines", "Lines"],
   ["patterns", "Patterns"],
@@ -125,7 +129,12 @@ function choiceOf(query: URLSearchParams): Choice {
   const windowed = from !== null && to !== null;
   return {
     stream: /^[1-9]\d{0,15}$/.test(stream) ? stream : "",
-    range: RANGES.find(([r]) => r === named)?.[0] ?? DEFAULT_RANGE,
+    range:
+      RANGES.find(([r]) => r === named)?.[0] ??
+      (named !== null && Object.hasOwn(OLD_RANGES, named)
+        ? OLD_RANGES[named]
+        : undefined) ??
+      DEFAULT_RANGE,
     from: windowed ? from : null,
     to: windowed ? to : null,
     q: (query.get("q") ?? "").slice(0, MAX_FILTER),
