@@ -97,7 +97,7 @@ These stay, and the prototypes are amended to them before they are frozen.
 - `--ink3` draws marks and never text. No uppercase labels.
 - WCAG 2.2 AA in both themes, with the contrast floors tested.
 
-These change, in `web/src/tokens.test.ts`, `web/src/test-helpers.ts` and `DESIGN.md`.
+These change, in `web/src/tokens.test.ts` and `web/src/test-helpers.ts`, and in `DESIGN.md`, which is kept outside the repository.
 
 - The token list gains four shades for cells and bars, and loses the watch window's own tokens when the lanes go.
 - The class names `side`, `row`, `rest`, `toggle` and `wait` are on the list of deleted classes. The prototypes use them, so they are renamed when the styles are carried over.
@@ -164,7 +164,7 @@ Each step is one pull request, tests first, with the side-by-side pictures in it
 10. Stories (7.1) and routines (7.2), each after its own design.
 11. `DESIGN.md`, the screenshots in `docs/images/` and the README's pictures.
 
-As built, step 11: `DESIGN.md`, the owner's local design record, which the repository does not hold, is rewritten from the built pages, with keyboard triage as built and the reference pages as the way a page's look is changed, and no longer says that keyboard triage and a split issues view need a decision. `make screenshots` pictures the overview with the disk's issue chosen and its panel, the Issues page opened on the disk's story, db-1 on the Hosts page with its changes and routines, the last hour of postgres on db-1 down to the disk's warning among the ignored connections, and the form to add a host, which `docs/agents.md` shows, apart from it; the README shows the hosts and the logs as well, and its words and those of `docs/notifications.md` no longer describe the lanes or the watch window.
+As built, step 11: `DESIGN.md`, which is kept outside the repository, was rewritten from the built pages, with keyboard triage as built and the reference pages as the way a page's look is changed, and no longer says that keyboard triage and a split issues view need a decision. `make screenshots` pictures the overview with the disk's issue chosen and its panel, the Issues page opened on the disk's story, db-1 on the Hosts page with its changes and routines, the last hour of postgres on db-1 down to the disk's warning among the ignored connections, and the form to add a host, which `docs/agents.md` shows, apart from it; the README shows the hosts and the logs as well, and its words and those of `docs/notifications.md` no longer describe the lanes or the watch window.
 
 ## 9. Not in this redesign
 
