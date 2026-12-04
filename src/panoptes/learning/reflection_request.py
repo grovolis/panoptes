@@ -70,9 +70,10 @@ handled now: "digest", "alert", "ignore", or null when the model's rating decide
 alerts its log problems delivered in the week, leaving out those Panoptes's fixed rules always \
 alert on), the "facts" about the stream, its "issues", and "more", how many of its issues were \
 left out. Each issue has a "title" (a log line with the parts that vary masked), a "topic" (a \
-short label of the underlying problem, written by a model), "severity" (how it was rated before \
-any pin, from a model's verdict and Panoptes's own checks: "alert", "digest" or "ignore", or null \
-when that is not known), "alerted" (true when an alert about it was delivered in the week) and \
+short label of the underlying problem, written by a model), "severity" (how it was last rated \
+before any pin, from a model's verdict and Panoptes's own checks, which may be a rating made after \
+the week: "alert", "digest" or "ignore", or null when that is not known), "alerted" (true when \
+an alert about it was delivered in the week) and \
 "did" (what the owner did with it in the week, in order: "muted", "ignored", "resolved", "pinned \
 alert", "pinned digest" or "pinned ignore" for the issue's own pin, or "unpinned"). The issues \
 are log problems only: crashes, restarts, failing health checks and the log lines Panoptes's \
