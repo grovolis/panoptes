@@ -75,12 +75,14 @@ jobs:
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
+          PASSED_RUNS: >-
+            [.workflow_runs[] | select(.head_sha == $ENV.GITHUB_SHA and .event == "push"
+            and .head_branch == "main" and .conclusion == "success")] | length
         run: |
           # gh writes an error's body to standard output, so a failed call is counted as none.
           if ! passed=$(gh api \
             "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" \
-            --jq '[.workflow_runs[] | select(.head_sha == $ENV.GITHUB_SHA and .event == "push"
-                    and .head_branch == "main" and .conclusion == "success")] | length'); then
+            --jq "$PASSED_RUNS"); then
             passed=0
           fi
           if [ "$passed" -gt 0 ]; then
