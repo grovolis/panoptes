@@ -237,6 +237,67 @@ async def test_where_it_hurts_holds_the_month_of_each_issue_not_set_aside(
     assert explained["seen"] == [(now - 5 * DAY + 3 * MIN - first) // H]
 
 
+async def test_where_it_hurts_joins_the_hours_of_what_a_window_explained(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    first = current_hour(seed) - (MONTH - 1) * H
+    host = await seed.source()
+    other = await seed.source("other")
+    replica = await seed.stream(host, "replica")
+    window = await seed.insert(
+        schema.maintenance_windows, start_ms=first - DAY, end_ms=now, limit_ms=now, settled_ms=now
+    )
+    await seed.insert(
+        schema.maintenance_events,
+        window_id=window,
+        source_id=host,
+        stream_id=replica,
+        kind="container_upgraded",
+        at_ms=first - DAY,
+        detected_ms=first - DAY,
+        detail={"name": "replica"},
+    )
+    spans = [
+        # From before the month into its third hour, twice, and then two hours later.
+        (first - 3 * H, first + 2 * H + MIN, replica, host),
+        (first - H, first + 2 * H + 2 * MIN, replica, host),
+        (first + 4 * H + MIN, first + 4 * H + 2 * MIN, replica, host),
+        # On no stream, of two hosts: the window's entry names the first one's.
+        (first + 7 * H, first + 7 * H + MIN, None, other),
+        (first + 9 * H, first + 9 * H + MIN, None, host),
+    ]
+    for n, (began, ended, stream, source) in enumerate(spans):
+        await seed.issue(
+            source,
+            stream,
+            f"fallout {n}",
+            status="resolved",
+            severity="digest",
+            first_seen_ms=began,
+            episode_started_ms=began,
+            last_seen_ms=ended,
+            resolved_ms=ended,
+            maintenance_id=window,
+        )
+    plain = await seed.issue(host, replica, "plain", status="open", severity="digest")
+    # Hours counted none, and hours after the current one, are not hours it was seen in.
+    await seen_in(seed, plain, 5, 1)
+    await seen_in(seed, plain, 3, count=0)
+    await seen_in(seed, plain, -1)
+
+    body = await got(signed_in, "/api/issues/trouble")
+    entries = [
+        (m["stream"], m["source"]["id"], m["issues"], m["seen"]) for m in body["maintenance"]
+    ]
+    assert entries == [
+        (None, other, 2, [7, 9]),
+        ({"id": replica, "name": "replica"}, host, 3, [0, 1, 2, 4]),
+    ]
+    [row] = body["issues"]
+    assert row["seen"] == [MONTH - 1 - 5, MONTH - 1 - 1]
+
+
 async def test_where_it_hurts_counts_what_it_does_not_hold(
     signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

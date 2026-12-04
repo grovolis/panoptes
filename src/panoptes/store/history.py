@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from sqlalchemy import and_, case, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issues, runs, sources, stream_hours, streams
+from panoptes.db.schema import issue_hours, issues, runs, sources, stream_hours, streams
 from panoptes.pipeline.lifecycle import Status
-from panoptes.store.activity import first_hour, row_hours, row_presence
+from panoptes.store.activity import first_hour, row_presence
 from panoptes.store.buckets import bucket_case
 from panoptes.store.lanes import HOUR_MS
 from panoptes.store.maintenance import window_words
@@ -49,13 +49,32 @@ async def issue_seen(
     existing = set(
         (await conn.execute(select(issues.c.id).where(issues.c.id.in_(wanted)))).scalars()
     )
-    counts = await row_hours(conn, wanted, now_ms, hours)
+    counted = await _counted_offsets(conn, wanted, first_hour(now_ms, hours), hours)
     held = await row_presence(conn, wanted, now_ms, hours)
     return {
-        issue_id: _offsets(held[issue_id] if issue_id in held else counts[issue_id])
+        issue_id: _offsets(held[issue_id]) if issue_id in held else counted.get(issue_id, [])
         for issue_id in wanted
         if issue_id in existing
     }
+
+
+async def _counted_offsets(
+    conn: AsyncConnection, ids: Sequence[int], first: int, hours: int
+) -> dict[int, list[int]]:
+    """Each issue's hours with a sighting, as offsets from `first`: one row for each issue rather
+    than one for each hour, since a month of a thousand issues is hundreds of thousands of hours."""
+    h = issue_hours.c
+    rows = await conn.execute(
+        select(h.issue_id, func.group_concat((h.hour_ms - first) // HOUR_MS))
+        .where(
+            h.issue_id.in_(list(ids)),
+            h.hour_ms >= first,
+            h.hour_ms <= first + (hours - 1) * HOUR_MS,
+            h.count > 0,
+        )
+        .group_by(h.issue_id)
+    )
+    return {issue_id: sorted(int(o) for o in offsets.split(",")) for issue_id, offsets in rows}
 
 
 @dataclass(frozen=True)
@@ -99,10 +118,10 @@ class Trouble:
     services: int
 
 
-def _span_offsets(first_ms: int, hours: int, start_ms: int, end_ms: int) -> list[int]:
-    begin = max(0, (start_ms - first_ms) // HOUR_MS)
-    end = min(hours - 1, (end_ms - first_ms) // HOUR_MS)
-    return list(range(begin, end + 1))
+def _span_hours(hours: int, began: int, ended: int) -> list[int]:
+    # SQLite divides toward zero where Python floors, which differs only before the first hour,
+    # and both are held to it.
+    return list(range(max(0, began), min(hours - 1, ended) + 1))
 
 
 async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Trouble:
@@ -176,20 +195,39 @@ async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Tro
 
     # Issues a window explained are many and brief, so each is taken from first to last sighting
     # rather than hour by hour.
+    # They are counted in SQL by the hours each spans, so that a month of them is a few rows.
+    began = (c.first_seen_ms - first) // HOUR_MS
+    ended = (c.last_seen_ms - first) // HOUR_MS
+    spans = (
+        select(
+            c.maintenance_id,
+            c.stream_id,
+            streams.c.name.label("stream_name"),
+            c.source_id,
+            sources.c.name.label("source_name"),
+            began.label("began"),
+            ended.label("ended"),
+            func.count().label("issues"),
+            func.min(c.id).label("lowest"),
+        )
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+        .where(seen_in, sources.c.enabled, c.maintenance_id.is_not(None))
+        .group_by(c.maintenance_id, c.stream_id, c.source_id, began, ended)
+        .order_by(c.maintenance_id, c.stream_id, func.min(c.id))
+    )
     explained: dict[tuple[int, int | None], tuple[Ref, Ref | None, set[int], list[int]]] = {}
-    for r in await conn.execute(
-        base.where(c.maintenance_id.is_not(None)).order_by(c.maintenance_id, c.stream_id, c.id)
-    ):
+    for r in await conn.execute(spans):
         key = (r.maintenance_id, r.stream_id)
         if key not in explained:
             stream = None if r.stream_id is None else Ref(r.stream_id, r.stream_name)
-            explained[key] = (Ref(r.source_id, r.source_name), stream, set(), [])
-        explained[key][2].update(_span_offsets(first, hours, r.first_seen_ms, r.last_seen_ms))
-        explained[key][3].append(r.id)
+            explained[key] = (Ref(r.source_id, r.source_name), stream, set(), [0])
+        explained[key][2].update(_span_hours(hours, r.began, r.ended))
+        explained[key][3][0] += r.issues
     words = await window_words(conn, {window_id for window_id, _ in explained})
     windows = [
-        TroubleWindow(window_id, words[window_id], source, stream, len(ids), sorted(hours_seen))
-        for (window_id, _), (source, stream, hours_seen, ids) in explained.items()
+        TroubleWindow(window_id, words[window_id], source, stream, n, sorted(hours_seen))
+        for (window_id, _), (source, stream, hours_seen, (n,)) in explained.items()
         if window_id in words
     ]
 
@@ -220,7 +258,17 @@ async def volume_by_source(
     for source_id, hour_ms, events in await conn.execute(
         select(streams.c.source_id, h.hour_ms, func.sum(h.events))
         .select_from(stream_hours.join(streams, streams.c.id == h.stream_id))
-        .where(h.hour_ms >= first, h.hour_ms <= first + (hours - 1) * HOUR_MS)
+        .where(
+            # By stream first, which the hours are keyed by, so that only the enabled sources'
+            # hours are read rather than every stream's.
+            h.stream_id.in_(
+                select(streams.c.id)
+                .join(sources, sources.c.id == streams.c.source_id)
+                .where(sources.c.enabled)
+            ),
+            h.hour_ms >= first,
+            h.hour_ms <= first + (hours - 1) * HOUR_MS,
+        )
         .group_by(streams.c.source_id, h.hour_ms)
     ):
         if source_id in found:
