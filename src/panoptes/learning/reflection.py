@@ -80,6 +80,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
 from panoptes.store.actions import set_stream_pin
 from panoptes.store.facts import Fact, all_facts, normalised
+from panoptes.store.housekeeping import resolved_pruned_before
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings, set_setting
@@ -288,6 +289,14 @@ async def retained(conn: AsyncConnection) -> bool:
     # back, which a shorter retention deletes.
     kept = await get_pipeline_settings(conn)
     return kept.keep_runs_days >= KEEP_DAYS and kept.keep_resolved_days >= KEEP_DAYS
+
+
+async def whole(conn: AsyncConnection, from_ms: int) -> bool:
+    """Whether every event from `from_ms` on is still held. An issue whose events were pruned was
+    resolved before the cutoff, so with the cutoff no later than the week's start none of the
+    week's events can be gone, whatever the retention was or is now."""
+    cutoff = await resolved_pruned_before(conn)
+    return cutoff is None or cutoff <= from_ms
 
 
 def _in_week(column: Any, week: Week) -> Any:
@@ -589,7 +598,9 @@ async def pin_premise(
         return calibration.CHANGED
     if await conn.scalar(select(s.id).where(s.id == stream_id, _stream_open())) is None:
         return PIN_IGNORED
-    if not await pin_stands(conn, stream_id, pin, from_ms=from_ms, to_ms=to_ms):
+    if not await whole(conn, from_ms) or not await pin_stands(
+        conn, stream_id, pin, from_ms=from_ms, to_ms=to_ms
+    ):
         return calibration.STALE
     return None
 
@@ -750,7 +761,9 @@ class Reflection:
                 return Produced()
             if not await retained(conn):
                 return Produced(skipped=SKIPPED)
-            gathered = await gather(conn, week, now_ms)
+            # A week whose record was pruned can never be whole again, and time not kept is not
+            # evidence, so it is decided without asking.
+            gathered = await gather(conn, week, now_ms) if await whole(conn, week.from_ms) else None
         if gathered is None:
             async with write_locked(engine) as conn:
                 await advance(conn, week)

@@ -54,6 +54,7 @@ from panoptes.model.spend import triage_gate
 from panoptes.store import facts as facts_store
 from panoptes.store.actions import set_stream_pin
 from panoptes.store.facts import MAX_FACTS
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.model import key_name, read_last_error, set_model_settings
 from panoptes.store.notify import set_notification_settings
 from panoptes.store.secrets import put_secret
@@ -893,6 +894,59 @@ async def test_without_a_model_or_history_the_night_is_skipped_with_a_sentence(
     assert await marker(engine) is None
 
 
+async def resolved_alert(seed: Seed, source: int, stream: int, title: str, day: int) -> None:
+    """An issue that alerted in the week, and that the owner then resolved."""
+    issue = await verdicted(seed, source, stream, title)
+    at_ms = WEEK.from_ms + day * DAY
+    await event(seed, issue, "alert_sent", at_ms)
+    await event(seed, issue, "resolved", at_ms + H, by="owner")
+    await seed.update(schema.issues, issue, status="resolved", resolved_ms=at_ms + H)
+
+
+async def kept_for(engine: AsyncEngine, days: int) -> None:
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": days})
+
+
+FRIDAY = NOW + 4 * DAY
+
+
+async def test_a_week_whose_resolved_issues_were_pruned_is_decided_unasked(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    # Five alerts: two muted, three resolved, which a 7-day retention prunes by Friday.
+    source, stream, _ = await quietened(seed)
+    for n in range(3):
+        await resolved_alert(seed, source, stream, f"app fixed {n}", day=n)
+    await kept_for(engine, 7)
+    assert (await night(box, engine)).skipped == SKIPPED
+    await housekeep(engine, FRIDAY)
+    await kept_for(engine, 14)
+    read_ = gate_reads(monkeypatch)
+    produced = await night(box, engine, FRIDAY + DAY)
+    assert produced.skipped is None
+    assert read_ == []
+    assert provider.requests == []
+    assert await marker(engine) == WEEK.to_ms
+
+
+async def test_a_hub_that_keeps_resolved_issues_long_asks_after_housekeeping(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await week_of_app(seed)
+    await housekeep(engine, FRIDAY)
+    provider.script(reply())
+    await night(box, engine, FRIDAY + DAY)
+    assert len(provider.requests) == 1
+    assert sent(provider)["week"] == WEEK_SENT
+
+
 async def _half_read(seed: Seed) -> None:
     source = await seed.source(name="host-patchy")
     stream = await seed.stream(source, "patchy")
@@ -1487,9 +1541,15 @@ async def _nothing(seed: Seed, ids: dict[str, Any]) -> None:
     return None
 
 
+async def _pruned(seed: Seed, ids: dict[str, Any]) -> None:
+    await kept_for(seed.engine, 7)
+    await housekeep(seed.engine, FRIDAY)
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
+        (_pruned, ["expired", "open", "open"]),
         (_calibrating, ["expired", "open", "open"]),
         (_pinned_by_hand, ["expired", "open", "open"]),
         (_ignored, ["expired", "expired", "open"]),
@@ -1576,6 +1636,8 @@ async def _gone(seed: Seed, ids: dict[str, Any]) -> None:
         # Accepted, the pin would replace the owner's ignore pin, so it is not that it does nothing.
         (_pinned_to_ignore, calibration.CHANGED),
         (_alert_wanted, calibration.STALE),
+        # Its week's record may no longer be whole.
+        (_pruned, calibration.STALE),
         (_gone, calibration.GONE),
         (_ignored, PIN_IGNORED),
     ],
