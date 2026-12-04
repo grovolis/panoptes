@@ -955,6 +955,21 @@ test("the rule a line leads to opens a page the app knows", async () => {
   expect(screen.queryByText("No such page")).toBeNull();
 });
 
+test("the foot says when the pattern rules ran out of time, and only then", async () => {
+  const cut = judged();
+  open("/logs?stream=11", {
+    body: { ...(cut.body as Body), rules_cut_short: true },
+  });
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const RAN_OUT =
+    "Your pattern rules took too long on these lines, so some were judged without them.";
+  expect(screen.getByText(RAN_OUT)).toHaveClass("lg-foot");
+  cleanup();
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  expect(screen.queryByText(RAN_OUT)).toBeNull();
+});
+
 test("only what is new or part of an issue is asked of the hub", async () => {
   const fetched = open("/logs?stream=11", judged());
   await screen.findByRole("list", { name: "Lines, newest first" });

@@ -310,6 +310,7 @@ def _judged(
         "events": events,
         "matched": len(picked),
         "limited": len(kept) < len(picked),
+        "rules_cut_short": use.cut_short,
         "patterns": patterns,
         "fold": {
             "lines": len(found),
@@ -469,5 +470,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
             "fold": judged["fold"],
             "rules": judged["rules"],
             "issues": judged["issues"],
+            # Some lines were judged without the owner's pattern rules, which ran out of time.
+            "rules_cut_short": judged["rules_cut_short"],
         }
     )

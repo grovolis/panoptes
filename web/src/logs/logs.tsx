@@ -58,6 +58,7 @@ type Answer = {
   cut?: boolean;
   patterns?: Pattern[];
   fold?: Fold;
+  rules_cut_short?: boolean;
 } & Partial<Named>;
 
 // Each shown event carries a number of its own, since two can share a time.
@@ -267,6 +268,7 @@ function useLogs(choice: Choice, hidden: boolean) {
   const [sampled, setSampled] = useState(false);
   const [patterns, setPatterns] = useState<Pattern[]>([]);
   const [fold, setFold] = useState<Fold | null>(null);
+  const [rulesCut, setRulesCut] = useState(false);
   const [named, setNamed] = useState<Named>({ rules: {}, issues: {} });
   const start = useRef(0);
   const shown = useRef<Shown[]>([]);
@@ -298,6 +300,7 @@ function useLogs(choice: Choice, hidden: boolean) {
     setSampled(false);
     setPatterns([]);
     setFold(null);
+    setRulesCut(false);
     setNamed({ rules: {}, issues: {} });
     if (choice.stream === "") {
       reading.current = null;
@@ -323,6 +326,7 @@ function useLogs(choice: Choice, hidden: boolean) {
       setSampled(answer.truncated && !(answer.cut ?? false));
       setPatterns(answer.patterns ?? []);
       setFold(answer.fold ?? null);
+      setRulesCut(answer.rules_cut_short ?? false);
       setNamed({ rules: answer.rules ?? {}, issues: answer.issues ?? {} });
       setState({ kind: "shown" });
       setReady(true);
@@ -353,6 +357,7 @@ function useLogs(choice: Choice, hidden: boolean) {
         issues: { ...was.issues, ...answer.issues },
       }));
       if (answer.truncated) setSkipped(true);
+      if (answer.rules_cut_short === true) setRulesCut(true);
       if (answer.events.length > 0) {
         const all = [...shown.current, ...number(answer.events)];
         if (all.length > KEEP) setDropped(true);
@@ -405,6 +410,7 @@ function useLogs(choice: Choice, hidden: boolean) {
     sampled,
     patterns,
     fold,
+    rulesCut,
     named,
   };
 }
@@ -1048,6 +1054,12 @@ export function Logs() {
               {choice.view === "lines" && (
                 <p class="lg-foot">
                   {`${shownWords()} Read from ${source?.name ?? "the host"} just now and redacted; Panoptes stores none of it.`}
+                </p>
+              )}
+              {logs.rulesCut && (
+                <p class="lg-foot">
+                  Your pattern rules took too long on these lines, so some were
+                  judged without them.
                 </p>
               )}
             </>

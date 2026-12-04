@@ -144,6 +144,7 @@ async def test_logs_api_live_tail_after_ns(hub: Hub) -> None:
         "fold": {"lines": 0, "patterns": 0, "in_issue": 0, "ignored": 0},
         "rules": {},
         "issues": {},
+        "rules_cut_short": False,
     }
     later = hub.log(1 * MIN, "after")
     # A range given with a tail position is left aside.
@@ -659,6 +660,25 @@ async def test_each_line_says_what_became_of_it(hub: Hub) -> None:
     assert body["issues"][str(ids["temp"])]["name"] == "temporary file of size <n>"
     assert body["issues"][str(ids["temp"])]["needs"] is False
     assert body["issues"][str(ids["fresh"])]["name"] == "ERROR replica gone"
+
+
+async def test_a_read_says_when_the_rules_ran_out_of_time(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = await _story(hub)
+    hub.log(9 * MIN, "connection authorized: user=app")
+    hub.log(8 * MIN, "connection authorized: user=web")
+    body = await hub.logs()
+    assert body["rules_cut_short"] is False
+    assert [e["made"]["kind"] for e in body["events"]] == ["ignored", "ignored"]
+    # No time at all, so the pattern rule is passed over after the first line.
+    monkeypatch.setattr("panoptes.api.logs._RULE_BUDGET_S", 0.0)
+    body = await hub.logs()
+    assert body["rules_cut_short"] is True
+    assert [e["made"] for e in body["events"]] == [
+        {"kind": "ignored", "rule": ids["rule"]},
+        {"kind": "new"},
+    ]
 
 
 async def test_a_resolved_issue_leaves_its_pattern_to_what_is_stored(hub: Hub) -> None:

@@ -34,6 +34,8 @@ class RuleUse:
     # Those passed over since the caller last took them, for it to mark on the rule.
     timed_out: list[int] = field(default_factory=list)
     unusable: list[int] = field(default_factory=list)
+    # Whether an event was judged without a rule that ran out of time.
+    cut_short: bool = False
 
 
 def ignored_by(rules: IgnoreRules, fp: str, title: str, text: str, use: RuleUse) -> int | None:
@@ -48,8 +50,11 @@ def ignored_by(rules: IgnoreRules, fp: str, title: str, text: str, use: RuleUse)
     head = text[:REGEX_CHARS]
     for rule in rules.regexes:
         if use.total_s is not None and use.all_spent > use.total_s:
+            use.cut_short = True
             return None
         if rule.id in use.passed_over:
+            # A pattern that cannot be used was never the owner's rule in effect.
+            use.cut_short = use.cut_short or _compiled(rule.pattern) is not None
             continue
         compiled = _compiled(rule.pattern)
         if compiled is None:
