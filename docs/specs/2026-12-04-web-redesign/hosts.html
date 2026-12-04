@@ -205,73 +205,74 @@ td.last time { margin-right: 10px; }
 
 <script>
 // Every name, figure and log line here is made up. Now is Thursday 3 December, 22:47.
-// A stretch on the reach line is [from, to, kind], in days from Friday 00:00.
+// A stretch on the reach line is [from, to, kind], in days from Monday 23:00: the hub keeps 72 hours of reach.
 // A service: [name, what runs, state, since, lines an hour, open issues, seven days of volume, last line's time, last line]
 const HOSTS = [
-  { id: "db-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, agent 0.1.0", state: "Needs you", need: true, rate: 2496, total: 12, since: "14 October", read: "22:47, in 1.4 s",
-    reach: { windows: [[2.125, 2.17, "mnt"]], words: "In reach all week" },
+  { id: "db-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, kernel 6.12.8", state: "Needs you", need: true, rate: 2446, total: 8, since: "14 October", read: "22:47",
+    reach: { windows: [], words: "In reach for the last 3 days" },
     services: [
-      ["postgres", "postgres:17.7", "log", "", 1480, 2, [5, 6, 5, 6, 7, 7, 9], "22:46", "checkpoint complete: wrote 412 buffers (2.5%)"],
-      ["backup", "backup:2.4", "log", "", 310, 1, [1, 1, 1, 1, 1, 1, 6], "22:38", "writing base backup 2 of 2 to /var/lib/postgresql/backup"],
-      ["replica", "postgres:17.7", "log", "", 520, 1, [4, 4, 4, 4, 4, 4, 5], "22:45", "replication lag 2 s"],
-      ["wal-archiver", "wal-archiver:3.0", "silent", "Silent for 6 days", 0, 0, [3, 0, 0, 0, 0, 0, 0], "Fri 21:02", "archived segment 0000000100000A3F000000C1"],
-      ["exporter", "postgres-exporter:0.15", "new", "New since Monday", 40, 0, [0, 0, 0, 2, 2, 2, 2], "22:47", "scrape finished in 38 ms"],
-      ["pgadmin", "pgadmin:8.12", "gone", "Gone since Tuesday", 0, 0, [1, 1, 1, 1, 1, 0, 0], "Tue 16:40", "Shutting down"],
-      ["pgbouncer", "pgbouncer:1.23", "log", "", 96, 0, [2, 2, 2, 2, 2, 2, 2], "22:47", "stats: 14 xacts/s, 31 queries/s"],
-      ["vacuum", "cron job", "log", "", 8, 0, [1, 1, 1, 1, 1, 1, 1], "03:31", "vacuum finished: 14 tables"],
+      ["postgres", "postgres:17.7", "log", "", 1480, 12, [5, 6, 5, 6, 7, 7, 9], "22:46", "checkpoint complete: wrote 412 buffers (2.5%)"],
+      ["backup", "backup:2.4", "log", "", 310, 11, [1, 1, 1, 1, 1, 1, 6], "22:38", "writing base backup 2 of 2 to /var/lib/postgresql/backup"],
+      ["replica", "postgres:17.7", "log", "", 520, 11, [4, 4, 4, 4, 4, 4, 5], "22:45", "replication lag 2 s"],
+      ["wal-archiver", "wal-archiver:3.0", "silent", "Silent for 6 days", 0, 1, [3, 0, 0, 0, 0, 0, 0], "Fri 21:02", "archived segment 0000000100000A3F000000C1"],
+      ["exporter", "postgres-exporter:0.15", "new", "New since Monday", 40, 10, [0, 0, 0, 2, 2, 2, 2], "22:47", "scrape finished in 38 ms"],
+      ["pgadmin", "pgadmin:8.12", "gone", "Gone", 0, 0, [1, 1, 1, 1, 1, 0, 0], "Tue 16:40", "Shutting down"],
+      ["pgbouncer", "pgbouncer:1.23", "log", "", 96, 10, [2, 2, 2, 2, 2, 2, 2], "22:47", "stats: 14 xacts/s, 31 queries/s"],
+      ["vacuum", "postgres:17.7", "log", "", 0, 10, [1, 1, 1, 1, 1, 1, 1], "03:31", "vacuum finished: 14 tables"],
     ],
-    changes: [["Tue 16:40", "pgadmin was removed", "Its issues were closed."], ["Mon 11:20", "exporter appeared", "A new container, watched from its first line."], ["Sun 03:02", "Postgres updated 17.6 to 17.7", "18 issues began and stopped with it. No alert."], ["Fri 21:02", "wal-archiver logged for the last time", "The container is still running."]],
+    changes: [["Mon 11:20", "exporter appeared", "A new container, watched from its first line."], ["Sun 03:02", "postgres moved to another image", "Now postgres:17.7."]],
     routines: [["Backup, every evening at about 19:10", "Tonight's is still running after 3 h 37 min", ["ok", "ok", "ok", "ok", "ok", "ok", "run"]], ["WAL archive, every hour", "Last ran 6 days ago", ["ok", "miss", "miss", "miss", "miss", "miss", "miss"]], ["Vacuum, every night at 03:30", "Ran 7 of the last 7 nights", ["ok", "ok", "ok", "ok", "ok", "ok", "ok"]]],
-    conn: "Paired on 14 October. Fingerprint 3f:9a:41:d0:7c:c2. The agent can only relay logs and health." },
-  { id: "web-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, agent 0.1.0", state: "Quiet, 3 can wait", rate: 1011, total: 18, since: "14 October", read: "22:47, in 0.9 s",
-    reach: { windows: [], words: "In reach all week" },
+    conn: "Paired with its agent at 192.0.2.11, port 7267. The agent can only relay logs and health." },
+  { id: "Home Assistant", net: "Office", kind: "Home Assistant", runs: "Core 2026.12.0", state: "Quiet, 10 can wait", rate: 284, total: 5, since: "2 November", read: "22:47",
+    reach: { windows: [[2.5417, 2.5833, "mnt"]], words: "In reach for the last 3 days" },
     services: [
-      ["app", "app:4.12.1", "log", "", 520, 1, [5, 5, 5, 6, 5, 5, 5], "22:45", "upstream timed out (110) while connecting to billing.example.org"],
-      ["worker", "app:4.12.1", "log", "", 140, 1, [3, 3, 3, 3, 3, 3, 3], "22:44", "job thumbnails finished in 2.1 s"],
-      ["mailer", "mailer:1.3", "new", "New since Wednesday", 22, 0, [0, 0, 0, 0, 0, 2, 2], "22:40", "queue empty"],
-      ["caddy", "caddy:2.9", "log", "", 180, 1, [3, 3, 3, 3, 3, 3, 4], "22:47", "handled request GET /healthz 200"],
-      ["scheduler", "app:4.12.1", "log", "", 12, 0, [1, 1, 1, 1, 1, 1, 1], "22:45", "next run nightly_cleanup at 02:00"],
-      ["redis", "redis:7.4", "log", "", 30, 0, [1, 1, 1, 1, 1, 1, 1], "22:31", "Background saving terminated with success"],
+      ["core", "2026.12.0", "new", "Updated today", 150, 12, [4, 4, 4, 4, 4, 4, 6], "22:46", "Finished fetching weather data in 0.4 s"],
+      ["bluetooth proxy", "1.4.2", "log", "", 12, 13, [2, 2, 2, 2, 2, 2, 2], "22:41", "transaction failed: device did not respond in 10 s"],
+      ["supervisor", "2026.11.2", "log", "", 40, 12, [2, 2, 2, 2, 2, 2, 3], "22:30", "Backup slot check: nothing to do"],
+      ["zigbee", "2.1.0", "log", "", 64, 12, [3, 3, 3, 3, 3, 3, 3], "22:47", "Device office_sensor_2 announced itself"],
+      ["recorder", "1.2.0", "log", "", 18, 11, [1, 1, 1, 1, 1, 1, 1], "22:00", "Purging old events"],
     ],
-    changes: [["Today 10:05", "Certificate for mail.example.org renewed", "The 09:40 alert closed by itself."], ["Wed 09:00", "mailer appeared", "A new container, watched from its first line."], ["Tue 02:10", "Lost the database for two minutes", "Three services, recovered by themselves."], ["Mon 14:38", "app restarted with a higher memory limit", "After two out-of-memory restarts."]],
-    routines: [["Invoice export, every day at 16:00", "Failed today after three tries", ["ok", "ok", "ok", "ok", "ok", "ok", "miss"]], ["Nightly cleanup, at 02:00", "Skipped on Tuesday, when the database was away", ["ok", "ok", "ok", "ok", "miss", "ok", "ok"]]],
-    conn: "Paired on 14 October. Fingerprint 8b:02:e7:19:5a:f4. The agent can only relay logs and health." },
-  { id: "Home Assistant", net: "Office", kind: "Home Assistant", runs: "Core 2026.12.0, read with a token", state: "Quiet, 1 can wait", rate: 320, total: 38, since: "2 November", read: "22:47, in 2.2 s",
-    reach: { windows: [[6.505, 6.52, "mnt"]], words: "In reach all week" },
-    services: [
-      ["core", "2026.12.0", "new", "Updated today", 150, 0, [4, 4, 4, 4, 4, 4, 6], "22:46", "Finished fetching weather data in 0.4 s"],
-      ["bluetooth proxy", "integration", "log", "", 12, 1, [2, 2, 2, 2, 2, 2, 2], "22:41", "transaction failed: device did not respond in 10 s"],
-      ["supervisor", "2026.11.2", "log", "", 40, 0, [2, 2, 2, 2, 2, 2, 3], "22:30", "Backup slot check: nothing to do"],
-      ["zigbee", "integration", "log", "", 64, 0, [3, 3, 3, 3, 3, 3, 3], "22:47", "Device office_sensor_2 announced itself"],
-      ["recorder", "integration", "log", "", 18, 0, [1, 1, 1, 1, 1, 1, 1], "22:00", "Purging old events"],
-    ],
-    changes: [["Today 12:12", "Core updated 2026.11.0 to 2026.12.0", "123 issues began and stopped with it. No alert."], ["Tue 03:00", "The nightly backup did not run", "Nothing was logged at its usual time."]],
+    changes: [["Today 12:12", "core updated 2026.11.0 to 2026.12.0", ""]],
     routines: [["Backup, every night at 03:00", "Missed on Tuesday; ran 6 of the last 7 nights", ["ok", "ok", "ok", "ok", "miss", "ok", "ok"]]],
-    conn: "Read with a long-lived token, stored sealed. Panoptes makes read-only calls." },
-  { id: "build-1", net: "Warehouse", kind: "Docker, through an agent", runs: "Docker 26.1, agent 0.1.0", state: "Quiet", rate: 60, total: 21, since: "20 October", read: "22:47, in 1.1 s",
-    reach: { windows: [[3.39, 3.417, "gap"], [6.09, 6.1, "mnt"]], words: "Out of reach for 40 minutes on Monday" },
+    conn: "Read at http://192.0.2.20:8123 with a long-lived token, stored sealed. Panoptes makes read-only calls." },
+  { id: "web-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, kernel 6.12.8", state: "Quiet, 19 can wait", rate: 904, total: 6, since: "14 October", read: "22:47",
+    reach: { windows: [], words: "In reach for the last 3 days" },
     services: [
-      ["runner-2", "runner:2.321", "new", "Recreated today", 14, 0, [1, 1, 1, 1, 1, 1, 2], "22:20", "Listening for jobs"],
-      ["runner-1", "runner:2.321", "log", "", 16, 0, [1, 1, 1, 1, 3, 3, 1], "22:02", "Job build-web completed with result: Succeeded"],
-      ["registry", "registry:2.8", "log", "", 9, 0, [1, 1, 1, 1, 1, 1, 1], "21:47", "blob mounted from cache"],
-      ["cache", "cache:1.9", "log", "", 6, 0, [1, 1, 1, 1, 2, 2, 1], "20:10", "cache volume at 61%"],
+      ["app", "app:4.12.1", "log", "", 520, 15, [5, 5, 5, 6, 5, 5, 5], "22:45", "upstream timed out (110) while connecting to billing.example.org"],
+      ["worker", "app:4.12.1", "log", "", 140, 14, [3, 3, 3, 3, 3, 3, 3], "22:44", "job thumbnails finished in 2.1 s"],
+      ["mailer", "mailer:1.3", "new", "New since Wednesday", 22, 12, [0, 0, 0, 0, 0, 2, 2], "22:40", "queue empty"],
+      ["caddy", "caddy:2.9", "log", "", 180, 13, [3, 3, 3, 3, 3, 3, 4], "22:47", "handled request GET /healthz 200"],
+      ["scheduler", "app:4.12.1", "log", "", 12, 13, [1, 1, 1, 1, 1, 1, 1], "22:45", "next run nightly_cleanup at 02:00"],
+      ["redis", "redis:7.4", "log", "", 30, 12, [1, 1, 1, 1, 1, 1, 1], "22:31", "Background saving terminated with success"],
     ],
-    changes: [["Today 02:14", "runner-2 was recreated", "24 issues began and stopped with it. No alert."], ["Wed 11:00", "The build cache was pruned", "Its warning stopped."], ["Mon 09:20", "Out of reach for 40 minutes", "You were alerted at 09:25. It came back at 10:00."]],
+    changes: [["Wed 09:00", "mailer appeared", "A new container, watched from its first line."], ["Mon 14:38", "app was recreated", "A new container in its place, from app:4.12.1."]],
+    routines: [["Invoice export, every day at 16:00", "Failed today after three tries", ["ok", "ok", "ok", "ok", "ok", "ok", "miss"]], ["Nightly cleanup, at 02:00", "Skipped on Tuesday, when the database was away", ["ok", "ok", "ok", "ok", "miss", "ok", "ok"]]],
+    conn: "Paired with its agent at 192.0.2.12, port 7267. The agent can only relay logs and health." },
+  { id: "build-1", net: "Warehouse", kind: "Docker, through an agent", runs: "Docker 26.1, kernel 6.12.8", state: "Quiet, 5 can wait", rate: 32, total: 4, since: "20 October", read: "22:47",
+    reach: { windows: [[2.125, 2.1667, "mnt"]], words: "In reach for the last 3 days" },
+    services: [
+      ["runner-2", "runner:2.321", "new", "Recreated today", 14, 9, [1, 1, 1, 1, 1, 1, 2], "22:20", "Listening for jobs"],
+      ["runner-1", "runner:2.321", "log", "", 16, 10, [1, 1, 1, 1, 3, 3, 1], "22:02", "Job build-web completed with result: Succeeded"],
+      ["registry", "registry:2.8", "log", "", 2, 9, [1, 1, 1, 1, 1, 1, 1], "21:47", "blob mounted from cache"],
+      ["cache", "cache:1.9", "log", "", 0, 8, [1, 1, 1, 1, 2, 2, 1], "20:10", "cache volume at 61%"],
+    ],
+    changes: [["Today 02:14", "runner-2 was recreated", "A new container in its place, from runner:2.321."]],
     routines: [["Registry clean-up, every night at 03:00", "Skipped last night: a push was in progress", ["ok", "ok", "ok", "ok", "ok", "ok", "miss"]], ["Cache prune, Wednesdays at 11:00", "Ran this week", ["", "", "", "", "", "ok", ""]]],
-    conn: "Paired on 20 October. Fingerprint c4:71:0d:aa:36:9e. The agent can only relay logs and health." },
-  { id: "files-1", net: "Warehouse", kind: "Docker, on the hub", runs: "Docker 27.3, this machine", state: "Quiet", rate: 212, total: 8, since: "14 October", read: "22:47, in 0.3 s",
-    reach: { windows: [], words: "In reach all week" },
+    conn: "Paired with its agent at 192.0.2.31, port 7267. The agent can only relay logs and health." },
+  { id: "files-1", net: "Warehouse", kind: "Docker, on the hub", runs: "Docker 27.3, kernel 6.12.8", state: "Quiet, 7 can wait", rate: 191, total: 4, since: "14 October", read: "22:47",
+    reach: { windows: [], words: "In reach for the last 3 days" },
     services: [
-      ["nextcloud", "nextcloud:30", "log", "", 120, 0, [3, 4, 3, 3, 3, 3, 3], "22:46", "Cron job finished in 3 s"],
-      ["postgres", "postgres:17.7", "log", "", 48, 0, [2, 2, 2, 2, 2, 2, 2], "22:40", "checkpoint complete"],
-      ["redis", "redis:7.4", "log", "", 20, 0, [1, 1, 1, 1, 1, 1, 1], "22:16", "Background saving terminated with success"],
-      ["preview", "preview:6", "log", "", 14, 0, [1, 1, 1, 1, 1, 1, 1], "21:58", "generated 12 previews"],
+      ["nextcloud", "nextcloud:30", "log", "", 120, 13, [3, 4, 3, 3, 3, 3, 3], "22:46", "Cron job finished in 3 s"],
+      ["postgres", "postgres:17.7", "log", "", 48, 10, [2, 2, 2, 2, 2, 2, 2], "22:40", "checkpoint complete"],
+      ["redis", "redis:7.4", "log", "", 20, 10, [1, 1, 1, 1, 1, 1, 1], "22:16", "Background saving terminated with success"],
+      ["preview", "preview:6", "log", "", 3, 10, [1, 1, 1, 1, 1, 1, 1], "21:58", "generated 12 previews"],
     ],
-    changes: [["Sat 21:14", "One address was blocked after 212 failed sign-ins", "It has not returned."]],
+    changes: [],
     routines: [["File scan, every night at 04:30", "Took 14 minutes last night; it usually takes 5", ["ok", "ok", "ok", "ok", "ok", "ok", "late"]]],
-    conn: "Read from this machine's Docker socket, read-only." },
+    conn: "Read from the hub's own Docker, read-only. It is set by the hub's configuration: it can stop being watched, but not be renamed or removed." },
 ];
-const DAYS = ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"];
+// Each day named under the line at the middle of its hours on it, in hours from Monday 23:00.
+const DAYS = [["Tue", 13], ["Wed", 37], ["Thu", 60.5]];
 const WORD = { log: "Logging", new: "", silent: "", gone: "" };
 
 const state = { host: "db-1", filter: "all", sort: { key: "look", dir: 1 } };
@@ -300,8 +301,8 @@ function host() {
   let h = `<div class="host-top"><div><h2>${esc(x.id)}</h2><p>${esc(x.kind)} on the ${esc(x.net)} network. ${esc(x.runs)}.</p></div>
       <div class="acts"><button type="button" class="btn" data-todo>Rename</button><button type="button" class="btn" data-todo>Move to another network</button><button type="button" class="btn" data-todo>Stop watching</button></div></div>
     <div class="facts"><div><b>${esc(x.read)}</b>Last read</div><div><b>${fmt(x.rate)}</b>Lines an hour</div><div><b>${x.total}${silent ? `, ${silent} silent` : ""}</b>Services</div><div><b>${esc(x.since)}</b>Watched since</div></div>
-    <div class="reach"><span>In reach, last 7 days</span><div class="track">${x.reach.windows.map(([a, b, k]) => `<i class="${k}" style="left:${(a / 7) * 100}%;width:${((b - a) / 7) * 100}%"></i>`).join("")}</div><span class="tail">${esc(x.reach.words)}</span></div>
-    <div class="reach days"><span></span><div class="track">${DAYS.map((d, i) => `<span class="day" style="left:${((i + 0.5) / 7) * 100}%">${d}</span>`).join("")}</div><span></span></div>
+    <div class="reach"><span>In reach, last 3 days</span><div class="track">${x.reach.windows.map(([a, b, k]) => `<i class="${k}" style="left:${(a / 3) * 100}%;width:${((b - a) / 3) * 100}%"></i>`).join("")}</div><span class="tail">${esc(x.reach.words)}</span></div>
+    <div class="reach days"><span></span><div class="track">${DAYS.map(([d, h]) => `<span class="day" style="left:${(h / 72) * 100}%">${d}</span>`).join("")}</div><span></span></div>
     <div class="sec"><h3>Services</h3><div class="chips" role="group" aria-label="Which services">
       <button type="button" class="chip" data-filter="all" aria-pressed="${state.filter === "all"}">All ${x.total}</button>
       <button type="button" class="chip" data-filter="look" aria-pressed="${state.filter === "look"}">Changed or silent ${x.services.filter(look).length}</button></div></div>
@@ -327,7 +328,7 @@ function host() {
 
 function render() {
   const n = st => HOSTS.reduce((a, x) => a + count(x, st), 0);
-  $("sum").innerHTML = `5 hosts and 97 services on 2 networks. This week <b>${n("new")} services are new</b>, <b>${n("gone")} is gone</b> and <b>${n("silent")} has gone silent</b>; build-1 was out of reach for 40 minutes on Monday.`;
+  $("sum").innerHTML = `5 hosts and 27 services on 2 networks. <b>${n("new")} services are new</b> this week, <b>${n("silent")} is silent</b> and <b>${n("gone")} is gone</b>.`;
   roster(); host();
 }
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), 2200); }

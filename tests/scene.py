@@ -31,6 +31,7 @@ from panoptes.store.notify import (
     create_notification,
     set_notification_settings,
 )
+from panoptes.store.pipeline import ha_token_name
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import Proposed, offer
@@ -116,6 +117,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _account(engine, box, now_ms)
     phone = await _settings(engine, box, now_ms)
     await _hosts(seed, scene)
+    await _home_assistant_token(engine, box, scene, now_ms)
     await _issues(seed, scene, phone)
     await _fillers(seed, scene)
     await _maintenance(seed, scene)
@@ -415,6 +417,20 @@ async def _hosts(seed: Seed, scene: Scene) -> None:
             at_ms=_at(now, moment),
             kind=kind,
             detail=detail,
+        )
+
+
+async def _home_assistant_token(
+    engine: AsyncEngine, box: SecretBox, scene: Scene, now_ms: int
+) -> None:
+    """Home Assistant is read with a token, as a real one is; it is sealed and never shown."""
+    async with engine.begin() as conn:
+        await put_secret(
+            conn,
+            box,
+            ha_token_name(scene.sources["Home Assistant"]),
+            "made-up-token-for-screenshots",
+            now_ms,
         )
 
 

@@ -261,3 +261,28 @@ async def test_the_sidebar_counts_eleven_suggestions_each_of_which_can_be_accept
             headers=await csrf_headers(client),
         )
         assert accepted.status_code == 200, (suggestion["title"], accepted.text)
+
+
+async def test_home_assistant_is_read_with_a_stored_token(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    sources = {s["name"]: s for s in (await client.get("/api/sources")).json()["sources"]}
+    assert sources["Home Assistant"]["token_set"] is True
+
+
+async def test_the_hosts_page_reads_what_changed_on_each_host(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    told = {}
+    for name, source_id in scene.sources.items():
+        body = (await client.get(f"/api/sources/{source_id}/changes")).json()
+        told[name] = [(c["stream"]["name"], c["kind"], c["first"]) for c in body["changes"]]
+    assert told == {
+        "db-1": [("exporter", "created", True), ("postgres", "image_changed", False)],
+        "web-1": [("mailer", "created", True), ("app", "created", False)],
+        "Home Assistant": [("core", "updated", False)],
+        "build-1": [("runner-2", "created", False)],
+        "files-1": [],
+    }
