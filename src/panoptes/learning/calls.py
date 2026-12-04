@@ -89,13 +89,17 @@ def checked_fact(
     return clean_fact(text)
 
 
-async def open_additions(conn: AsyncConnection) -> set[tuple[int | None, str, int | None]]:
-    """(source, normalised text, stream) of every fact an open suggestion of any kind would add."""
+async def open_additions(
+    conn: AsyncConnection, *, except_kind: str | None = None
+) -> set[tuple[int | None, str, int | None]]:
+    """(source, normalised text, stream) of every fact an open suggestion of any kind but
+    `except_kind` would add."""
     found: set[tuple[int | None, str, int | None]] = set()
+    query = select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
+    if except_kind is not None:
+        query = query.where(suggestions.c.kind != except_kind)
     # Told apart by the proposal's shape rather than by kind, so that a kind added later is seen.
-    for proposal in await conn.scalars(
-        select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
-    ):
+    for proposal in await conn.scalars(query):
         if (
             isinstance(proposal, dict)
             and isinstance(proposal.get("text"), str)

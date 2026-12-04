@@ -1213,6 +1213,50 @@ async def test_a_read_answer_replaces_the_cards_it_does_not_give_again(
     assert rows[kept].created_ms == NOW - 7 * DAY
 
 
+async def forget_marker(engine: AsyncEngine) -> None:
+    """Make the week due again, as a stand-in for the next week's night."""
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.settings).where(schema.settings.c.key == SINCE))
+
+
+@pytest.mark.parametrize("reason", [REASON, "Reworded by the model this time."])
+async def test_cards_the_model_gives_again_stay_as_they_are(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic, reason: str
+) -> None:
+    before = await three_cards(engine, box, seed, provider)
+    await forget_marker(engine)
+    provider.script(
+        reply(
+            entry("pin", "s1", pin="digest", reason=reason),
+            entry("fact", "s1", text=NEW, reason=reason),
+            entry("forget", "f1", reason=reason),
+        )
+    )
+    await night(box, engine, NOW + DAY)
+    assert len(provider.requests) == 2
+    # The fact the reflection itself proposes forgetting is still labelled.
+    assert sent(provider, 1)["hosts"][0]["streams"][0]["facts"] == [{"id": "f1", "text": FACT}]
+    after = await cards(engine)
+    assert [row.id for row in after] == [row.id for row in before[:3]]
+    for old, new in zip(before[:3], after, strict=True):
+        assert (new.status, new.created_ms, new.proposal) == ("open", old.created_ms, old.proposal)
+    assert after[0].proposal["reason"] == REASON
+
+
+async def test_a_fact_another_kind_would_remove_is_sent_unlabelled(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    ids = await week_of_app(seed)
+    await _stale(seed, ids)
+    provider.script(reply(entry("forget", "f1")))
+    await night(box, engine)
+    data = sent(provider)
+    assert data["hosts"][0]["streams"][0]["facts"] == []
+    assert data["other_facts"] == [FACT]
+    assert await cards(engine) == []
+
+
 # --- the nightly sweep ---------------------------------------------------------------------------
 
 

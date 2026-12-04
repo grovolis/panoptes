@@ -13,7 +13,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from time import monotonic
 from typing import Any, Literal
@@ -534,7 +534,9 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
         week=week,
         streams=tuple(week_streams),
         facts=tuple(await all_facts(conn)),
-        unlabelled=frozenset(await open_removals(conn) | removals_dismissed),
+        # A removal the reflection itself has open stays labelled, so that the model can give it
+        # again rather than have a read answer expire it.
+        unlabelled=frozenset(await open_removals(conn, except_kind=KIND) | removals_dismissed),
     )
 
 
@@ -668,6 +670,37 @@ async def expire_unfounded(conn: AsyncConnection, now_ms: int, at_ms: int) -> No
         if unfounded:
             stale.append(row.id)
     await _expire(conn, stale, at_ms)
+
+
+def _without_reason(proposal: Mapping[str, Any]) -> Any:
+    plain = json.loads(json.dumps(proposal))
+    plain.pop("reason", None)
+    return plain
+
+
+async def _as_offered(conn: AsyncConnection, proposed: Sequence[Proposed]) -> list[Proposed]:
+    """`proposed`, each given again with the proposal of its open card when the two differ only
+    in the model's reason: reworded, it is the same change, which keeps its card and its age and
+    takes no room."""
+    su = suggestions.c
+    held = {
+        row.dedupe_key: row.proposal
+        for row in await conn.execute(
+            select(su.dedupe_key, su.proposal).where(
+                su.kind == KIND,
+                su.status == Status.OPEN,
+                su.dedupe_key.in_([p.dedupe_key for p in proposed]),
+            )
+        )
+        if isinstance(row.proposal, dict)
+    }
+    return [
+        replace(p, proposal=held[p.dedupe_key])
+        if p.dedupe_key in held
+        and _without_reason(held[p.dedupe_key]) == _without_reason(p.proposal)
+        else p
+        for p in proposed
+    ]
 
 
 def _log_dropped(dropped: Counter[str]) -> None:
@@ -843,14 +876,16 @@ class _Week:
         async with write_locked(self.engine) as conn:
             proposed: list[Proposed] = []
             if parsed is not None:
-                adding = await open_additions(conn)
-                removing = await open_removals(conn)
+                # Its own open cards are left out, so that one given again stays as it is.
+                adding = await open_additions(conn, except_kind=KIND)
+                removing = await open_removals(conn, except_kind=KIND)
                 for idea in parsed.ideas:
                     made = await self._checked(
                         conn, week, idea, built, call_id, placeholders, refused, adding, removing
                     )
                     if made is not None:
                         proposed.append(made)
+                proposed = await _as_offered(conn, proposed)
                 # The model has seen the week whole and these are what it gives now; a card it
                 # does not give again would only outlive what it was offered from. An answer that
                 # could not be read says nothing of them.
