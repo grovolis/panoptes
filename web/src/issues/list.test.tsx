@@ -782,6 +782,50 @@ test("set aside is a sentence that adds the suggested ignore rules and shows the
   expect(posts(fetched)).toEqual([]);
 });
 
+test("suggestions waiting lead to their review, under the list's filters, only while there are any", async () => {
+  open("/issues?q=billing&type=warning", {}, (call) => {
+    const reply = hub(call);
+    return {
+      body: {
+        ...(reply.body as Body),
+        totals: { ...TOTALS, suggestions: 3 },
+      },
+    };
+  });
+  await listed();
+  const line = await screen.findByText("3 suggestions are waiting.");
+  const link = within(line.closest("p") as HTMLElement).getByRole("link", {
+    name: "Review them one at a time",
+  });
+  expect(link).toHaveAttribute("href", "/issues/review?q=billing&type=warning");
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  expect(screen.getByText("3 suggestions are waiting.")).toBeInTheDocument();
+});
+
+test("one suggestion is told in the singular", async () => {
+  open("/issues", {}, (call) => {
+    const reply = hub(call);
+    return {
+      body: {
+        ...(reply.body as Body),
+        totals: { ...TOTALS, suggestions: 1 },
+      },
+    };
+  });
+  expect(
+    await screen.findByText("1 suggestion is waiting."),
+  ).toBeInTheDocument();
+});
+
+test("no suggestion waiting draws no way to the review", async () => {
+  open();
+  await listed();
+  expect(screen.queryByText(/suggestions? (is|are) waiting/)).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: "Review them one at a time" }),
+  ).toBeNull();
+});
+
 test("the day's maintenance is told under Explained by a change, and opens with the way to its issues", async () => {
   const at = Date.now() - 10 * H;
   open("/issues", {

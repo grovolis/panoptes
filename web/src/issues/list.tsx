@@ -219,6 +219,35 @@ export function filterParams(filters: Filters): URLSearchParams {
   return query;
 }
 
+// The review of the suggestions, under the list's own filters.
+function reviewHref(filters: Filters): string {
+  const query = new URLSearchParams();
+  if (filters.source !== "") query.set("source", filters.source);
+  if (filters.stream !== "") query.set("stream", filters.stream);
+  if (filters.q !== "") query.set("q", filters.q);
+  if (filters.type !== "") query.set("type", filters.type);
+  if (filters.severity !== "") query.set("severity", filters.severity);
+  if (filters.topic !== "") query.set("topic", filters.topic);
+  const search = query.toString();
+  return search === "" ? "/issues/review" : `/issues/review?${search}`;
+}
+
+// The way to the review, only while suggestions wait; the review reads the
+// groups, which a window's list does not have.
+function Waiting(props: { n: number; href: string }) {
+  if (props.n <= 0) return null;
+  return (
+    <p class="il-review">
+      <b>
+        {props.n === 1
+          ? "1 suggestion is waiting."
+          : `${count(props.n)} suggestions are waiting.`}
+      </b>{" "}
+      <Link href={props.href}>Review them one at a time</Link>
+    </p>
+  );
+}
+
 // What the hub is asked for; the open row, the panel, the view and the
 // grouping are the page's own and read nothing again.
 function readKey(filters: Filters): string {
@@ -1553,7 +1582,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           />
         </section>
       )}
-      {fine && <Keys on={keysOn} table={table} onToggle={toggleKeys} />}
+      <div class="il-foot">
+        {fine && <Keys on={keysOn} table={table} onToggle={toggleKeys} />}
+        {filters.status === "open" && filters.maintenance === "" && (
+          <Waiting n={totals?.suggestions ?? 0} href={reviewHref(filters)} />
+        )}
+      </div>
       {drawer !== null && (
         <aside class="it-drawer" aria-label="The selected issue">
           <button

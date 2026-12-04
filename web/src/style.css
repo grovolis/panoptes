@@ -5403,13 +5403,34 @@ td.act {
   color: var(--ink2);
 }
 
+/* Under the list: the keys, and at the end the way to the suggestions waiting
+   for review. */
+.il-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: 16px;
+}
+
 .il-keys {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
-  margin-top: 16px;
   color: var(--ink2);
   font-size: 13px;
+}
+
+.il-review {
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-review b {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .il-keys-toggle {
