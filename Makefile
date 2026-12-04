@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci audit screenshots
+.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci audit screenshots compare
 
 ACTIONLINT_IMAGE := docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
@@ -28,6 +28,11 @@ build:
 screenshots: build
 	uv run --group screenshots playwright install chromium
 	uv run --group screenshots python scripts/screenshots.py
+
+# Needs Playwright, so it is not part of `make check`, and CI does not run it.
+compare: build
+	uv run --group screenshots playwright install chromium
+	uv run --group screenshots python scripts/compare.py
 
 check: lint typecheck test
 

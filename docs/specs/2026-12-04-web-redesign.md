@@ -28,7 +28,7 @@ Before any app code is written the prototypes are amended once, so that they obe
 A built page is accepted when it matches its prototype in pictures, not by eye.
 
 - `tests/scene.py` is rewritten to tell the prototypes' story: the hosts `db-1`, `web-1`, `build-1`, `files-1` and Home Assistant on the networks Office and Warehouse, on a Thursday evening when the disk on `db-1` needs the owner.
-- `scripts/screenshots.py` gains a comparison. It photographs each prototype and the matching page of a hub built from the scene, at 1440 by 960 and 390 by 844, in the light and the dark theme, and writes the two pictures side by side with the pixels that differ marked. `make compare` runs it.
+- `scripts/compare.py`, which builds the hub as `scripts/screenshots.py` does (through `scripts/scene_hub.py`), photographs each prototype and the matching page of a hub built from the scene, at 1440 by 960 and 390 by 844, in the light and the dark theme, and writes the two pictures side by side with the pixels that differ marked. `make compare` runs it.
 - A slice is done when its pages differ from the reference only in what the slice's own section lists under "ships later". Each slice amends the reference's data, never its styles, to what the hub can feed at that point, in the same commit as the scene. Two examples: bars drawn to the hour, and issues one to a row where stories are not yet built.
 - The owner approves the side-by-side pictures of each slice before it merges.
 
