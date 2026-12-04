@@ -208,3 +208,35 @@ async def test_sign_in_leads_with_a_passkey_at_localhost(
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
         state = (await client.get("/api/auth/state")).json()
     assert state["passkey"] is True
+
+
+async def test_the_overview_draws_the_issues_of_its_reference(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    body = (await client.get("/api/timeline")).json()
+    names = {issue_id: name for name, issue_id in scene.issues.items()}
+    assert [names.get(issue["id"]) for issue in body["issues"]] == [
+        "bt",
+        "billing",
+        "cert",
+        "disk",
+        "backup",
+    ]
+    assert body["first_hour_ms"] == MIDNIGHT - H
+
+
+async def test_the_sidebar_counts_eleven_suggestions_each_of_which_can_be_accepted(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    listed = (await client.get("/api/suggestions")).json()
+    assert listed["open_total"] == 11
+    assert (await client.get("/api/attention")).json()["suggestions"] == 11
+    for suggestion in listed["open"]:
+        accepted = await client.post(
+            f"/api/suggestions/{suggestion['id']}/accept",
+            json={"revision": suggestion["revision"]},
+            headers=await csrf_headers(client),
+        )
+        assert accepted.status_code == 200, (suggestion["title"], accepted.text)

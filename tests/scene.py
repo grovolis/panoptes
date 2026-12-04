@@ -4,6 +4,7 @@ story this tells: five hosts on two networks on a Thursday evening at 22:47, whe
 `db-1` needs the owner. Every name, address and line is synthetic. `now_ms` is that moment, and
 every time is counted back from it."""
 
+import dataclasses
 import hashlib
 from dataclasses import dataclass, field
 from itertools import accumulate
@@ -16,6 +17,7 @@ from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.learning import decisions, upgrades
 from panoptes.model.presets import PRESETS
 from panoptes.notify.alerts import AlertIssue, alert_message
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
@@ -31,6 +33,7 @@ from panoptes.store.notify import (
 )
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
+from panoptes.store.suggestions import Proposed, offer
 from panoptes.store.views import MUTED_FOREVER, source_label
 from panoptes.triage.templates import hard_rule_summary
 from seed import DAY, MIN, H, Seed
@@ -117,6 +120,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _fillers(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
+    await _suggestions(seed, scene)
     return scene
 
 
@@ -439,6 +443,8 @@ class _Issue:
     action_reason: str = ""
     alerted: str | None = None
     resolved: str | None = None
+    # What the owner said when they resolved it.
+    reason: str | None = None
 
 
 _ISSUES = (
@@ -684,6 +690,7 @@ _ISSUES = (
         severity="alert",
         alerted="Mon 14:10",
         resolved="Mon 14:40",
+        reason="Raised the memory limit to 3 GB. The nightly report needs more since 4.12.",
     ),
 )
 
@@ -861,7 +868,8 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
             words = (spec.summary, spec.cause, spec.next_step)
             await _alert(seed, phone, _at(now, spec.alerted), issue_id, place, words)
         if spec.resolved is not None:
-            await _event(seed, issue_id, _at(now, spec.resolved), "resolved")
+            said = {} if spec.reason is None else {"by": "owner", "reason": spec.reason}
+            await _event(seed, issue_id, _at(now, spec.resolved), "resolved", **said)
     await _outage(seed, scene, phone)
     await _silence(seed, scene)
 
@@ -929,7 +937,16 @@ async def _silence(seed: Seed, scene: Scene) -> None:
     )
     scene.issues["silent"] = issue_id
     await _event(seed, issue_id, began, "created")
-    await _event(seed, issue_id, began + 9 * H, "muted", by="owner", until_ms=MUTED_FOREVER)
+    await _event(
+        seed,
+        issue_id,
+        began + 9 * H,
+        "muted",
+        by="owner",
+        until_ms=MUTED_FOREVER,
+        reason="Retired. WAL is archived from files-1 now, and the container goes at the next "
+        "maintenance.",
+    )
 
 
 # --- the rest of the list ----------------------------------------------------------------------
@@ -1450,3 +1467,218 @@ async def _patterns(seed: Seed, scene: Scene) -> None:
             )
     async with seed.engine.begin() as conn:
         await conn.execute(sa.insert(schema.patterns), rows)
+
+
+# --- learning ----------------------------------------------------------------------------------
+
+# Set-aside issues the owner muted with a reason: the host, the start of the issue's title, when
+# and what they said.
+_MUTED = (
+    (
+        "build-1",
+        "toolchain download:",
+        "Sat 15:00",
+        "The toolchain mirror syncs on Saturdays and is slow while it does.",
+    ),
+    (
+        "files-1",
+        "preview generator:",
+        "Sun 11:00",
+        "Previews are best effort. Nobody waits for them.",
+    ),
+    (
+        "Home Assistant",
+        "Bluetooth scanner:",
+        "Tue 19:30",
+        "The scanner is in the garage and drops out at night. Nothing depends on it.",
+    ),
+)
+# The facts the model proposed from the owner's reasons, by the night it proposed them: the
+# night, the host, the stream or None for the whole host, and the fact.
+_FACTS = (
+    (
+        "Sun 03:30",
+        "db-1",
+        "wal-archiver",
+        "wal-archiver is retired and is expected to stay silent.",
+    ),
+    ("Sun 03:30", "db-1", None, "WAL for db-1 is archived from files-1."),
+    (
+        "Sun 03:30",
+        "build-1",
+        None,
+        "The toolchain mirror on build-1 syncs on Saturdays and is slow while it does.",
+    ),
+    ("Mon 03:30", "files-1", "preview", "Preview generation is best effort; nobody waits for it."),
+    ("Tue 03:30", "web-1", "app", "The memory limit of the app is 3 GB."),
+    ("Tue 03:30", "web-1", "app", "Since version 4.12 the nightly report needs more memory."),
+    ("Tue 03:30", "web-1", None, "The nightly report runs on web-1 in the afternoon."),
+    (
+        "Wed 03:30",
+        "Home Assistant",
+        None,
+        "The Bluetooth scanner is in the garage and drops out at night.",
+    ),
+    (
+        "Wed 03:30",
+        "Home Assistant",
+        None,
+        "Nothing on Home Assistant depends on the Bluetooth scanner.",
+    ),
+)
+# What the model proposed the day after Sunday's Postgres update.
+_UPGRADED = ("db-1/postgres", "Mon 03:30", 3, 0)
+_UPGRADE_FACTS = (
+    "Postgres closes the connections of its clients while it restarts after an update.",
+    "pgbouncer connects to Postgres again by itself after a restart.",
+)
+
+
+async def _learning_call(seed: Seed, at_ms: int) -> int:
+    return await seed.insert(
+        schema.model_calls,
+        at_ms=at_ms,
+        job="learning",
+        preset="anthropic",
+        model=_MODEL,
+        outcome="ok",
+        input_tokens=1800,
+        output_tokens=160,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        cost_micro=4_000,
+        cost_source="price_table",
+    )
+
+
+async def _suggestions(seed: Seed, scene: Scene) -> None:
+    """The eleven open suggestions the sidebar counts: facts the model proposed from the owner's
+    reasons, and after Postgres was updated, each offered on the night the producer would have
+    and acceptable as it stands."""
+    now = seed.now_ms
+    reasons: dict[str, list[int]] = {"db-1": [], "web-1": []}
+    async with seed.engine.connect() as conn:
+        e, i = schema.issue_events.c, schema.issues.c
+        found = await conn.execute(
+            sa.select(e.id, i.source_id)
+            .join(schema.issues, i.id == e.issue_id)
+            .where(
+                e.type.in_(("resolved", "muted")),
+                sa.func.json_type(e.detail, "$.reason") == "text",
+            )
+        )
+        hosts = {source_id: name for name, source_id in scene.sources.items()}
+        for event_id, source_id in found:
+            reasons.setdefault(hosts[source_id], []).append(event_id)
+    for host, title, moment, reason in _MUTED:
+        async with seed.engine.connect() as conn:
+            issue_id = (
+                await conn.execute(
+                    sa.select(schema.issues.c.id)
+                    .where(
+                        schema.issues.c.source_id == scene.sources[host],
+                        schema.issues.c.severity == "ignore",
+                        schema.issues.c.title.startswith(title),
+                    )
+                    .order_by(schema.issues.c.id)
+                    .limit(1)
+                )
+            ).scalar_one()
+        await seed.update(schema.issues, issue_id, muted_until_ms=MUTED_FOREVER)
+        event_id = await seed.insert(
+            schema.issue_events,
+            issue_id=issue_id,
+            at_ms=_at(now, moment),
+            type="muted",
+            detail={"by": "owner", "until_ms": MUTED_FOREVER, "reason": reason},
+        )
+        reasons.setdefault(host, []).append(event_id)
+    nights: dict[str, list[Proposed]] = {}
+    for night, host, stream, text in _FACTS:
+        source_id = scene.sources[host]
+        stream_id = None if stream is None else scene.streams[f"{host}/{stream}"]
+        given = reasons[host]
+        scope = host if stream is None else f"{stream} on {host}"
+        digest = hashlib.sha256(text.lower().encode()).hexdigest()[:16]
+        key = f"source:{source_id}" if stream_id is None else f"stream:{stream_id}"
+        nights.setdefault(night, []).append(
+            Proposed(
+                dedupe_key=f"{key}:{digest}",
+                title=f"Remember a fact about {stream or host}",
+                why=decisions.WHY.format(
+                    count="1 reason" if len(given) == 1 else f"{len(given)} reasons",
+                    host=host,
+                    scope=scope,
+                ),
+                proposal={"text": text, "source_id": source_id, "stream_id": stream_id},
+                evidence={
+                    "source_id": source_id,
+                    "stream_id": stream_id,
+                    "event_ids": given,
+                    "call_id": None,
+                },
+                source_id=source_id,
+                stream_id=stream_id,
+            )
+        )
+    for night, proposed in nights.items():
+        at_ms = _at(now, night)
+        call_id = await _learning_call(seed, at_ms)
+        held = [
+            dataclasses.replace(p, evidence={**p.evidence, "call_id": call_id}) for p in proposed
+        ]
+        async with seed.engine.begin() as conn:
+            await offer(conn, decisions.KIND, held, at_ms)
+    await _upgrade_suggestions(seed, scene)
+
+
+async def _upgrade_suggestions(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    place, night, new, gone = _UPGRADED
+    host, stream = place.split("/")
+    source_id, stream_id = scene.sources[host], scene.streams[place]
+    async with seed.engine.connect() as conn:
+        c = schema.stream_changes.c
+        changes = [
+            int(change_id)
+            for change_id in await conn.scalars(
+                sa.select(c.id).where(c.stream_id == stream_id, c.kind.in_(upgrades.UPGRADE_KINDS))
+            )
+        ]
+        updated = (
+            await conn.execute(sa.select(sa.func.min(c.at_ms)).where(c.id.in_(changes)))
+        ).scalar_one()
+    at_ms = _at(now, night)
+    call_id = await _learning_call(seed, at_ms)
+    evidence = {
+        "source_id": source_id,
+        "stream_id": stream_id,
+        "change_ids": changes,
+        "first_ms": updated,
+        "last_ms": updated,
+        "new": new,
+        "gone": gone,
+        "new_issue_ids": [],
+        "gone_issue_ids": [],
+        "call_id": call_id,
+    }
+    words = {"stream": stream, "host": host, "changed": upgrades.changed_words(new, gone)}
+    proposed = [
+        Proposed(
+            dedupe_key=f"stream:{stream_id}:{hashlib.sha256(text.lower().encode()).hexdigest()[:16]}",
+            title=f"Remember a fact about {stream}",
+            why=upgrades.ADD_WHY.format(**words),
+            proposal={
+                "action": "add",
+                "text": text,
+                "source_id": source_id,
+                "stream_id": stream_id,
+            },
+            evidence=evidence,
+            source_id=source_id,
+            stream_id=stream_id,
+        )
+        for text in _UPGRADE_FACTS
+    ]
+    async with seed.engine.begin() as conn:
+        await offer(conn, upgrades.KIND, proposed, at_ms)

@@ -289,50 +289,34 @@ const clock = t => { const min = Math.round((NOW + t) * 60), day = Math.floor(mi
   return { day: -day, text: String(Math.floor(rem / 60)).padStart(2, "0") + ":" + String(rem % 60).padStart(2, "0") }; };
 
 const HOSTS = [
-  { id: "db-1", kind: "Docker", net: "Office", rate: 2496, quiet: ["pgbouncer", "exporter", "pgadmin", "wal-archiver", "vacuum", "metrics", "cron", "certs", "proxy"] },
-  { id: "web-1", kind: "Docker", net: "Office", rate: 1011, quiet: ["nginx", "redis", "sessions", "mailer", "search", "cron", "assets", "exporter", "queue", "scheduler", "uploads", "auth", "api", "docs", "status"] },
-  { id: "Home Assistant", kind: "Home Assistant", net: "Office", rate: 320, quiet: ["supervisor", "zigbee", "matter", "mqtt", "automations", "recorder", "backups", "energy", "mobile app", "and 28 more"] },
-  { id: "build-1", kind: "Docker", net: "Warehouse", rate: 60, quiet: ["runner-1", "runner-3", "cache", "artifacts", "scheduler", "and 14 more"] },
-  { id: "files-1", kind: "Docker", net: "Warehouse", rate: 212, quiet: ["postgres", "redis", "preview", "office", "cron", "proxy", "antivirus"] },
+  { id: "db-1", kind: "Docker", net: "Office", rate: 2446, quiet: ["exporter", "pgbouncer", "replica", "vacuum", "wal-archiver", "pgadmin"] },
+  { id: "web-1", kind: "Docker", net: "Office", rate: 904, quiet: ["mailer", "redis", "scheduler", "worker"] },
+  { id: "Home Assistant", kind: "Home Assistant", net: "Office", rate: 284, quiet: ["core", "recorder", "supervisor", "zigbee"] },
+  { id: "build-1", kind: "Docker", net: "Warehouse", rate: 32, quiet: ["cache", "registry", "runner-1", "runner-2"] },
+  { id: "files-1", kind: "Docker", net: "Warehouse", rate: 191, quiet: ["nextcloud", "postgres", "preview", "redis"] },
 ];
 
 const SPANS = [
-  { id: "disk", host: "db-1", svc: "postgres", type: "obs", need: true, title: "Disk nearly full", segs: [[at("19:10"), 0]], pin: at("22:40"), state: "Needs you", tail: "Since 19:10",
+  { id: "disk", host: "db-1", svc: "postgres", type: "obs", need: true, title: "Disk nearly full", segs: [[at("19:00"), 0]], pin: at("22:40"), state: "Needs you", tail: "Since 19:10",
     say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when tonight's backup began writing a second copy. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
-    trail: [["2,140", "lines read"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
-    lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["22:38:04", "backup", "writing base backup 2 of 2 to /var/lib/postgresql/backup"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
-  { id: "backup", host: "db-1", svc: "backup", type: "warning", storm: true, title: "Backup running far longer than usual", segs: [[at("19:10"), 0]], state: "Can wait", tail: "3 h 37 min so far",
+    trail: [["19:10", "first found"], ["44", "reads found it"], ["22:40", "alert sent"]],
+    lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
+  { id: "backup", host: "db-1", svc: "backup", type: "warning", storm: true, title: "Backup running far longer than usual", segs: [[at("19:00"), 0]], state: "Can wait", tail: "3 h 37 min so far",
     say: "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40. It is writing a second full copy beside the first, which is what is filling the disk.",
     trail: [["412", "lines read"], ["1", "pattern"], ["0", "alerts: the disk alert covers it"]],
     lines: [["22:38:04", "backup", "writing base backup 2 of 2 to /var/lib/postgresql/backup"], ["19:10:11", "backup", "previous backup kept: retention is set to 2"]] },
-  { id: "lag", host: "db-1", svc: "replica", type: "warning", title: "Replication lag over 30 seconds", segs: [[at("13:20"), at("13:50")], [at("20:05"), at("20:40")]], state: "Can wait", tail: "Twice today",
-    say: "The replica fell more than 30 seconds behind twice today and caught up by itself each time. The second time overlaps the long backup.",
-    trail: [["38", "lines read"], ["1", "pattern, seen before"], ["0", "alerts"]],
-    lines: [["20:05:41", "replica", "replication lag 34 s exceeds threshold 30 s"], ["20:40:02", "replica", "replication lag back under threshold"]] },
-  { id: "billing", host: "web-1", svc: "app", type: "warning", rec: true, title: "Upstream timeouts to the billing API", segs: [[at("00:00", -9), 0]], state: "Can wait", tail: "Every 15 min",
+  { id: "billing", host: "web-1", svc: "app", type: "warning", rec: true, title: "Upstream timeouts to the billing API", segs: [[at("00:00", -9), 0]], state: "Can wait", tail: "About 4 an hour",
     say: "The app times out reaching the billing API about every 15 minutes. It has done so at the same rate for nine days and is no worse today.",
     trail: [["278", "lines read today"], ["1", "pattern, known for 9 days"], ["0", "alerts"]],
     lines: [["22:45:10", "app", "upstream timed out (110) while connecting to billing.example.org"], ["22:30:09", "app", "upstream timed out (110) while connecting to billing.example.org"]] },
-  { id: "export", host: "web-1", svc: "worker", type: "error", title: "Invoice export gave up after three tries", segs: [[at("16:02"), at("16:08")], [at("16:32"), at("16:38")], [at("17:02"), at("17:08")]], state: "Can wait", tail: "3 times",
-    say: "The invoice export job failed three times this afternoon and has not run since 17:02. Nothing else depends on it tonight, so it is in tomorrow's digest.",
-    trail: [["9", "lines read"], ["1", "pattern, new at 16:02"], ["0", "alerts"]],
-    lines: [["17:02:44", "worker", "job invoice_export failed: retries exhausted (3 of 3)"], ["16:32:40", "worker", "job invoice_export failed: connection reset by peer"]] },
-  { id: "cert", host: "web-1", svc: "caddy", type: "warning", title: "Certificate for mail.example.org expires in 3 days", segs: [[at("09:40"), at("10:05")]], pin: at("09:40"), state: "Resolved", tail: "Resolved 10:05",
+  { id: "cert", host: "web-1", svc: "caddy", type: "warning", title: "Certificate for mail.example.org expires in 3 days", segs: [[at("09:00"), at("11:00")]], pin: at("09:40"), state: "Resolved", tail: "Resolved 10:05",
     say: "The certificate was three days from expiry and automatic renewal had failed twice. You were alerted at 09:40 and renewed it at 10:05, and the warning stopped.",
     trail: [["6", "lines read"], ["1", "pattern"], ["09:40", "alert sent"], ["10:05", "resolved"]],
     lines: [["09:40:02", "caddy", "certificate for mail.example.org expires in 71h, renewal failed (attempt 2)"], ["10:05:18", "caddy", "certificate obtained successfully for mail.example.org"]] },
-  { id: "bt", host: "Home Assistant", svc: "bluetooth proxy", type: "warning", rec: true, title: "Bluetooth proxy transaction failures", segs: [[at("00:00", -30), 0]], state: "Can wait", tail: "About 100 a day",
+  { id: "bt", host: "Home Assistant", svc: "bluetooth proxy", type: "warning", rec: true, title: "Bluetooth proxy transaction failures", segs: [[at("00:00", -30), 0]], state: "Can wait", tail: "About 4 an hour",
     say: "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks. It is a candidate for an ignore rule.",
     trail: [["104", "lines read today"], ["1", "pattern, known for 30 days"], ["0", "alerts"]],
     lines: [["22:41:55", "bluetooth proxy", "transaction failed: device did not respond in 10 s"]] },
-  { id: "gc", host: "build-1", svc: "registry", type: "info", title: "Garbage collection skipped", segs: [[at("03:00"), at("03:05")]], state: "Set aside", tail: "Once",
-    say: "The registry skipped its nightly garbage collection because a push was in progress. It will run tomorrow night.",
-    trail: [["2", "lines read"], ["1", "pattern"], ["0", "alerts"]],
-    lines: [["03:00:01", "registry", "garbage collection skipped: uploads in progress"]] },
-  { id: "job", host: "files-1", svc: "nextcloud", type: "info", title: "Background job took 14 minutes", segs: [[at("04:30"), at("04:44")]], state: "Set aside", tail: "Once",
-    say: "The nightly file scan took 14 minutes; it usually takes 5. It finished without errors.",
-    trail: [["4", "lines read"], ["1", "pattern"], ["0", "alerts"]],
-    lines: [["04:44:12", "nextcloud", "background job files_scan finished in 841 s"]] },
   { id: "oom", host: "web-1", svc: "app", type: "error", title: "Out of memory, container restarted", segs: [[at("14:10", -3), at("14:40", -3)]], pin: at("14:10", -3), state: "Resolved", tail: "Monday",
     say: "The app ran out of memory on Monday afternoon and Docker restarted it twice. You raised its limit at 14:38 and it has been steady since.",
     trail: [["61", "lines read"], ["2", "patterns"], ["14:10", "alert sent"], ["14:40", "resolved"]],
@@ -362,7 +346,7 @@ const WINDOWS = [
     lines: [["03:02:11", "postgres", "database system is shut down"], ["03:04:40", "postgres", "database system is ready to accept connections"]] },
 ];
 
-const VOL24 = [1700, 1480, 1350, 2900, 1320, 1340, 1450, 2100, 3600, 4800, 5600, 5900, 6400, 8200, 5800, 5500, 5400, 5150, 4700, 4300, 6300, 6600, 6200, 5125];
+const VOL24 = [1700, 1480, 1350, 2900, 1320, 1340, 1450, 2100, 3600, 4800, 5600, 5900, 6400, 8200, 5800, 5500, 5400, 5150, 4700, 4300, 6300, 6600, 3875, 3017];
 const SENT24 = [3, 2, 1, 24, 2, 1, 4, 3, 7, 11, 16, 10, 13, 131, 14, 9, 11, 24, 10, 8, 56, 31, 26, 19];
 
 const state = { range: 24, net: "", quiet: false, sel: null };
@@ -485,11 +469,11 @@ function renderDay(spans, windows) {
     ...windows.filter(w => w.start > -24).map(w => ({ id: w.id, t: w.start, time: w.time, title: w.title, note: `${w.burst} issues began and stopped with it. No alert.` })),
     ...spans.filter(s => s.state === "Resolved" && s.segs[0][0] > -24).map(s => ({ id: s.id, t: s.segs[0][0], time: clock(s.segs[0][0]).text, title: "Alert sent: " + s.title.charAt(0).toLowerCase() + s.title.slice(1), note: s.tail + "." })),
   ].sort((a, b) => b.t - a.t);
-  const wait = 46 - (state.quiet ? 1 : 0);
+  const wait = 54 - (state.quiet ? 1 : 0);
   $("day").innerHTML = `<h2>Handled today <small>without you</small></h2>
     <ul>${rows.map(r => `<li><button type="button" data-sel="${r.id}"><time>${r.time}</time><span>${esc(r.title)}<small>${esc(r.note)}</small></span></button></li>`).join("")}</ul>
     <div class="wait"><span><b>${wait} can wait</b></span><a href="#" data-todo>The digest at 08:00 covers them</a></div>
-    <div class="figs"><span><b>103,215</b>lines read</span><span><b>436</b>sent to the model</span><span><b>${state.quiet ? 1 : 2}</b>alerts sent</span></div>
+    <div class="figs"><span><b>98,782</b>lines read</span><span><b>436</b>sent to the model</span><span><b>${state.quiet ? 1 : 2}</b>alerts sent</span></div>
     <p class="offnet">Only the 436 new patterns left your network, at a cost of $0.14.</p>`;
 }
 
