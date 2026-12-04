@@ -32,7 +32,7 @@ import {
 import { type Range, rangeHours } from "../dashboard/timeline-model";
 import { useIssueHours } from "./hours";
 import { WhereItHurts } from "./hurts";
-import { type Grouping, IssueTable } from "./table";
+import { DRAWER_ID, type Grouping, IssueTable } from "./table";
 import { undoOf } from "./undo";
 import { type Bucket, SHOWN, type Sort, stateName, TITLES } from "./words";
 
@@ -524,7 +524,11 @@ function rowsOf(): HTMLElement[] {
 function focusedRow(): string | null {
   const active = document.activeElement;
   if (!(active instanceof Element)) return null;
-  return active.closest<HTMLElement>("[data-row]")?.dataset.row ?? null;
+  // A table row is held by the button in its name, which its box sits beside.
+  const row =
+    active.closest<HTMLElement>("[data-row]") ??
+    active.closest("tr")?.querySelector<HTMLElement>("[data-row]");
+  return row?.dataset.row ?? null;
 }
 
 export function IssueList(props: { onNeeds?: (n: number) => void }) {
@@ -1649,7 +1653,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         )}
       </div>
       {drawer !== null && (
-        <aside class="it-drawer" aria-label="The selected issue">
+        <aside id={DRAWER_ID} class="it-drawer" aria-label="The selected issue">
           <button
             type="button"
             class="btn it-close"

@@ -781,10 +781,16 @@ test("the head's box ticks every row, and X ticks the row focused", async () => 
   expect(screen.getByText("9 selected")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.queryByText(/selected$/)).toBeNull();
-  const first = table.querySelector<HTMLElement>("tr[data-row]") as HTMLElement;
-  first.focus();
+  fireEvent.keyDown(document.body, { key: "j" });
+  const first = document.activeElement as HTMLElement;
+  expect(first).toHaveAttribute("aria-expanded", "false");
   fireEvent.keyDown(first, { key: "x" });
   expect(screen.getByText("1 selected")).toBeInTheDocument();
+  // From the row's own box too.
+  const box = within(first.closest("tr") as HTMLElement).getByRole("checkbox");
+  box.focus();
+  fireEvent.keyDown(box, { key: "x" });
+  expect(screen.queryByText(/selected$/)).toBeNull();
 });
 
 test("ignoring ticked rows asks first, says which it skips, and sends nothing until confirmed", async () => {
@@ -824,6 +830,12 @@ test("a row of the table opens the chosen issue in a panel at the right, kept in
   const disk = within(table)
     .getByText("Disk nearly full")
     .closest("tr") as HTMLElement;
+  const name = within(disk).getByRole("button", {
+    name: /^\w+ Disk nearly full$/,
+  });
+  expect(name).toHaveAttribute("aria-expanded", "false");
+  expect(name).not.toHaveAttribute("aria-controls");
+  // A pointer may choose the row anywhere.
   fireEvent.click(disk);
   const panel = await screen.findByRole("complementary", {
     name: "The selected issue",
@@ -834,23 +846,29 @@ test("a row of the table opens the chosen issue in a panel at the right, kept in
     await within(panel).findByText(/The data volume is at 94 %/),
   ).toBeInTheDocument();
   expect(disk).toHaveAttribute("aria-current", "true");
+  expect(name).toHaveAttribute("aria-expanded", "true");
+  expect(name).toHaveAttribute("aria-controls", panel.id);
+  expect(panel.id).not.toBe("");
   fireEvent.keyDown(document.body, { key: "Escape" });
   await waitFor(() => {
     expect(
       screen.queryByRole("complementary", { name: "The selected issue" }),
     ).toBeNull();
   });
-  expect(document.activeElement).toBe(disk);
+  expect(document.activeElement).toBe(name);
 });
 
-test("Enter on a focused row of the table opens its panel, and Close shuts it", async () => {
+test("a row's name is the button that opens its panel, and Close shuts it", async () => {
   open("/issues?view=table", { "GET /api/issues/2": detail(BILLING) });
   const table = await screen.findByRole("table");
-  const billing = within(table)
-    .getByText(/Upstream timeouts/)
-    .closest("tr") as HTMLElement;
-  billing.focus();
-  fireEvent.keyDown(billing, { key: "Enter" });
+  const billing = within(table).getByRole("button", {
+    name: /^Warning Upstream timeouts/,
+  });
+  // The keys move between the rows' buttons; a button opens on Enter.
+  fireEvent.keyDown(document.body, { key: "j" });
+  fireEvent.keyDown(document.activeElement as Element, { key: "j" });
+  expect(document.activeElement).toBe(billing);
+  fireEvent.click(billing);
   const panel = await screen.findByRole("complementary", {
     name: "The selected issue",
   });

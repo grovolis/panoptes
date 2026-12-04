@@ -31,6 +31,8 @@ const COLUMNS: [SortKey, string, boolean][] = [
 
 // Every column, the tick box's and the week's included.
 const SPAN = COLUMNS.length + 2;
+// The panel a row's name opens; there is one on the page at a time.
+export const DRAWER_ID = "it-drawer";
 const WEEK = 7;
 // The tallest a day's bar is drawn, in pixels, and the hours that reach it.
 const TALLEST = 18;
@@ -178,24 +180,13 @@ export function IssueTable(props: {
     body.push(
       <tr
         key={issue.id}
-        tabIndex={0}
-        data-row={String(issue.id)}
-        class={
-          [need ? "need" : "", on ? "on" : ""].join(" ").trim() || undefined
-        }
+        class={["it-row", need ? "need" : "", on ? "on" : ""].join(" ").trim()}
         aria-current={on ? "true" : undefined}
         onClick={(event) => {
           if ((event.target as Element).closest("input, a, button") !== null) {
             return;
           }
           props.onChoose(on ? null : issue.id);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.target !== event.currentTarget) {
-            return;
-          }
-          event.preventDefault();
-          props.onChoose(issue.id);
         }}
       >
         <td>
@@ -209,8 +200,24 @@ export function IssueTable(props: {
           />
         </td>
         <td class="it-issue">
-          <span class={`il-type t-${type}`}>{kindText(issue)}</span>
-          {name}
+          <button
+            type="button"
+            class="it-open"
+            data-row={String(issue.id)}
+            // The type and the name as they read, which their markup would
+            // otherwise run together.
+            aria-label={`${kindText(issue)} ${name}`}
+            aria-expanded={on}
+            aria-controls={on ? DRAWER_ID : undefined}
+            onClick={() => {
+              props.onChoose(on ? null : issue.id);
+            }}
+          >
+            {/* Inside the button, so that a long name wraps beside its type
+                as the rest of the row's text does. */}
+            <span class={`il-type t-${type}`}>{kindText(issue)}</span>
+            {name}
+          </button>
         </td>
         <td>{issue.source.name}</td>
         <td>{issue.stream?.name ?? "The whole host"}</td>

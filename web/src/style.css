@@ -5615,15 +5615,32 @@ td.act {
   background: var(--amber-mark);
 }
 
-.it-table tr[data-row] {
+.it-table tr.it-row {
   cursor: pointer;
 }
 
-.it-table tr[data-row]:hover td {
+.it-table tr.it-row:hover td {
   background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 
-.it-table tr[data-row]:focus-visible {
+/* The name is the row's button, and looks like the rest of the row. */
+.it-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* Its focus marks the whole row, as the keys move from row to row. */
+.it-open:focus-visible {
+  outline: none;
+}
+
+.it-table tr:has(.it-open:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
