@@ -384,6 +384,8 @@ As built, the Logs page of the December redesign (section 5.5 of the same docume
 
 As built, the overview and the Issues page of the December redesign also draw a week, from midnight six days back, and the Issues page draws where it hurt over the last 30 days, a service a row and a day a cell, from the hours the hub already keeps; the hosts page draws each service's lines on each of the last seven days. A month is whole only while resolved issues, stream hours and passes are each kept for 30 days or more.
 
+As built, the hub also keeps each period a host could not be read, from its first failed read to the read that reached it again, in a table of its own (`outages`, revision 0025, filled at the upgrade from the observations of a host out of reach that were stored), where before only the present outage and its observation's events were kept. Turning a host off ends its period. A period is kept for `keep_runs_days` after it ended, and one still going for good. The hosts page draws a host's reach over the last seven days from it, and the overview lists what was handled in its 24 hours, each window of maintenance and each alert whose issues have resolved since, from the link between an alert and its issues the notifier already stored.
+
 ### Authentication (Decided: strong by default, TOTP and passkeys)
 
 - One administrator account. Passwords hashed with Argon2id; minimum length; checked against a bundled list of common passwords, offline.

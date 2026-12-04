@@ -14,7 +14,7 @@ The copies go to `/data/backups`, a folder only the user Panoptes runs as can op
 
 Panoptes keeps the seven newest nightly copies and the three newest made before an upgrade, and removes the older ones. The older copies made before an upgrade are removed only once the upgrade has succeeded. An upgrade that fails part of the way changes nothing in the database, so a hub that fails to start and starts again keeps the copy made at the first attempt and makes no more.
 
-A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy. In the same way, what the nightly housekeeping prunes or forgets (old runs, resolved issues' samples, unused Strict placeholders) stays in the copies made before it ran: for up to seven days in a nightly copy, and until three later upgrades in a copy made before one.
+A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy. In the same way, what the nightly housekeeping prunes or forgets (old runs, resolved issues' samples, periods a host was out of reach, unused Strict placeholders) stays in the copies made before it ran: for up to seven days in a nightly copy, and until three later upgrades in a copy made before one.
 
 `panoptes doctor` lists how many copies of each kind there are and how old the newest nightly copy is, and warns when it is more than 36 hours old or there is none, or when the data volume has too little free space for the next copy.
 
@@ -137,7 +137,7 @@ The text of a pattern rule and of a title rule is under `value`.
 ### What is not in the file, and why
 
 - **No secret of any kind**: no provider key, Home Assistant token, agent token or certificate, channel address (which holds the channel's password or token) or heartbeat address, and no hash of any of them. The file can be kept anywhere, and a lost copy gives nobody a way into your hub or your channels.
-- **No history**: no issues, verdicts, topics, logs, runs, spending, digests or deliveries. A rebuilt hub starts fresh and learns its hosts again.
+- **No history**: no issues, verdicts, topics, logs, runs, spending, digests, deliveries or periods a host was out of reach. A rebuilt hub starts fresh and learns its hosts again.
 - **Not the account**: no user name, password, authenticator, recovery codes or passkeys. The new hub's setup wizard makes the account first, as on any new hub.
 
 An ignore rule made with Ignore on an issue matches that issue's exact pattern, which cannot be carried to another hub, so the file holds it as a title rule: it ignores the lines of its stream whose title, the pattern as the Issues page shows it, is the rule's text. Two patterns can share a title, so a title rule can ignore a little more than the press it came from. A rule whose issue is gone is left out, and the export says how many were.
