@@ -504,6 +504,11 @@ export function WhereItHurts(props: {
       : b.score - a.score,
   );
   const top = [...all].sort((a, b) => b.score - a.score)[0];
+  // A host as a whole is no service, so its row leaves the count of the rest.
+  const untroubled = Math.max(
+    0,
+    body.services - rows.filter((r) => !r.key.startsWith("host:")).length,
+  );
   const starts = Array.from({ length: DAYS }, (_, d) =>
     midnight(now, DAYS - 1 - d),
   );
@@ -627,13 +632,17 @@ export function WhereItHurts(props: {
         })}
       </div>
       {rows.length === 0 && <p class="il-none">Nothing here matches.</p>}
-      <div class="il-more">
-        <span>
-          {`${count(Math.max(0, body.services - rows.length))} other services had no trouble in the last 30 days.`}
-          {body.more > 0 &&
-            ` The ${count(body.more)} issues seen longest ago are not drawn.`}
-        </span>
-      </div>
+      {(untroubled > 0 || body.more > 0) && (
+        <div class="il-more">
+          <span>
+            {untroubled > 0 &&
+              `${untroubled === 1 ? "1 other service" : `${count(untroubled)} other services`} had no trouble in the last 30 days.`}
+            {untroubled > 0 && body.more > 0 && " "}
+            {body.more > 0 &&
+              `The ${count(body.more)} issues seen longest ago are not drawn.`}
+          </span>
+        </div>
+      )}
       {open !== undefined && openCell !== undefined && chosen !== null && (
         <Day
           row={open}

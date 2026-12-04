@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1391,6 +1392,58 @@ test("where it hurts follows the type and the search, and groups by host when as
   expect(document.querySelector(".wh-lead p")?.textContent).toBe(
     "app on web-1 is the one to watch. It had trouble on 1 of the last 30 days, and none this week.",
   );
+});
+
+test("where it hurts counts only services among those with trouble, and says nothing of none left", async () => {
+  const hours = hoursSince(30);
+  const body = (services: number): Body => ({
+    first_hour_ms: Date.now() - (Date.now() % H) - (hours - 1) * H,
+    hours,
+    more: 0,
+    maintenance: [],
+    services,
+    issues: [
+      {
+        id: 1,
+        title: "a pattern",
+        topic: null,
+        kind: "log",
+        level: 40,
+        status: "resolved",
+        bucket: null,
+        flapping: false,
+        source: { id: 2, name: "db-1" },
+        stream: { id: 21, name: "postgres" },
+        seen: [hours - 30],
+      },
+      {
+        id: 2,
+        title: "The host cannot be reached",
+        topic: null,
+        kind: "observation",
+        level: null,
+        status: "resolved",
+        bucket: null,
+        flapping: false,
+        source: { id: 4, name: "build-1" },
+        stream: null,
+        seen: [hours - 80],
+      },
+    ],
+  });
+  open("/issues?view=where", { "GET /api/issues/trouble": { body: body(2) } });
+  expect(
+    await screen.findByText(
+      "1 other service had no trouble in the last 30 days.",
+    ),
+  ).toBeInTheDocument();
+  cleanup();
+  open("/issues?view=where", { "GET /api/issues/trouble": { body: body(1) } });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  await waitFor(() => {
+    expect(hurtRows()).toHaveLength(2);
+  });
+  expect(within(ledger).queryByText(/had no trouble/)).toBeNull();
 });
 
 test("where it hurts with no trouble in the month says nothing stands out", async () => {
