@@ -415,6 +415,8 @@ pending_streams = Table(
     Column("quiet_hours", JSON, nullable=False, server_default="[]"),
     # Its facts, as a list of texts.
     Column("facts", JSON, nullable=False, server_default="[]"),
+    # Its routines, as the store's columns of a routine, without its runs.
+    Column("routines", JSON, nullable=False, server_default="[]"),
 )
 
 settings = Table(

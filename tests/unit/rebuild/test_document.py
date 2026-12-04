@@ -7,6 +7,8 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from panoptes.api.routines import NAME as ROUTINE_NAME
+from panoptes.api.routines import NAME_LOOKS_PRIVATE as ROUTINE_NAME_PRIVATE
 from panoptes.pipeline.patterns import UNREADABLE
 from panoptes.rebuild.document import (
     FACT_PLACE,
@@ -23,6 +25,13 @@ from panoptes.rebuild.document import (
     QUIET_DAYS,
     QUIET_MINUTES,
     QUIET_START,
+    ROUTINE_AT,
+    ROUTINE_DAYS,
+    ROUTINE_EVERY,
+    ROUTINE_ON_MISS,
+    ROUTINE_ONE,
+    ROUTINE_TOLERANCE,
+    ROUTINE_USUAL,
     STREAM_KEY,
     TOO_LARGE_FILE,
     UNKNOWN_HOST,
@@ -33,6 +42,7 @@ from panoptes.rebuild.document import (
     HostEntry,
     Problem,
     QuietEntry,
+    RoutineEntry,
     RuleEntry,
     StreamEntry,
     read_document,
@@ -722,3 +732,61 @@ def test_a_bad_fact_is_not_repeated() -> None:
     data = with_facts(FactEntry(None, None, "A fact."))
     data["facts"][0]["text"] = f"password={A_TOKEN}"
     assert A_TOKEN not in repr(refused(dump(data)))
+
+
+def _routine() -> dict[str, object]:
+    return {
+        "name": "Backup",
+        "every_minutes": 1440,
+        "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        "at": "19:10",
+        "tolerance_minutes": 10,
+        "usual_minutes": 40,
+        "on_miss": "digest",
+    }
+
+
+def test_a_streams_routine_is_written_only_where_there_is_one_and_reads_back() -> None:
+    backup = RoutineEntry("Backup", 1440, tuple(_routine()["days"]), "19:10", 10, 40, "digest")  # type: ignore[arg-type]
+    doc = dataclasses.replace(
+        sample(),
+        streams=(StreamEntry("Office NAS", "backup", None, (), (backup,)), *sample().streams),
+    )
+    data: Any = mapping(doc)
+    assert data["streams"][0]["routines"] == [_routine()]
+    assert "routines" not in data["streams"][1]
+    assert read_document(written(doc)) == doc
+
+
+@pytest.mark.parametrize(
+    ("edit", "place", "sentence"),
+    [
+        (lambda r: r.update(name=""), "name", ROUTINE_NAME),
+        (lambda r: r.update(name="key sk-ant-api03-" + "a" * 40), "name", ROUTINE_NAME_PRIVATE),
+        (lambda r: r.update(every_minutes=90), "every_minutes", ROUTINE_EVERY),
+        (lambda r: r.update(every_minutes="1440"), "every_minutes", ROUTINE_EVERY),
+        (lambda r: r.update(days=["sun", "sun"]), "days", ROUTINE_DAYS),
+        (lambda r: r.update(every_minutes=10080), "days", ROUTINE_DAYS),
+        (lambda r: r.update(every_minutes=60, at="00:05", days=["mon"]), "days", ROUTINE_DAYS),
+        (lambda r: r.update(every_minutes=60, at="01:05"), "at", ROUTINE_AT),
+        (lambda r: r.update(at="7pm"), "at", ROUTINE_AT),
+        (lambda r: r.update(tolerance_minutes=0), "tolerance_minutes", ROUTINE_TOLERANCE),
+        (lambda r: r.update(tolerance_minutes=31), "tolerance_minutes", ROUTINE_TOLERANCE),
+        (lambda r: r.update(usual_minutes=1441), "usual_minutes", ROUTINE_USUAL),
+        (lambda r: r.update(on_miss="page"), "on_miss", ROUTINE_ON_MISS),
+        (lambda r: r.update(runs=[]), "", NOT_USED_HERE),
+    ],
+)
+def test_bad_routines_are_refused_by_place(edit, place: str, sentence: str) -> None:  # type: ignore[no-untyped-def]
+    data = copy.deepcopy(mapping())
+    routine = _routine()
+    edit(routine)
+    data["streams"][0]["routines"] = [routine]  # type: ignore[index]
+    where = "streams[0].routines[0]" + (f".{place}" if place else "")
+    assert refused(dump(data)) == (Problem(where, sentence),)
+
+
+def test_a_stream_has_one_routine() -> None:
+    data = copy.deepcopy(mapping())
+    data["streams"][0]["routines"] = [_routine(), _routine()]  # type: ignore[index]
+    assert refused(dump(data)) == (Problem("streams[0].routines", ROUTINE_ONE),)

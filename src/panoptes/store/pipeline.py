@@ -36,6 +36,7 @@ from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours
+from panoptes.store import routines as routine_store
 from panoptes.store.reach import close_outage, open_outage
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
@@ -328,9 +329,10 @@ async def add_pending_stream(
     rules: list[PendingRule],
     quiet_hours: Sequence[PendingQuietHours] = (),
     facts: Sequence[str] = (),
+    routines: Sequence[Mapping[str, Any]] = (),
 ) -> None:
-    """Hold a restored stream's pin, rules, quiet hours and facts until the source first lists
-    the stream."""
+    """Hold a restored stream's pin, rules, quiet hours, facts and routines until the source
+    first lists the stream. A routine is held as `routines.held` gives it."""
     await conn.execute(
         insert(pending_streams).values(
             source_id=source_id,
@@ -342,6 +344,7 @@ async def add_pending_stream(
                 for h in quiet_hours
             ],
             facts=list(facts),
+            routines=[dict(r) for r in routines],
         )
     )
 
@@ -367,11 +370,17 @@ async def _apply_pending_stream(
                 pending_streams.c.rules,
                 pending_streams.c.quiet_hours,
                 pending_streams.c.facts,
+                pending_streams.c.routines,
             )
         )
     ).first()
     if held is None:
         return
+    source = (
+        await conn.execute(select(streams.c.source_id).where(streams.c.id == stream_id))
+    ).scalar_one()
+    for routine in held.routines:
+        await routine_store.create_held(conn, routine, source, stream_id, now_ms)
     if held.pin is not None:
         # Only an owner's pin is ever held: a restore carries what the file recorded.
         await conn.execute(

@@ -42,6 +42,11 @@ def upgrade() -> None:
         ["stream_id", "fingerprint", "start_ms"],
     )
     op.create_index("ix_bursts_start_ms", "bursts", ["start_ms"])
+    # A restore holds a stream's routines, as it does its quiet hours, until the stream is listed.
+    op.add_column(
+        "pending_streams",
+        sa.Column("routines", sa.JSON(), nullable=False, server_default="[]"),
+    )
     op.create_table(
         "routines",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -96,13 +101,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Lost: every routine with its runs, and the bursts. The routine suggestions go too, as 0023's
-    # did, so that no Undo is left naming a routine whose id a later upgrade gives another.
+    # Lost: every routine with its runs, those a restore holds, and the bursts. The routine
+    # suggestions go too, as 0023's did, so that no Undo is left naming a routine whose id a later
+    # upgrade gives another.
     op.execute("DELETE FROM suggestions WHERE kind = 'routine'")
     op.drop_table("routine_runs")
     op.drop_index("ix_routines_suggestion_id", table_name="routines")
     op.drop_index("ix_routines_source_id", table_name="routines")
     op.drop_table("routines")
+    op.drop_column("pending_streams", "routines")
     op.drop_index("ix_bursts_start_ms", table_name="bursts")
     op.drop_index("ix_bursts_stream_id_fingerprint_start_ms", table_name="bursts")
     op.drop_table("bursts")

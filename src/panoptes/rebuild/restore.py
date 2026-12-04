@@ -17,9 +17,17 @@ from panoptes.api.sources import DEFAULT_NAME as HA_DEFAULT_NAME
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import channels, ignore_rules, secrets, settings, sources, streams
 from panoptes.model.presets import PRESETS
-from panoptes.rebuild.document import Document, DocumentRefused, Problem, QuietEntry
+from panoptes.pipeline.routines import Schedule
+from panoptes.rebuild.document import (
+    Document,
+    DocumentRefused,
+    Problem,
+    QuietEntry,
+    RoutineEntry,
+)
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
+from panoptes.store import routines
 from panoptes.store.actions import add_rule, set_stream_pin
 from panoptes.store.auth import setup_completed
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
@@ -208,6 +216,9 @@ class _Plan:
     stream_facts: dict[tuple[str, str], list[str]]
     hosts: int
     left_out: int
+    stream_routines: dict[tuple[str, str], tuple[RoutineEntry, ...]] = dataclasses.field(
+        default_factory=dict
+    )
 
     def summary(self, channels: int) -> RestoreSummary:
         rules = len(self.global_rules) + sum(len(held[1]) for held in self.streams.values())
@@ -219,6 +230,7 @@ def _plan(document: Document, has_local: bool) -> _Plan:
     skipped = set() if has_local else local
     pins: dict[tuple[str, str], str | None] = {}
     hours: dict[tuple[str, str], tuple[QuietEntry, ...]] = {}
+    kept: dict[tuple[str, str], tuple[RoutineEntry, ...]] = {}
     held: dict[tuple[str, str], list[PendingRule]] = defaultdict(list)
     global_rules: list[PendingRule] = []
     left_out = 0
@@ -228,6 +240,7 @@ def _plan(document: Document, has_local: bool) -> _Plan:
             continue
         pins[(stream.host, stream.key)] = stream.pin
         hours[(stream.host, stream.key)] = stream.quiet_hours
+        kept[(stream.host, stream.key)] = stream.routines
     for rule in document.rules:
         pending = PendingRule(rule.kind, rule.value, rule.note)
         if rule.host is None or rule.stream is None:
@@ -261,7 +274,15 @@ def _plan(document: Document, has_local: bool) -> _Plan:
             host_hours[host.name] = host.quiet_hours
     hosts = sum(1 for host in document.hosts if host.name not in skipped)
     return _Plan(
-        places, global_rules, host_hours, hub_facts, host_facts, stream_facts, hosts, left_out
+        places,
+        global_rules,
+        host_hours,
+        hub_facts,
+        host_facts,
+        stream_facts,
+        hosts,
+        left_out,
+        {place: found for place, found in kept.items() if found},
     )
 
 
@@ -369,6 +390,7 @@ async def restore_sources(
                     for h in stream_hours
                 ],
                 plan.stream_facts.get((host_name, key), []),
+                [_held(r) for r in plan.stream_routines.get((host_name, key), ())],
             )
             continue
         # Listed by a pass before the restore: the pin and rules land on it at once, the rules
@@ -389,6 +411,8 @@ async def restore_sources(
         await _add_facts(
             conn, plan.stream_facts.get((host_name, key), []), now_ms, stream_id=stream_id
         )
+        for routine in plan.stream_routines.get((host_name, key), ()):
+            await routines.create_held(conn, _held(routine), source_id, stream_id, now_ms)
     for rule in plan.global_rules:
         await add_rule(
             conn, kind=rule.kind, stream_id=None, value=rule.value, note=rule.note, now_ms=now_ms
@@ -413,6 +437,20 @@ async def restore_sources(
     if document.heartbeat:
         await set_setting(conn, HEARTBEAT_KEY, True)
     return plan.summary(len(document.channels)), sorted(set(ids.values()))
+
+
+def _held(entry: RoutineEntry) -> dict[str, object]:
+    return routines.held(
+        entry.name,
+        Schedule(
+            entry.every_minutes,
+            quiet.weekdays_of(entry.days),
+            quiet.start_minute_of(entry.at),
+            entry.tolerance_minutes,
+        ),
+        entry.usual_minutes,
+        entry.on_miss,
+    )
 
 
 async def _add_quiet_hours(

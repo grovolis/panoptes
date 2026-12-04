@@ -506,7 +506,15 @@ def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -
     upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn:
         pending = {row[1]: row for row in conn.execute("PRAGMA table_info(pending_streams)")}
-        assert list(pending) == ["source_id", "key", "pin", "rules", "quiet_hours", "facts"]
+        assert list(pending) == [
+            "source_id",
+            "key",
+            "pin",
+            "rules",
+            "quiet_hours",
+            "facts",
+            "routines",
+        ]
         assert pending["rules"][3] == 1 and pending["rules"][4] == "'[]'"
         assert pending["pin"][3] == 0
         assert [pending[c][5] for c in ("source_id", "key")] == [1, 2]
@@ -1244,6 +1252,8 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
         assert conn.execute("SELECT burst_start_ms, burst_lines FROM patterns").fetchall() == [
             (None, None)
         ]
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "routines" in pending
         bursts = [row[1] for row in conn.execute("PRAGMA table_info(bursts)")]
         assert bursts == ["id", "stream_id", "fingerprint", "start_ms", "end_ms", "lines"]
         names = {row[1] for row in conn.execute("PRAGMA index_list(bursts)")}
@@ -1306,5 +1316,7 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
             assert not {"burst_start_ms", "burst_lines"} & columns
         # No Undo is left naming a routine that is gone.
         assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("quiet_hours",)]
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "routines" not in pending
     upgrade_to_head(db, KEY)
     assert current_revision(db) == "0027"
