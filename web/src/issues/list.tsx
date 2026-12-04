@@ -108,6 +108,9 @@ type Data = {
   // The stories, each a row of the group of its most urgent member, which
   // its members leave.
   stories: Story[];
+  // False when read for where it hurts, which needs only the totals: the
+  // groups and stories are read when another view is chosen.
+  whole: boolean;
 };
 
 type Shown =
@@ -656,7 +659,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   async function read(signal: AbortSignal, had: Data | null): Promise<Data> {
     const asked = filtersOf(new URLSearchParams(window.location.search));
     // Beside the groups, which hold the members too; the list takes them out.
-    const reading = storied(asked) ? readStories(signal) : Promise.resolve([]);
+    const reading =
+      storied(asked) && asked.view !== "where"
+        ? readStories(signal)
+        : Promise.resolve([]);
     if (!byGroup(asked)) {
       const page = await api<Page>(
         "GET",
@@ -671,6 +677,25 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         groups: {},
         flat: { rows: page.issues, cursor: cursorOf(page) },
         stories: [],
+        whole: true,
+      };
+    }
+    if (asked.view === "where") {
+      const page = await api<Page>(
+        "GET",
+        request(asked, 1, "needs"),
+        undefined,
+        signal,
+      );
+      const now = page.now_ms ?? Date.now();
+      return {
+        totals: totalsOf(page),
+        now,
+        offset: now - Date.now(),
+        groups: {},
+        flat: null,
+        stories: [],
+        whole: false,
       };
     }
     const buckets: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
@@ -705,6 +730,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       groups,
       flat: null,
       stories: fresh,
+      whole: true,
     };
   }
 
@@ -774,6 +800,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   useEffect(() => {
     if (asideOpen) void load(false);
   }, [asideOpen]);
+
+  useEffect(() => {
+    const latest = shownNow.current;
+    if (latest.kind === "shown" && !latest.data.whole && !where) {
+      void load(false);
+    }
+  }, [where]);
 
   // A page left open stays true: it reads again after each of the hub's
   // reads and when the tab comes back, but never under the owner's hand.
@@ -1636,7 +1669,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       {shown.kind === "loading" && (
         <p class="il-loading">Reading the issues.</p>
       )}
-      {data !== null && where && (
+      {where && shown.kind !== "failed" && (
         <WhereItHurts
           q={filters.q}
           type={filters.type}

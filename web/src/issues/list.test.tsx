@@ -1319,6 +1319,38 @@ function hurtRows(): string[] {
   );
 }
 
+test("where it hurts reads only the totals, and the groups once another view is chosen", async () => {
+  const fetched = open("/issues?view=where", {
+    "GET /api/issues/trouble": trouble(),
+  });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  await within(ledger).findByText("postgres on db-1 is the one to watch.");
+  expect(issueReads(fetched).map((q) => [q.limit, q.totals])).toEqual([
+    ["1", undefined],
+  ]);
+  expect(fetched.calls.some((c) => c.path === "/api/stories")).toBe(false);
+  const views = screen.getByRole("group", { name: "View" });
+  fireEvent.click(within(views).getByRole("button", { name: "Stories" }));
+  await listed();
+  expect(groupTitles()).toEqual([
+    "Needs you",
+    "Still happening",
+    "Can wait",
+    "Stopped",
+  ]);
+  expect(fetched.calls.some((c) => c.path === "/api/stories")).toBe(true);
+});
+
+test("where it hurts is read without waiting for the list", async () => {
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() }, () => ({
+    hang: true,
+  }));
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  expect(
+    await within(ledger).findByText("postgres on db-1 is the one to watch."),
+  ).toBeInTheDocument();
+});
+
 test("where it hurts names the service to watch and draws a service a row and a day a cell", async () => {
   const fetched = open("/issues?view=where", {
     "GET /api/issues/trouble": trouble(),
