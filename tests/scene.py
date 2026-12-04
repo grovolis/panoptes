@@ -1,11 +1,12 @@
-"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots: five
-hosts on three networks, issues in every group the Issues page shows, a Docker upgrade that
-settled, and a model with a key. Every name, address and line is synthetic, and the times are
-counted back from `now_ms`, so that the pages read as a hub that has run for a fortnight."""
+"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots and for
+comparing the web app with the reference pages in `docs/specs/2026-12-04-web-redesign/`, whose
+story this tells: five hosts on two networks on a Thursday evening at 22:47, when the disk on
+`db-1` needs the owner. Every name, address and line is synthetic. `now_ms` is that moment, and
+every time is counted back from it."""
 
 import hashlib
-import math
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Any
 
 import sqlalchemy as sa
@@ -15,10 +16,23 @@ from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.model.presets import PRESETS
+from panoptes.notify.alerts import AlertIssue, alert_message
+from panoptes.pipeline.fingerprint import fingerprint, template, title_of
+from panoptes.pipeline.lifecycle import baseline
+from panoptes.pipeline.types import Level
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
 from panoptes.store.model import key_name, set_model_settings
-from panoptes.store.notify import Assignment, add_channel
+from panoptes.store.notify import (
+    Assignment,
+    add_channel,
+    create_notification,
+    set_notification_settings,
+)
 from panoptes.store.secrets import put_secret
+from panoptes.store.settings import set_pipeline_settings
+from panoptes.store.views import MUTED_FOREVER, source_label
+from panoptes.triage.templates import hard_rule_summary
 from seed import DAY, MIN, H, Seed
 
 USERNAME = "owner"
@@ -26,42 +40,88 @@ PASSWORD = "a synthetic passphrase for the screenshots"  # noqa: S105  (made up)
 # The account's authenticator secret, built so that no committed line looks like a secret.
 TOTP_SECRET = "".join("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[(n * 7) % 32] for n in range(32))
 
+_MODEL = PRESETS["anthropic"].triage_model
+# How long a pass takes, so that the last one ended at 22:47 and the next is 4:12 away.
+_PASS_MS = 48_000
+_INTERVAL_MS = 5 * MIN
+_SINCE_MIDNIGHT = 22 * H + 47 * MIN
+_DAYS_BACK = {"Thu": 0, "Wed": 1, "Tue": 2, "Mon": 3, "Sun": 4, "Sat": 5, "Fri": 6}
+
 
 @dataclass
 class Scene:
-    """The ids the screenshots go to."""
+    """The ids the screenshots and the tests go to: hosts by name, streams as `host/stream`,
+    the named issues and the maintenance windows."""
 
     sources: dict[str, int] = field(default_factory=dict)
     streams: dict[str, int] = field(default_factory=dict)
     issues: dict[str, int] = field(default_factory=dict)
+    windows: dict[str, int] = field(default_factory=dict)
+
+
+def _at(now_ms: int, moment: str) -> int:
+    """A moment as the reference pages write it: `19:10` today, `Tue 02:10` on a day of the week
+    before, `9d 00:00` so many days back, or `now`. Seconds are optional."""
+    if moment == "now":
+        return now_ms
+    *day, clock = moment.split()
+    back = 0
+    if day:
+        back = _DAYS_BACK[day[0]] if day[0] in _DAYS_BACK else int(day[0].removesuffix("d"))
+    hours, minutes, *seconds = (int(part) for part in clock.split(":"))
+    midnight = now_ms - _SINCE_MIDNIGHT - back * DAY
+    return midnight + hours * H + minutes * MIN + (seconds[0] if seconds else 0) * 1000
 
 
 def _hour(ms: int) -> int:
     return ms - ms % H
 
 
-def _busy(name: str, hour_ms: int) -> int:
-    """Lines in an hour: a daily rhythm, a little noise of the stream's own, never random."""
-    hour_of_day = (hour_ms // H) % 24
-    day = 0.55 + 0.45 * math.sin((hour_of_day - 8) / 24 * 2 * math.pi)
-    noise = int(hashlib.sha256(f"{name}:{hour_ms}".encode()).hexdigest()[:4], 16) / 0xFFFF
-    base = 20 + int(hashlib.sha256(name.encode()).hexdigest()[:2], 16)
-    return int(base * day * (0.7 + 0.6 * noise))
+def _days_back(now_ms: int, ms: int) -> int:
+    """How many midnights lie between a moment and now."""
+    return max(0, -((now_ms - _SINCE_MIDNIGHT - ms) // -DAY))
+
+
+def _noise(key: str) -> float:
+    """From 0 to 1, the same for the same key: the scene is never random."""
+    return int(hashlib.sha256(key.encode()).hexdigest()[:4], 16) / 0xFFFF
+
+
+def _apportion(total: int, weights: list[float]) -> list[int]:
+    """`total` shared out by weight, in whole numbers that add up to it."""
+    whole = sum(weights)
+    if whole <= 0:
+        return [0] * len(weights)
+    shares = [total * weight / whole for weight in weights]
+    counts = [int(share) for share in shares]
+    largest_first = sorted(range(len(shares)), key=lambda i: (counts[i] - shares[i], i))
+    for i in largest_first[: total - sum(counts)]:
+        counts[i] += 1
+    return counts
+
+
+def _spread(weights: list[float], n: int) -> int:
+    """The index the `n`th of many takes, so that they fall by weight and evenly."""
+    edges = list(accumulate(weights))
+    point = (n * 0.618_033_988_75) % 1 * edges[-1]
+    return next(i for i, edge in enumerate(edges) if point < edge)
 
 
 async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene:
     seed = Seed(engine, now_ms)
     scene = Scene()
     await _account(engine, box, now_ms)
-    await _settings(engine, box, now_ms)
-    await _hosts(seed, scene, now_ms)
-    await _history(seed, scene, now_ms)
-    await _issues(seed, scene, now_ms)
-    await _maintenance(seed, scene, now_ms)
+    phone = await _settings(engine, box, now_ms)
+    await _hosts(seed, scene)
+    await _issues(seed, scene, phone)
+    await _fillers(seed, scene)
+    await _maintenance(seed, scene)
+    await _history(seed, scene)
     return scene
 
 
 async def _account(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
+    created = _at(now_ms, "50d 09:30")
     password_hash = await passwords.hash_password(PASSWORD)
     async with engine.begin() as conn:
         await create_account(
@@ -71,11 +131,11 @@ async def _account(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
             password_hash=password_hash,
             totp_secret=TOTP_SECRET,
             totp_step=now_ms // 30_000 - 10,
-            now_ms=now_ms - 14 * DAY,
+            now_ms=created,
         )
         codes = new_recovery_codes()
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)
-        await mark_setup_completed(conn, now_ms - 14 * DAY)
+        await mark_setup_completed(conn, created)
         # A passkey made at this hostname, so that sign-in leads with it. It is never used.
         await conn.execute(
             sa.insert(schema.passkeys).values(
@@ -85,26 +145,38 @@ async def _account(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
                 sign_count=0,
                 transports=["internal"],
                 rp_id="localhost",
-                created_ms=now_ms - 13 * DAY,
+                created_ms=created + DAY,
                 last_used_ms=now_ms - 2 * H,
             )
         )
 
 
-async def _settings(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
+async def _settings(engine: AsyncEngine, box: SecretBox, now_ms: int) -> int:
+    """The settings, and the id of the channel that takes alerts."""
+    created = _at(now_ms, "50d 09:30")
     async with engine.begin() as conn:
         await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
-        await put_secret(
-            conn, box, key_name("anthropic"), "made-up-key-for-screenshots", now_ms - 14 * DAY
+        await put_secret(conn, box, key_name("anthropic"), "made-up-key-for-screenshots", created)
+        # The story has issues at Info, and some that stopped days ago and are still listed,
+        # which a hub with the settings it starts with would not hold.
+        await set_pipeline_settings(
+            conn,
+            {
+                "min_level": int(Level.INFO),
+                "triage_min_level": int(Level.INFO),
+                "resolve_after_hours": 240,
+            },
         )
-        await add_channel(
+        # The zone the screenshots' browser is in, so that the digest is at 08:00 on any machine.
+        await set_notification_settings(conn, {"digest_timezone": "Europe/London"})
+        phone = await add_channel(
             conn,
             box,
             name="Phone",
             kind="apprise",
             assignment=Assignment(alerts=True, digest=False, notices=True),
             url="ntfys://ntfy.example.test/panoptes",
-            now_ms=now_ms - 14 * DAY,
+            now_ms=created,
         )
         await add_channel(
             conn,
@@ -113,528 +185,1268 @@ async def _settings(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
             kind="apprise",
             assignment=Assignment(alerts=False, digest=True, notices=True),
             url="json://hooks.example.test/digest",
-            now_ms=now_ms - 14 * DAY,
+            now_ms=created,
         )
+    return int(phone.id)
 
 
-_STREAMS: dict[str, list[tuple[str, str]]] = {
-    "alpha": [
-        ("nextcloud", "nextcloud:30"),
-        ("postgres", "postgres:17"),
-        ("jellyfin", "jellyfin/jellyfin:10.10"),
-        ("caddy", "caddy:2.9"),
-        ("photos", "example/photos:1.4"),
-    ],
-    "beta": [
-        ("gitea", "gitea/gitea:1.23"),
-        ("runner", "gitea/act_runner:0.2"),
-        ("grafana", "grafana/grafana:11.4"),
-    ],
-    "gamma": [("backup", "restic/restic:0.17"), ("minio", "minio/minio:2026")],
-    "delta": [("vaultwarden", "vaultwarden/server:1.33")],
+# --- hosts and streams -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Host:
+    name: str
+    kind: str
+    network: str
+    created: str
+    config: dict[str, Any] = field(default_factory=dict)
+    facts: dict[str, str] | None = None
+
+
+_AGENT = {"port": 7267, "cert": "made-up"}
+_HOSTS = (
+    _Host(
+        "db-1",
+        "docker_agent",
+        "Office",
+        "50d 10:00",
+        _AGENT | {"address": "192.0.2.11"},
+        {"docker": "27.3", "kernel": "6.12.8"},
+    ),
+    _Host(
+        "web-1",
+        "docker_agent",
+        "Office",
+        "50d 10:20",
+        _AGENT | {"address": "192.0.2.12"},
+        {"docker": "27.3", "kernel": "6.12.8"},
+    ),
+    _Host(
+        "Home Assistant", "home_assistant", "Office", "31d 18:00", {"url": "http://192.0.2.20:8123"}
+    ),
+    _Host(
+        "build-1",
+        "docker_agent",
+        "Warehouse",
+        "44d 11:00",
+        _AGENT | {"address": "192.0.2.31"},
+        {"docker": "26.1", "kernel": "6.12.8"},
+    ),
+    _Host(
+        "files-1",
+        "docker_local",
+        "Warehouse",
+        "50d 09:40",
+        facts={"docker": "27.3", "kernel": "6.12.8"},
+    ),
+)
+
+
+@dataclass(frozen=True)
+class _Stream:
+    name: str
+    # The image, or for Home Assistant the label of what the stream is.
+    image: str
+    # Lines an hour while it logs.
+    rate: int
+    # Its last line.
+    last: str = "22:47"
+    # Its volume on each day from Friday to today, as the hosts page shades its week.
+    week: tuple[int, ...] = (1,) * 7
+    # When it appeared, for one that is newer than its host.
+    first: str | None = None
+    # For one that logs only while a daily job runs: when that starts, and the minutes it takes.
+    job: tuple[str, int] | None = None
+    gone: bool = False
+    # Home Assistant's log target and the version it runs.
+    target: str | None = None
+    version: str = ""
+
+    @property
+    def key(self) -> str:
+        return f"name:{self.name}" if self.target is None else f"ha:{self.target}"
+
+
+_STREAMS: dict[str, tuple[_Stream, ...]] = {
+    "db-1": (
+        _Stream("postgres", "postgres:17.7", 1480, "22:46", week=(5, 6, 5, 6, 7, 7, 9)),
+        _Stream("backup", "backup:2.4", 310, "22:38:04", job=("19:10", 40)),
+        _Stream("replica", "postgres:17.7", 520, "22:45", week=(4, 4, 4, 4, 4, 4, 5)),
+        _Stream("wal-archiver", "wal-archiver:3.0", 60, "Fri 21:02"),
+        _Stream("exporter", "postgres-exporter:0.15", 40, first="Mon 11:20"),
+        _Stream("pgadmin", "pgadmin:8.12", 12, "Tue 16:40", gone=True),
+        _Stream("pgbouncer", "pgbouncer:1.23", 96),
+        # Eight lines in the minute it runs.
+        _Stream("vacuum", "postgres:17.7", 480, "03:31", job=("03:30", 1)),
+    ),
+    "web-1": (
+        _Stream("app", "app:4.12.1", 520, "22:45:10", week=(5, 5, 5, 6, 5, 5, 5)),
+        _Stream("worker", "app:4.12.1", 140, "22:44"),
+        _Stream("mailer", "mailer:1.3", 22, "22:40", first="Wed 09:00"),
+        _Stream("caddy", "caddy:2.9", 180, week=(3, 3, 3, 3, 3, 3, 4)),
+        _Stream("scheduler", "app:4.12.1", 12, "22:45"),
+        _Stream("redis", "redis:7.4", 30, "22:31"),
+    ),
+    "Home Assistant": (
+        _Stream(
+            "core",
+            "Home Assistant Core",
+            150,
+            "22:46",
+            week=(4, 4, 4, 4, 4, 4, 6),
+            target="core",
+            version="2026.12.0",
+        ),
+        _Stream(
+            "bluetooth proxy",
+            "Bluetooth proxy",
+            12,
+            "22:41:55",
+            target="addons/bluetooth_proxy",
+            version="1.4.2",
+        ),
+        _Stream(
+            "supervisor",
+            "Supervisor",
+            40,
+            "22:30",
+            week=(2, 2, 2, 2, 2, 2, 3),
+            target="supervisor",
+            version="2026.11.2",
+        ),
+        _Stream("zigbee", "Zigbee", 64, target="addons/zigbee", version="2.1.0"),
+        _Stream("recorder", "Recorder", 18, "22:00", target="addons/recorder", version="1.2.0"),
+    ),
+    "build-1": (
+        _Stream("runner-2", "runner:2.321", 14, "22:20", week=(1, 1, 1, 1, 1, 1, 2)),
+        _Stream("runner-1", "runner:2.321", 16, "22:02", week=(1, 1, 1, 1, 3, 3, 1)),
+        _Stream("registry", "registry:2.8", 9, "21:47"),
+        _Stream("cache", "cache:1.9", 6, "20:10", week=(1, 1, 1, 1, 2, 2, 1)),
+    ),
+    "files-1": (
+        _Stream("nextcloud", "nextcloud:30", 120, "22:46", week=(3, 4, 3, 3, 3, 3, 3)),
+        _Stream("postgres", "postgres:17.7", 48, "22:40"),
+        _Stream("redis", "redis:7.4", 20, "22:16"),
+        _Stream("preview", "preview:6", 14, "21:58"),
+    ),
 }
-_HA_STREAMS = [
-    ("core", "core", "Home Assistant Core", "2026.11.3"),
-    ("supervisor", "supervisor", "Supervisor", "2026.11.1"),
-    ("zigbee2mqtt", "addons/zigbee2mqtt", "Zigbee2MQTT", "2.1.0"),
-]
+_PLACES = {f"{host}/{s.name}": s for host, streams in _STREAMS.items() for s in streams}
+_KINDS = {host.name: host.kind for host in _HOSTS}
+
+# What changed in what is watched: the stream, when, the kind of change and what it says.
+_CHANGES: tuple[tuple[str, str, str, dict[str, str]], ...] = (
+    ("db-1/postgres", "Sun 03:02", "image_changed", {"previous_image": "postgres:17.6"}),
+    ("db-1/exporter", "Mon 11:20", "created", {}),
+    ("web-1/app", "Mon 14:38", "created", {}),
+    ("web-1/mailer", "Wed 09:00", "created", {}),
+    ("build-1/runner-2", "02:14", "created", {}),
+    ("Home Assistant/core", "12:12", "updated", {"from": "2026.11.0", "to": "2026.12.0"}),
+)
 
 
-async def _hosts(seed: Seed, scene: Scene, now_ms: int) -> None:
-    created = now_ms - 14 * DAY
-    learned = now_ms - 7 * DAY
-    common = {"created_ms": created, "learning_until_ms": learned, "last_ok_ms": now_ms - MIN}
-    agent = {"address": "192.0.2.10", "port": 7267, "cert": "made-up"}
-    scene.sources["alpha"] = await seed.source(
-        "alpha", network="Home", facts={"docker": "29.1.0", "kernel": "6.12.8"}, **common
-    )
-    scene.sources["house"] = await seed.source(
-        "Home Assistant",
-        kind="home_assistant",
-        network="Home",
-        config={"url": "http://homeassistant.local:8123"},
-        **common,
-    )
-    scene.sources["beta"] = await seed.source(
-        "beta",
-        kind="docker_agent",
-        network="Office",
-        config=agent | {"address": "192.0.2.11"},
-        **common,
-    )
-    scene.sources["gamma"] = await seed.source(
-        "gamma",
-        kind="docker_agent",
-        network="Office",
-        config=agent | {"address": "192.0.2.12"},
-        **common,
-    )
-    scene.sources["delta"] = await seed.source(
-        "delta",
-        kind="docker_agent",
-        network="Cloud",
-        config=agent | {"address": "198.51.100.20"},
-        created_ms=created,
-        learning_until_ms=learned,
-        last_ok_ms=now_ms - 47 * MIN,
-        unreachable_since_ms=now_ms - 46 * MIN,
-        last_error="The agent did not answer. Check that it is running and that its port is open.",
-    )
-    for host, streams in _STREAMS.items():
-        for name, image in streams:
-            scene.streams[name] = await seed.stream(
-                scene.sources[host],
-                name,
-                image=image,
-                created_ms=now_ms - 13 * DAY,
-                first_seen_ms=now_ms - 13 * DAY,
-                container_id=hashlib.sha256(name.encode()).hexdigest(),
-            )
-    for name, target, label, version in _HA_STREAMS:
-        scene.streams[name] = await seed.stream(
-            scene.sources["house"],
-            name,
-            key=f"ha:{target}",
-            container_id=target,
-            image=label,
-            image_id=version,
-            log_driver="journal",
-            created_ms=now_ms - 13 * DAY,
-            first_seen_ms=now_ms - 13 * DAY,
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+async def _hosts(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    added: dict[str, int] = {}
+    for source in _HOSTS:
+        added[source.name] = _at(now, source.created)
+        scene.sources[source.name] = await seed.source(
+            source.name,
+            kind=source.kind,
+            network=source.network,
+            config=source.config,
+            facts=source.facts,
+            created_ms=added[source.name],
+            learning_until_ms=added[source.name] + 3 * DAY,
+            last_ok_ms=now,
+        )
+    changed = {place: _at(now, moment) for place, moment, _, _ in _CHANGES}
+    for place, spec in _PLACES.items():
+        host = place.split("/")[0]
+        # A stream as old as its host was found on the hub's first pass over it.
+        first = added[host] + 10 * MIN if spec.first is None else _at(now, spec.first)
+        last = _at(now, spec.last)
+        values: dict[str, Any] = {
+            "key": spec.key,
+            "image": spec.image,
+            # A container was made at its newest change, and one never changed some weeks before
+            # the hub first saw it.
+            "created_ms": changed.get(place, first - 20 * DAY),
+            "first_seen_ms": first,
+            "last_listed_ms": last if spec.gone else now,
+            "last_event_ms": last,
+            "gone": spec.gone,
+            "status": "exited" if spec.gone else "running",
+        }
+        if spec.target is None:
+            values |= {
+                "container_id": _digest(f"{place} container"),
+                "image_id": "sha256:" + _digest(spec.image),
+                "started_ms": changed.get(place, first - 20 * DAY),
+            }
+        else:
+            values |= {
+                "container_id": spec.target,
+                "image_id": spec.version,
+                "log_driver": "journal",
+                "created_ms": 0,
+            }
+        scene.streams[place] = await seed.stream(scene.sources[host], spec.name, **values)
+    for place, moment, kind, said in _CHANGES:
+        spec = _PLACES[place]
+        detail = said
+        if kind != "updated":
+            detail = {"container_id": _digest(f"{place} container"), "image": spec.image}
+        if kind == "image_changed":
+            detail |= {
+                "previous_image_id": "sha256:" + _digest(said["previous_image"]),
+                "image_id": "sha256:" + _digest(spec.image),
+            }
+        await seed.insert(
+            schema.stream_changes,
+            stream_id=scene.streams[place],
+            at_ms=_at(now, moment),
+            kind=kind,
+            detail=detail,
         )
 
 
-async def _history(seed: Seed, scene: Scene, now_ms: int) -> None:
-    current = _hour(now_ms)
-    async with seed.engine.begin() as conn:
-        rows: list[dict[str, Any]] = []
-        for name, stream_id in scene.streams.items():
-            for back in range(72):
-                hour = current - back * H
-                if name == "vaultwarden" and hour >= _hour(now_ms - 46 * MIN):
-                    continue
-                rows.append(
-                    {
-                        "stream_id": stream_id,
-                        "hour_ms": hour,
-                        "events": _busy(name, hour),
-                        "candidates": 0,
-                    }
-                )
-        await conn.execute(sa.insert(schema.stream_hours), rows)
-    for back in range(12, 0, -1):
-        # The latest a minute ago, so that the top bar counts down to the next.
-        started = now_ms - back * 5 * MIN + 4 * MIN
-        await seed.run(
-            started,
-            events_read=1_840 + back * 13,
-            candidates=46,
-            patterns=31,
-            known_or_ignored=27,
-            new_issues=1 if back == 3 else 0,
-        )
+# --- the named issues --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class _Issue:
     name: str
-    stream: str
-    title: str
-    level: int | None = 40
-    kind: str = "log"
-    key: str | None = None
+    place: str
+    # What the reference pages call it. For a log pattern that is the model's topic, and the
+    # title is the pattern of its first line, as the hub would make it; an observation is titled
+    # by it.
+    called: str
+    # None for an observation.
+    level: int | None
+    # When it was happening, each stretch from a moment to a moment.
+    spans: tuple[tuple[str, str], ...]
+    count: int
+    summary: str
+    cause: str = ""
+    next_step: str = ""
+    lines: tuple[tuple[str, str], ...] = ()
     severity: str = "digest"
-    status: str = "open"
-    seen_ago_ms: int = 5 * MIN
-    began_ago_ms: int = 3 * H
-    count: int = 12
-    topic: str | None = None
-    hard_rule: bool = False
-    pin: str | None = None
-    verdict: dict[str, Any] = field(default_factory=dict)
-    sample: str | None = None
-    rate: float = 2.0
-    resolved_ago_ms: int | None = None
+    action: str = "none"
+    action_reason: str = ""
+    alerted: str | None = None
+    resolved: str | None = None
 
 
-_VERDICT_BASE: dict[str, Any] = {"by": "model", "model": "claude-sonnet-4-5", "note": None}
-
-_ISSUES = [
+_ISSUES = (
     _Issue(
         "disk",
-        "postgres",
-        "FATAL: could not write to file <path>: No space left on device",
-        level=50,
-        severity="alert",
-        seen_ago_ms=2 * MIN,
-        began_ago_ms=38 * MIN,
-        count=214,
-        topic="Disk full",
-        sample=(
-            "2026-12-02 10:18:07.112 UTC [61] FATAL:  could not write to file"
-            ' "pg_wal/xlogtemp.61": No space left on device'
+        "db-1/postgres",
+        "Disk nearly full",
+        None,
+        (("19:10", "now"),),
+        44,
+        "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when "
+        "tonight's backup began writing a second copy.",
+        "At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
+        "Free space on the volume, or stop the backup's second copy, before about 04:00.",
+        lines=(
+            ("22:38:04", "WARNING: disk usage on /var/lib/postgresql at 94%"),
+            ("21:38:02", "WARNING: disk usage on /var/lib/postgresql at 93%"),
         ),
-        rate=340,
-        verdict={
-            "summary": "Postgres cannot write to its full data volume, so Nextcloud's writes fail.",
-            "cause": "The database's volume is out of space; the write-ahead log cannot grow.",
-            "next_step": "Free space on the volume, then check that Postgres recovers by itself.",
-            "model_severity": "alert",
-            "base": "alert",
-            "action": "fix",
-            "action_reason": "It will not recover until there is space again.",
-        },
-    ),
-    _Issue(
-        "loop",
-        "runner",
-        "The container keeps restarting",
-        level=None,
-        kind="observation",
-        key="obs:restart_loop",
         severity="alert",
-        hard_rule=True,
-        seen_ago_ms=1 * MIN,
-        began_ago_ms=24 * MIN,
-        count=9,
-        verdict={
-            "summary": "The CI runner has restarted 9 times in the last 15 minutes.",
-            "cause": "It exits soon after starting; its own log says it cannot register.",
-            "next_step": "Read the runner's latest lines and check its registration token.",
-            "by": "template",
-            "base": "alert",
-        },
+        action="fix",
+        action_reason="It will not stop by itself while the backup is still writing.",
+        alerted="22:40",
     ),
     _Issue(
-        "logins",
-        "nextcloud",
-        "Login failed: '<user>' (Remote IP: '<ip>')",
-        level=30,
-        seen_ago_ms=4 * MIN,
-        began_ago_ms=9 * H,
-        count=63,
-        topic="Failed logins",
-        rate=7,
-        verdict={
-            "summary": "A few failed sign-ins to Nextcloud from one address on the network.",
-            "cause": "Most likely a phone with an old password still syncing.",
-            "next_step": "Update the password on the device that keeps trying.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "mute_day",
-            "action_reason": "It is one device retrying, not an attack.",
-        },
-    ),
-    _Issue(
-        "tls",
-        "caddy",
-        "http: TLS handshake error from <ip>:<port>: EOF",
-        level=30,
-        seen_ago_ms=7 * MIN,
-        began_ago_ms=6 * DAY,
-        count=1_420,
-        rate=11,
-        verdict={
-            "summary": "Clients dropping out of the TLS handshake, as scanners do all day.",
-            "cause": "Port scanners and clients that give up early.",
-            "next_step": "Nothing to do; an ignore rule keeps it out of the digest.",
-            "model_severity": "ignore",
-            "base": "digest",
-            "action": "ignore_pattern",
-            "action_reason": "It is background noise and says nothing about the server.",
-        },
-    ),
-    _Issue(
-        "minio",
-        "minio",
-        "WARNING: drive /data is <n>% full",
-        level=30,
-        seen_ago_ms=12 * MIN,
-        began_ago_ms=20 * H,
-        count=48,
-        topic="Disk space",
-        rate=2,
-        verdict={
-            "summary": "MinIO's drive is filling up and has passed its warning level.",
-            "cause": "Backups are kept longer than the drive can hold.",
-            "next_step": "Shorten the backups' retention or add space.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "none",
-            "action_reason": "",
-        },
-    ),
-    _Issue(
-        "restic",
         "backup",
-        "Fatal: unable to save snapshot: <path>: no space left on device",
-        level=50,
-        seen_ago_ms=40 * MIN,
-        began_ago_ms=20 * H,
-        count=3,
-        topic="Disk space",
-        rate=0.2,
-        verdict={
-            "summary": "Last night's backup could not save its snapshot: the target is full.",
-            "cause": "The same drive MinIO warns about.",
-            "next_step": "Free space on the backup target and run the backup again.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "none",
-            "action_reason": "",
-        },
+        "db-1/backup",
+        "Backup running far longer than usual",
+        Level.WARNING,
+        (("19:10", "now"),),
+        412,
+        "Tonight's backup has run for 3 hours 37 minutes; it usually takes 40.",
+        "It is writing a second full copy beside the first, which is what is filling the disk.",
+        lines=(
+            ("22:38:04", "writing base backup 2 of 2 to /var/lib/postgresql/backup"),
+            ("19:10:11", "previous backup kept: retention is set to 2"),
+        ),
     ),
     _Issue(
-        "zigbee",
-        "zigbee2mqtt",
-        "Failed to ping '<name>'",
-        level=30,
-        seen_ago_ms=15 * MIN,
-        began_ago_ms=2 * DAY,
-        count=31,
-        rate=1,
-        verdict={
-            "summary": "One Zigbee sensor stops answering for a few minutes now and then.",
-            "cause": "A weak signal or a low battery.",
-            "next_step": "Check the sensor's battery.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "mute_week",
-            "action_reason": "It comes and goes and needs a battery, not attention.",
-        },
+        "lag",
+        "db-1/replica",
+        "Replication lag over 30 seconds",
+        Level.WARNING,
+        (("13:20", "13:50"), ("20:05", "20:40")),
+        38,
+        "The replica fell more than 30 seconds behind twice today and caught up by itself each "
+        "time.",
+        "The second time overlaps the long backup.",
+        lines=(
+            ("20:05:41", "replication lag 34 s exceeds threshold 30 s"),
+            ("20:40:02", "replication lag back under threshold"),
+        ),
     ),
     _Issue(
-        "grafana",
-        "grafana",
-        'level=warn msg="Plugin is unsigned" pluginID=<name>',
-        level=30,
-        seen_ago_ms=3 * H,
-        began_ago_ms=5 * DAY,
-        count=6,
-        rate=0.1,
-        verdict={
-            "summary": "Grafana warns at start-up about a plugin that is not signed.",
-            "cause": "A community plugin installed by hand.",
-            "next_step": "Nothing, unless you no longer use the plugin.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "pin_ignore",
-            "action_reason": "It repeats at every start and is expected.",
-        },
+        "billing",
+        "web-1/app",
+        "Upstream timeouts to the billing API",
+        Level.WARNING,
+        (("9d 00:00", "now"),),
+        # Four an hour, which is every 15 minutes, where the reference counts 2,496.
+        955,
+        "The app times out reaching the billing API about every 15 minutes.",
+        "It has done so at the same rate for nine days and is no worse today.",
+        lines=(
+            ("22:45:10", "upstream timed out (110) while connecting to billing.example.org"),
+            ("22:30:09", "upstream timed out (110) while connecting to billing.example.org"),
+        ),
+        action="mute_week",
+        action_reason="It is steady, and nothing has failed because of it.",
     ),
     _Issue(
-        "setup",
-        "core",
-        "Setup of integration <name> is taking over <n> seconds.",
-        level=30,
-        seen_ago_ms=5 * H,
-        began_ago_ms=5 * H,
-        count=1,
-        rate=0.1,
-        verdict={
-            "summary": "An integration was slow to start after Home Assistant restarted.",
-            "cause": "Its cloud service answered slowly.",
-            "next_step": "Nothing, if it finished starting.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "resolve",
-            "action_reason": "It has not happened since.",
-        },
+        "bt",
+        "Home Assistant/bluetooth proxy",
+        "Bluetooth proxy transaction failures",
+        Level.WARNING,
+        (("30d 00:00", "now"),),
+        3104,
+        "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no "
+        "change in weeks.",
+        lines=(("22:41:55", "transaction failed: device did not respond in 10 s"),),
+        action="ignore_pattern",
+        action_reason="It is a candidate for an ignore rule.",
     ),
     _Issue(
         "slow",
-        "jellyfin",
-        "[WRN] Slow HTTP Response from <url> to <ip> in <duration> with Status Code 200",
-        level=30,
-        seen_ago_ms=8 * H,
-        began_ago_ms=3 * DAY,
-        count=17,
-        rate=0.3,
-        verdict={
-            "summary": "Jellyfin answered a few requests slowly while it scanned the library.",
-            "cause": "The nightly library scan.",
-            "next_step": "Nothing to do.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "none",
-            "action_reason": "",
-        },
+        "db-1/postgres",
+        "Queries slower than 2 seconds",
+        Level.WARNING,
+        (
+            ("Sat 14:00", "Sat 14:30"),
+            ("Mon 10:00", "Mon 10:50"),
+            ("Tue 15:00", "Tue 16:20"),
+            ("Wed 09:30", "Wed 11:40"),
+            ("14:00", "17:10"),
+        ),
+        186,
+        "Slow queries have appeared on five of the last seven days, and for longer each time: "
+        "half an hour on Saturday, three hours today.",
+        "Nothing has failed yet.",
+        lines=(("16:58:20", "duration: 2841.337 ms  statement: SELECT * FROM invoices WHERE ..."),),
     ),
     _Issue(
-        "mail",
-        "gitea",
-        "Failed to send email: dial tcp <ip>:<port>: i/o timeout",
-        level=40,
-        seen_ago_ms=19 * H,
-        began_ago_ms=20 * H,
-        count=4,
-        rate=0.2,
-        verdict={
-            "summary": "Gitea could not reach its mail server for an hour yesterday.",
-            "cause": "The mail server was down or unreachable.",
-            "next_step": "Nothing, if mail has gone out since.",
-            "model_severity": "digest",
-            "base": "digest",
-            "action": "resolve",
-            "action_reason": "It stopped and has not come back.",
-        },
+        "export",
+        "web-1/worker",
+        "Invoice export gave up after three tries",
+        Level.ERROR,
+        (("16:02", "16:08"), ("16:32", "16:38"), ("17:02", "17:08")),
+        9,
+        "The invoice export job failed three times this afternoon and has not run since 17:02.",
+        "Nothing else depends on it tonight, so it is in tomorrow's digest.",
+        lines=(
+            ("17:02:44", "job invoice_export failed: retries exhausted (3 of 3)"),
+            ("16:32:40", "job invoice_export failed: connection reset by peer"),
+        ),
     ),
     _Issue(
-        "debug",
-        "caddy",
-        "debug: http.handlers.reverse_proxy selected upstream <address>",
-        level=10,
-        seen_ago_ms=3 * MIN,
-        began_ago_ms=10 * DAY,
-        count=48_210,
+        "renew",
+        "web-1/caddy",
+        "Certificate for files.example.org renews in 12 days",
+        Level.INFO,
+        (("06:00", "06:20"),),
+        1,
+        "Caddy will renew this certificate by itself.",
+        "It is listed only because the mail certificate failed to renew this morning.",
+        lines=(("06:00:03", "certificate for files.example.org: 12 days until renewal window"),),
+    ),
+    _Issue(
+        "cert",
+        "web-1/caddy",
+        "Certificate for mail.example.org expires in 3 days",
+        Level.WARNING,
+        (("09:40", "10:05"),),
+        6,
+        "The certificate was three days from expiry and automatic renewal had failed twice.",
+        "You were alerted at 09:40 and renewed it at 10:05, and the warning stopped.",
+        lines=(
+            (
+                "09:40:02",
+                "certificate for mail.example.org expires in 71h, renewal failed (attempt 2)",
+            ),
+            ("10:05:18", "certificate obtained successfully for mail.example.org"),
+        ),
+        severity="alert",
+        alerted="09:40",
+        resolved="10:05",
+    ),
+    _Issue(
+        "refused",
+        "web-1/app",
+        "Database connection refused",
+        Level.ERROR,
+        (("Tue 02:10", "Tue 02:40"),),
+        44,
+        "The app could not reach Postgres for two minutes early on Tuesday.",
+        lines=(("Tue 02:10:31", "could not connect to server: Connection refused (db-1:5432)"),),
+        action="resolve",
+        action_reason="It stopped when Postgres came back.",
+    ),
+    _Issue(
+        "paused",
+        "web-1/worker",
+        "Jobs paused: database unavailable",
+        Level.ERROR,
+        (("Tue 02:10", "Tue 02:45"),),
+        12,
+        "The worker paused every queue while Postgres was away and resumed them by itself.",
+        lines=(("Tue 02:10:33", "pausing all queues: database unavailable (db-1)"),),
+        action="resolve",
+        action_reason="The queues resumed by themselves.",
+    ),
+    _Issue(
+        "missed",
+        "web-1/scheduler",
+        "Scheduler missed two runs",
+        Level.WARNING,
+        (("Tue 02:11", "Tue 02:50"),),
+        4,
+        "Two scheduled runs were skipped during the same two minutes and were not repeated.",
+        lines=(("Tue 02:11:00", "skipped run nightly_cleanup: no database connection to db-1"),),
+        action="resolve",
+        action_reason="Every run since has gone through.",
+    ),
+    _Issue(
+        "cache",
+        "build-1/runner-1",
+        "Build cache nearly full",
+        Level.WARNING,
+        (("Tue 08:00", "Wed 11:00"),),
+        27,
+        "The build cache passed 90 % on Tuesday morning and was pruned by its own schedule on "
+        "Wednesday at 11:00.",
+        lines=(("Tue 08:00:14", "cache volume at 91%, eviction will start at 95%"),),
+        action="resolve",
+        action_reason="The cache was pruned and the warning stopped.",
+    ),
+    _Issue(
+        "logins",
+        "files-1/nextcloud",
+        "Login failures from one address",
+        Level.WARNING,
+        (("Sat 21:00", "Sat 23:30"),),
+        212,
+        "One address failed to sign in 212 times on Saturday evening and was blocked by the rate "
+        "limiter.",
+        "It has not returned.",
+        lines=(("Sat 21:14:09", "Login failed: 'admin' (Remote IP: 192.0.2.44)"),),
+        action="resolve",
+        action_reason="The address was blocked and has not come back.",
+    ),
+    _Issue(
+        "gc",
+        "build-1/registry",
+        "Garbage collection skipped",
+        Level.INFO,
+        (("03:00", "03:05"),),
+        2,
+        "The registry skipped its nightly garbage collection because a push was in progress.",
+        "It will run tomorrow night.",
+        lines=(("03:00:01", "garbage collection skipped: uploads in progress"),),
         severity="ignore",
-        pin="ignore",
-        rate=420,
-        verdict={
-            "summary": "Caddy's debug lines about which upstream answered.",
-            "cause": "Debug logging is on.",
-            "next_step": "Turn debug logging off, or leave it ignored.",
-            "model_severity": "ignore",
-            "base": "ignore",
-            "action": "none",
-            "action_reason": "",
-        },
     ),
-]
-
-# Issues the Docker upgrade on alpha caused, resolved once its window ended.
-_FALLOUT = [
-    ("photos", "error: connect ECONNREFUSED <ip>:5432"),
-    (
-        "nextcloud",
-        "Doctrine\\DBAL\\Exception: An exception occurred in the driver: could not connect",
+    _Issue(
+        "job",
+        "files-1/nextcloud",
+        "Background job took 14 minutes",
+        Level.INFO,
+        (("04:30", "04:44"),),
+        4,
+        "The nightly file scan took 14 minutes; it usually takes 5.",
+        "It finished without errors.",
+        lines=(("04:44:12", "background job files_scan finished in 841 s"),),
+        severity="ignore",
     ),
-    ("jellyfin", "[ERR] Error while connecting to <url>"),
-    ("caddy", "dial tcp <ip>:<port>: connect: connection refused"),
-]
+    _Issue(
+        "oom",
+        "web-1/app",
+        "Out of memory, container restarted",
+        Level.ERROR,
+        (("Mon 14:10", "Mon 14:40"),),
+        61,
+        "The app ran out of memory on Monday afternoon and Docker restarted it twice.",
+        "You raised its limit at 14:38 and it has been steady since.",
+        lines=(("Mon 14:10:22", "Killed process 4121 (node) total-vm:2146012kB, out of memory"),),
+        severity="alert",
+        alerted="Mon 14:10",
+        resolved="Mon 14:40",
+    ),
+)
+
+# build-1 went out of reach on Monday at 09:20. The hub raises its observation ten minutes on,
+# which is when it alerts, and resolves it when the host is back.
+_OUTAGE = ("build-1", "Mon 09:30", "Mon 10:00")
 
 
-async def _issues(seed: Seed, scene: Scene, now_ms: int) -> None:
+def _verdict(severity: str, at_ms: int, **said: Any) -> dict[str, Any]:
+    return {
+        "by": "model",
+        "model": _MODEL,
+        "note": None,
+        "at_ms": at_ms,
+        "model_severity": severity,
+        "base": severity,
+        "cause": "",
+        "next_step": "",
+        "action": "none",
+        "action_reason": "",
+    } | said
+
+
+def _seen(now_ms: int, spec: _Issue) -> int:
+    """Its last sighting: where its last stretch ends, or for one still going its newest line,
+    and an observation's last pass."""
+    if spec.spans[-1][1] != "now":
+        return _at(now_ms, spec.spans[-1][1])
+    return now_ms if spec.level is None else max(_at(now_ms, moment) for moment, _ in spec.lines)
+
+
+def _sightings(now_ms: int, spec: _Issue) -> dict[int, int]:
+    """Its count by clock hour, shared out over the hours its stretches cover."""
+    seen = _seen(now_ms, spec)
+    minutes: dict[int, float] = {}
+    for begins, ends in spec.spans:
+        start, end = _at(now_ms, begins), min(seen, _at(now_ms, ends))
+        for hour in range(_hour(start), end + 1, H):
+            covered = min(end, hour + H) - max(start, hour)
+            if covered > 0:
+                minutes[hour] = minutes.get(hour, 0) + covered
+    counts = _apportion(spec.count, list(minutes.values()))
+    return {hour: count for hour, count in zip(minutes, counts, strict=True) if count}
+
+
+async def _alert(
+    seed: Seed,
+    channel_id: int,
+    at_ms: int,
+    issue_id: int,
+    place: tuple[int, int | None, str, str],
+    words: tuple[str, str, str],
+) -> None:
+    """An alert as the notifier leaves one: the message, its delivery and the issue's event."""
+    source_id, stream_id, name, host = place
+    message = alert_message(name, host, [AlertIssue(issue_id, *words)], None)
+    async with seed.engine.begin() as conn:
+        sent = await create_notification(
+            conn,
+            "alert",
+            message,
+            now_ms=at_ms,
+            channels=[channel_id],
+            source_id=source_id,
+            stream_id=stream_id,
+            issues={issue_id: "sent"},
+        )
+        await conn.execute(
+            sa.update(schema.deliveries)
+            .where(schema.deliveries.c.notification_id == sent)
+            .values(
+                status="sent",
+                attempts=1,
+                last_attempt_ms=at_ms,
+                sent_ms=at_ms,
+                next_attempt_ms=None,
+            )
+        )
+        await conn.execute(
+            sa.insert(schema.issue_events).values(
+                issue_id=issue_id,
+                at_ms=at_ms,
+                type="alert_sent",
+                detail={"notification_id": sent},
+            )
+        )
+
+
+async def _event(seed: Seed, issue_id: int, at_ms: int, type_: str, **detail: Any) -> None:
+    await seed.insert(
+        schema.issue_events, issue_id=issue_id, at_ms=at_ms, type=type_, detail=detail
+    )
+
+
+async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
+    now = seed.now_ms
     for spec in _ISSUES:
-        stream_id = scene.streams[spec.stream]
-        source = await _source_of(seed, stream_id)
-        seen = now_ms - spec.seen_ago_ms
-        began = now_ms - spec.began_ago_ms
+        host = spec.place.split("/")[0]
+        source_id, stream_id = scene.sources[host], scene.streams[spec.place]
+        began, seen = _at(now, spec.spans[0][0]), _seen(now, spec)
+        hours = {} if spec.level is None else _sightings(now, spec)
+        # An alert follows the assessment that asked for it, which for the disk came hours in.
+        triaged = began + MIN if spec.alerted is None else _at(now, spec.alerted)
+        verdict = _verdict(
+            spec.severity,
+            triaged,
+            summary=spec.summary,
+            cause=spec.cause,
+            next_step=spec.next_step,
+            action=spec.action,
+            action_reason=spec.action_reason,
+        )
         values: dict[str, Any] = {
-            "kind": spec.kind,
-            "key": spec.key or f"log:{spec.title}",
-            "level": spec.level,
-            "status": spec.status,
+            "status": "open",
             "severity": spec.severity,
             "first_seen_ms": began,
             "last_seen_ms": seen,
             "episode_started_ms": began,
             "count": spec.count,
-            "baseline_per_hour": spec.rate,
-            "topic": spec.topic,
-            "hard_rule": spec.hard_rule,
-            "pin": spec.pin,
-            "verdict": _VERDICT_BASE | spec.verdict,
-            "triaged_ms": began + 2 * MIN,
+            "baseline_per_hour": baseline(list(hours.values())),
+            "verdict": verdict,
+            "triaged_ms": triaged,
         }
-        issue_id = await seed.issue(source, stream_id, spec.title, **values)
-        scene.issues[spec.name] = issue_id
-        await _issue_hours(seed, issue_id, began, seen, spec)
-        await seed.insert(
-            schema.issue_events, issue_id=issue_id, at_ms=began, type="created", detail={}
-        )
-        if spec.severity == "alert":
-            await seed.insert(
-                schema.issue_events,
-                issue_id=issue_id,
-                at_ms=began + 3 * MIN,
-                type="alert_sent",
-                detail={},
+        if spec.resolved is not None:
+            values |= {"status": "resolved", "resolved_ms": _at(now, spec.resolved)}
+        if spec.level is None:
+            issue_id = await seed.observation(
+                source_id, stream_id, spec.name, title=spec.called, topic="", **values
             )
-        if spec.sample is not None:
-            for slot, at_ms in (("first", began), ("recent", seen)):
-                await seed.insert(
-                    schema.issue_samples,
-                    issue_id=issue_id,
-                    at_ms=at_ms,
-                    slot=slot,
-                    text=spec.sample,
-                    context=None,
+        else:
+            shape = template(spec.lines[0][1])
+            key = fingerprint(source_id, _PLACES[spec.place].key, shape)
+            issue_id = await seed.issue(
+                source_id,
+                stream_id,
+                title_of(shape),
+                key=key,
+                level=int(spec.level),
+                topic=spec.called,
+                **values,
+            )
+            await seed.put(
+                schema.patterns,
+                stream_id=stream_id,
+                fingerprint=key,
+                level=int(spec.level),
+                count=spec.count,
+                first_seen_ms=began,
+                last_seen_ms=seen,
+            )
+        scene.issues[spec.name] = issue_id
+        async with seed.engine.begin() as conn:
+            if hours:
+                await conn.execute(
+                    sa.insert(schema.issue_hours),
+                    [{"issue_id": issue_id, "hour_ms": h, "count": n} for h, n in hours.items()],
                 )
-    await seed.observation(
-        scene.sources["delta"],
+            await conn.execute(
+                sa.insert(schema.issue_samples),
+                [
+                    {
+                        "issue_id": issue_id,
+                        "at_ms": _at(now, moment),
+                        "slot": "first" if _at(now, moment) < began + 10 * MIN else "recent",
+                        "text": text,
+                        "context": None,
+                    }
+                    for moment, text in spec.lines
+                ],
+            )
+        await _event(seed, issue_id, began, "created")
+        if spec.alerted is not None:
+            label = source_label(_KINDS[host], host)
+            place = (source_id, stream_id, _PLACES[spec.place].name, label)
+            words = (spec.summary, spec.cause, spec.next_step)
+            await _alert(seed, phone, _at(now, spec.alerted), issue_id, place, words)
+        if spec.resolved is not None:
+            await _event(seed, issue_id, _at(now, spec.resolved), "resolved")
+    await _outage(seed, scene, phone)
+    await _silence(seed, scene)
+
+
+async def _outage(seed: Seed, scene: Scene, phone: int) -> None:
+    """The forty minutes build-1 was out of reach, of which the hub keeps the observation it
+    raised and nothing of when the host went."""
+    now = seed.now_ms
+    host, raised, back = _OUTAGE
+    began, ended = _at(now, raised), _at(now, back)
+    title = "The host cannot be reached"
+    detail = "It has not been reachable for 10 minutes or more. The agent did not answer."
+    words = hard_rule_summary("obs:unreachable", title, detail)
+    issue_id = await seed.observation(
+        scene.sources[host],
         None,
         "unreachable",
-        title="The host is out of reach",
-        status="open",
+        title=title,
+        status="resolved",
         severity="alert",
         hard_rule=True,
-        first_seen_ms=now_ms - 46 * MIN,
-        last_seen_ms=now_ms - MIN,
-        episode_started_ms=now_ms - 46 * MIN,
-        verdict=_VERDICT_BASE
-        | {
-            "by": "template",
-            "base": "alert",
-            "summary": "Panoptes has not reached the agent on delta for 46 minutes.",
-            "cause": "The agent did not answer.",
-            "next_step": "Check that the host is up and the agent is running.",
-        },
+        first_seen_ms=began,
+        last_seen_ms=ended - _INTERVAL_MS,
+        episode_started_ms=began,
+        resolved_ms=ended,
+        count=6,
+        verdict=_verdict("alert", began, summary=words[0], cause=words[1], next_step=words[2])
+        | {"by": "template", "model": None, "model_severity": None},
+        triaged_ms=began,
     )
+    scene.issues["outage"] = issue_id
+    await _event(seed, issue_id, began, "created")
+    label = source_label(_KINDS[host], host)
+    await _alert(seed, phone, began, issue_id, (scene.sources[host], None, label, label), words)
+    await _event(seed, issue_id, ended, "resolved")
 
 
-async def _source_of(seed: Seed, stream_id: int) -> int:
+async def _silence(seed: Seed, scene: Scene) -> None:
+    """wal-archiver's silence. The hub tells a silent stream by this observation, which would
+    need the owner, so the owner has muted it: the story has one thing that needs them."""
+    now = seed.now_ms
+    quiet = _at(now, _PLACES["db-1/wal-archiver"].last)
+    began = quiet + 3 * H
+    issue_id = await seed.observation(
+        scene.sources["db-1"],
+        scene.streams["db-1/wal-archiver"],
+        "silent",
+        title="The container has gone quiet",
+        status="open",
+        severity="digest",
+        first_seen_ms=began,
+        last_seen_ms=now,
+        episode_started_ms=began,
+        count=(now - began) // _INTERVAL_MS,
+        muted_until_ms=MUTED_FOREVER,
+        topic="",
+        verdict=_verdict(
+            "digest",
+            began + MIN,
+            summary="wal-archiver logged every hour until Friday at 21:02 and has logged "
+            "nothing since.",
+            cause="The container is still running.",
+        ),
+        triaged_ms=began + MIN,
+    )
+    scene.issues["silent"] = issue_id
+    await _event(seed, issue_id, began, "created")
+    await _event(seed, issue_id, began + 9 * H, "muted", by="owner", until_ms=MUTED_FOREVER)
+
+
+# --- the rest of the list ----------------------------------------------------------------------
+
+# What the reference pages only count: the issues that can wait behind the named ones, and what
+# is set aside. Each is a part of its host that says something ordinary, so that no title is on
+# two hosts, which the hub would fold into one row.
+_PARTS = {
+    "db-1": (
+        "checkpointer",
+        "autovacuum worker",
+        "WAL sender",
+        "connection pool",
+        "base backup",
+        "statistics collector",
+        "replication slot",
+        "metrics exporter",
+    ),
+    "web-1": (
+        "request router",
+        "session store",
+        "job queue",
+        "mail queue",
+        "template cache",
+        "TLS listener",
+        "billing client",
+        "upload handler",
+    ),
+    "Home Assistant": (
+        "weather poll",
+        "Zigbee radio",
+        "Bluetooth scanner",
+        "history recorder",
+        "automation engine",
+        "energy meter",
+        "mobile app hook",
+        "add-on watchdog",
+    ),
+    "build-1": (
+        "job listener",
+        "artifact store",
+        "layer cache",
+        "registry mirror",
+        "git fetch",
+        "toolchain download",
+        "test shard",
+        "workspace cleaner",
+    ),
+    "files-1": (
+        "file scan",
+        "preview generator",
+        "share link",
+        "WebDAV sync",
+        "trash bin",
+        "cron runner",
+        "session lock",
+        "search index",
+    ),
+}
+_SAYINGS = (
+    ("{}: retry <n> of <n> after <n> s", "The {} retried and went through each time."),
+    ("{}: took <n> s, longer than usual", "The {} was slower than usual and finished."),
+    ("{}: timed out after <n> s, will try again", "The {} timed out and tried again by itself."),
+    ("{}: queue length <n> is above the soft limit", "The {} fell behind and caught up."),
+    ("{}: deprecated option <str> is still set", "The {} warns of an old option when it starts."),
+    ("{}: connection from <ip> was reset", "A client of the {} dropped its connection."),
+    ("{}: slow answer from <ip> in <n> ms", "The {} waited on a slow answer."),
+    ("{}: memory at <n> of its limit", "The {} ran close to its memory limit for a while."),
+    ("{}: skipped, the previous run had not finished", "A run of the {} was skipped."),
+    ("{}: clock is <n> ms behind the host", "The {} has a clock that drifts a little."),
+)
+# For each host, how many can wait and how many are set aside: 42 and 225, which with the named
+# issues make the 45 and the 228 the reference pages count.
+_FILLERS = {
+    "db-1": (10, 50),
+    "web-1": (13, 60),
+    "Home Assistant": (9, 50),
+    "build-1": (4, 30),
+    "files-1": (6, 35),
+}
+
+
+async def _fillers(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    today = now - _SINCE_MIDNIGHT
+    hours: list[dict[str, int]] = []
+    for host, (waiting, aside) in _FILLERS.items():
+        parts = _PARTS[host]
+        # Each part with each saying once, and never the same of either twice running.
+        said = [
+            (part, _SAYINGS[(9 * turn + n) % len(_SAYINGS)])
+            for turn in range(len(_SAYINGS))
+            for n, part in enumerate(parts)
+        ]
+        # Only what logged today can have said any of it.
+        places = [p for p in scene.streams if p.startswith(host + "/") and _logs_today(now, p)]
+        for n, (part, (title, summary)) in enumerate(said[: waiting + aside]):
+            place = places[n % len(places)]
+            if n < waiting:
+                # Seen today and quiet for an hour or more, which is what can wait.
+                seen = now - (65 + n * 37 % 600) * MIN
+                began = max(today, seen - (1 + n % 5) * 35 * MIN)
+                severity, level, count = "digest", (30, 30, 40, 30)[n % 4], 3 + n % 9
+            else:
+                seen = now - (5 + n * 97 % (6 * 24 * 60)) * MIN
+                began = seen - (3 + n % 20) * DAY
+                severity, level, count = "ignore", (20, 10, 20, 30)[n % 4], 20 + n * 13 % 400
+                # Neither from before its stream was there, nor last seen before it began.
+                began = max(began, _at(now, _PLACES[place].first or "30d 00:00"))
+                seen = max(seen, began + H)
+            issue_id = await seed.issue(
+                scene.sources[host],
+                scene.streams[place],
+                title.format(part),
+                level=level,
+                status="open",
+                severity=severity,
+                first_seen_ms=began,
+                last_seen_ms=seen,
+                episode_started_ms=began,
+                count=count,
+                topic="",
+                verdict=_verdict(severity, began + MIN, summary=summary.format(part)),
+                triaged_ms=began + MIN,
+            )
+            hours.append({"issue_id": issue_id, "hour_ms": _hour(seen), "count": min(count, 6)})
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.insert(schema.issue_hours), hours)
+
+
+def _logs_today(now_ms: int, place: str) -> bool:
+    return _at(now_ms, _PLACES[place].last) >= now_ms - _SINCE_MIDNIGHT
+
+
+# --- maintenance -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Window:
+    name: str
+    place: str
+    kind: str
+    # When it began, when the change itself happened and when it ended.
+    start: str
+    at: str
+    end: str
+    detail: dict[str, str]
+    # What the issues that began and stopped with it said.
+    summary: str
+    # Their titles, each on the stream beside it.
+    fallout: tuple[tuple[str, str], ...]
+
+
+_ROOMS = ("office", "hall", "kitchen", "stairs", "workshop", "canteen", "store")
+_SIDES = ("north", "south", "east")
+_ENTITIES = ("light", "switch", "sensor", "binary_sensor", "climate", "cover")
+_JOBS = ("build-web", "build-api", "test-web", "test-api", "lint", "package", "deploy", "docs")
+_CLIENTS = ("app", "worker", "scheduler", "replica", "pgbouncer", "backup")
+_UPDATED = ("Home Assistant/core", "Home Assistant/zigbee", "Home Assistant/bluetooth proxy")
+
+_WINDOWS = (
+    _Window(
+        "pg-update",
+        "db-1/postgres",
+        "container_upgraded",
+        "Sun 03:00",
+        "Sun 03:02",
+        # The reference draws it to 04:10; a window of the hub's never runs past an hour.
+        "Sun 04:00",
+        {"name": "postgres"},
+        "Lost its connection while Postgres was updated.",
+        tuple(
+            (stream, saying.format(client))
+            for stream, saying in (
+                ("db-1/pgbouncer", "closing because: server conn crashed? (client {})"),
+                ("db-1/replica", "could not receive data from WAL stream while {} was connected"),
+                ("db-1/postgres", "terminating connection of {} due to administrator command"),
+            )
+            for client in _CLIENTS
+        ),
+    ),
+    _Window(
+        "runner",
+        "build-1/runner-2",
+        "container_recreated",
+        "02:09",
+        "02:14",
+        "02:22",
+        {"name": "runner-2"},
+        "Began and stopped while runner-2 was created again.",
+        tuple(
+            (stream, saying.format(job))
+            for stream, saying in (
+                ("build-1/runner-2", "Job {} lost its runner and was queued again"),
+                ("build-1/runner-1", "Job {} waited for a free runner"),
+                ("build-1/cache", "cache for {} could not be restored: runner went away"),
+            )
+            for job in _JOBS
+        ),
+    ),
+    _Window(
+        "ha-update",
+        "Home Assistant/core",
+        "ha_updated",
+        "12:08",
+        "12:12",
+        "12:26",
+        {"name": "Home Assistant Core", "from": "2026.11.0", "to": "2026.12.0"},
+        "Unavailable while Home Assistant updated, and back afterwards.",
+        # 123 of them, as the reference counts.
+        tuple(
+            (_UPDATED[n % 3], f"Entity {kind}.{room}_{side} is unavailable")
+            for n, (kind, room, side) in enumerate(
+                (k, r, s) for r in _ROOMS for s in _SIDES for k in _ENTITIES
+            )
+        )[:123],
+    ),
+)
+
+
+async def _maintenance(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    for spec in _WINDOWS:
+        start, at, end = (_at(now, moment) for moment in (spec.start, spec.at, spec.end))
+        # Ten minutes after it ended, which is the grace the hub gives a window before it settles.
+        settled = end + 10 * MIN
+        window = await seed.insert(
+            schema.maintenance_windows,
+            start_ms=start,
+            end_ms=end,
+            limit_ms=start + H,
+            settled_ms=settled,
+        )
+        scene.windows[spec.name] = window
+        host = spec.place.split("/")[0]
+        await seed.insert(
+            schema.maintenance_events,
+            window_id=window,
+            source_id=scene.sources[host],
+            stream_id=scene.streams[spec.place],
+            kind=spec.kind,
+            at_ms=at,
+            detected_ms=at + MIN,
+            detail=spec.detail,
+        )
+        for n, (place, title) in enumerate(spec.fallout):
+            began = at + MIN + n % 6 * 10_000
+            await seed.issue(
+                scene.sources[host],
+                scene.streams[place],
+                title,
+                status="resolved",
+                severity="digest",
+                first_seen_ms=began,
+                last_seen_ms=at + (4 + n % 3) * MIN,
+                episode_started_ms=began,
+                resolved_ms=settled,
+                count=2 + n % 5,
+                maintenance_id=window,
+                topic="",
+                verdict=_verdict("digest", began + MIN, summary=spec.summary),
+                triaged_ms=began + MIN,
+            )
+
+
+# --- volume, passes and patterns ---------------------------------------------------------------
+
+# Where the 24 hours the reference pages draw begin.
+_DRAWN_FROM = "Wed 23:00"
+# Lines read in each hour from 23:00 on Wednesday to 18:00 today, as the reference's strip draws
+# them, less the bursts below. From 19:00 each stream logs at its own rate, so that the evening
+# agrees with the lines an hour the hosts page gives, which the strip's last hours do not.
+_LINES = (
+    *(1700, 1480, 1350, 1340, 1320, 1340, 1450, 2100, 3600, 4800),
+    *(5600, 5900, 6400, 6060, 5800, 5500, 5400, 5150, 4700, 4300),
+)
+# What a change added to its hour, and the backup to the two hours of its first copy, which
+# brings those to the 6,300 and 6,600 the strip draws.
+_BURSTS = {
+    "Sun 03:00": ("db-1/postgres", 540),
+    "02:00": ("build-1/runner-2", 1560),
+    "12:00": ("Home Assistant/core", 2140),
+    "19:00": ("db-1/backup", 2471),
+    "20:00": ("db-1/backup", 2719),
+}
+# Sent to the model in each of the 24 hours from 23:00 on Wednesday, as the reference has them:
+# 436 in all, of which 125 went to the digest, at a cost of 14 cents.
+_SENT = (3, 2, 1, 24, 2, 1, 4, 3, 7, 11, 16, 10, 13, 131, 14, 9, 11, 24, 10, 8, 56, 31, 26, 19)
+_DIGEST = 125
+_COST_MICRO = 140_000
+# The most an hour of an ordinary day sends, which has today's shape without its bursts.
+_ORDINARY_SENT = 14
+# Distinct patterns seen today.
+_PATTERNS = 1_374
+
+
+def _weight(now_ms: int, spec: _Stream, hour: int) -> float:
+    """The lines an hour a stream that logs all day is good for in the hour starting at `hour`."""
+    first = None if spec.first is None else _at(now_ms, spec.first)
+    if (first is not None and hour + H <= first) or hour > _at(now_ms, spec.last):
+        return 0
+    return spec.rate * spec.week[6 - _days_back(now_ms, hour)] / spec.week[6]
+
+
+def _job_lines(now_ms: int, spec: _Stream, hour: int) -> int:
+    """What a daily job logged in the hour: its rate for the part of the hour it ran in. Today's
+    run lasts to the stream's last line, which is how tonight's backup is still going."""
+    if spec.job is None:
+        return 0
+    midnight = now_ms - _SINCE_MIDNIGHT
+    day = midnight - _days_back(now_ms, hour) * DAY
+    begins, minutes = spec.job
+    start = day + _at(now_ms, begins) - midnight
+    end = start + minutes * MIN
+    if day == midnight:
+        end = max(end, _at(now_ms, spec.last))
+    return round(spec.rate * max(0, min(end, hour + H) - max(start, hour)) / H)
+
+
+def _stream_hours(now_ms: int) -> dict[int, dict[str, int]]:
+    """Every stream's lines in each clock hour from Friday to now."""
+    current = _hour(now_ms)
+    drawn_from = _at(now_ms, _DRAWN_FROM)
+    bursts = {_hour(_at(now_ms, moment)): burst for moment, burst in _BURSTS.items()}
+    steady = [place for place, spec in _PLACES.items() if spec.job is None]
+    evening = sum(_weight(now_ms, _PLACES[place], current - H) for place in steady)
+    # The part of the hour before that the last sixty minutes still cover, as the hub weighs it.
+    covered = 1 - (now_ms % H) / H
+    found: dict[int, dict[str, int]] = {}
+    for hour in range(_hour(_at(now_ms, "Fri 00:00")), current + H, H):
+        lines = {
+            place: _job_lines(now_ms, spec, hour) for place, spec in _PLACES.items() if spec.job
+        }
+        weights = [_weight(now_ms, _PLACES[place], hour) for place in steady]
+        column = (hour - drawn_from) // H
+        if 0 <= column < len(_LINES):
+            shared = _apportion(_LINES[column] - sum(lines.values()), weights)
+        elif column >= len(_LINES):
+            shared = [round(weight) for weight in weights]
+        else:
+            # An earlier day has today's shape, a little off for each stream.
+            of_day = column % 24
+            usual = _LINES[of_day] / evening if of_day < len(_LINES) else 1
+            shared = [
+                round(weight * usual * (0.9 + 0.2 * _noise(f"{place}:{hour}")))
+                for place, weight in zip(steady, weights, strict=True)
+            ]
+        lines |= dict(zip(steady, shared, strict=True))
+        if hour == current:
+            # So that the hub's lines an hour, which adds the covered part of the hour before,
+            # comes to each stream's rate.
+            lines = {
+                place: spec.rate - round(spec.rate * covered)
+                if _at(now_ms, spec.last) >= current
+                else 0
+                for place, spec in _PLACES.items()
+            }
+        if hour in bursts:
+            place, extra = bursts[hour]
+            lines[place] += extra
+        found[hour] = lines
+    return found
+
+
+async def _history(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    volume = _stream_hours(now)
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_hours),
+            [
+                {
+                    "stream_id": scene.streams[place],
+                    "hour_ms": hour,
+                    "events": lines,
+                    "candidates": lines // 25,
+                }
+                for hour, by_place in volume.items()
+                for place, lines in by_place.items()
+                if lines
+            ],
+        )
+    await _passes(seed, {hour: sum(by_place.values()) for hour, by_place in volume.items()})
+    await _patterns(seed, scene)
+
+
+def _sent(now_ms: int, hour: int) -> int:
+    column = (hour - _at(now_ms, _DRAWN_FROM)) // H
+    return _SENT[column] if column >= 0 else min(_SENT[column % 24], _ORDINARY_SENT)
+
+
+async def _alerted(seed: Seed) -> list[int]:
     async with seed.engine.connect() as conn:
         found = await conn.execute(
-            sa.select(schema.streams.c.source_id).where(schema.streams.c.id == stream_id)
+            sa.select(schema.notifications.c.created_ms).where(
+                schema.notifications.c.kind == "alert"
+            )
         )
-    return int(found.scalar_one())
+        return [int(at_ms) for at_ms in found.scalars()]
 
 
-async def _issue_hours(seed: Seed, issue_id: int, began: int, seen: int, spec: _Issue) -> None:
-    rows = []
-    hour = _hour(began)
-    while hour <= seen:
-        weight = _busy(spec.name, hour) / 40
-        count = max(1, int(spec.rate * weight)) if spec.kind == "log" else 1
-        rows.append({"issue_id": issue_id, "hour_ms": hour, "count": count})
-        hour += H
+async def _passes(seed: Seed, lines: dict[int, int]) -> None:
+    """A pass every five minutes since Friday, which between them read every hour's lines and
+    sent the model each hour's share."""
+    now = seed.now_ms
+    alerts = await _alerted(seed)
+    by_hour: dict[int, list[int]] = {}
+    for started in range(now - _PASS_MS, min(lines), -_INTERVAL_MS):
+        by_hour.setdefault(_hour(started), []).insert(0, started)
+    # Counted from 23:00 on Wednesday, so that the 24 hours the reference draws hold the whole
+    # of its digest's items and of its cost, and today holds all but the first hour's.
+    sent_so_far = -sum(_sent(now, hour) for hour in by_hour if hour < _at(now, _DRAWN_FROM))
+    rows: list[dict[str, Any]] = []
+    for hour in sorted(by_hour):
+        starts = by_hour[hour]
+        even = [1.0] * len(starts)
+        shares = zip(
+            starts, _apportion(lines[hour], even), _apportion(_sent(now, hour), even), strict=True
+        )
+        for started, read, sent in shares:
+            before, sent_so_far = sent_so_far, sent_so_far + sent
+            patterns = 18 + int(8 * _noise(f"pass:{started}")) + sent
+            rows.append(
+                {
+                    "started_ms": started,
+                    "finished_ms": started + _PASS_MS,
+                    "events_read": read,
+                    "candidates": read // 25 + 3 * sent,
+                    "patterns": patterns,
+                    "known_or_ignored": patterns - sent,
+                    "new_issues": sent,
+                    "truncated_streams": 0,
+                    "triaged": sent,
+                    "model_cost_micro": _part(sent_so_far, _COST_MICRO)
+                    - _part(before, _COST_MICRO),
+                    "digest_items": _part(sent_so_far, _DIGEST) - _part(before, _DIGEST),
+                    "alerts": sum(started <= at_ms < started + _INTERVAL_MS for at_ms in alerts),
+                }
+            )
+    calls: list[dict[str, Any]] = []
     async with seed.engine.begin() as conn:
-        await conn.execute(sa.insert(schema.issue_hours), rows)
+        for row in rows:
+            run_id = (
+                await conn.execute(sa.insert(schema.runs).values(**row).returning(schema.runs.c.id))
+            ).scalar_one()
+            if row["triaged"]:
+                calls.append(
+                    {
+                        "at_ms": row["started_ms"] + 10_000,
+                        "job": "triage",
+                        "preset": "anthropic",
+                        "model": _MODEL,
+                        "run_id": run_id,
+                        "outcome": "ok",
+                        "input_tokens": 900 + 350 * row["triaged"],
+                        "output_tokens": 120 * row["triaged"],
+                        "cache_read_tokens": 0,
+                        "cache_write_tokens": 0,
+                        "cost_micro": row["model_cost_micro"],
+                        "cost_source": "price_table",
+                    }
+                )
+        await conn.execute(sa.insert(schema.model_calls), calls)
 
 
-async def _maintenance(seed: Seed, scene: Scene, now_ms: int) -> None:
-    start = now_ms - 3 * H - 40 * MIN
-    window = await seed.insert(
-        schema.maintenance_windows,
-        start_ms=start - 2 * MIN,
-        end_ms=start + 15 * MIN,
-        limit_ms=start + 60 * MIN,
-        settled_ms=start + 26 * MIN,
-    )
-    await seed.insert(
-        schema.maintenance_events,
-        window_id=window,
-        source_id=scene.sources["alpha"],
-        kind="docker_upgraded",
-        at_ms=start,
-        detected_ms=start + MIN,
-        detail={"from": "29.0.4", "to": "29.1.0", "containers": "5"},
-    )
-    for stream, title in _FALLOUT:
-        stopped = start + 9 * MIN
-        await seed.issue(
-            scene.sources["alpha"],
-            scene.streams[stream],
-            title,
-            status="resolved",
-            severity="digest",
-            first_seen_ms=start + MIN,
-            last_seen_ms=stopped,
-            episode_started_ms=start + MIN,
-            resolved_ms=start + 25 * MIN,
-            count=6,
-            maintenance_id=window,
-            verdict=_VERDICT_BASE
-            | {"summary": "Lost its connection while Docker restarted.", "base": "digest"},
+def _part(sent: int, of: int) -> int:
+    """What `sent` of the day's requests come to of a figure the whole day's come to."""
+    return sent * of // sum(_SENT)
+
+
+async def _patterns(seed: Seed, scene: Scene) -> None:
+    """The patterns seen today, beside those of the named issues: the known ones, and the new
+    ones in the hours that sent them to the model."""
+    now = seed.now_ms
+    midnight = now - _SINCE_MIDNIGHT
+    drawn_from = _at(now, _DRAWN_FROM)
+    bursts = {_hour(_at(now, moment)): place for moment, (place, _) in _BURSTS.items()}
+    places = [place for place in _PLACES if _logs_today(now, place)]
+    rates = [float(_PLACES[place].rate) for place in places]
+    async with seed.engine.connect() as conn:
+        named = (
+            await conn.execute(
+                sa.select(sa.func.count()).where(schema.patterns.c.last_seen_ms >= midnight)
+            )
+        ).scalar_one()
+    rows: list[dict[str, Any]] = []
+
+    def add(place: str, first_seen_ms: int, last_seen_ms: int) -> None:
+        n = len(rows)
+        rows.append(
+            {
+                "stream_id": scene.streams[place],
+                "fingerprint": _digest(f"pattern {n}")[:32],
+                "level": (20, 20, 30, 20, 40, 30)[n % 6],
+                "count": 1 + n * 31 % 240,
+                "first_seen_ms": first_seen_ms,
+                "last_seen_ms": last_seen_ms,
+            }
         )
+
+    for n in range(_PATTERNS - sum(_SENT) - named):
+        place = places[_spread(rates, n)]
+        known_since = _at(now, _PLACES[place].first or "30d 00:00") + n % 20 * DAY
+        add(place, min(known_since, midnight), midnight + n * 7919 * 1000 % _SINCE_MIDNIGHT)
+    for column, sent in enumerate(_SENT):
+        hour = drawn_from + column * H
+        # What a change set off was said by the host it happened on.
+        host = bursts[hour].split("/")[0] + "/" if hour in bursts else ""
+        local = [place for place in places if place.startswith(host)]
+        for n in range(sent):
+            first = hour + n * min(H, now - hour) // sent
+            place = local[_spread([float(_PLACES[p].rate) for p in local], len(rows))]
+            # Seen again after midnight, so that the three of Wednesday's last hour count today.
+            add(
+                place,
+                first,
+                first + int((now - first) * (0.1 + 0.9 * _noise(f"again:{len(rows)}"))),
+            )
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.insert(schema.patterns), rows)

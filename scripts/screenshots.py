@@ -35,9 +35,9 @@ SECRET_KEY = "a made-up secret key for the screenshots"  # noqa: S105  (made up)
 SETUP_CODE = "SCREENSHOT"
 WIDE = (1440, 960)
 PHONE = (390, 844)
-# A weekday morning in December, in London, for the hub's clock and the browser's alike, so that
-# every run shows the same times.
-NOW = datetime(2026, 12, 2, 10, 20, tzinfo=UTC)
+# A Thursday evening in December, in London, for the hub's clock and the browser's alike, so that
+# every run shows the same times. It is the moment the scene's story is told at.
+NOW = datetime(2026, 12, 3, 22, 47, tzinfo=UTC)
 NOW_MS = int(NOW.timestamp() * 1000)
 
 
@@ -54,11 +54,11 @@ class Shot:
 
 async def _add_host(page: Page) -> None:
     await page.get_by_role("button", name="Add a Docker host").click()
-    await page.get_by_label("Name").first.fill("epsilon")
+    await page.get_by_label("Name").first.fill("mail-1")
 
 
 async def _open_first_row(page: Page) -> None:
-    await page.locator(".lrow-words", has_text="Disk full").click()
+    await page.locator(".lrow-words", has_text="Disk nearly full").click()
     await page.get_by_text("Next step").first.wait_for()
 
 

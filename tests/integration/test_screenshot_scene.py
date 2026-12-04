@@ -1,4 +1,5 @@
-"""The made-up hub the documentation's screenshots are taken from shows what the pictures need."""
+"""The made-up hub the documentation's screenshots are taken from tells the story of the web
+redesign's reference pages, and shows what the pictures need."""
 
 from collections.abc import AsyncIterator
 
@@ -12,8 +13,10 @@ from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from scene import PASSWORD, TOTP_SECRET, USERNAME, Scene, build_scene
+from seed import MIN, H
 
-NOW = 1_796_198_400_000  # 2026-12-02, mid-morning in London
+NOW = 1_796_338_020_000  # Thursday 3 December 2026 at 22:47, in London and in UTC
+MIDNIGHT = NOW - 22 * H - 47 * MIN
 
 
 @pytest.fixture
@@ -36,38 +39,165 @@ async def scene_client(
         yield client, scene
 
 
-async def test_the_overview_has_needs_hosts_and_a_settled_upgrade(
+async def test_the_overview_has_five_hosts_on_two_networks_and_one_need(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
     client, _ = scene_client
     dashboard = (await client.get("/api/dashboard")).json()
-    assert dashboard["verdict"]["needs"] == 3
-    assert len(dashboard["sources"]) == 5
-    assert {s["network"] for s in dashboard["sources"]} == {"Home", "Office", "Cloud"}
+    assert [(s["name"], s["network"]) for s in dashboard["sources"]] == [
+        ("db-1", "Office"),
+        ("web-1", "Office"),
+        ("Home Assistant", "Office"),
+        ("build-1", "Warehouse"),
+        ("files-1", "Warehouse"),
+    ]
+    assert dashboard["verdict"]["needs"] == 1
+    assert [(n["title"], n["source"]["name"]) for n in dashboard["needs"]] == [
+        ("Disk nearly full", "db-1")
+    ]
     assert dashboard["model"]["state"] == "on"
-    windows = (await client.get("/api/maintenance")).json()["windows"]
-    assert [(w["began"], w["stopped"]) for w in windows] == [(4, 4)]
 
 
-async def test_every_group_of_the_issues_page_has_rows(
+async def test_no_host_is_out_of_reach_now(scene_client: tuple[AsyncClient, Scene]) -> None:
+    client, scene = scene_client
+    dashboard = (await client.get("/api/dashboard")).json()
+    assert {s["name"]: s["state"] for s in dashboard["sources"]} == {
+        "db-1": "attention",
+        "web-1": "healthy",
+        "Home Assistant": "healthy",
+        "build-1": "healthy",
+        "files-1": "healthy",
+    }
+    # Monday's forty minutes on build-1 are over, and were alerted.
+    outage = (await client.get(f"/api/issues/{scene.issues['outage']}")).json()
+    assert outage["status"] == "resolved"
+    assert outage["alert_sent_ms"] is not None
+
+
+async def test_the_hosts_show_what_is_silent_gone_and_updated(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
     client, _ = scene_client
-    for bucket in ("needs", "live", "wait", "stopped", "aside"):
-        body = (await client.get("/api/issues", params={"bucket": bucket})).json()
-        assert body["issues"], bucket
-    totals = (await client.get("/api/issues", params={"bucket": "live"})).json()["totals"]
-    assert totals["suggestions"] >= 3
+    dashboard = (await client.get("/api/dashboard")).json()
+    streams = {
+        f"{source['name']}/{stream['name']}": stream
+        for source in dashboard["sources"]
+        for stream in source["streams"]
+    }
+    assert len(streams) == 27
+    assert streams["db-1/wal-archiver"]["state"] == "silent"
+    assert streams["db-1/pgadmin"]["state"] == "gone"
+    assert streams["db-1/postgres"]["state"] == "attention"
+    # The lines an hour of the reference's hosts page, as the hub works them out.
+    assert streams["db-1/postgres"]["events_per_hour"] == 1480
+    assert streams["Home Assistant/core"]["events_per_hour"] == 150
+    assert "core updated from 2026.11.0 to 2026.12.0" in [a["text"] for a in dashboard["activity"]]
 
 
-async def test_the_issue_page_has_an_assessment_and_lines(
+async def test_the_disk_issue_needs_the_owner_and_was_alerted(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
     client, scene = scene_client
+    needs = (await client.get("/api/issues", params={"bucket": "needs"})).json()["issues"]
+    assert [issue["id"] for issue in needs] == [scene.issues["disk"]]
     detail = (await client.get(f"/api/issues/{scene.issues['disk']}")).json()
+    assert detail["kind"] == "observation"
+    assert detail["stream"]["name"] == "postgres"
+    assert detail["first_seen_ms"] == NOW - 3 * H - 37 * MIN
+    assert detail["alert_sent_ms"] == NOW - 7 * MIN
     assert detail["assessment"]["action"] == "fix"
     assert detail["agent_details"]
     assert detail["samples"]
+
+
+async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    told = {
+        "needs": ["disk"],
+        "live": ["backup", "billing", "bt"],
+        "wait": ["lag", "slow", "export"],
+        "stopped": ["renew", "refused", "paused", "missed", "cache", "logins"],
+        "aside": ["gc", "job", "silent"],
+    }
+    for bucket, names in told.items():
+        body = (await client.get("/api/issues", params={"bucket": bucket, "limit": 200})).json()
+        assert body["issues"], bucket
+        for name in names:
+            issue = (await client.get(f"/api/issues/{scene.issues[name]}")).json()
+            assert issue["bucket"] == bucket, name
+    totals = body["totals"]
+    assert totals["buckets"] == {"needs": 1, "live": 3, "wait": 45, "stopped": 6, "aside": 228}
+    assert totals["suggestions"] >= 3
+    # Each is one row: nothing in the story shares a topic or a pattern across hosts.
+    assert body["folds"] == []
+
+
+async def test_a_named_issue_has_its_type_its_name_and_its_lines(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    export = (await client.get(f"/api/issues/{scene.issues['export']}")).json()
+    assert (export["kind"], export["level"]) == ("log", 40)
+    assert export["topic"] == "Invoice export gave up after three tries"
+    assert export["title"] == "job invoice_export failed: retries exhausted (<n> of <n>)"
+    assert export["assessment"]["summary"].startswith("The invoice export job failed three times")
+    assert [sample["text"] for sample in export["samples"]] == [
+        "job invoice_export failed: connection reset by peer",
+        "job invoice_export failed: retries exhausted (3 of 3)",
+    ]
+    # Twice in the hour from 16:00 and once in the next, three tries each.
+    assert [hour["count"] for hour in export["hours"]][-7:-5] == [6, 3]
+    cert = (await client.get(f"/api/issues/{scene.issues['cert']}")).json()
+    assert cert["status"] == "resolved"
+    assert cert["alert_sent_ms"] == MIDNIGHT + 9 * H + 40 * MIN
+
+
+async def test_the_maintenance_windows_of_today_list_their_issues(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    windows = (await client.get("/api/maintenance")).json()["windows"]
+    assert [(w["id"], w["words"], w["began"], w["stopped"], w["still"]) for w in windows] == [
+        (
+            scene.windows["ha-update"],
+            "Home Assistant Core updated 2026.11.0 → 2026.12.0",
+            123,
+            123,
+            0,
+        ),
+        (scene.windows["runner"], "runner-2 recreated on build-1", 24, 24, 0),
+    ]
+    for window in windows:
+        assert window["settled"]
+        linked = await client.get("/api/issues", params={"maintenance": window["id"], "limit": 200})
+        issues = linked.json()["issues"]
+        assert len(issues) == window["began"]
+        assert {issue["status"] for issue in issues} == {"resolved"}
+        assert {issue["maintenance"]["id"] for issue in issues} == {window["id"]}
+
+
+async def test_the_day_has_the_figures_of_the_reference(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    # As the page asks, with its own midnight.
+    found = await client.get("/api/dashboard", params={"day_start_ms": MIDNIGHT})
+    pipeline = found.json()["pipeline"]
+    assert pipeline["patterns"] == 1_374
+    assert pipeline["digest_items"] == 125
+    assert pipeline["alerts"] == 2
+    # The reference's 436 and 14 cents are those of the 24 hours its strip draws, which begin
+    # an hour before midnight.
+    assert pipeline["triaged"] == 433
+    assert pipeline["model_cost_usd"] == "0.139037"
+    lanes = (await client.get("/api/sources/lanes", params={"hours": 24})).json()
+    read = [sum(lane["events"][hour] for lane in lanes["lanes"]) for hour in range(24)]
+    # The strip's first hours and its two bursts, at 02:00 and 12:00.
+    assert read[:4] == [1_700, 1_480, 1_350, 2_900]
+    assert read[13] == 8_200
+    assert pipeline["events_read"] == sum(read[1:])
 
 
 async def test_sign_in_leads_with_a_passkey_at_localhost(
