@@ -101,6 +101,7 @@ function open(path: string, read: Reply | Reply[]) {
       "GET /api/streams/12/logs": logs([]),
       "GET /api/streams/11/hours": hours(),
       "GET /api/streams/12/hours": hours(),
+      "GET /api/ignore-rules": { body: { rules: [] } },
     }),
   );
   window.history.replaceState(null, "", path);
@@ -919,7 +920,7 @@ test("a line opens in place with its pattern and what to do", async () => {
   ).toHaveAttribute("href", "/issues/7");
   expect(
     within(opened).getByRole("link", { name: "Add an ignore rule" }),
-  ).toHaveAttribute("href", "/rules");
+  ).toHaveAttribute("href", "/ignore-rules");
   fireEvent.click(
     within(opened).getByRole("button", { name: "Show only this pattern" }),
   );
@@ -939,8 +940,19 @@ test("a line opens in place with its pattern and what to do", async () => {
   fireEvent.click(within(lines()[4] as HTMLElement).getByRole("button"));
   expect(screen.getByRole("link", { name: "Open the rule" })).toHaveAttribute(
     "href",
-    "/rules",
+    "/ignore-rules",
   );
+});
+
+test("the rule a line leads to opens a page the app knows", async () => {
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  fireEvent.click(within(lines()[4] as HTMLElement).getByRole("button"));
+  fireEvent.click(screen.getByRole("link", { name: "Open the rule" }));
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Ignore rules" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("No such page")).toBeNull();
 });
 
 test("only what is new or part of an issue is asked of the hub", async () => {

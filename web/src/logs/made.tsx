@@ -217,7 +217,7 @@ export function Opened(props: {
             Show only this pattern
           </button>
         )}
-        <Link class="btn" href="/rules">
+        <Link class="btn" href="/ignore-rules">
           {made?.kind === "ignored" ? "Open the rule" : "Add an ignore rule"}
         </Link>
         <CopyButton text={props.text} />
