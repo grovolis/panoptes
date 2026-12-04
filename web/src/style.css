@@ -489,7 +489,6 @@ footer.hub {
 
 /* Every page title, inside the shell or not. */
 .page-head h1,
-.ihead h1,
 .review-top h1,
 .narrow h1,
 .intro h1 {
@@ -501,7 +500,6 @@ footer.hub {
 
 @media (max-width: 719px) {
   .page-head h1,
-  .ihead h1,
   .narrow h1,
   .intro h1 {
     font-size: 28px;
@@ -3274,87 +3272,6 @@ td.title a {
   color: var(--ink2);
 }
 
-/* The Issues page is a column, as the board lays it out. */
-.page:has(> .ihead) {
-  display: flex;
-  flex-direction: column;
-}
-
-/* The Issues page leads with its verdict, the groups as jump links and what
-   changed since the last look, with the search at the right. */
-.ihead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--s4) var(--s5);
-}
-
-.ihead-main {
-  display: flex;
-  flex: 999 1 420px;
-  flex-direction: column;
-  gap: var(--s2);
-  min-width: 0;
-}
-
-.ihead h1 {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.ihead-dot {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--amber-mark);
-  forced-color-adjust: none;
-}
-
-.ihead-jumps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1) 20px;
-}
-
-.ihead-jumps a {
-  color: var(--ink2);
-  text-decoration: underline;
-  text-decoration-color: var(--line2);
-  text-underline-offset: 4px;
-}
-
-.ihead-jumps a:hover {
-  color: var(--ink);
-  text-decoration-color: currentColor;
-}
-
-.ihead-jumps b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.ihead-since {
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-/* The filters are one sentence whose choices are native selects set as
-   text, with the type chips at the right of the same line. */
-.itools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2) var(--s5);
-}
-
-.itools .topic-filter {
-  flex-basis: 100%;
-}
-
 .sentence {
   display: flex;
   flex-wrap: wrap;
@@ -3364,55 +3281,6 @@ td.title a {
   color: var(--ink2);
   font-size: var(--t-16);
   line-height: 2;
-}
-
-/* Dashed, as a place where something more can go. */
-.add-filter {
-  min-height: 30px;
-  margin-left: 10px;
-  padding: 0 10px;
-  border: 1px dashed var(--edge);
-  border-radius: var(--r-control);
-  background: transparent;
-  color: var(--ink2);
-  font: inherit;
-  font-size: var(--t-13);
-  cursor: pointer;
-}
-
-.add-filter:hover {
-  border-color: var(--ink2);
-  color: var(--ink);
-}
-
-.add-filter:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* The suggestions waiting, over the groups, with the way to their review. */
-.suggest-band {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2) var(--s4);
-  padding: var(--s3) var(--s3) var(--s3) 20px;
-}
-
-.suggest-band b {
-  font-weight: 600;
-}
-
-.suggest-band span {
-  color: var(--ink2);
-}
-
-/* Set in the band's line rather than raised off it. */
-.suggest-band .btn {
-  min-height: 36px;
-  box-shadow: none;
-  line-height: inherit;
 }
 
 /* A choice in a sentence stays text, with a chevron after the value to say
@@ -3536,86 +3404,6 @@ td.title a {
     margin-left: auto;
     color: var(--link);
   }
-}
-
-.searchbox {
-  display: flex;
-  flex: 1 1 260px;
-  align-items: center;
-  gap: var(--s2);
-  max-width: 320px;
-  height: 36px;
-  padding: 0 var(--s3);
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
-  background: var(--surface);
-  box-shadow: var(--sh-1);
-  color: var(--ink2);
-}
-
-.searchbox:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* Out of sight, the field's name for a screen reader. Not .sr, which keeps
-   its words on one line: the board draws this name as a span of its own that
-   wraps, and the comparer holds it to that. */
-.searchbox-name {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-
-.searchbox input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-}
-
-.searchbox kbd {
-  padding: 0 6px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-tag);
-  color: var(--ink2);
-  font-family: var(--mono);
-  font-size: var(--t-13);
-  line-height: 1.5;
-}
-
-/* The list's keys, under its groups. */
-.keys-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 20px;
-  margin: 0;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.keys-hint kbd {
-  padding: 0 6px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-tag);
-  background: var(--surface);
-  font-family: var(--mono);
-}
-
-.keys-toggle {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--link);
-  font: inherit;
-  cursor: pointer;
 }
 
 /* The review of the suggestions, as Review.dc.html draws it: a narrower
@@ -4058,12 +3846,6 @@ td.title a {
   content: none;
 }
 
-.igroups {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .issue-list .net-group {
   display: grid;
   gap: 14px;
@@ -4075,250 +3857,10 @@ td.title a {
   border-bottom: 0;
 }
 
-/* Corners are the card's, so a row's hover stops at them; a row's focus ring
-   is drawn inside it for the same reason. */
-.igroup {
-  overflow: hidden;
-}
-
-.ig-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) 14px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--line);
-}
-
-/* The host's tile: the need rows' own, with its dot on the corner. */
-.ig-head .tile {
-  position: relative;
-  background: var(--sunk);
-  border-color: var(--line);
-  color: var(--ink2);
-}
-
-.ig-head .tile::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--amber-mark);
-  forced-color-adjust: none;
-}
-
-.ig-head .tile.down::after {
-  background: var(--red);
-}
-
-.ig-head .tile.off::after {
-  display: none;
-}
-
-.ig-name {
-  display: flex;
-  flex: 1 1 160px;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-  min-width: 0;
-}
-
-.ig-name h2,
-.ig-name h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-  font-size: var(--t-16);
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.ig-name a {
-  min-width: 0;
-  color: var(--ink);
-}
-
-.ig-name .dim {
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.ig-head .state {
-  font-size: var(--t-13);
-  white-space: normal;
-}
-
-/* The host's last day at a glance: the overview's shades and marks, smaller. */
-.cells.mini {
-  flex: none;
-  width: 168px;
-  height: 14px;
-}
-
-.cells.mini i {
-  border-radius: 2px;
-  /* Colour is all they are, which a forced palette would otherwise erase. */
-  forced-color-adjust: none;
-}
-
-/* A row of the ledger: a rule above it, then its tick box, its two lines,
-   where it is, how often it is seen and what to do, on one line that wraps. */
-.lrow {
-  border-top: 1px solid var(--line);
-}
-
-/* The card's own edge, or a host's heading, is the first row's rule. */
-.igroup > .rows:first-child > .lrow:first-child,
-.ig-head + .rows > .lrow:first-child {
-  border-top: 0;
-}
-
-.lrow-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s4);
-  padding: 10px var(--s3) 10px var(--s2);
-  transition: background 0.12s;
-}
-
-/* The whole row shades under the pointer, its tick box and its action with
-   it, so that it reads as one thing. */
-.lrow-main:hover {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
-}
-
-/* A row's, a fold's and a group's tick boxes share one column, wide and
-   tall enough that a near miss does not open the row. */
-.lrow-main > .row-check,
-.lhead > .row-check {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 44px;
-  cursor: pointer;
-}
-
-.row-check input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--ink);
-  cursor: pointer;
-}
-
-/* The two lines are one toggle; they clip what overflows them, so the focus
-   ring is drawn inside. */
-.lrow-words {
-  display: flex;
-  flex: 999 1 380px;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  outline-offset: -2px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.lrow-words:focus-visible {
-  outline-offset: -2px;
-}
-
-.lrow-l1 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.lrow-state {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--t-13);
-  font-weight: 600;
-}
-
 /* Shapes drawn in colour, which a forced palette would otherwise erase. */
-.lrow-state svg,
 .type-glyph {
   flex: none;
   forced-color-adjust: none;
-}
-
-.lrow-state.down {
-  color: var(--red);
-}
-
-.lrow-state.down path {
-  fill: var(--red);
-}
-
-.lrow-state.worse,
-.lrow-state.new {
-  color: var(--amber);
-}
-
-.lrow-state.worse path,
-.lrow-state.new path {
-  fill: var(--amber-mark);
-}
-
-.lrow-state.quiet,
-.lrow-state.done {
-  color: var(--ink2);
-}
-
-.lrow-state.quiet path,
-.lrow-state.done path {
-  fill: var(--ink2);
-}
-
-.lrow-headline {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lrow-l1 > .fact {
-  flex: none;
-}
-
-/* How many issues a fold holds, beside its headline. */
-.lrow-count {
-  flex: none;
-  padding: 1px 7px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-tag);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 600;
-}
-
-.lrow-l2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--ink2);
-  font-size: var(--t-13);
 }
 
 .type-glyph path {
@@ -4338,356 +3880,10 @@ td.title a {
   fill: var(--type-warning);
 }
 
-.lrow-type {
-  flex: none;
-  font-weight: 550;
-}
-
-.lrow-summary {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lrow-where {
-  display: flex;
-  flex: 0 0 170px;
-  flex-direction: column;
-  min-width: 0;
-  font-size: var(--t-13);
-}
-
-.lrow-host {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lrow-stream {
-  overflow: hidden;
-  color: var(--ink2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lrow-activity {
-  display: flex;
-  flex: 0 0 190px;
-  flex-direction: column;
-  gap: var(--s1);
-}
-
-.lrow-counts {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s2);
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.lrow-rate {
-  color: var(--ink);
-  font-weight: 550;
-}
-
-.lrow-do {
-  display: flex;
-  flex: 0 0 252px;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-/* The small button of a row and of a group's head. */
-.lrow-suggest {
-  min-height: 32px;
-  padding: 0 var(--s3);
-  border: 1px solid var(--line2);
-  border-radius: var(--r-control);
-  background: var(--surface);
-  box-shadow: var(--sh-1);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--t-13);
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.lrow-suggest:hover {
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
-}
-
-.lrow-suggest[aria-disabled="true"] {
-  border-color: var(--line);
-  background: var(--sunk);
-  box-shadow: none;
-  color: var(--ink2);
-  cursor: not-allowed;
-}
-
-/* What the row's own action did, in place of its suggestion. */
-.lrow-done {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.lrow-done-mark {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--ink2);
-}
-
-.lrow-undo {
-  min-height: 32px;
-  padding: 0 var(--s2);
-  border: 0;
-  background: transparent;
-  color: var(--link);
-  font: inherit;
-  font-size: var(--t-13);
-  font-weight: 550;
-  cursor: pointer;
-}
-
-.lrow-undo[aria-disabled="true"] {
-  color: var(--ink2);
-  cursor: not-allowed;
-}
-
-.lrow-chev {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: var(--r-control);
-  background: transparent;
-  color: var(--ink2);
-  cursor: pointer;
-}
-
-.lrow-chev path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.lrow-chev svg.open {
-  transform: rotate(180deg);
-}
-
 /* What a row shows under itself, a question or the way to its page, set in
    from the tick column. */
 .lrow-under {
   margin: 0 var(--s3) 14px 60px;
-}
-
-/* A group's question, under its head, is set in the same way rather than
-   against the card's edge. */
-.igroup > .confirm {
-  margin: 0 var(--s3) 14px 60px;
-}
-
-/* A fold opened: its members as lines in a sunk box under it, set in from
-   the tick column, with a hairline between them. */
-.lfold-members {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0 var(--s3) 14px 60px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--line2);
-}
-
-.lfold-member {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s4);
-  padding: 10px var(--s4);
-  background: var(--sunk);
-}
-
-/* An issue's name is longer than a host's. */
-.lfold-name {
-  flex: 0 0 300px;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lfold-members.hosts .lfold-name {
-  flex-basis: 120px;
-}
-
-.lfold-summary {
-  flex: 999 1 280px;
-  min-width: 0;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.lfold-member > .strip {
-  flex: none;
-}
-
-.lfold-count {
-  flex: 0 0 150px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-  text-align: right;
-}
-
-/* A row opened in place: a sunk well under it, its assessment beside its
-   latest lines, then the suggestion and what else can be done. */
-.lopen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-  margin: 0 var(--s3) 14px 60px;
-  padding: var(--s4) 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--sunk);
-}
-
-.lopen-note {
-  margin: 0;
-  color: var(--ink2);
-}
-
-.lopen-sides {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s4) var(--s6);
-}
-
-.lopen-left,
-.lopen-lines,
-.lopen-day {
-  display: flex;
-  flex: 1 1 360px;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.lopen-left {
-  align-items: flex-start;
-  gap: var(--s3);
-}
-
-.lopen-prose {
-  max-width: 68ch;
-  margin: 0;
-  font-size: var(--t-16);
-  line-height: 1.55;
-}
-
-.lopen-terms {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  gap: 6px var(--s3);
-  max-width: 68ch;
-}
-
-.lopen-terms > :nth-child(odd) {
-  color: var(--ink2);
-  font-size: var(--t-13);
-  line-height: 1.6;
-}
-
-/* The well's buttons set their words at the text's own line height. */
-.lopen-left > .btn,
-.lopen-suggested > .btn {
-  display: block;
-  line-height: inherit;
-}
-
-.lopen-lines,
-.lopen-day {
-  gap: 6px;
-}
-
-.lopen-lines > span,
-.lopen-day > span:first-child,
-.lopen-suggested > span:first-child {
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-/* At most three lines, which scroll sideways rather than wrap. */
-.lopen-lines > pre {
-  margin: 0;
-  padding: 10px 14px;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--surface);
-  font-family: var(--mono);
-  font-size: var(--t-13);
-  line-height: 1.8;
-}
-
-/* An observation's day, as the row's strip drawn tall across the side. */
-.lopen-day > .strip {
-  gap: 3px;
-}
-
-.lopen-day > .strip .h {
-  flex: 1;
-  width: auto;
-  height: 28px;
-  border-radius: 3px;
-}
-
-.lopen-day > span:last-child {
-  font-size: var(--t-13);
-}
-
-.lopen-day > span:last-child > b {
-  font-weight: 550;
-}
-
-.lopen-day > span:last-child > span {
-  color: var(--ink2);
-}
-
-.lopen-suggested {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
-  padding-top: 14px;
-  border-top: 1px solid var(--line2);
-}
-
-.lopen-left > .btn {
-  white-space: normal;
-}
-
-.lopen-suggested > .btn {
-  box-shadow: none;
-}
-
-.lopen-reason {
-  flex: 1 1 320px;
-  color: var(--ink2);
 }
 
 .lopen-actions {
@@ -4722,17 +3918,6 @@ td.title a {
   cursor: not-allowed;
 }
 
-.lopen-open {
-  margin-left: auto;
-  color: var(--link);
-  font-weight: 550;
-  text-decoration: none;
-}
-
-.lopen-open:hover {
-  text-decoration: underline;
-}
-
 /* A menu, a question or a sentence takes a line of its own under the
    buttons; a sentence about the model goes last. */
 .lopen-actions > .menu,
@@ -4759,98 +3944,19 @@ td.title a {
   order: 1;
 }
 
-/* A group's head is one line: its tick box in the rows' column, its name and
-   count, what it means, and its own action; Needs you is the only amber. */
-.lhead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s1) var(--s4);
-  min-height: 44px;
-  padding: var(--s1) var(--s3) var(--s1) var(--s2);
-}
-
-.lhead.needs {
-  background: var(--amber-wash);
-}
-
-.lhead h2 {
-  font-size: var(--t-16);
-  font-weight: 650;
-}
-
-.lhead-count {
-  margin-left: calc(-1 * var(--s1));
-  color: var(--ink2);
-}
-
-.lhead-line {
-  flex: 1 1 260px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-/* The group's own action is a small button, its words set at the line
-   height of the head. */
-.lhead > .btn {
-  display: block;
-  min-height: 32px;
-  padding: 0 var(--s3);
-  font-size: var(--t-13);
-  line-height: inherit;
-}
-
-.lfoot {
-  margin: 0;
-  padding: var(--s3) 20px;
-  border-top: 1px solid var(--line);
-}
-
-.lfoot > .btn {
-  display: inline-block;
-  line-height: inherit;
-  white-space: normal;
-}
-
 /* The board's 32 px controls are for a fine pointer; a finger gets 44. */
 @media (pointer: coarse) {
-  .lrow-suggest,
-  .lhead > .btn,
   .lopen-btn {
-    min-height: 44px;
-  }
-
-  .lopen-open {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  .lrow-chev {
-    width: 44px;
-    height: 44px;
-  }
-
-  .lrow-undo {
-    min-width: 44px;
     min-height: 44px;
   }
 
   /* One line each, so the line's height centres it and a member's name
      keeps its ellipsis. */
-  .lfold-name,
   .lrow-under > a {
     display: block;
     min-height: 44px;
     line-height: 44px;
   }
-}
-
-/* Set in from the tick column, as what else a row shows under itself is. */
-.row-failure {
-  margin: 0 var(--s3) 14px 60px;
-  color: var(--red);
-  font-size: var(--t-13);
 }
 
 /* On a phone the Issues page runs down the screen as Phone.dc.html draws it:
@@ -4859,303 +3965,9 @@ td.title a {
    suggestion. Nothing is ticked there, so there are no tick boxes, and no
    keys or counts beside the rate. */
 @media (max-width: 719px) {
-  .page:has(> .ihead) {
-    display: flex;
-    flex-direction: column;
-    padding: 20px var(--s4) 0;
-  }
-
-  .page:has(> .ihead) > * {
-    min-width: 0;
-  }
-
-  .ihead {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: 6px;
-  }
-
-  .ihead h1 {
-    gap: 10px;
-  }
-
-  .ihead-jumps {
-    gap: 2px var(--s4);
-  }
-
-  .ihead-jumps a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 32px;
-  }
-
-  .ihead-jumps b {
-    margin-right: var(--s1);
-  }
-
-  .ifind {
-    display: flex;
-    gap: var(--s2);
-  }
-
-  .ifind .searchbox {
-    flex: 1;
-    min-width: 0;
-    max-width: none;
-    height: 44px;
-  }
-
-  .filters-toggle {
-    flex: none;
-    min-height: 44px;
-    padding: 0 14px;
-    border: 1px solid var(--line2);
-    border-radius: var(--r-control);
-    background: var(--surface);
-    box-shadow: var(--sh-1);
-    color: var(--ink);
-    font: inherit;
-    font-weight: 550;
-    cursor: pointer;
-  }
-
-  .filters-toggle:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
-
-  .suggest-band {
-    flex-wrap: nowrap;
-    gap: var(--s3);
-    padding: var(--s2) var(--s2) var(--s2) var(--s4);
-  }
-
-  .suggest-band .suggest-band-title {
-    color: var(--ink);
-    font-weight: 600;
-  }
-
-  .suggest-band .btn {
-    flex: none;
-    min-height: 44px;
-    padding: 0 var(--s4);
-    border: 0;
-    white-space: normal;
-  }
-
-  .row-check,
-  .lrow-aside,
-  .lrow-l1 > .fact,
-  .keys-hint,
-  .bulk-dock {
-    display: none;
-  }
-
-  .lhead {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: flex-start;
-    gap: var(--s1);
-    padding: var(--s3) var(--s4);
-  }
-
-  .lhead-name {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
-
-  .lhead-count {
-    margin-left: 0;
-  }
-
-  .lhead-line {
-    flex: none;
-  }
-
-  .lhead > .btn {
-    min-height: 44px;
-    margin-top: 6px;
-    padding: 0 14px;
-    font-size: var(--t-14);
-    white-space: normal;
-  }
-
-  .lfoot {
-    padding: var(--s3) var(--s4);
-  }
-
-  .lfoot > .btn {
-    min-height: 44px;
-  }
-
-  /* The rule is the row's own, since its well is drawn inside it. */
-  .lrow,
-  .igroup > .rows:first-child > .lrow:first-child > .lrow-main,
-  .ig-head + .rows > .lrow:first-child > .lrow-main {
-    border-top: 0;
-  }
-
-  .lrow-main {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: var(--s2);
-    padding: var(--s3) var(--s4) 14px;
-    border-top: 1px solid var(--line);
-  }
-
-  .lrow-words {
-    flex: none;
-    overflow: visible;
-  }
-
-  .lrow-l1 {
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px var(--s2);
-  }
-
-  /* The headline wraps rather than being cut. */
-  .lrow-headline {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-  }
-
-  .lrow-words > .lrow-summary {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--ink2);
-    font-size: var(--t-13);
-    text-overflow: clip;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  .lrow-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--s3);
-    font-size: var(--t-13);
-  }
-
-  /* The stream is cut first. */
-  .lrow-what {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  /* The stream is cut first: against its factor the host's share of a cut
-     is below layout's rounding, so the host shows no ellipsis until the
-     stream is gone. The host then keeps a few characters, or the whole name
-     where it is shorter; calc-size is Chromium's alone, and Safari and
-     Firefox take the four characters before it. */
-  .lrow-what > .lrow-stream {
-    flex-shrink: 100000;
-  }
-
-  .lrow-what > .lrow-host {
-    flex: 0 1 auto;
-    min-width: 4ch;
-    min-width: calc-size(max-content, min(size, 6ch));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .lrow-meta > .lrow-activity {
-    display: inline-flex;
-    flex: none;
-    flex-direction: row;
-    align-items: center;
-    gap: var(--s2);
-  }
-
-  .lrow-do {
-    flex: none;
-    justify-content: normal;
-    gap: var(--s2);
-  }
-
-  .lrow-do:has(.lrow-done) {
-    justify-content: space-between;
-    gap: var(--s3);
-    min-height: 44px;
-  }
-
-  .lrow-suggest {
-    flex: 1;
-    min-height: 44px;
-    font-size: var(--t-14);
-    white-space: normal;
-  }
-
-  .lrow-more {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 44px;
-    min-height: 44px;
-    border: 1px solid var(--line2);
-    border-radius: var(--r-control);
-    background: var(--surface);
-    color: var(--ink2);
-    cursor: pointer;
-  }
-
-  .lrow-more path {
-    fill: currentColor;
-  }
-
-  .lrow-done {
-    font-size: var(--t-14);
-  }
-
-  .lrow-undo {
-    min-width: 44px;
-    min-height: 44px;
-    font-size: var(--t-14);
-  }
-
   /* The well is the row's width, its parts stacked. */
-  .lopen,
-  .lfold-members,
-  .lrow-under,
-  .row-failure {
+  .lrow-under {
     margin: 0;
-  }
-
-  .igroup > .confirm {
-    margin: 0 var(--s4) 14px;
-  }
-
-  .lopen {
-    gap: 14px;
-    padding: 14px var(--s4);
-  }
-
-  .lopen-lines,
-  .lopen-day,
-  .lopen-reason {
-    flex: none;
-  }
-
-  .lopen-suggested {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: var(--s2);
-  }
-
-  .lopen-suggested > .btn {
-    min-height: 44px;
-    white-space: normal;
   }
 
   .lopen-actions {
@@ -5166,69 +3978,6 @@ td.title a {
     min-height: 44px;
     padding: 0 14px;
     font-size: var(--t-14);
-  }
-
-  .lopen-open {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    margin-left: 0;
-  }
-
-  .lfold-member {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: var(--s1);
-    padding: 10px 14px;
-  }
-
-  .lfold-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--s3);
-    min-height: 24px;
-  }
-
-  .lfold-members .lfold-name,
-  .lfold-members.hosts .lfold-name {
-    flex: 0 1 auto;
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    /* A wrapped name would take the touch screen's 44 px line height for
-       each of its lines. */
-    line-height: inherit;
-  }
-
-  .lfold-count {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: var(--s2);
-    text-align: start;
-  }
-
-  .lfold-summary {
-    flex: none;
-  }
-}
-
-/* The touch target stays 44 px high, its wrapped lines centred in it. */
-@media (max-width: 719px) and (pointer: coarse) {
-  .lfold-members .lfold-name {
-    display: flex;
-    align-items: center;
-  }
-}
-
-/* On the narrowest phones the strip and the rate go under the type and the
-   host when they do not fit beside them. */
-@media (max-width: 359px) {
-  .lrow-meta {
-    flex-wrap: wrap;
-    row-gap: var(--s1);
   }
 }
 
@@ -5243,80 +3992,11 @@ td.title a {
   flex-basis: 100%;
 }
 
-/* What is ticked is acted on from a bar before the rows, held at the top of
-   the window while the list runs on under it; the offer to resolve related
-   issues stacks with it rather than over it. */
-.list-bars {
-  position: sticky;
-  top: var(--s3);
-  z-index: 2;
-  display: grid;
-  gap: var(--s2);
-  margin-bottom: var(--s4);
-}
-
-.list-bars:empty {
-  display: none;
-}
-
-/* The ticked rows' bar is held at the foot of the window, over the list,
-   and the list leaves room under its last row for it. */
-.bulk-dock {
-  position: fixed;
-  bottom: var(--s4);
-  left: 50%;
-  z-index: 5;
-  width: min(960px, calc(100% - 2 * var(--s4)));
-  transform: translateX(-50%);
-}
-
-.bulk-dock .bulk-bar {
-  box-shadow: var(--sh-pop);
-}
-
-.issue-list:has(.bulk-dock) {
-  padding-bottom: 96px;
-}
-
-.bulk-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
-  padding: var(--s3) var(--s4);
-}
-
-.bulk-count {
-  font-weight: 600;
-}
-
 .bulk-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s1) var(--s2);
-}
-
-.list-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s3);
-  padding: var(--s4) 0;
-  color: var(--ink2);
-}
-
-@media (max-width: 819px) {
-  .searchbox {
-    max-width: none;
-  }
-}
-
-@media (max-width: 719px) {
-  .ig-head {
-    padding-right: var(--s4);
-    padding-left: var(--s4);
-  }
 }
 
 /* A name in the crumbs or a page's title is untrusted and may have no spaces,
@@ -5839,11 +4519,6 @@ a.btn.quiet:hover {
   align-items: center;
 }
 
-.topic-filter {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-
 /* History, newest first, as a timeline: when, a mark for what kind of step,
    and what, with a line running from each mark to the next. */
 .issue-page .history li {
@@ -6252,22 +4927,6 @@ td.act {
     min-height: 44px;
   }
 
-  .ihead-jumps a,
-  .add-filter {
-    min-height: 44px;
-  }
-
-  /* Above the band's own 36 px, which would otherwise outrank the rule for
-     every button. */
-  .suggest-band .btn {
-    min-height: 44px;
-  }
-
-  .ihead-jumps a {
-    display: inline-flex;
-    align-items: center;
-  }
-
   .pick {
     min-height: 44px;
   }
@@ -6280,18 +4939,6 @@ td.act {
   .select option,
   .pick option {
     min-height: 44px;
-  }
-
-  .searchbox {
-    height: 44px;
-  }
-
-  .searchbox input {
-    font-size: 16px;
-  }
-
-  .searchbox kbd {
-    display: none;
   }
 
   .input {
@@ -6889,33 +5536,6 @@ td.act {
   background: rgba(var(--cell), 0.36);
 }
 
-.needs-empty {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  margin-bottom: 14px;
-  padding: 14px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--surface);
-  color: var(--ink2);
-}
-
-.needs-empty b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-/* The patterns a clearing of Set aside would add rules for, named before
-   anything is added. */
-.clear-list {
-  max-height: 240px;
-  margin: 0 0 var(--s3);
-  padding-left: var(--s5);
-  overflow-y: auto;
-  font-size: var(--t-13);
-}
-
 /* An optional reason for a mute or an ignore, under its choices, and the
    reason shown under its line of an issue's history. */
 .reason-field {
@@ -6938,143 +5558,6 @@ td.act {
   color: var(--ink2);
   font-size: var(--t-13);
   overflow-wrap: anywhere;
-}
-
-/* An issue's type: a tag with a glyph, in a soft hue of its own that is
-   neither amber nor red, so that types are told apart at a glance without
-   reading as something that needs attention. */
-.type-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  border-radius: var(--r-tag);
-  background: var(--sunk);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 500;
-  line-height: 1.6;
-}
-
-.type-tag::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.type-tag.type-observation {
-  background: var(--type-obs-wash);
-  color: var(--type-obs);
-}
-
-.type-tag.type-observation::before {
-  width: 5px;
-  height: 5px;
-  border: 1.5px solid currentColor;
-  background: transparent;
-}
-
-.type-tag.type-error,
-.type-tag.type-critical {
-  background: var(--type-error-wash);
-  color: var(--type-error);
-}
-
-.type-tag.type-error::before,
-.type-tag.type-critical::before {
-  border-radius: 1px;
-  transform: rotate(45deg);
-}
-
-.type-tag.type-critical {
-  font-weight: 650;
-}
-
-.type-tag.type-warning {
-  background: var(--type-warning-wash);
-  color: var(--type-warning);
-}
-
-.type-tag.type-warning::before {
-  border-radius: 1px;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-}
-
-/* The types as chips beside the filter sentence, each with its count. */
-.type-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.type-chips .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  min-height: 30px;
-  padding: 2px 12px;
-  border: 1px solid var(--line2);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--t-13);
-  font-weight: 550;
-  cursor: pointer;
-}
-
-/* After the base rule above, which has the same specificity and would
-   otherwise keep the chip at 30 px under a finger. */
-@media (pointer: coarse) {
-  .type-chips .chip {
-    min-height: 44px;
-  }
-}
-
-.type-chips .chip .n {
-  color: var(--ink2);
-  font-weight: 400;
-}
-
-.type-chips .chip[aria-pressed="true"] {
-  border-color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--ink);
-}
-
-/* A type's chip is in its colour, after its glyph. */
-.type-chips .chip[class*="type-"] {
-  gap: 6px;
-  color: var(--ink2);
-}
-
-.type-chips .chip.type-observation {
-  color: var(--type-obs);
-}
-
-.type-chips .chip.type-error,
-.type-chips .chip.type-critical {
-  color: var(--type-error);
-}
-
-.type-chips .chip.type-warning {
-  color: var(--type-warning);
-}
-
-/* A row's type is its colour and word alone, after the glyph the row draws
-   itself. */
-.lrow-type.type-tag {
-  display: block;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  font-weight: 550;
-  line-height: inherit;
-}
-
-.lrow-type.type-tag::before {
-  content: none;
 }
 
 @media (max-width: 719px) {
@@ -7265,4 +5748,904 @@ td.act {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--r-card);
+}
+
+/* The Issues page: its verdict and counts with the controls at the right, the
+   types as chips, then one ledger that is either the list on a shared time
+   axis or the table. */
+.issue-list {
+  display: block;
+  min-width: 0;
+  --words: 460px;
+  --tail: 216px;
+}
+
+.il-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.il-head h1 {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+/* Amber, and only while something needs the owner. */
+.il-pulse {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 12px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  vertical-align: 0.12em;
+}
+
+.il-counts {
+  margin-top: 8px;
+  color: var(--ink2);
+}
+
+.il-counts b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.il-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.il-controls .select-box {
+  display: inline-block;
+}
+
+.il-controls .select {
+  width: auto;
+  font-weight: 500;
+}
+
+.il-search {
+  width: 210px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+}
+
+.il-search::placeholder {
+  color: var(--ink2);
+}
+
+.il-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.il-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.il-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.il-chip::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c, var(--ink2));
+}
+
+.il-chip.all::before {
+  display: none;
+}
+
+.il-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.il-narrow,
+.il-loading {
+  margin-top: 12px;
+  color: var(--ink2);
+}
+
+.il-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.il-ledger {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-window);
+  background: var(--surface);
+}
+
+.il-grid3 {
+  display: grid;
+  grid-template-columns: var(--words) minmax(0, 1fr) var(--tail);
+  align-items: center;
+}
+
+.il-axis {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 34px;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-window) var(--r-window) 0 0;
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-axis .il-track {
+  height: 34px;
+}
+
+.il-axis .il-track::before {
+  display: none;
+}
+
+.il-tick {
+  position: absolute;
+  top: 9px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.il-now {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  padding: 1px 7px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+  transform: translateX(50%);
+}
+
+.il-lab {
+  padding-left: 22px;
+}
+
+.il-group + .il-group {
+  border-top: 1px solid var(--line);
+}
+
+.il-group.need {
+  background: color-mix(in srgb, var(--amber-mark) 5%, transparent);
+}
+
+.il-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  padding: 20px 22px 10px;
+}
+
+.il-group-head h2 {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.il-group-head h2:focus {
+  outline: none;
+}
+
+.il-group-head p {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-group-head > .btn {
+  margin-left: auto;
+}
+
+.il-group-head > .il-ask {
+  flex-basis: 100%;
+}
+
+.il-units {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.il-unit {
+  border-top: 1px solid var(--line);
+}
+
+.il-unit > button {
+  width: 100%;
+  min-height: 58px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.il-unit > button:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.il-unit.open > button {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.il-unit > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.il-words {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 10px 16px 10px 22px;
+  min-width: 0;
+}
+
+.il-chev {
+  grid-row: span 2;
+  align-self: start;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  color: var(--ink2);
+  transition: transform 0.15s;
+}
+
+.il-unit.open .il-chev {
+  transform: rotate(90deg);
+}
+
+.il-words b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.il-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.il-words > span {
+  overflow: hidden;
+  color: var(--ink2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An issue's type as a dot and its word, in its hue; Info's grey is a mark,
+   so its word is the second ink. */
+.il-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  color: var(--c);
+  font-weight: 550;
+}
+
+.il-type::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.il-type.t-info {
+  color: var(--ink2);
+}
+
+.il-track {
+  position: relative;
+  height: 58px;
+}
+
+.il-track::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line2);
+}
+
+.il-span {
+  position: absolute;
+  top: 24px;
+  height: 10px;
+  min-width: 6px;
+  border-radius: 5px;
+  background: var(--c);
+}
+
+.il-span.rec {
+  border-radius: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--c) 0 6px,
+    transparent 6px 11px
+  );
+  opacity: 0.8;
+}
+
+.il-span.need {
+  background: var(--amber-mark);
+}
+
+.il-pin {
+  position: absolute;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  background: var(--ink);
+  transform: rotate(45deg);
+}
+
+.il-mnt {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  min-width: 8px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.3) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.il-earlier {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  color: var(--ink2);
+  font-size: 13px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.il-tail {
+  padding: 0 22px 0 16px;
+  color: var(--ink2);
+  font-size: 13px;
+  text-align: right;
+}
+
+.il-tail b {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.il-tail b.need {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.il-inside {
+  padding: 4px 22px 22px 50px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.il-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.il-detail h3 {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.il-meta {
+  margin-top: 2px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-say {
+  max-width: 64ch;
+  margin-top: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.il-trail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.il-trail li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 11px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-trail li b {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Log text, which scrolls sideways rather than wrap. */
+.il-code {
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: nowrap;
+}
+
+.il-code span {
+  margin-right: 14px;
+  color: var(--ink2);
+}
+
+.il-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.issue-list kbd {
+  padding: 3px 5px;
+  border: 1px solid color-mix(in srgb, currentcolor 45%, transparent);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.il-ask {
+  margin-top: 16px;
+}
+
+.il-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  color: var(--ink2);
+}
+
+.il-more b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.il-more-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.il-group:first-child > .il-aside,
+.il-axis + .il-group > .il-aside {
+  border-top: 0;
+}
+
+.il-none,
+.il-empty {
+  padding: 14px 22px 18px 50px;
+  border-top: 1px solid var(--line);
+  color: var(--ink2);
+}
+
+.il-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 16px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.il-keys-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-family: var(--sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* The table: the same issues, one a row, for working through many. */
+.it-wrap {
+  overflow-x: auto;
+  border-radius: var(--r-window) var(--r-window) 0 0;
+}
+
+.it-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.it-table thead th {
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.it-table thead th:first-child,
+.it-table thead th:last-child {
+  padding: 10px 12px;
+}
+
+.it-table thead th button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.it-table thead th:last-child button {
+  padding: 0;
+}
+
+.it-table thead th button:hover,
+.it-table thead th[aria-sort] button {
+  color: var(--ink);
+}
+
+.it-table thead th.it-num button {
+  justify-content: flex-end;
+}
+
+.it-dir {
+  width: 10px;
+}
+
+.it-table td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.it-table td:first-child,
+.it-table thead th:first-child {
+  width: 46px;
+  padding-left: 22px;
+}
+
+.it-table td:last-child,
+.it-table thead th:last-child {
+  padding-right: 22px;
+}
+
+.it-table td.it-issue {
+  width: 38%;
+  min-width: 300px;
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.it-table td.it-num {
+  text-align: right;
+}
+
+.it-table tr[data-row] {
+  cursor: pointer;
+}
+
+.it-table tr[data-row]:hover td {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.it-table tr[data-row]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.it-table tr.need td {
+  background: color-mix(in srgb, var(--amber-mark) 6%, transparent);
+}
+
+.it-table tr.on td {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+/* The chosen row is marked at its left edge in ink as well as shaded. */
+.it-table tr.on td:first-child {
+  background:
+    linear-gradient(90deg, var(--ink) 0 2px, transparent 2px),
+    color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.it-grp th {
+  padding: 18px 22px 8px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.it-grp th span {
+  margin-left: 6px;
+  color: var(--ink2);
+  font-weight: 400;
+}
+
+.it-table input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+  accent-color: var(--ink);
+}
+
+.it-empty {
+  padding: 22px;
+  color: var(--ink2);
+}
+
+/* A state is a mark and a word: a ring for each, filled amber for what needs
+   the owner. */
+.it-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink2);
+}
+
+.it-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--ink3);
+  border-radius: 50%;
+}
+
+.it-state.need {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.it-state.need::before {
+  border: 0;
+  background: var(--amber-mark);
+}
+
+.it-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-window) var(--r-window) 0 0;
+  background: var(--raised);
+}
+
+.it-bulk b {
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+.it-bulk > .il-ask {
+  flex-basis: 100%;
+}
+
+/* The chosen issue, in a panel at the right of the window. */
+.it-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 470px;
+  max-width: 100vw;
+  padding: 24px;
+  overflow-y: auto;
+  border-left: 1px solid var(--line2);
+  background: var(--surface);
+  box-shadow: var(--sh-pop);
+}
+
+.it-close {
+  float: right;
+}
+
+.it-drawer > .it-state {
+  margin-bottom: 14px;
+}
+
+.it-drawer .il-detail {
+  clear: both;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.it-drawer .il-detail h3 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+.it-drawer .il-say {
+  font-size: 16px;
+}
+
+/* The selected row's ground is too dark for Info's grey, and amber keeps 3:1
+   on less of a layer of ink in the light. */
+@media (prefers-color-scheme: light) {
+  .il-unit.open > button,
+  .il-inside {
+    background: color-mix(in srgb, var(--ink) 3%, transparent);
+  }
+
+  .it-table tr.on td {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+
+  .it-table tr.on td:first-child {
+    background:
+      linear-gradient(90deg, var(--ink) 0 2px, transparent 2px),
+      color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+}
+
+@media (max-width: 1180px) {
+  .issue-list {
+    --words: 340px;
+    --tail: 150px;
+  }
+
+  .il-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .il-search {
+    width: 100%;
+  }
+
+  .il-grid3,
+  .il-axis.il-grid3 {
+    grid-template-columns: minmax(0, 1fr) 96px;
+  }
+
+  .il-grid3 > .il-tail,
+  .il-axis .il-lab {
+    display: none;
+  }
+
+  .il-axis .il-track {
+    grid-column: 2;
+  }
+
+  .il-tick {
+    display: none;
+  }
+
+  .il-now {
+    transform: none;
+  }
+
+  .il-words {
+    padding-left: 14px;
+  }
+
+  .il-inside {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .il-keys {
+    display: none;
+  }
+}
+
+.il-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.il-link:hover {
+  text-decoration: underline;
+}
+
+/* On a phone the track is narrow, so its words wrap inside it rather than run
+   past the window's edge. */
+@media (max-width: 860px) {
+  .il-earlier {
+    right: 4px;
+    left: 6px;
+    line-height: 1.2;
+    white-space: normal;
+  }
 }

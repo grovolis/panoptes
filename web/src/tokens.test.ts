@@ -245,45 +245,8 @@ test("no rule sets text in the third ink", () => {
   }
 });
 
-test("below 720 px the list drops its tick boxes, its counts and its hint line", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
-    .join("\n");
-  for (const selector of ["\\.row-check", "\\.lrow-aside", "\\.keys-hint"]) {
-    expect(phone).toMatch(
-      new RegExp(`${selector}(,[^{]*)?\\s*\\{[^}]*display:\\s*none;`),
-    );
-  }
-});
-
-test("on a phone a row cuts its stream first and keeps a few characters of its host, and the narrowest wrap its strip under", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  // Every phone width, not only the narrowest: a long host name never runs
-  // under the strip.
-  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
-    .join("\n");
-  expect(phone).toMatch(
-    /\.lrow-what > \.lrow-stream\s*\{[^}]*flex-shrink:\s*100000;/,
-  );
-  const host = /\.lrow-what > \.lrow-host\s*\{([^}]*)\}/.exec(phone)?.[1];
-  expect(host).toMatch(/flex:\s*0 1 auto;/);
-  expect(host).toMatch(/min-width:\s*[3-9]ch;/);
-  expect(host).toMatch(
-    /min-width:\s*calc-size\(max-content, min\(size, [3-9]ch\)\);/,
-  );
-  expect(host).toMatch(/text-overflow:\s*ellipsis;/);
-  expect(host).toMatch(/(^|[^-])overflow:\s*hidden;/);
-  expect(host).toMatch(/white-space:\s*nowrap;/);
-  // Only below 360 px do the strip and the rate wrap under.
-  expect(phone).not.toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
-  const narrow = block(text, /@media \(max-width: 359px\) \{/);
-  expect(narrow).toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
-});
-
-// The board's 32 px controls are for a fine pointer; a finger gets 44.
-test("the ledger's row and group buttons are touch-sized on a touch screen that nothing more specific undoes", () => {
+// The review's small buttons are 32 px for a fine pointer; a finger gets 44.
+test("the review's small buttons are touch-sized on a touch screen", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const starts = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
     (m) => m.index,
@@ -291,58 +254,24 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   const coarse = starts
     .map((at) => text.slice(at, text.indexOf("\n}", at)))
     .join("\n");
+  expect(coarse).toMatch(/\.lopen-btn\s*\{[^}]*min-height:\s*44px;/);
   expect(coarse).toMatch(
-    /\.lrow-suggest,\s*\.lhead > \.btn,\s*\.lopen-btn\s*\{[^}]*min-height:\s*44px;/,
+    /\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
   );
-  expect(coarse).toMatch(
-    /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
+});
+
+// Below 860 px the Issues page's rows drop their words at the end and keep
+// to the window, as its reference does.
+test("on a phone the issues' rows drop their tail and wrap their track's words", () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const narrow = [...text.matchAll(/@media \(max-width: 860px\) \{/g)]
+    .map((m) => block(text.slice(m.index), /@media \(max-width: 860px\) \{/))
+    .join("\n");
+  expect(narrow).toMatch(
+    /\.il-grid3 > \.il-tail(,[^{]*)?\s*\{[^}]*display:\s*none;/,
   );
-  expect(coarse).toMatch(/\.lopen-open\s*\{[^}]*min-height:\s*44px;/);
-  // Undo, beside what a row says was done.
-  expect(coarse).toMatch(
-    /\.lrow-undo\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
-  );
-  // A fold's member names and the link to its rest, which keep the name's
-  // ellipsis.
-  expect(coarse).toMatch(
-    /\.lfold-name,\s*\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
-  );
-  // The touch rules come after the rules they override.
-  const touch = text.lastIndexOf("  .lrow-chev {");
-  for (const base of [
-    "\n.lrow-suggest {",
-    "\n.lrow-chev {",
-    "\n.lrow-undo {",
-    "\n.lhead > .btn {",
-    "\n.lopen-btn {",
-    "\n.lopen-open {",
-    "\n.lfold-name {",
-    "\n.lrow-under {",
-  ]) {
-    expect(text.indexOf(base), base).toBeGreaterThan(0);
-    expect(touch, base).toBeGreaterThan(text.indexOf(base));
-  }
-  // No more specific rule sets their size.
-  for (const rule of rules(css)) {
-    for (const selector of rule.selectors) {
-      if (
-        !/\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a/.test(
-          selector,
-        )
-      )
-        continue;
-      if (
-        /^(\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a)$/.test(
-          selector,
-        )
-      ) {
-        continue;
-      }
-      expect(rule.body, selector).not.toMatch(
-        /(^|[\s;])(min-)?(height|width):/,
-      );
-    }
-  }
+  expect(narrow).toMatch(/\.il-earlier\s*\{[^}]*white-space:\s*normal;/);
+  expect(narrow).toMatch(/\.il-keys\s*\{[^}]*display:\s*none;/);
 });
 
 // Inside an opened row the small buttons are 32 px, edged in the second line

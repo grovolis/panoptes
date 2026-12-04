@@ -21,16 +21,20 @@ import {
 const DAY = 86_400_000;
 const MUTE_MINUTES = 1440;
 
-function time(ms: number): string {
+export function time(ms: number): string {
   const at = new Date(ms);
   const two = (n: number) => String(n).padStart(2, "0");
   return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
 }
 
-type Step = [string, string];
+export type Step = [string, string];
 
 // What the hub knows of how the issue went, as a few figures.
-function trail(issue: TimelineIssue, first: number, now: number): Step[] {
+export function trail(
+  issue: TimelineIssue,
+  first: number,
+  now: number,
+): Step[] {
   const steps: Step[] = [];
   if (issue.kind === "observation") {
     steps.push([clock(issue.first_seen_ms, now), "first found"]);
@@ -72,12 +76,12 @@ function Trail(props: { steps: Step[] }) {
   );
 }
 
-type Read =
+export type Read =
   | { state: "reading" }
   | { state: "failed"; message: string }
   | { state: "read"; issue: IssueDetail };
 
-function useDetail(id: number, refresh: number): Read {
+export function useDetail(id: number, refresh: number): Read {
   const [read, setRead] = useState<Read>({ state: "reading" });
   useEffect(() => {
     const controller = new AbortController();
@@ -244,27 +248,36 @@ function ChosenIssue(props: {
   );
 }
 
-function beganAt(window: MaintenanceWindow): number {
+export function beganAt(window: MaintenanceWindow): number {
   if (window.events.length === 0) return window.start_ms;
   return Math.min(...window.events.map((e) => e.at_ms));
 }
 
-function ChosenWindow(props: { window: MaintenanceWindow; now: number }) {
-  const { window: w, now } = props;
-  const host = w.events[0]?.host ?? "";
-  let say: string;
+// What became of what began with a window of maintenance.
+export function windowSay(w: MaintenanceWindow, now: number): string {
   if (!w.settled) {
-    say = `Alerts are held back until ${clock(w.holds_until_ms, now)}, while what began with it settles.`;
-  } else if (w.still === 0) {
-    say = `${plural(w.began, "issue")} began with it and every one stopped, which is what maintenance looks like, so no alert was sent.`;
-  } else {
-    say = `${plural(w.began, "issue")} began with it; ${count(w.stopped)} stopped and ${count(w.still)} are still open.`;
+    return `Alerts are held back until ${clock(w.holds_until_ms, now)}, while what began with it settles.`;
   }
+  if (w.still === 0) {
+    return `${plural(w.began, "issue")} began with it and every one stopped, which is what maintenance looks like, so no alert was sent.`;
+  }
+  return `${plural(w.began, "issue")} began with it; ${count(w.stopped)} stopped and ${count(w.still)} are still open.`;
+}
+
+export function windowSteps(w: MaintenanceWindow): Step[] {
   const steps: Step[] = [
     [count(w.began), w.began === 1 ? "issue began" : "issues began"],
     [count(w.stopped), "stopped"],
   ];
   if (w.still > 0) steps.push([count(w.still), "still open"]);
+  return steps;
+}
+
+function ChosenWindow(props: { window: MaintenanceWindow; now: number }) {
+  const { window: w, now } = props;
+  const host = w.events[0]?.host ?? "";
+  const say = windowSay(w, now);
+  const steps = windowSteps(w);
   return (
     <>
       <div class="chosen-top">

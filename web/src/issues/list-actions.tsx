@@ -234,37 +234,6 @@ export type ListActionsValue = {
   assessed: () => void;
 };
 
-// A tick box over a whole group of rows: ticked when every row is, mixed
-// when some are.
-export function GroupCheck(props: {
-  label: string;
-  rows: IssueRow[];
-  total: number;
-  more?: () => Promise<IssueRow[]>;
-}) {
-  const value = useListActions();
-  const box = useRef<HTMLInputElement>(null);
-  const ticked = props.rows.filter((r) => value?.selected.has(r.id)).length;
-  const all = ticked > 0 && ticked >= props.total;
-  useEffect(() => {
-    if (box.current !== null) box.current.indeterminate = ticked > 0 && !all;
-  }, [ticked, all]);
-  if (value === null || props.total === 0) return null;
-  return (
-    <label class="row-check group-check">
-      <input
-        ref={box}
-        type="checkbox"
-        aria-label={props.label}
-        checked={all}
-        onChange={() => {
-          value.selectAll(props.rows, all ? undefined : props.more);
-        }}
-      />
-    </label>
-  );
-}
-
 // The list's selection and actions, reached by its rows whatever groups they
 // sit in; null anywhere else a row is drawn.
 export const ListActions = createContext<ListActionsValue | null>(null);
@@ -552,38 +521,5 @@ export function RowControls(props: {
     >
       {props.children}
     </Controls>
-  );
-}
-
-// The box sits in a label that fills the row's tick column, so that it is
-// easy to hit and a near miss does not open the row.
-export function RowCheck(props: { issue: IssueRow; label: string }) {
-  const value = useListActions();
-  if (value === null) return null;
-  return (
-    <label class="row-check lrow-tick">
-      <input
-        type="checkbox"
-        aria-label={`Select ${props.label}`}
-        checked={value.selected.has(props.issue.id)}
-        onChange={() => {
-          value.toggle(props.issue.id);
-        }}
-      />
-    </label>
-  );
-}
-
-export function BulkBar(props: { issues: IssueRow[]; onClear: () => void }) {
-  const value = useListActions();
-  if (value === null || props.issues.length === 0) return null;
-  return (
-    <div class="bulk-bar surface" role="group" aria-label="Selected issues">
-      <span class="bulk-count">{count(props.issues.length)} selected</span>
-      <Controls issues={props.issues} scope="bulk" value={value} />
-      <Button quiet onClick={props.onClear}>
-        Clear
-      </Button>
-    </div>
   );
 }
