@@ -87,6 +87,7 @@ async def test_three_on_one_host_that_name_another_are_one_story(seed: Seed) -> 
     assert story.hosts == ["web-1"]
     assert story.rule == {
         "together": 3,
+        "together_ids": [refused, paused, missed],
         "within_ms": 29_000,
         "began_ms": t,
         "hosts": ["web-1"],
@@ -342,3 +343,29 @@ async def test_the_hosts_an_issue_names_are_worked_once_for_each_issue(
         assert await stories.judge_began(conn, ids, now_ms=seed.now_ms) == {2}
     assert calls == 60
     assert len(await members(seed)) == 30
+
+
+async def test_the_rules_facts_are_true_of_the_members_shown(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    t = seed.now_ms - 3 * 60 * MIN
+    disk = await began(seed, db, "Disk nearly full", t)
+    backup = await began(seed, db, "Backup running long", t + 20_000)
+    slow = await began(seed, db, "Slow queries", t + 30 * MIN)
+    lag = await began(seed, db, "Replication lag", t + 55 * MIN)
+    await judge(seed, disk, backup, slow, lag)
+
+    async def rule() -> dict[str, Any]:
+        async with seed.engine.connect() as conn:
+            [story] = await stories.list_stories(conn, now_ms=seed.now_ms)
+        return story.rule
+
+    await seed.update(schema.issues, disk, muted_until_ms=seed.now_ms + DAY)
+    one = await rule()
+    assert (one["together"], one["together_ids"], one["began_ms"]) == (1, [backup], t + 20_000)
+    assert [late["after_ms"] for late in one["late"]] == [30 * MIN - 20_000, 55 * MIN - 20_000]
+    await seed.update(schema.issues, backup, muted_until_ms=seed.now_ms + DAY)
+    none = await rule()
+    assert (none["together"], none["together_ids"], none["hosts"]) == (0, [], [])
+    # Counted from when the story began, which is no shown member's onset.
+    assert none["began_ms"] == t
+    assert [late["after_ms"] for late in none["late"]] == [30 * MIN, 55 * MIN]

@@ -10,6 +10,7 @@ const NOW = new Date(2026, 11, 3, 22, 47).getTime();
 function rule(overrides: Partial<Rule> = {}): Rule {
   return {
     together: 3,
+    together_ids: [1, 2, 3],
     within_ms: 29_000,
     began_ms: new Date(2026, 11, 1, 2, 10, 31).getTime(),
     hosts: ["web-1"],
@@ -71,6 +72,42 @@ test("a late member is said after, by its name, how long after and while what we
       NOW,
     ),
   ).toContain("lag began 1 hour later, while they were still going.");
+});
+
+test("one shown that began it is named, and the late are said after it", () => {
+  const r = rule({
+    together: 1,
+    together_ids: [4],
+    within_ms: 0,
+    began_ms: NOW - 3 * H - 37 * MIN,
+    hosts: ["db-1"],
+    named: null,
+    late: [{ issue_id: 9, title: "lag", after_ms: 55 * MIN }],
+  });
+  expect(ruleWords(r, { 4: "Disk nearly full" }, NOW)).toBe(
+    "Disk nearly full began today at 19:10, on db-1. lag began 55 minutes later.",
+  );
+  expect(ruleWords({ ...r, hosts: ["web-1"], named: "db-1" }, {}, NOW)).toBe(
+    "One began today at 19:10, on web-1, and names db-1. lag began 55 minutes later.",
+  );
+});
+
+test("with none shown that began it, the late are said after the story began", () => {
+  const r = rule({
+    together: 0,
+    together_ids: [],
+    within_ms: 0,
+    began_ms: NOW - 3 * H - 37 * MIN,
+    hosts: [],
+    named: null,
+    late: [
+      { issue_id: 9, title: "lag", after_ms: 55 * MIN },
+      { issue_id: 10, title: "slow", after_ms: H },
+    ],
+  });
+  expect(ruleWords(r, { 9: "Replication lag" }, NOW)).toBe(
+    "The issues that began this story today at 19:10 are no longer shown. Replication lag began 55 minutes after them. slow began 1 hour after them.",
+  );
 });
 
 test("a story's hosts are said as the page says places", () => {

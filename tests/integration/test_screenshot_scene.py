@@ -198,6 +198,7 @@ async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
     assert tonight["cause"].startswith("The backup is writing a second full copy")
     assert tonight["rule"] == {
         "together": 2,
+        "together_ids": [scene.issues["disk"], scene.issues["backup"]],
         "within_ms": 0,
         "began_ms": MIDNIGHT + 19 * H + 10 * MIN,
         "hosts": ["db-1"],

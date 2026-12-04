@@ -109,6 +109,8 @@ class StoryFacts:
     members: Sequence[StoryIssue]
     # The host every member that began together names, if any.
     named: str | None
+    # When the story began, which the late are counted from when none that began it is sent.
+    began_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -159,8 +161,9 @@ def build_story_request(
     sent = list(facts.members[:MAX_MEMBERS])
     labels = tuple(f"m{n}" for n in range(1, len(sent) + 1))
     together = [(label, m) for label, m in zip(labels, sent, strict=True) if m.joined_by != "late"]
-    first = min(m.onset_ms for m in sent)
-    onsets = [m.onset_ms for _, m in together] or [first]
+    onsets = [m.onset_ms for _, m in together]
+    first = min(onsets) if onsets else (facts.began_ms or min(m.onset_ms for m in sent))
+    onsets = onsets or [first]
     data = {
         "rule": {
             "began_together": [label for label, _ in together],

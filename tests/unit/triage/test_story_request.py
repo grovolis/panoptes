@@ -226,3 +226,31 @@ def test_too_long_is_cut_on_a_word_and_control_characters_go() -> None:
 def test_related_false_is_kept_with_the_words() -> None:
     words = parse_story(answer(related=False), ("m1",))
     assert words.related is False
+
+
+def test_with_one_shown_that_began_it_the_late_are_counted_from_it() -> None:
+    one = StoryFacts(members=(issue(2), issue(57, joined_by="late")), named=None, began_ms=T)
+    assert data_of(one)["rule"] == {
+        "began_together": ["m1"],
+        "within_minutes": 0,
+        "began": "2026-12-03T19:12:00.000Z",
+        "hosts": ["db-1"],
+        "all_name": None,
+        "late": [{"id": "m2", "minutes_after": 55}],
+    }
+
+
+def test_with_none_shown_that_began_it_the_late_are_counted_from_the_storys_beginning() -> None:
+    none = StoryFacts(
+        members=(issue(55, joined_by="late"), issue(60, joined_by="late")),
+        named=None,
+        began_ms=T,
+    )
+    assert data_of(none)["rule"] == {
+        "began_together": [],
+        "within_minutes": 0,
+        "began": "2026-12-03T19:10:00.000Z",
+        "hosts": [],
+        "all_name": None,
+        "late": [{"id": "m1", "minutes_after": 55}, {"id": "m2", "minutes_after": 60}],
+    }

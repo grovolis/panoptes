@@ -481,17 +481,19 @@ def _distinct(values: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def rule_facts(members: Sequence[StoryMember]) -> dict[str, Any]:
-    """What the rule found, over `members` by onset: how many began together and within how
-    long, on which hosts, the host they all name, and each that joined late, how long after."""
+def rule_facts(members: Sequence[StoryMember], began_ms: int) -> dict[str, Any]:
+    """What the rule found, over `members` by onset, so that the sentence made of it is true of
+    the members shown: how many began together and within how long, which, on which hosts, the
+    host they all name, and each that joined late, how long after. The late are counted from the
+    first that began together, or from the story's beginning (`began_ms`) when none is among
+    them."""
     together = [m for m in members if m.joined_by != "late"]
-    first = min(m.onset_ms for m in members)
+    first = min(m.onset_ms for m in together) if together else began_ms
     names = {m.named for m in together}
     return {
         "together": len(together),
-        "within_ms": max(m.onset_ms for m in together) - min(m.onset_ms for m in together)
-        if together
-        else 0,
+        "together_ids": [m.issue_id for m in together],
+        "within_ms": max(m.onset_ms for m in together) - first if together else 0,
         "began_ms": first,
         "hosts": _distinct(m.source["name"] for m in together),
         "named": next(iter(names)) if len(names) == 1 else None,
@@ -523,7 +525,7 @@ def _view(row: Any, members: list[StoryMember]) -> StoryView:
         began_ms=row.began_ms,
         group=group,
         hosts=hosts,
-        rule=rule_facts(told) if told else {},
+        rule=rule_facts(told, row.began_ms) if told else {},
         resolved_ms=row.resolved_ms,
         members=members,
     )

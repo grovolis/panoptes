@@ -5,6 +5,7 @@ import type { IssueRow } from "./issue";
 // each that joined later while they went on.
 export type Rule = {
   together: number;
+  together_ids?: number[];
   within_ms: number;
   began_ms: number;
   hosts: string[];
@@ -118,14 +119,36 @@ export function ruleWords(
   const close = sameMinute
     ? "in the same minute"
     : `within ${minutes(rule.within_ms)} of each other`;
-  const name =
-    rule.named !== null && !rule.hosts.includes(rule.named)
-      ? `, and ${rule.together === 2 ? "both name" : "each names"} ${rule.named}`
-      : "";
+  const lateName = (late: Rule["late"][number]) =>
+    names[late.issue_id] ?? late.title;
+  // The facts are of the members shown, so the sentence says no more than
+  // they bear out once those that began the story are resolved or set aside.
+  if (rule.together === 0) {
+    const first = `The issues that began this story ${onDay(rule.began_ms, now)} are no longer shown.`;
+    const later = rule.late.map(
+      (late) =>
+        ` ${lateName(late)} began ${minutes(late.after_ms)} after them.`,
+    );
+    return first + later.join("");
+  }
+  const named = rule.named !== null && !rule.hosts.includes(rule.named);
+  if (rule.together === 1) {
+    const id = rule.together_ids?.[0];
+    const who = (id === undefined ? undefined : names[id]) ?? "One";
+    const name = named ? `, and names ${rule.named ?? ""}` : "";
+    const first = `${who} began ${onDay(rule.began_ms, now)}, on ${listed(rule.hosts)}${name}.`;
+    const later = rule.late.map(
+      (late) => ` ${lateName(late)} began ${minutes(late.after_ms)} later.`,
+    );
+    return first + later.join("");
+  }
+  const name = named
+    ? `, and ${rule.together === 2 ? "both name" : "each names"} ${rule.named ?? ""}`
+    : "";
   const first = `These ${number(rule.together)} began ${close} ${onDay(rule.began_ms, now)}, on ${listed(rule.hosts)}${name}.`;
   const later = rule.late.map(
     (late) =>
-      ` ${names[late.issue_id] ?? late.title} began ${minutes(late.after_ms)} later, while ${rule.together === 2 ? "both were" : "they were"} still going.`,
+      ` ${lateName(late)} began ${minutes(late.after_ms)} later, while ${rule.together === 2 ? "both were" : "they were"} still going.`,
   );
   return first + later.join("");
 }

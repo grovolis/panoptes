@@ -147,7 +147,7 @@ def facts_of(detail: store.StoryDetail) -> StoryFacts:
                 joined_by=m.joined_by,
             )
         )
-    return StoryFacts(members=members, named=view.rule.get("named"))
+    return StoryFacts(members=members, named=view.rule.get("named"), began_ms=view.began_ms)
 
 
 async def _tell(
