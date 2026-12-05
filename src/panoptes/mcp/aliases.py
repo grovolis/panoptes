@@ -26,7 +26,7 @@ _WORD = "[A-Za-z0-9]"
 # The only characters outside ASCII that match an ASCII letter when matching without case: the
 # dotted and dotless i, the long s and the Kelvin sign. Text is checked as they fold.
 _INTO_ASCII = str.maketrans({"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"})
-# What this grant's aliases look like, word by word: hiding text again leaves them as they are.
+# What an alias looks like, word by word: where text holds one, it is checked against those given.
 _ALIAS = re.compile(r"(?<![A-Za-z0-9])(?:host|ip|email|mac)-[0-9a-f]{8}(?![A-Za-z0-9])")
 
 
@@ -54,10 +54,6 @@ class Names:
 
     def __len__(self) -> int:
         return len(self._anywhere) + len(self._words)
-
-    def __contains__(self, name: str) -> bool:
-        lowered = name.lower()
-        return lowered in self._anywhere or lowered in self._words
 
     def candidates(self, text: str) -> list[str]:
         """The names that may be in `text`, the longest first: those that occur in it, read as
@@ -94,12 +90,17 @@ class Aliases:
         # With when the grant was made, since an id can be given again after a restore and its
         # aliases must not be another grant's.
         self._grant = f"{grant_id}:{created_ms}"
+        # Every alias given, so that hiding text again leaves exactly those whole, and nothing
+        # merely shaped like one.
+        self._given: set[str] = set()
 
     def alias(self, kind: str, value: str) -> str:
         digest = hmac.new(
             self._key, f"{self._grant}:{kind}:{value}".encode(), hashlib.sha256
         ).hexdigest()
-        return f"{kind}-{digest[:8]}"
+        given = f"{kind}-{digest[:8]}"
+        self._given.add(given)
+        return given
 
     def name(self, value: str) -> str:
         """A host's or stream's name, as it is hidden inside text too, so one name has one alias."""
@@ -120,13 +121,13 @@ class Aliases:
             return pattern.sub(lambda match: self.name(ordered[(match.lastindex or 1) - 1]), part)
 
         def masked(part: str) -> str:
-            # An alias already given is left whole, so that text hidden twice reads as once: a
-            # stream called `host` would otherwise take `host-1a2b3c4d` apart. Unless it is a
-            # name the hub holds, which is hidden as any other.
+            # An alias this instance gave is left whole, so that text hidden twice reads as once:
+            # a stream called `host` would otherwise take `host-1a2b3c4d` apart. Anything else
+            # shaped like one, a log's or one made to look so, is hidden as any text is.
             pieces: list[str] = []
             position = 0
             for match in _ALIAS.finditer(part):
-                if match.group() in prepared:
+                if match.group() not in self._given:
                     continue
                 pieces.append(named(part[position : match.start()]))
                 pieces.append(match.group())

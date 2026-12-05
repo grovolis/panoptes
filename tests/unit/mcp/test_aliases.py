@@ -91,3 +91,20 @@ def test_a_known_name_shaped_like_an_alias_is_still_hidden() -> None:
     aliases = Aliases(SecretBox(K), 1, 0)
     hidden = aliases.hide("started host-deadbeef", ["host-deadbeef"])
     assert "deadbeef" not in hidden
+
+
+def test_a_look_alike_holding_a_known_name_is_hidden() -> None:
+    # Shaped like an alias, but never given by this grant: a name inside it is hidden as in any
+    # text, however a log or an attacker shapes it.
+    aliases = Aliases(SecretBox(K), 1, 0)
+    hidden = aliases.hide("lost host-0000beef and ip-beef0000", ["beef"])
+    assert "beef" not in hidden
+
+
+def test_alias_shaped_text_this_instance_never_gave_is_ordinary_text() -> None:
+    given = Aliases(SecretBox(K), 1, 0)
+    alias = given.hide("seen on nas", ["nas"]).split()[-1]
+    # Another instance, as another grant or call would have, never gave it.
+    other = Aliases(SecretBox(K), 1, 0)
+    assert other.hide(f"seen on {alias}", ["host"]) != f"seen on {alias}"
+    assert given.hide(f"seen on {alias}", ["host"]) == f"seen on {alias}"

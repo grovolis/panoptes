@@ -530,3 +530,17 @@ async def test_folding_and_cutting_are_done_off_the_event_loop(
     await watcher
     assert len(structured["lines"]) == 10
     assert max(gaps) < 0.25
+
+
+async def test_the_tool_and_the_server_hide_with_one_set_of_aliases(
+    settings: Settings, engine: AsyncEngine, clock: Clock, box: SecretBox
+) -> None:
+    # A stream called `host` on a host called `db`: had the server hidden the tool's text with
+    # aliases of its own, it would take the tool's `host-` aliases apart.
+    async for hub in make_hub(settings, engine, clock, box, "db", "host"):
+        hub.log(MIN, "backup to node7.example.test done")
+        token = await hub.token(Scope.LOGS, privacy="strict")
+        (shown,) = texts((await hub.read(token))[0])
+        assert re.fullmatch(r"backup to host-[0-9a-f]{8} done", shown)
+        alias = shown.split()[2]
+        assert texts((await hub.read(token, grep=alias))[0]) == [shown]

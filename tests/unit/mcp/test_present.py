@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 import time
@@ -778,3 +779,17 @@ def test_the_names_a_text_is_checked_against_are_only_those_in_it() -> None:
     hidden = aliases.hide(text, names)
     assert time.perf_counter() - started < 1
     assert "svc-0042-worker" not in hidden and "stream7 " not in hidden
+
+
+def test_cleaning_twice_within_one_presentation_reads_as_once() -> None:
+    for streams in (("host",), ("ip",), ("email", "mac")):
+        ctx = dataclasses.replace(context(mine="strict", names=("nas", "db")), stream_names=streams)
+        for n in range(50):
+            text = (
+                f"db on nas to 192.0.2.{n + 1} via node{n}.example.test by owner{n}@example.test"
+                f" host ip mac email"
+            )
+            once = ctx.clean(text)
+            assert ctx.clean(once) == once
+            for name in ("nas", "192.0.2", "example.test"):
+                assert name not in once
