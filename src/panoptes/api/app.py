@@ -67,6 +67,7 @@ from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
 from panoptes.sources.local import LiveSources, LocalRuns
+from panoptes.store.grants import EPOCH_FILE, check_epoch
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.assess import Assessing
@@ -150,6 +151,18 @@ def create_app(
         # The first sign-in with an unknown user name would otherwise also make the reference
         # hash, and take noticeably longer than one with the right name.
         await verify_password(None, "")
+        # Before anything serves, so that no grant a copied-back database brought with it is
+        # honoured even once.
+        ended = await check_epoch(engine, started.state.data_dir, started.state.clock())
+        if ended:
+            logger.warning(
+                "The database does not match %s beside it, as after a copy of it is put back by "
+                "hand, so its %d grant%s for programs %s ended.",
+                EPOCH_FILE,
+                ended,
+                "" if ended == 1 else "s",
+                "was" if ended == 1 else "were",
+            )
         await announce_setup(engine, started.state.setup_code)
         if started.state.proxy_problem is not None:
             logger.warning("%s", started.state.proxy_problem)
@@ -232,6 +245,8 @@ def create_app(
     app.state.redactor = Redactor()
     # Where the nightly copy is made from and kept beside.
     app.state.database_path = settings.database_path
+    # Where the grants epoch is kept beside the database.
+    app.state.data_dir = settings.data_dir
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()

@@ -1,5 +1,5 @@
 """The commands that open the database: the hub, run-once, status, doctor, the two recovery
-commands and the configuration's export and import.
+commands, restoring a copy, and the configuration's export and import.
 
 Imported only when one of them runs, so that the health check stays light; within each, the
 heavy modules are imported inside the function that needs them.
@@ -463,6 +463,31 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
     return "".join(f"{shown(line)}\n" for line in lines)
 
 
+def restore(arguments: argparse.Namespace) -> int:
+    from panoptes.restore import restore_copy
+
+    # Never _open_database: a copy made before an upgrade is put back as it is, so that the
+    # version it was made with can run it again.
+    settings = _watcher_settings()
+    prepare_data_dir(settings.data_dir)
+    restored = restore_copy(settings, arguments.copy, now_ms=time.time_ns() // 1_000_000)
+    lines = [f"Restored {restored.copy}."]
+    if restored.aside is not None:
+        lines.append(
+            f"The database it replaced is in {restored.aside}; delete that folder once the hub "
+            "works."
+        )
+    if restored.grants_ended:
+        many = restored.grants_ended != 1
+        lines.append(
+            f"The {restored.grants_ended} grant{'s' if many else ''} for programs it held "
+            f"{'are' if many else 'is'} ended; make new tokens in Settings, Access."
+        )
+    lines.append("Start the hub with the secret key the copy was made under.")
+    print("".join(f"{shown(line)}\n" for line in lines), end="")
+    return 0
+
+
 def reset_password(arguments: argparse.Namespace) -> int:
     import asyncio
 
@@ -470,7 +495,7 @@ def reset_password(arguments: argparse.Namespace) -> int:
     prepare_data_dir(settings.data_dir)
     _open_database(settings)
     asyncio.run(_reset_password(settings, from_stdin=arguments.stdin))
-    print("Password changed. Every session has been signed out.")
+    print("Password changed. Every session has been signed out and every grant for programs ended.")
     return 0
 
 
@@ -483,7 +508,9 @@ async def _reset_password(settings: Settings, *, from_stdin: bool) -> None:
         # Before anyone types a password for nothing.
         await owner_name(engine)
         password = _new_password(from_stdin)
-        await reset_password(engine, password, now_ms=time.time_ns() // 1_000_000)
+        await reset_password(
+            engine, password, now_ms=time.time_ns() // 1_000_000, data_dir=settings.data_dir
+        )
     finally:
         await engine.dispose()
 
@@ -543,15 +570,20 @@ async def _reset_2fa(settings: Settings, box: SecretBox) -> None:
             code = _typed("Code from your authenticator: ")
             try:
                 codes = await reset_second_factor(
-                    engine, box, secret, code, now_ms=time.time_ns() // 1_000_000
+                    engine,
+                    box,
+                    secret,
+                    code,
+                    now_ms=time.time_ns() // 1_000_000,
+                    data_dir=settings.data_dir,
                 )
             except WrongCode as wrong:
                 print(wrong, file=sys.stderr)
                 continue
             print(
-                "\nAuthenticator replaced. Every passkey has been removed and every session "
-                "signed out.\n\nThese are your new recovery codes. Keep them somewhere safe; "
-                "each works once.\n"
+                "\nAuthenticator replaced. Every passkey has been removed, every session signed "
+                "out and every grant for programs ended.\n\nThese are your new recovery codes. "
+                "Keep them somewhere safe; each works once.\n"
             )
             print("\n".join(codes))
             return

@@ -32,7 +32,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 | `docs/home-assistant.md` | the owner of a Home Assistant instance | `sources/ha_client.py`, `sources/home_assistant.py`, `sources/ha_health.py` |
 | `docs/agents.md` | the owner of a Docker host watched through an agent | `agent/`, `agent/snippet.py`, `sources/agent_client.py` |
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |
-| `docs/backups.md` | the owner: copies, restore, upgrade, rebuilding from a file | `backup.py`, `db/migrate.py`, `rebuild/` |
+| `docs/backups.md` | the owner: copies, restore, upgrade, rebuilding from a file | `backup.py`, `restore.py`, `db/migrate.py`, `rebuild/` |
 | `docs/sign-in.md` | the owner: passkeys, HTTPS, an authenticating proxy | `api/passkeys.py`, `auth/passkeys.py`, `api/forwarded.py`, `api/guard.py` |
 | `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `triage/story_request.py`, `learning/decisions_request.py`, `learning/upgrades_request.py`, `learning/reflection_request.py`, `store/facts.py` |
 | `docs/providers.md` | where each model preset's values came from | `model/presets.py` |
@@ -40,8 +40,8 @@ Each owner-facing document makes promises that a change to the code it covers mu
 
 ### Hub (`src/panoptes/`)
 
-- `cli.py` is the entry point. `healthcheck`, `healthcheck agent` and `version` import almost nothing, and `agent` imports only `panoptes.agent` and `privileges.py`; everything else goes through `commands.py` (`hub`, `run-once`, `status`, `doctor`, `reset-password`, `reset-2fa`, `export-config`, `import-config`).
-- `config.py` reads the `PANOPTES_*` settings; `crypto.py` seals secrets with the key from `PANOPTES_SECRET_KEY` or `secret.key`; `privileges.py` leaves root; `backup.py`, `nightly.py`, `doctor.py` and `recovery.py` are the copies, the nightly step, `panoptes doctor` and the two reset commands.
+- `cli.py` is the entry point. `healthcheck`, `healthcheck agent` and `version` import almost nothing, and `agent` imports only `panoptes.agent` and `privileges.py`; everything else goes through `commands.py` (`hub`, `run-once`, `status`, `doctor`, `reset-password`, `reset-2fa`, `restore`, `export-config`, `import-config`).
+- `config.py` reads the `PANOPTES_*` settings; `crypto.py` seals secrets with the key from `PANOPTES_SECRET_KEY` or `secret.key`; `privileges.py` leaves root; `backup.py`, `nightly.py`, `doctor.py` and `recovery.py` are the copies, the nightly step, `panoptes doctor` and the two reset commands; `restore.py` puts a copy back with the hub stopped, ending every grant.
 - `agent/` is the read-only relay that runs on a watched Docker host: its identity (`keys.py`), the relay (`relay.py`), serving it (`serve.py`), the protocol shared with the hub (`protocol.py`) and the Compose snippet (`snippet.py`).
 - `api/` is the HTTP app (`app.py`'s `create_app` and the lifespan). The middleware, outermost first, is `headers.py`, `forwarded.py` and `guard.py`, whose `ROUTES` gives every path its gate, with `grant_gate.py` the gate of programs' bearer tokens at `/mcp`; the rest are routes, one module for each area; `facts.py` is the owner's facts.
 - `auth/` holds the credential primitives (passwords, TOTP, recovery codes, throttling, sessions, passkeys, proxy settings, and the scopes and tokens of the grants that let programs call the hub), none of which touch the database.
@@ -104,6 +104,7 @@ The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm 
 - `make lint-ci` lints the workflows with `actionlint`, run from its container image so that nothing needs installing. CI's `workflows` job runs it.
 - `PANOPTES_DATA_DIR=data PANOPTES_HOST=127.0.0.1 uv run panoptes hub` runs the hub on this machine only, with its database in `data`; add `PANOPTES_WEB_DIR=web/dist` to serve the built web app, and `PANOPTES_DOCKER_HOST=none` not to watch this machine's Docker. `uv run panoptes status` and `uv run panoptes run-once`, with the same `PANOPTES_DATA_DIR`, print what it found and run a pass now.
 - `docker compose exec panoptes panoptes doctor` says what is wrong with a hub and how to fix it, reading only; `--json` prints one object, and it exits 1 when any check fails. `uv run panoptes doctor`, with the same `PANOPTES_DATA_DIR`, runs it on this machine.
+- `docker compose run --rm --no-deps panoptes restore <copy>`, with the hub stopped, puts a copy of the database back (a path, or a name in `/data/backups`), moves the current files to `/data/before-restore-<time>` and ends every grant; it refuses while the hub runs. `tests/unit/test_restore_copy.py` covers it, and `tests/integration/test_restore_epoch.py` the epoch that catches a copy put back by hand.
 - `docker compose exec -it panoptes panoptes reset-password` (or `reset-2fa`) is how an owner who has lost a credential gets back in; `reset-password --stdin` reads the password from one line of standard input. `tests/unit/test_cli_recovery.py` and `test_recovery.py` cover them without a terminal.
 - `npm --prefix web run dev` runs the web app with hot reload on Vite's own port and proxies `/api` to a hub on port 7266.
 

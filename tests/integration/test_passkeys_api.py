@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from fakes.authenticator import SoftAuthenticator, b64url
 from panoptes.auth.throttle import Failures
+from panoptes.config import Settings
 from panoptes.recovery import reset_second_factor
 from panoptes.store.auth import get_failures
 from panoptes.store.passkeys import list_passkeys
@@ -638,11 +639,14 @@ async def test_reset_2fa_then_no_passkey_signs_in(
     authenticator: SoftAuthenticator,
     engine: AsyncEngine,
     clock: Clock,
+    settings: Settings,
 ) -> None:
     await add(owner_hub, account, authenticator)
     secret = pyotp.random_base32()
     code = pyotp.TOTP(secret).at(clock.now_ms // 1000)
-    await reset_second_factor(engine, BOX, secret, code, now_ms=clock.now_ms)
+    await reset_second_factor(
+        engine, BOX, secret, code, now_ms=clock.now_ms, data_dir=settings.data_dir
+    )
     assert (await state(owner_hub))["signed_in"] is False
     assert (await state(owner_hub))["passkey"] is False
     r = await post(owner_hub, "/api/auth/passkey/options", {"purpose": "sign-in"})

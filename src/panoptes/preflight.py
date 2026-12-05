@@ -48,22 +48,34 @@ def check_web_dir(web_dir: Path) -> None:
         )
 
 
+def port_in_use(host: str, port: int) -> bool:
+    """Whether something on this machine listens on the port, as a running hub would.
+
+    Raises the OSError of any other reason the port could not be bound.
+    """
+    family, kind, proto, _, address = socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
+    )[0]
+    with socket.socket(family, kind, proto) as probe:
+        # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
+        # running process.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(address)
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                return True
+            raise
+    return False
+
+
 def check_port_free(host: str, port: int) -> None:
     try:
-        family, kind, proto, _, address = socket.getaddrinfo(
-            host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
-        )[0]
-        with socket.socket(family, kind, proto) as probe:
-            # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
-            # running process.
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(address)
+        in_use = port_in_use(host, port)
     except OSError as error:
-        if error.errno == errno.EADDRINUSE:
-            raise StartupError(
-                f"Port {port} is already in use. Set PANOPTES_PORT to a free port."
-            ) from None
         raise StartupError(
             f"Cannot listen on {host} port {port} ({error.strerror}). "
             "Check PANOPTES_HOST and PANOPTES_PORT."
         ) from None
+    if in_use:
+        raise StartupError(f"Port {port} is already in use. Set PANOPTES_PORT to a free port.")

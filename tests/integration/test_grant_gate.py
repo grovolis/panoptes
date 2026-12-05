@@ -31,7 +31,7 @@ from panoptes.auth.grants import Scope as GrantScope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import grants
-from panoptes.store.grants import Grant, create_token_grant, revoke
+from panoptes.store.grants import Grant, create_token_grant, revoke, revoking
 
 DAY = 86_400_000
 HEADER = "Remote-User"
@@ -156,6 +156,7 @@ async def test_a_token_that_is_wrong_revoked_or_expired_is_refused_without_repea
     program: Program,
     engine: AsyncEngine,
     clock: Clock,
+    settings: Settings,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     grant, token = await make_grant(engine, clock)
@@ -166,8 +167,8 @@ async def test_a_token_that_is_wrong_revoked_or_expired_is_refused_without_repea
             r = await client.post("/mcp", headers={b"authorization": value})
             assert r.status_code == 401
             assert r.headers["www-authenticate"] == 'Bearer error="invalid_token"'
-        async with engine.begin() as conn:
-            await revoke(conn, grant.id, clock.now_ms)
+        async with revoking(engine, settings.data_dir) as (conn, rotation):
+            await revoke(conn, grant.id, clock.now_ms, rotation=rotation)
         r = await client.post("/mcp", headers=bearer(token))
         assert r.status_code == 401 and not leaks(r, token)
         assert r.json()["detail"] == "The token is not valid, or has expired or been revoked."

@@ -18,6 +18,9 @@ from panoptes.store.secrets import has_secret, put_secret
 NEW_PASSWORD = "another synthetic passphrase"  # noqa: S105  (made up for the tests)
 # Built rather than written out, so that no committed line looks like a secret to a scanner.
 NEW_SECRET = base64.b32encode(bytes(range(20, 40))).decode()
+CHANGED_SAYS = (
+    "Password changed. Every session has been signed out and every grant for programs ended.\n"
+)
 NO_ACCOUNT = "panoptes: error: There is no account yet. Open Panoptes in a browser to set it up.\n"
 NO_TERMINAL = (
     "panoptes: error: Run this in a terminal: docker compose exec -it panoptes panoptes reset-2fa\n"
@@ -89,7 +92,7 @@ async def test_reset_password_from_stdin(
     monkeypatch.setattr("sys.stdin", io.StringIO(NEW_PASSWORD + "\n"))
     assert await cli("reset-password", "--stdin") == 0
     out, err = capsys.readouterr()
-    assert out == "Password changed. Every session has been signed out.\n" and err == ""
+    assert out == CHANGED_SAYS and err == ""
     assert await verify_password(await stored_hash(engine), NEW_PASSWORD)
     async with engine.connect() as conn:
         assert await get_session(conn, "one", 1_900_000_000_000) is None
@@ -118,7 +121,7 @@ async def test_reset_password_asks_twice(
     assert await cli("reset-password") == 0
     assert prompts == ["New password: ", "Again: "]
     out, err = capsys.readouterr()
-    assert out == "Password changed. Every session has been signed out.\n" and err == ""
+    assert out == CHANGED_SAYS and err == ""
     assert NEW_PASSWORD not in out
     assert await verify_password(await stored_hash(engine), NEW_PASSWORD)
 
@@ -232,7 +235,8 @@ async def test_reset_2fa_shows_the_secret_once_and_the_codes_after_a_right_code(
     assert f"otpauth://totp/Panoptes:{account.username}?secret={NEW_SECRET}" in out
     assert any(block in out for block in "▀▄█")
     assert (
-        "Authenticator replaced. Every passkey has been removed and every session signed out.\n\n"
+        "Authenticator replaced. Every passkey has been removed, every session signed out and "
+        "every grant for programs ended.\n\n"
         "These are your new recovery codes. Keep them somewhere safe; each works once.\n\n"
     ) in out
     async with engine.connect() as conn:

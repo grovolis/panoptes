@@ -53,7 +53,7 @@ A passkey removed in Panoptes, or one abandoned before it was named, stays on th
 
 Your password, your authenticator's code and your recovery codes are the way back, whatever happens to your passkeys, and Panoptes never asks for a passkey in their place. Sign in with them and remove the passkey from the account page.
 
-If you have lost the authenticator as well, `panoptes reset-2fa` in the container replaces it and **deletes every passkey**, since a device that held an authenticator may have held a passkey too. You add passkeys again afterwards. `panoptes reset-password` changes the password and **keeps** the passkeys. Both end every session, and both run inside the container, as the README describes.
+If you have lost the authenticator as well, `panoptes reset-2fa` in the container replaces it and **deletes every passkey**, since a device that held an authenticator may have held a passkey too. You add passkeys again afterwards. `panoptes reset-password` changes the password and **keeps** the passkeys. Both end every session and every grant for programs, and both run inside the container, as the README describes.
 
 ## Serving the hub over HTTPS
 

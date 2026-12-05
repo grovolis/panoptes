@@ -1,13 +1,24 @@
+import contextlib
 import ipaddress
+import logging
+import os
+import secrets
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, delete, select, true, update
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth.grants import Audience, Privacy, Scope, new_owner_token
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
-from panoptes.db.schema import grant_tokens, grants
+from panoptes.db.schema import grant_tokens, grants, settings
+
+logger = logging.getLogger(__name__)
 
 GrantKind = Literal["token", "oauth"]
 # A refresh token is only ever exchanged at the token endpoint, never presented to `/mcp`.
@@ -163,7 +174,153 @@ async def list_grants(conn: AsyncConnection) -> list[Grant]:
     return [_grant(row) for row in rows]
 
 
-async def _end(conn: AsyncConnection, which: ColumnElement[bool], now_ms: int) -> list[int]:
+# The epoch is kept twice, in the database and in a file beside it, and every revocation that ends a
+# grant turns both. A database put back by hand, or a hub cut off between its commit and the rename,
+# leaves the two apart, and the hub's start then ends every grant: a copy can bring back no grant
+# that was revoked after it was made.
+EPOCH_KEY = "grants.epoch"
+EPOCH_FILE = "grants.epoch"
+
+
+def new_epoch() -> str:
+    return secrets.token_hex(16)
+
+
+async def read_epoch(conn: AsyncConnection) -> str | None:
+    found = (
+        await conn.execute(select(settings.c.value).where(settings.c.key == EPOCH_KEY))
+    ).scalar()
+    return found if isinstance(found, str) and found else None
+
+
+def read_epoch_file(data_dir: Path) -> str | None:
+    try:
+        found = (data_dir / EPOCH_FILE).read_text(encoding="ascii").strip()
+    except OSError, UnicodeDecodeError:
+        return None
+    return found or None
+
+
+async def _write_epoch(conn: AsyncConnection, epoch: str) -> None:
+    statement = insert(settings).values(key=EPOCH_KEY, value=epoch)
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[settings.c.key], set_={"value": statement.excluded.value}
+        )
+    )
+
+
+class Rotation:
+    """A new epoch, written in a transaction and put under the file's name once it commits.
+
+    Trouble with the file never stops a revocation: the file keeps the old epoch, and the next
+    start ends every grant, which is the safe way for it to fail.
+    """
+
+    def __init__(self, data_dir: Path) -> None:
+        self._data_dir = data_dir
+        self._staged: Path | None = None
+        self.epoch: str | None = None
+
+    async def rotate(self, conn: AsyncConnection) -> None:
+        # Once a transaction, however many grants it ends.
+        if self.epoch is not None:
+            return
+        epoch = new_epoch()
+        await _write_epoch(conn, epoch)
+        self.stage(epoch)
+
+    def stage(self, epoch: str) -> None:
+        """Write the epoch to a file of its own beside the database, for settle() to rename."""
+        self.epoch = epoch
+        try:
+            # A name of its own, so that two revocations side by side never write the same file.
+            handle, name = tempfile.mkstemp(dir=self._data_dir, prefix=f"{EPOCH_FILE}.")
+            with os.fdopen(handle, "w", encoding="ascii") as file:
+                file.write(f"{epoch}\n")
+        except OSError as error:
+            logger.warning(
+                "The new grants epoch could not be written beside the database (%s); the hub "
+                "will end every grant when it next starts.",
+                _reason(error),
+            )
+            return
+        self._staged = Path(name)
+
+    def settle(self) -> None:
+        staged, self._staged = self._staged, None
+        if staged is None:
+            return
+        try:
+            os.replace(staged, self._data_dir / EPOCH_FILE)
+        except OSError as error:
+            _remove(staged)
+            logger.warning(
+                "The new grants epoch could not be put in place (%s); the hub will end every "
+                "grant when it next starts.",
+                _reason(error),
+            )
+
+    def discard(self) -> None:
+        staged, self._staged = self._staged, None
+        if staged is not None:
+            _remove(staged)
+
+
+def _reason(error: OSError) -> str:
+    return (error.strerror or type(error).__name__).lower()
+
+
+def _sweep_staged(data_dir: Path) -> None:
+    # Left by a hub that ended between writing a new epoch and renaming it.
+    for leftover in data_dir.glob(f"{EPOCH_FILE}.*"):
+        _remove(leftover)
+
+
+def _remove(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
+@asynccontextmanager
+async def revoking(
+    engine: AsyncEngine, data_dir: Path
+) -> AsyncIterator[tuple[AsyncConnection, Rotation]]:
+    """A transaction for ending grants in, with the rotation each revocation in it turns.
+
+    The file is renamed only after the commit, so that a revocation rolled back leaves the epoch
+    as it was, and one committed but cut off before the rename fails closed.
+    """
+    rotation = Rotation(data_dir)
+    try:
+        async with engine.begin() as conn:
+            yield conn, rotation
+    except BaseException:
+        rotation.discard()
+        raise
+    rotation.settle()
+
+
+async def check_epoch(engine: AsyncEngine, data_dir: Path, now_ms: int) -> int | None:
+    """None when the database and the file beside it hold the same epoch; otherwise every grant
+    is ended, a fresh pair is written, and the number ended is returned.
+
+    A new hub, or one upgraded from before grants, has neither and no grant to end, and is
+    given its first pair here.
+    """
+    _sweep_staged(data_dir)
+    async with revoking(engine, data_dir) as (conn, rotation):
+        stored = await read_epoch(conn)
+        if stored is not None and stored == read_epoch_file(data_dir):
+            return None
+        ended = await revoke_all(conn, now_ms, rotation=rotation)
+        await rotation.rotate(conn)
+    return ended
+
+
+async def _end(
+    conn: AsyncConnection, which: ColumnElement[bool], now_ms: int, rotation: Rotation
+) -> list[int]:
     # Every revocation comes here, so that what must change with one changes in its transaction.
     ended = (
         (
@@ -179,14 +336,16 @@ async def _end(conn: AsyncConnection, which: ColumnElement[bool], now_ms: int) -
     )
     if ended:
         await conn.execute(delete(grant_tokens).where(grant_tokens.c.grant_id.in_(ended)))
+        # One that ends nothing leaves the epoch alone: there is nothing a copy could bring back.
+        await rotation.rotate(conn)
     return list(ended)
 
 
-async def revoke(conn: AsyncConnection, grant_id: int, now_ms: int) -> bool:
+async def revoke(conn: AsyncConnection, grant_id: int, now_ms: int, *, rotation: Rotation) -> bool:
     """End one grant and its tokens; False if it names no grant that was still live."""
-    return bool(await _end(conn, grants.c.id == grant_id, now_ms))
+    return bool(await _end(conn, grants.c.id == grant_id, now_ms, rotation))
 
 
-async def revoke_all(conn: AsyncConnection, now_ms: int) -> int:
+async def revoke_all(conn: AsyncConnection, now_ms: int, *, rotation: Rotation) -> int:
     """End every grant and its tokens, and say how many were still live."""
-    return len(await _end(conn, true(), now_ms))
+    return len(await _end(conn, true(), now_ms, rotation))

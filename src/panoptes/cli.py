@@ -168,6 +168,11 @@ def _parsed(argv: list[str]) -> int:
     commands.add_parser(
         "reset-2fa", help="set up a new authenticator, for an owner who has lost theirs"
     )
+    restore = commands.add_parser(
+        "restore",
+        help="put a copy of the database back, with the hub stopped, ending every grant",
+    )
+    restore.add_argument("copy", help="the copy, or the name of one in the data's backups folder")
     commands.add_parser(
         "export-config",
         help="print this hub's configuration as a file that holds no secret",
@@ -205,6 +210,7 @@ def _parsed(argv: list[str]) -> int:
         "doctor": run.doctor,
         "reset-password": run.reset_password,
         "reset-2fa": run.reset_2fa,
+        "restore": run.restore,
         "export-config": run.export_config,
         "import-config": run.import_config,
     }

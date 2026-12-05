@@ -88,9 +88,10 @@ and open <http://localhost:7266>.
 ```
 src/panoptes/           the hub
   cli.py                the command line, with the healthcheck, version and agent commands, kept light
-  commands.py           the hub, run-once, status, doctor, reset-password, reset-2fa, export-config
-                        and import-config commands
+  commands.py           the hub, run-once, status, doctor, reset-password, reset-2fa, restore,
+                        export-config and import-config commands
   recovery.py           what the two reset commands change in the database, tested without a terminal
+  restore.py            a copy of the database put back with the hub stopped, every grant ended
   doctor.py             the read-only checks of panoptes doctor
   backup.py             copies of the database: written, named, listed and pruned
   nightly.py            the nightly step: the copy, its pruning and housekeeping

@@ -16,6 +16,7 @@ from panoptes.store.grants import (
     list_grants,
     revoke,
     revoke_all,
+    revoking,
 )
 
 T = 1_700_000_000_000
@@ -218,14 +219,16 @@ async def test_an_address_that_is_not_one_is_kept_as_none(engine: AsyncEngine, g
     assert (await list_grants_now(engine))[0].last_address is None
 
 
-async def test_a_revoked_grant_is_not_found_and_its_tokens_are_gone(engine: AsyncEngine) -> None:
+async def test_a_revoked_grant_is_not_found_and_its_tokens_are_gone(
+    engine: AsyncEngine, settings: Settings
+) -> None:
     grant, token = await _grant(engine)
     other, other_token = await _grant(engine, "Desktop agent")
-    async with engine.begin() as conn:
-        assert await revoke(conn, grant.id, T + 5) is True
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        assert await revoke(conn, grant.id, T + 5, rotation=rotation) is True
         # Revoking it again changes nothing, and neither does an id that names no grant.
-        assert await revoke(conn, grant.id, T + 6) is False
-        assert await revoke(conn, 9999, T + 6) is False
+        assert await revoke(conn, grant.id, T + 6, rotation=rotation) is False
+        assert await revoke(conn, 9999, T + 6, rotation=rotation) is False
     assert await _bearer(engine, token, "lan", T + 7) is None
     assert await _bearer(engine, other_token, "lan", T + 7) is not None
     async with engine.connect() as conn:
@@ -237,13 +240,14 @@ async def test_a_revoked_grant_is_not_found_and_its_tokens_are_gone(engine: Asyn
     assert listed[other.id].revoked_ms is None
 
 
-async def test_revoke_all_ends_every_grant(engine: AsyncEngine) -> None:
+async def test_revoke_all_ends_every_grant(engine: AsyncEngine, settings: Settings) -> None:
     first, first_token = await _grant(engine)
     _, second_token = await _grant(engine, "Desktop agent", audience="public")
-    async with engine.begin() as conn:
-        assert await revoke(conn, first.id, T + 1) is True
-        assert await revoke_all(conn, T + 2) == 1
-        assert await revoke_all(conn, T + 3) == 0
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        assert await revoke(conn, first.id, T + 1, rotation=rotation) is True
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        assert await revoke_all(conn, T + 2, rotation=rotation) == 1
+        assert await revoke_all(conn, T + 3, rotation=rotation) == 0
     assert await _bearer(engine, first_token, "lan", T + 4) is None
     assert await _bearer(engine, second_token, "public", T + 4) is None
     async with engine.connect() as conn:
@@ -262,8 +266,8 @@ async def test_a_token_is_kept_only_as_its_hash(engine: AsyncEngine, settings: S
     tokens = [(await _grant(engine, f"Agent {n}"))[1] for n in range(3)]
     for token in tokens:
         assert await _bearer(engine, token, "lan", T + 60_000) is not None
-    async with engine.begin() as conn:
-        await revoke(conn, 1, T + 60_001)
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        await revoke(conn, 1, T + 60_001, rotation=rotation)
     with closing(sqlite3.connect(settings.database_path)) as conn:
         dump = "\n".join(conn.iterdump())
     assert "pno_" not in dump
