@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Emails have a dark version, which Apple Mail and other clients that follow the system's appearance show in dark mode.
 - The Issues page loads faster on a busy hub. It works out its totals once rather than for every group, sends a story's set-aside members without their rows, opens Where it hurts without first reading the list, and fills the host and service filters from a light read of the hosts rather than the whole overview.
 
+### Fixed
+
+- Where it hurts counted one hour too many in today's cell in a time zone half an hour or three quarters of an hour off UTC, such as India's or Nepal's, so trouble seen in every hour so far never read as all day, and a service with trouble every day never read as every day this month.
+
 ## [0.1.0] - 2026-12-03
 
 The first release. Panoptes reads the logs and health of Docker hosts and Home Assistant, uses a language model of your choice to decide what matters, and sends an alert or a daily digest only when something needs attention.
