@@ -43,6 +43,13 @@ export function hoursSince(now: number, days: number): number {
   );
 }
 
+// How many of the hub's hours, which begin on UTC's, begin from `from` up to
+// `to`. A day's are those that begin in it: in a zone half an hour off UTC's,
+// the one that holds midnight began on the day before.
+export function hubHoursIn(from: number, to: number): number {
+  return Math.ceil(to / H) - Math.ceil(from / H);
+}
+
 // Which of the last `days` days a moment falls on, oldest first, counted by
 // the calendar so that a day of 23 or 25 hours falls right; null outside them.
 export function dayIndex(at: number, now: number, days: number): number | null {

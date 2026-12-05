@@ -580,9 +580,13 @@ function midnight(back: number): number {
 }
 
 // How many hours before the current one the hour starting at `ms` began.
+// How many hours before the current one the hub's hour that begins at `ms`,
+// or the first after it, starts. In a zone half an hour off UTC's hours a
+// local hour is not one of the hub's, and the hour that holds it began in the
+// half hour before, which a day's count gives to the day it began in.
 function backTo(ms: number): number {
   const now = Date.now();
-  return Math.round((now - (now % H) - ms) / H);
+  return Math.floor((now - (now % H) - ms) / H);
 }
 
 function hoursSince(days: number): number {
