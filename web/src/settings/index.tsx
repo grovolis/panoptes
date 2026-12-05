@@ -54,6 +54,11 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence:
       "Change the password, manage passkeys, make new recovery codes or sign out.",
   },
+  {
+    title: "Access",
+    href: "/settings/access",
+    sentence: "Tokens and connected assistants, and what each may do.",
+  },
 ];
 
 export function SettingsIndex() {

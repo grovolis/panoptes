@@ -14,6 +14,7 @@ from starlette.routing import Route
 
 import panoptes
 from panoptes.api import (
+    access,
     attention,
     auth,
     dashboard,
@@ -299,6 +300,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(passkeys.router)
+    app.include_router(access.router)
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
     app.include_router(model.router)

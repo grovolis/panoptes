@@ -100,3 +100,15 @@ async def _hold(
         return
     oldest = select(a.id).where(bucket, a.id != added).order_by(*order, a.id).limit(over)
     await conn.execute(delete(mcp_audit).where(a.id.in_(oldest)))
+
+
+async def recent(conn: AsyncConnection, grant_id: int, limit: int) -> list[Entry]:
+    """A grant's latest calls and refusals, the newest first."""
+    a = mcp_audit.c
+    rows = await conn.execute(
+        select(a.grant_id, a.tool, a.target, a.result_bytes, a.outcome, a.error_code, a.at_ms)
+        .where(a.grant_id == grant_id)
+        .order_by(a.at_ms.desc(), a.id.desc())
+        .limit(limit)
+    )
+    return [Entry(**row._mapping) for row in rows]

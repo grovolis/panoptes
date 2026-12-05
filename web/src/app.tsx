@@ -14,6 +14,7 @@ import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
+import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
 import { SettingsLayout } from "./settings/layout";
@@ -300,6 +301,16 @@ function pageFor(
             passkey={session.passkey}
             onLeave={onLeave}
           />
+        </SettingsLayout>
+      ),
+    };
+  }
+  if (match("/settings/access", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Access">
+          <AccessPage via={session.via} passkey={session.passkey} />
         </SettingsLayout>
       ),
     };

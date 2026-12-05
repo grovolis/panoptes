@@ -2,6 +2,7 @@ import contextlib
 import ipaddress
 import logging
 import os
+import re
 import secrets
 import tempfile
 from collections.abc import AsyncIterator
@@ -17,10 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes.auth.grants import Audience, Privacy, Scope, new_owner_token
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
 from panoptes.db.schema import grant_tokens, grants, settings
+from panoptes.pipeline.redact import Redactor
 
 logger = logging.getLogger(__name__)
 
 GrantKind = Literal["token", "oauth"]
+MAX_NAME = 60
 # A refresh token is only ever exchanged at the token endpoint, never presented to `/mcp`.
 _BEARER_TYPES = ("owner", "access")
 
@@ -138,9 +141,7 @@ async def grant_for_bearer(
                 grant_tokens.c.spent_ms.is_(None),
                 grant_tokens.c.expires_ms > now_ms,
                 grants.c.audience == audience,
-                grants.c.revoked_ms.is_(None),
-                grants.c.expires_ms > now_ms,
-                grants.c.idle_expires_ms.is_(None) | (grants.c.idle_expires_ms > now_ms),
+                _live(now_ms),
             )
         )
     ).first()
@@ -168,10 +169,44 @@ def _address(given: str) -> str | None:
         return None
 
 
+def grant_name(value: str) -> str | None:
+    """The name as it is stored, or None for one that is refused."""
+    name = re.sub(" {2,}", " ", value.strip())
+    if not (0 < len(name) <= MAX_NAME and name.isprintable()):
+        return None
+    # Shown as plain text on the Access page and in an issue's history, so a token or an address
+    # pasted into it is refused, as in a passkey's name.
+    if Redactor().redact(name) != name:
+        return None
+    return name
+
+
+def _live(now_ms: int) -> ColumnElement[bool]:
+    return (
+        grants.c.revoked_ms.is_(None)
+        & (grants.c.expires_ms > now_ms)
+        & (grants.c.idle_expires_ms.is_(None) | (grants.c.idle_expires_ms > now_ms))
+    )
+
+
 async def list_grants(conn: AsyncConnection) -> list[Grant]:
     """Every grant, revoked and expired ones among them, in the order they were made."""
     rows = await conn.execute(select(*_COLUMNS).order_by(grants.c.created_ms, grants.c.id))
     return [_grant(row) for row in rows]
+
+
+async def live_grants(conn: AsyncConnection, now_ms: int) -> list[Grant]:
+    """The grants that still let a program in, in the order they were made."""
+    rows = await conn.execute(
+        select(*_COLUMNS).where(_live(now_ms)).order_by(grants.c.created_ms, grants.c.id)
+    )
+    return [_grant(row) for row in rows]
+
+
+async def grant_exists(conn: AsyncConnection, grant_id: int) -> bool:
+    """Whether a grant was ever made under this id, live or not."""
+    found = await conn.execute(select(grants.c.id).where(grants.c.id == grant_id))
+    return found.first() is not None
 
 
 # The epoch is kept twice, in the database and in a file beside it, and every revocation that ends a

@@ -1,0 +1,146 @@
+"""Settings, Access: the tokens the owner makes for programs on the LAN, what each has done, and
+revoking them."""
+
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StringConstraints
+
+from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confirm_owner, session_of
+from panoptes.api.params import path_id
+from panoptes.auth.grants import Scope
+from panoptes.store.audit import recent
+from panoptes.store.grants import (
+    MAX_NAME,
+    Grant,
+    create_token_grant,
+    grant_exists,
+    grant_name,
+    live_grants,
+    revoke,
+    revoke_all,
+    revoking,
+)
+from panoptes.store.model import get_model_settings
+
+router = APIRouter()
+
+EXPIRIES = (30, 90, 365)
+ACTIVITY_SHOWN = 50
+_DAY_MS = 86_400_000
+NAME_RULE = f"A token's name is 1 to {MAX_NAME} characters, and no secret or address."
+NO_SUCH_GRANT = "There is no such token."
+
+
+class NewToken(BaseModel):
+    # Bounded well above the rule, which grant_name words for the owner.
+    name: Annotated[str, StringConstraints(max_length=256)]
+    scopes: Annotated[list[Scope], Field(max_length=3)]
+    privacy: Literal["standard", "strict"]
+    expires_days: Literal[30, 90, 365]
+    password: Password | None = None
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+    def confirmation(self) -> Confirmation:
+        return Confirmation(password=self.password, code=self.code, passkey=self.passkey)
+
+
+def _shown(grant: Grant) -> dict[str, Any]:
+    # Never a token or its hash: the token was answered once, when it was made.
+    return {
+        "id": grant.id,
+        "name": grant.name,
+        "kind": grant.kind,
+        "scopes": sorted(grant.scopes),
+        "privacy": grant.privacy,
+        "audience": grant.audience,
+        "created_ms": grant.created_ms,
+        "last_used_ms": grant.last_used_ms,
+        "last_address": grant.last_address,
+        "expires_ms": grant.expires_ms,
+    }
+
+
+@router.get("/api/access")
+async def read_access(request: Request) -> JSONResponse:
+    session_of(request)
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        found = await live_grants(conn, state.clock())
+        privacy = (await get_model_settings(conn)).privacy
+    return JSONResponse(
+        {"grants": [_shown(g) for g in found], "privacy": privacy, "expiries": list(EXPIRIES)}
+    )
+
+
+@router.post("/api/access/tokens")
+async def make_token(body: NewToken, request: Request) -> JSONResponse:
+    session = session_of(request)
+    name = grant_name(body.name)
+    # Before the owner is asked to prove anything, so that a code is not spent on a name to fix.
+    if name is None:
+        raise HTTPException(status_code=422, detail=NAME_RULE)
+    _account, now_ms = await confirm_owner(request, session, body.confirmation())
+    async with request.app.state.engine.begin() as conn:
+        grant, token = await create_token_grant(
+            conn,
+            name=name,
+            scopes=frozenset(body.scopes),
+            privacy=body.privacy,
+            # A token made here is for the hub's own port; a connector reaches the public one
+            # through OAuth.
+            audience="lan",
+            expires_ms=now_ms + body.expires_days * _DAY_MS,
+            now_ms=now_ms,
+        )
+    return JSONResponse({"grant": _shown(grant), "token": token})
+
+
+@router.delete("/api/access/{grant_id}", status_code=204)
+async def revoke_token(grant_id: str, request: Request) -> Response:
+    session_of(request)
+    found = path_id(grant_id, NO_SUCH_GRANT)
+    state = request.app.state
+    async with revoking(state.engine, state.data_dir) as (conn, rotation):
+        ended = await revoke(conn, found, state.clock(), rotation=rotation)
+    if not ended:
+        raise HTTPException(status_code=404, detail=NO_SUCH_GRANT)
+    return Response(status_code=204)
+
+
+@router.post("/api/access/revoke-all")
+async def revoke_every_token(body: Confirmation, request: Request) -> JSONResponse:
+    session = session_of(request)
+    _account, now_ms = await confirm_owner(request, session, body)
+    state = request.app.state
+    async with revoking(state.engine, state.data_dir) as (conn, rotation):
+        ended = await revoke_all(conn, now_ms, rotation=rotation)
+    return JSONResponse({"ended": ended})
+
+
+@router.get("/api/access/{grant_id}/activity")
+async def read_activity(grant_id: str, request: Request) -> JSONResponse:
+    session_of(request)
+    found = path_id(grant_id, NO_SUCH_GRANT)
+    async with request.app.state.engine.connect() as conn:
+        if not await grant_exists(conn, found):
+            raise HTTPException(status_code=404, detail=NO_SUCH_GRANT)
+        calls = await recent(conn, found, ACTIVITY_SHOWN)
+    # The record holds names and ids only, never what a program sent or was sent.
+    return JSONResponse(
+        {
+            "calls": [
+                {
+                    "tool": call.tool,
+                    "target": call.target,
+                    "outcome": call.outcome,
+                    "error_code": call.error_code,
+                    "result_bytes": call.result_bytes,
+                    "at_ms": call.at_ms,
+                }
+                for call in calls
+            ]
+        }
+    )
