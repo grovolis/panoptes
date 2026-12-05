@@ -20,7 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from panoptes.api.forwarded import PEER_KEY, PROXIED_KEY
-from panoptes.auth.grants import Audience
+from panoptes.auth.grants import Audience, carries_token
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import (
     CSRF_COOKIE,
@@ -77,7 +77,9 @@ LISTENER_KEY = "panoptes.listener"
 
 
 def reserved(path: str) -> bool:
-    return path.split("/", 2)[1].lower() in RESERVED_ROOTS if path.startswith("/") else False
+    # The first segment that is not empty, so that `//mcp` is judged as `/mcp` is.
+    first = next((segment for segment in path.split("/") if segment), "")
+    return first.lower() in RESERVED_ROOTS
 
 
 def route_for(path: str) -> RouteRow | None:
@@ -112,7 +114,7 @@ OUT_OF_DATE = "This page is out of date. Reload it and try again."
 SIGN_IN_FIRST = "Sign in first."
 TOO_LARGE = "The request is too large."
 NOT_FOUND = "Not Found"
-USE_SESSION = "The web app's interface takes a browser's session, not a bearer token."
+USE_SESSION = "The web app's interface takes a browser's session, not a Panoptes token."
 PROXY_IGNORED = (
     "A request carried {header} without the proxy's secret, or from an address that is not a "
     "trusted proxy, so it was treated as any other."
@@ -193,7 +195,7 @@ HOST_DIFFERS = (
 FROM_ANOTHER_SITE = "A request was refused because the browser said it came from another site."
 
 
-def _foreign_origin(request: Request) -> str | None:
+def foreign_origin(request: Request) -> str | None:
     """Why the request's Origin is not the hub's own, as a log line, or None if it is."""
     origin = request.headers.get("origin")
     if origin is None:
@@ -239,7 +241,7 @@ async def _session(request: Request) -> StoredSession | None:
     return session
 
 
-def _no_store(send: Send) -> Send:
+def no_store(send: Send) -> Send:
     # Answers under /api/ carry tokens and recovery codes, which no cache should keep.
     async def wrapped(message: Message) -> None:
         if message["type"] == "http.response.start":
@@ -273,19 +275,19 @@ def _bounded(receive: Receive, limit: int) -> Receive:
     return wrapped
 
 
-def _declared_too_large(request: Request) -> bool:
+def declared_too_large(request: Request, limit: int) -> bool:
     declared = request.headers.get("content-length", "")
     # `isdigit` alone also takes digits that `int` cannot read, such as a superscript two.
-    return declared.isascii() and declared.isdigit() and int(declared) > _body_limit(request)
+    return declared.isascii() and declared.isdigit() and int(declared) > limit
 
 
-def _user_values(scope: Scope, header: str) -> list[bytes]:
+def user_values(scope: Scope, header: str) -> list[bytes]:
     # From the raw headers, since Starlette's own reading would hide a second copy.
     name = header.lower().encode()
     return [value for key, value in scope["headers"] if key == name]
 
 
-def _named(values: list[bytes]) -> bool:
+def named(values: list[bytes]) -> bool:
     # A blank value names no one, so it is no header at all.
     return len(values) > 1 or (len(values) == 1 and bool(values[0].strip()))
 
@@ -311,9 +313,11 @@ def _with_cookies(send: Send, cookies: list[tuple[bytes, bytes]]) -> Send:
     return wrapped
 
 
-def _bearer(scope: Scope) -> bool:
+def _own_token(scope: Scope) -> bool:
+    # Whatever the scheme, and in any of the headers: only Panoptes's own tokens are refused, so
+    # that a proxy which passes its own credential on keeps working.
     return any(
-        key == b"authorization" and value.split(b" ", 1)[0].lower() == b"bearer"
+        key == b"authorization" and carries_token(value.decode("latin-1"))
         for key, value in scope["headers"]
     )
 
@@ -336,11 +340,13 @@ class Guard:
             return
         scope[LISTENER_KEY] = self._listener
         row = route_for(scope["path"])
+        if row is not None and row.gate == "web" and self._listener in row.listeners:
+            await self.app(scope, receive, send)
+            return
+        # Answers outside the web app carry tokens, or refuse them, and no cache should keep any.
+        send = no_store(send)
         if row is None or self._listener not in row.listeners:
             await _not_served(scope, receive, send)
-            return
-        if row.gate == "web":
-            await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":
             # Nothing here checks a WebSocket's session or origin yet, so none is let through:
@@ -349,7 +355,7 @@ class Guard:
             return
         if row.methods is not None and scope["method"] not in row.methods:
             allow = ", ".join(sorted(row.methods))
-            await _refuse(405, "Method Not Allowed", headers={"allow": allow})(scope, receive, send)
+            await refuse(405, "Method Not Allowed", headers={"allow": allow})(scope, receive, send)
             return
         if row.gate == "grant":
             await self._grant_gate(scope, receive, send)
@@ -357,15 +363,14 @@ class Guard:
         await self._session_gate(scope, receive, send)
 
     async def _session_gate(self, scope: Scope, receive: Receive, send: Send) -> None:
-        send = _no_store(send)
-        if _bearer(scope):
+        if _own_token(scope):
             # A program's token is for /mcp alone, so that a leaked one never reaches settings.
-            await _refuse(401, USE_SESSION, code="use_session")(scope, receive, send)
+            await refuse(401, USE_SESSION, code="use_session")(scope, receive, send)
             return
         request = Request(scope)
         # Before the session is read, so that an oversized request costs nothing at all.
-        if _declared_too_large(request):
-            await _refuse(413, TOO_LARGE)(scope, receive, send)
+        if declared_too_large(request, _body_limit(request)):
+            await refuse(413, TOO_LARGE)(scope, receive, send)
             return
         session = await _session(request)
         session, send = await self._vouch(request, session, send)
@@ -373,7 +378,7 @@ class Guard:
 
         method = request.method
         if method not in _SAFE_METHODS:
-            foreign = _foreign_origin(request)
+            foreign = foreign_origin(request)
             if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
                 # The refusal points the owner at the log, so every refusal has a line there.
                 foreign = FROM_ANOTHER_SITE
@@ -381,15 +386,15 @@ class Guard:
                 if foreign not in self._explained:
                     self._explained.add(foreign)
                     logger.warning(foreign)
-                await _refuse(403, CROSS_SITE)(scope, receive, send)
+                await refuse(403, CROSS_SITE)(scope, receive, send)
                 return
             if not _token_matches(request, session):
-                await _refuse(403, OUT_OF_DATE)(scope, receive, send)
+                await refuse(403, OUT_OF_DATE)(scope, receive, send)
                 return
         if session is None and (method, scope["path"]) not in PUBLIC:
             # Also for a path that matches no route, so that a signed-out client cannot tell
             # which routes exist.
-            await _refuse(401, SIGN_IN_FIRST)(scope, receive, send)
+            await refuse(401, SIGN_IN_FIRST)(scope, receive, send)
             return
         await self.app(scope, _bounded(receive, _body_limit(request)), send)
 
@@ -408,11 +413,11 @@ class Guard:
         proxy: ProxySettings | None = state.proxy
         scope = request.scope
         proxied = proxy is not None and scope.get(PROXIED_KEY) is True
-        values = _user_values(scope, proxy.header) if proxy is not None else []
-        if proxy is not None and not proxied and _named(values):
+        values = user_values(scope, proxy.header) if proxy is not None else []
+        if proxy is not None and not proxied and named(values):
             self._tell_ignored(state.clock(), proxy.header)
         vouched_for = False
-        if proxied and _named(values):
+        if proxied and named(values):
             owner = await _is_owner(request, values[0]) if len(values) == 1 else False
             if owner is True:
                 vouched_for = True
@@ -493,10 +498,10 @@ async def _not_served(scope: Scope, receive: Receive, send: Send) -> None:
     if scope["type"] == "websocket":
         await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
         return
-    await _refuse(404, NOT_FOUND)(scope, receive, send)
+    await refuse(404, NOT_FOUND)(scope, receive, send)
 
 
-def _refuse(
+def refuse(
     status: int, detail: str, *, code: str | None = None, headers: dict[str, str] | None = None
 ) -> JSONResponse:
     # A code only where a program must tell one refusal from another to know what to do next.

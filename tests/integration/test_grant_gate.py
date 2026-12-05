@@ -18,9 +18,15 @@ from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Clock, Owner, sign_in
 from panoptes.api.app import create_app
-from panoptes.api.grant_gate import CALLS_PER_MINUTE, MAX_BODY_BYTES, GrantRates
+from panoptes.api.grant_gate import CALLS_PER_MINUTE, MAX_BODY_BYTES, GrantRates, capped
 from panoptes.api.guard import Guard
-from panoptes.auth.grants import Audience
+from panoptes.auth.grants import (
+    Audience,
+    new_access_token,
+    new_code,
+    new_owner_token,
+    new_refresh_token,
+)
 from panoptes.auth.grants import Scope as GrantScope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
@@ -188,36 +194,55 @@ async def test_a_session_cookie_is_refused_alone_and_with_a_token(
     assert program.grants == []
 
 
+FOREIGN = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJl"
+USE_SESSION = {
+    "detail": "The web app's interface takes a browser's session, not a Panoptes token.",
+    "code": "use_session",
+}
+
+
+@pytest.mark.parametrize("make", [new_owner_token, new_access_token, new_refresh_token, new_code])
 @pytest.mark.parametrize("path", ["/api/health", "/api/auth/state", "/api/dashboard", "/api/nope"])
-async def test_a_bearer_token_is_refused_under_the_api(
-    client: AsyncClient, token: str, path: str
+async def test_a_panoptes_token_is_refused_under_the_api(
+    client: AsyncClient, make: Callable[[], str], path: str
 ) -> None:
-    for header in (f"Bearer {token}", f"bearer {token}", "Bearer"):
+    token = make()
+    for header in (f"Bearer {token}", f"bearer {token}", f"Token {token}", token):
         r = await client.get(path, headers={"Authorization": header})
         assert r.status_code == 401, (path, header)
-        assert r.json() == {
-            "detail": "The web app's interface takes a browser's session, not a bearer token.",
-            "code": "use_session",
-        }
+        assert r.json() == USE_SESSION
         assert r.headers["cache-control"] == "no-store"
         assert not leaks(r, token)
 
 
-async def test_a_bearer_token_is_refused_under_the_api_beside_a_session(
+async def test_a_panoptes_token_in_any_authorisation_header_is_refused(
+    client: AsyncClient, token: str
+) -> None:
+    headers = [("Authorization", FOREIGN), ("Authorization", f"Bearer {token}")]
+    r = await client.get("/api/health", headers=headers)
+    assert r.status_code == 401 and r.json() == USE_SESSION
+
+
+async def test_a_panoptes_token_is_refused_under_the_api_beside_a_session(
     client: AsyncClient, account: Owner, token: str
 ) -> None:
     assert (await sign_in(client, account)).status_code == 200
     assert (await client.get("/api/dashboard")).status_code == 200
     r = await client.get("/api/dashboard", headers=bearer(token))
-    assert r.status_code == 401 and r.json()["code"] == "use_session"
+    assert r.status_code == 401 and r.json() == USE_SESSION
 
 
-async def test_other_authorisation_schemes_under_the_api_are_left_alone(
-    client: AsyncClient,
+@pytest.mark.parametrize("header", [FOREIGN, "Bearer", "Basic dXNlcjpwYXNz"])
+async def test_another_authorisation_header_under_the_api_is_ignored(
+    client: AsyncClient, account: Owner, header: str
 ) -> None:
-    # A proxy that asks for a password may pass its own header on.
-    r = await client.get("/api/health", headers={"Authorization": "Basic dXNlcjpwYXNz"})
-    assert r.status_code == 200
+    # A proxy in front of the hub may pass its own credential on; it grants nothing here.
+    headers = {"Authorization": header}
+    assert (await client.get("/api/health", headers=headers)).status_code == 200
+    r = await client.get("/api/dashboard", headers=headers)
+    assert r.status_code == 401 and r.json() == {"detail": "Sign in first."}
+    assert (await sign_in(client, account)).status_code == 200
+    assert (await client.get("/api/dashboard", headers=headers)).status_code == 200
 
 
 def proxying(settings: Settings) -> Settings:
@@ -259,6 +284,82 @@ async def test_a_proxy_identity_header_is_refused(
         # Without the header the same token passes.
         del headers[HEADER]
         assert (await client.post("/mcp", headers=headers)).status_code == 200
+
+
+async def test_a_proxy_still_signs_in_beside_its_own_bearer_header(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock, account: Owner
+) -> None:
+    app = create_app(proxying(settings), engine, box=box, clock=clock)
+    transport = ASGITransport(app=app, client=(PROXY, 50000))
+    headers = {
+        "X-Forwarded-For": "192.0.2.77",
+        "X-Panoptes-Proxy-Secret": SECRET,
+        HEADER: account.username,
+        "Authorization": FOREIGN,
+    }
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.get("/api/auth/state", headers=headers)
+        assert r.status_code == 200
+        assert r.json()["signed_in"] is True and r.json()["via"] == "proxy"
+
+
+@pytest.mark.parametrize(
+    ("peer", "values"),
+    [
+        (PROXY, ["owner", "owner"]),
+        ("198.51.100.7", ["owner"]),
+        ("198.51.100.7", ["someone-else"]),
+    ],
+)
+async def test_a_proxy_identity_header_is_refused_from_anyone_before_the_token_is_read(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    account: Owner,
+    break_database: Callable[[], None],
+    peer: str,
+    values: list[str],
+) -> None:
+    app = create_app(proxying(settings), engine, box=box, clock=clock)
+    program = with_program(app)
+    _, token = await make_grant(engine, clock)
+    await engine.dispose()
+    # Refused without the database: an unreadable one would answer 503 instead.
+    break_database()
+    headers = [("Authorization", f"Bearer {token}"), *((HEADER, value) for value in values)]
+    transport = ASGITransport(app=app, client=(peer, 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post("/mcp", headers=headers)
+    assert r.status_code == 400 and r.json()["code"] == "proxy_identity"
+    assert program.grants == []
+
+
+async def test_a_blank_proxy_identity_header_names_no_one(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    app = create_app(proxying(settings), engine, box=box, clock=clock)
+    program = with_program(app)
+    _, token = await make_grant(engine, clock)
+    transport = ASGITransport(app=app, client=(PROXY, 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post("/mcp", headers=bearer(token) | {HEADER: "  "})
+    assert r.status_code == 200 and len(program.grants) == 1
+
+
+async def test_a_session_cookie_is_refused_before_the_token_is_read(
+    client: AsyncClient,
+    account: Owner,
+    program: Program,
+    engine: AsyncEngine,
+    token: str,
+    break_database: Callable[[], None],
+) -> None:
+    assert (await sign_in(client, account)).status_code == 200
+    await engine.dispose()
+    break_database()
+    r = await client.post("/mcp", headers=bearer(token))
+    assert r.status_code == 401 and r.json()["code"] == "use_bearer"
 
 
 async def test_an_origin_other_than_the_hubs_own_is_refused(
@@ -359,13 +460,17 @@ async def test_an_unreadable_database_lets_no_one_through(
     assert program.grants == []
 
 
-@pytest.mark.parametrize("path", ["/mcp/", "/MCP", "/Mcp", "/mcp/x", "/mcp//", "/mcp%2F"])
+@pytest.mark.parametrize(
+    "path", ["/mcp/", "/MCP", "/Mcp", "/mcp/x", "/mcp//", "/mcp%2F", "//mcp", "///mcp/"]
+)
 async def test_only_the_exact_path_is_the_gate(
     client: AsyncClient, program: Program, token: str, path: str
 ) -> None:
-    r = await client.post(path, headers=bearer(token), follow_redirects=False)
+    # The whole URL, since a path alone that starts with `//` would be read as a host.
+    r = await client.post(f"http://test{path}", headers=bearer(token), follow_redirects=False)
     assert r.status_code == 404, path
     assert r.json() == {"detail": "Not Found"}
+    assert r.headers["cache-control"] == "no-store"
     assert program.grants == []
 
 
@@ -376,6 +481,7 @@ async def test_a_method_outside_the_row_is_refused(
     r = await client.request(method, "/mcp", headers=bearer(token))
     assert r.status_code == 405, method
     assert r.headers["allow"] == "DELETE, GET, POST"
+    assert r.headers["cache-control"] == "no-store"
     assert program.grants == []
 
 
@@ -425,11 +531,13 @@ async def web_client(
         "/.well-known/oauth-authorization-server",
         "/.well-known/anything",
         "/.WELL-KNOWN/x",
+        "//oauth/token",
+        "//.well-known/oauth-protected-resource",
     ],
 )
 async def test_reserved_paths_are_never_the_web_app(web_client: AsyncClient, path: str) -> None:
     for method in ("GET", "POST"):
-        r = await web_client.request(method, path)
+        r = await web_client.request(method, f"http://test{path}")
         assert r.status_code == 404, (method, path)
         assert r.json() == {"detail": "Not Found"}
 
@@ -444,7 +552,18 @@ async def test_the_gate_with_nothing_behind_it_is_not_the_web_app(
 
 
 async def test_the_web_app_still_falls_back_to_its_page(web_client: AsyncClient) -> None:
-    for path in ("/", "/issues/42", "/mcpx", "/oauthx", "/well-known", "/settings/access"):
+    # A path that only resembles one kept for programs cannot reach it, so it is the web app's.
+    for path in (
+        "/",
+        "/issues/42",
+        "/mcpx",
+        "/oauthx",
+        "/well-known",
+        "/settings/access",
+        "/mcp.",
+        "/mcp;x",
+        "/mcp%20",
+    ):
         r = await web_client.get(path)
         assert r.status_code == 200 and "<title>Panoptes</title>" in r.text, path
 
@@ -477,3 +596,27 @@ async def test_a_grant_works_only_on_the_listener_it_was_made_for(
     assert (await client.post("/mcp", headers=bearer(lan_token))).status_code == 200
     assert [g.id for g in public_program.grants] == [remote.id]
     assert [g.id for g in lan_program.grants] == [lan.id]
+
+
+async def test_a_body_past_the_cap_after_the_answer_began_ends_the_body_not_the_answer() -> None:
+    # A program that answers while still reading must be able to finish its answer.
+    incoming = [
+        {"type": "http.request", "body": b"x" * 10, "more_body": True},
+        {"type": "http.request", "body": b"x" * 10, "more_body": True},
+    ]
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return incoming.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {"type": "http"}
+    wrapped_receive, wrapped_send = capped(scope, receive, send, 15)
+    await wrapped_send({"type": "http.response.start", "status": 200, "headers": []})
+    assert (await wrapped_receive())["type"] == "http.request"
+    assert (await wrapped_receive())["type"] == "http.disconnect"
+    assert (await wrapped_receive())["type"] == "http.disconnect"
+    await wrapped_send({"type": "http.response.body", "body": b"done"})
+    assert [m.get("status", m.get("body")) for m in sent] == [200, b"done"]

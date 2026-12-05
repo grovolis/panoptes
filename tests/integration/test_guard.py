@@ -473,6 +473,9 @@ def test_every_path_has_the_gate_intended() -> None:
         ("/mcpx", "web"),
         ("/oauthx/y", "web"),
         ("/assets/app.js", "web"),
+        ("/mcp.", "web"),
+        ("/mcp;x", "web"),
+        ("/mcp ", "web"),
     ],
 )
 def test_each_path_finds_its_row(path: str, gate: str) -> None:
@@ -493,6 +496,9 @@ def test_each_path_finds_its_row(path: str, gate: str) -> None:
         "/.well-known",
         "/.well-known/oauth-protected-resource",
         "/.Well-Known/x",
+        "//mcp",
+        "///mcp/",
+        "//oauth/token",
     ],
 )
 def test_a_reserved_path_without_a_row_has_none(path: str) -> None:

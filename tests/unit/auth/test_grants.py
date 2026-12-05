@@ -6,6 +6,7 @@ import pytest
 from panoptes.auth.grants import (
     Scope,
     UnknownScope,
+    carries_token,
     new_access_token,
     new_code,
     new_owner_token,
@@ -54,3 +55,27 @@ def test_parse_scopes_always_holds_read(text: str, scopes: set[Scope]) -> None:
 def test_parse_scopes_refuses_a_word_it_does_not_know(text: str) -> None:
     with pytest.raises(UnknownScope):
         parse_scopes(text)
+
+
+@pytest.mark.parametrize("make", [new_owner_token, new_access_token, new_refresh_token, new_code])
+def test_each_kind_of_token_is_recognised_wherever_it_sits(make: Callable[[], str]) -> None:
+    token = make()
+    for text in (token, f"Bearer {token}", f"Token {token}", f"x{token}y", f'"{token}"'):
+        assert carries_token(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "Bearer",
+        "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+        "Basic dXNlcjpwYXNz",
+        "pno_" + "x" * 42,
+        "pnx_" + "x" * 43,
+        "PNO_" + "x" * 43,
+        "pno_" + "x" * 42 + "=",
+    ],
+)
+def test_other_text_carries_no_token(text: str) -> None:
+    assert not carries_token(text)

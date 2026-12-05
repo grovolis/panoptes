@@ -1,3 +1,4 @@
+import ipaddress
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -113,7 +114,8 @@ async def grant_for_bearer(
 ) -> Grant | None:
     """The live grant a bearer token belongs to, if it was made for this listener.
 
-    The address the call came from is kept with its last use, and written only when that is.
+    The address the call came from is kept with its last use, and written only when that is; text
+    that is not an address is kept as none.
     """
     row = (
         await conn.execute(
@@ -137,15 +139,22 @@ async def grant_for_bearer(
     # As with sessions, so that a busy program does not make every call a database write.
     if found.last_used_ms is not None and now_ms - found.last_used_ms < TOUCH_EVERY_MS:
         return found
-    values: dict[str, object] = {"last_used_ms": now_ms}
-    if address is not None:
-        values["last_address"] = address
-    await conn.execute(update(grants).where(grants.c.id == found.id).values(**values))
-    return replace(
-        found,
-        last_used_ms=now_ms,
-        last_address=address if address is not None else found.last_address,
+    last_address = found.last_address if address is None else _address(address)
+    await conn.execute(
+        update(grants)
+        .where(grants.c.id == found.id)
+        .values(last_used_ms=now_ms, last_address=last_address)
     )
+    return replace(found, last_used_ms=now_ms, last_address=last_address)
+
+
+def _address(given: str) -> str | None:
+    # The Access page shows it, so only an address is kept, never whatever a client or a proxy
+    # wrote in its place.
+    try:
+        return str(ipaddress.ip_address(given))
+    except ValueError:
+        return None
 
 
 async def list_grants(conn: AsyncConnection) -> list[Grant]:

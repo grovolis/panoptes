@@ -19,20 +19,19 @@ from panoptes.api.guard import (
     LISTENER_KEY,
     MAX_BODY_BYTES,
     TOO_LARGE,
-    _declared_too_large,
-    _foreign_origin,
-    _named,
-    _no_store,
-    _refuse,
-    _user_values,
     client_address,
+    declared_too_large,
+    foreign_origin,
+    named,
+    refuse,
+    user_values,
 )
 from panoptes.auth.grants import Audience
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import SESSION_COOKIE
 from panoptes.store.grants import Grant, grant_for_bearer
 
-__all__ = ["CALLS_PER_MINUTE", "MAX_BODY_BYTES", "GrantGate", "GrantRates"]
+__all__ = ["CALLS_PER_MINUTE", "MAX_BODY_BYTES", "GrantGate", "GrantRates", "capped"]
 
 CALLS_PER_MINUTE = 120
 RATE_WINDOW_MS = 60_000
@@ -86,15 +85,18 @@ def _token(scope: Scope) -> str | None:
     return token
 
 
-def _capped(scope: Scope, receive: Receive, send: Send, limit: int) -> tuple[Receive, Send]:
-    """A body counted as it arrives, answered with 413 once it passes the limit.
+def capped(scope: Scope, receive: Receive, send: Send, limit: int) -> tuple[Receive, Send]:
+    """A body counted as it arrives, cut off once it passes the limit.
 
-    The refusal is sent here rather than raised, so that it does not depend on how the program
-    behind the gate handles an error while reading; whatever it sends afterwards is dropped.
+    Before the program has begun its answer, the gate answers 413 itself rather than raising, so
+    that the refusal does not depend on how the program handles an error while reading, and drops
+    whatever the program sends afterwards. Once the program has begun, its answer is left to
+    finish and only the body ends.
     """
     received = 0
     started = False
     refused = False
+    cut = False
 
     async def wrapped_send(message: Message) -> None:
         nonlocal started
@@ -105,16 +107,17 @@ def _capped(scope: Scope, receive: Receive, send: Send, limit: int) -> tuple[Rec
         await send(message)
 
     async def wrapped_receive() -> Message:
-        nonlocal received, refused
-        if refused:
+        nonlocal received, refused, cut
+        if cut:
             return {"type": "http.disconnect"}
         message = await receive()
         if message["type"] == "http.request":
             received += len(message.get("body", b""))
             if received > limit:
                 if not started:
-                    await _refuse(413, TOO_LARGE)(scope, receive, send)
-                refused = True
+                    await refuse(413, TOO_LARGE)(scope, receive, send)
+                    refused = True
+                cut = True
                 return {"type": "http.disconnect"}
         return message
 
@@ -128,33 +131,32 @@ class GrantGate:
         self._explained: set[str] = set()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        send = _no_store(send)
         request = Request(scope)
         state = request.app.state
         proxy: ProxySettings | None = state.proxy
-        if proxy is not None and _named(_user_values(scope, proxy.header)):
+        if proxy is not None and named(user_values(scope, proxy.header)):
             detail = PROXY_IDENTITY.format(header=proxy.header)
-            await _refuse(400, detail, code="proxy_identity")(scope, receive, send)
+            await refuse(400, detail, code="proxy_identity")(scope, receive, send)
             return
         if SESSION_COOKIE in request.cookies:
-            await _refuse(401, USE_BEARER, code="use_bearer")(scope, receive, send)
+            await refuse(401, USE_BEARER, code="use_bearer")(scope, receive, send)
             return
-        foreign = _foreign_origin(request)
+        foreign = foreign_origin(request)
         if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
             foreign = FROM_ANOTHER_SITE
         if foreign is not None:
             if foreign not in self._explained:
                 self._explained.add(foreign)
                 logger.warning(foreign)
-            await _refuse(403, CROSS_SITE)(scope, receive, send)
+            await refuse(403, CROSS_SITE)(scope, receive, send)
             return
         # Before the token is looked up, so that an oversized request costs no database read.
-        if _declared_too_large(request):
-            await _refuse(413, TOO_LARGE)(scope, receive, send)
+        if declared_too_large(request, MAX_BODY_BYTES):
+            await refuse(413, TOO_LARGE)(scope, receive, send)
             return
         token = _token(scope)
         if token is None:
-            refusal = _refuse(401, TOKEN_NEEDED, headers={"www-authenticate": "Bearer"})
+            refusal = refuse(401, TOKEN_NEEDED, headers={"www-authenticate": "Bearer"})
             await refusal(scope, receive, send)
             return
         listener: Audience = scope[LISTENER_KEY]
@@ -166,11 +168,11 @@ class GrantGate:
                 )
         except SQLAlchemyError as error:
             logger.warning("A token could not be checked (%s).", error.__class__.__name__)
-            await _refuse(503, UNCHECKED)(scope, receive, send)
+            await refuse(503, UNCHECKED)(scope, receive, send)
             return
         if grant is None:
             headers = {"www-authenticate": 'Bearer error="invalid_token"'}
-            await _refuse(401, TOKEN_REFUSED, headers=headers)(scope, receive, send)
+            await refuse(401, TOKEN_REFUSED, headers=headers)(scope, receive, send)
             return
         await self._admitted(grant, now_ms, scope, receive, send)
 
@@ -182,8 +184,8 @@ class GrantGate:
         if wait_ms:
             # Rounded up, so that a program waiting as told is admitted.
             headers = {"retry-after": str(-(-wait_ms // 1000))}
-            await _refuse(429, TOO_MANY, headers=headers)(scope, receive, send)
+            await refuse(429, TOO_MANY, headers=headers)(scope, receive, send)
             return
         scope.setdefault("state", {})["grant"] = grant
-        receive, send = _capped(scope, receive, send, MAX_BODY_BYTES)
+        receive, send = capped(scope, receive, send, MAX_BODY_BYTES)
         await self.app(scope, receive, send)

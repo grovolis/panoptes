@@ -208,6 +208,16 @@ async def test_the_last_address_is_written_with_the_last_use(engine: AsyncEngine
     assert found is not None and found.last_address == latest
 
 
+@pytest.mark.parametrize("given", ["unknown", "not an address", "192.0.2.10:443", ""])
+async def test_an_address_that_is_not_one_is_kept_as_none(engine: AsyncEngine, given: str) -> None:
+    _, token = await _grant(engine)
+    async with engine.begin() as conn:
+        await conn.execute(update(grants).values(last_address="192.0.2.9"))
+        found = await grant_for_bearer(conn, token, "lan", T + 10, address=given)
+    assert found is not None and found.last_address is None
+    assert (await list_grants_now(engine))[0].last_address is None
+
+
 async def test_a_revoked_grant_is_not_found_and_its_tokens_are_gone(engine: AsyncEngine) -> None:
     grant, token = await _grant(engine)
     other, other_token = await _grant(engine, "Desktop agent")

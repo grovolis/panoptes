@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Paths under `/mcp`, `/oauth/` and `/.well-known/`, whatever their case, are answered with 404 rather than the web app's page, and the web app's interface refuses a request that carries a bearer token.
+- `/mcp` asks for a token (401) rather than showing the web app's page, and `/mcp/`, other cases of it and paths under `/oauth/` and `/.well-known/` are answered with 404. The web app's interface refuses a request whose authorisation header carries a Panoptes token, and ignores any other authorisation header, as before.
 - Redaction also hides tokens shaped like those Panoptes will issue to programs: `pno_`, `pna_`, `pnr_` or `pnc_` followed by 43 letters, digits, hyphens or underscores, wherever they appear in a line. Log lines read after the upgrade are stored and sent with such a token replaced by the redaction marker.
 - A redesigned web app. The pages sit in a sidebar, with what needs you counted beside Issues and the suggestions waiting beside Learning.
 - The overview draws what is happening on each host as a timeline of the last 24 hours or of the week from midnight six days back, in place of the hosts' lanes and the funnel: a bar for each issue that needs you, is still going on or was alerted on, the windows of maintenance, and the lines read and sent to the model in each hour. Choosing a bar shows the issue beside it. Handled today lists the windows of maintenance and the alerts whose issues have all resolved since, and says when an alert never reached you.

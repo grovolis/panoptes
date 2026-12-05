@@ -5,6 +5,7 @@ log, says what it is; the redaction rules know the four prefixes. Only the hash 
 stored, as `sessions.token_hash` makes it.
 """
 
+import re
 import secrets
 from enum import StrEnum
 from typing import Literal
@@ -17,6 +18,10 @@ OWNER_PREFIX = "pno_"
 ACCESS_PREFIX = "pna_"
 REFRESH_PREFIX = "pnr_"
 CODE_PREFIX = "pnc_"
+
+# Any of the four, as `_token` makes them: the prefix and `secrets.token_urlsafe(32)`'s 43
+# characters. The redaction rule in `pipeline/redaction/shapes.py` is the same shape.
+_TOKEN = re.compile(r"pn[oarc]_[A-Za-z0-9_-]{43}")
 
 
 class Scope(StrEnum):
@@ -39,6 +44,11 @@ def parse_scopes(text: str) -> frozenset[Scope]:
 
 def _token(prefix: str) -> str:
     return prefix + secrets.token_urlsafe(32)
+
+
+def carries_token(text: str) -> bool:
+    """Whether a Panoptes token appears anywhere in the text."""
+    return _TOKEN.search(text) is not None
 
 
 def new_owner_token() -> str:
