@@ -5,8 +5,9 @@ import asyncio
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from panoptes.db import schema
 from panoptes.db.schema import mcp_audit
-from panoptes.store.audit import KEEP_ACTS, KEEP_MS, MAX_REFUSALS, MAX_ROWS, Entry, record
+from panoptes.store.audit import KEEP_MS, MAX_REFUSALS, MAX_ROWS, Entry, record
 
 NOW = 1_800_000_000_000
 
@@ -112,23 +113,14 @@ async def test_a_flood_of_calls_never_removes_a_recent_refusal(engine: AsyncEngi
     assert sum(r.outcome == "ok" for r in found) == MAX_ROWS - MAX_REFUSALS
 
 
-async def test_calls_lose_reads_first_and_never_the_newest_acts(engine: AsyncEngine) -> None:
+async def test_calls_lose_reads_first(engine: AsyncEngine) -> None:
     acts = MAX_ROWS - MAX_REFUSALS - 100
     await fill_rows(engine, [("note_issue", "ok")] * acts + [("overview", "ok")] * 100)
     async with engine.begin() as conn:
         for _ in range(100):
             await record(conn, entry("ok", tool="note_issue"), reads=READS)
     found = await rows_of(engine)
-    # The reads went first, as far as the calls' share needs.
     assert sum(r.tool == "overview" for r in found) == 0
-    assert len(found) == MAX_ROWS - MAX_REFUSALS
-    async with engine.begin() as conn:
-        for _ in range(KEEP_ACTS + 10):
-            await record(conn, entry("ok", tool="overview"), reads=READS)
-    found = await rows_of(engine)
-    # Then the oldest acts, but never the newest of them, even before newer reads.
-    acts_kept = [r for r in found if r.tool == "note_issue"]
-    assert len(acts_kept) >= KEEP_ACTS
     assert len(found) == MAX_ROWS - MAX_REFUSALS
 
 
@@ -155,3 +147,34 @@ async def test_the_ceiling_holds_under_concurrent_inserts(engine: AsyncEngine) -
     found = await rows_of(engine)
     assert len(found) == MAX_ROWS
     assert sum(r.outcome != "ok" for r in found) == MAX_REFUSALS
+
+
+async def test_a_grant_flooding_refusals_loses_its_own_and_spares_another_s(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        for grant in (1, 2):
+            await conn.execute(
+                sa.insert(schema.grants).values(
+                    id=grant,
+                    kind="token",
+                    name=f"grant {grant}",
+                    scopes="read",
+                    privacy="standard",
+                    audience="lan",
+                    created_ms=NOW,
+                    expires_ms=NOW + 1,
+                )
+            )
+        # The other grant's refusals are the oldest, and some of them are busy.
+        for n in range(10):
+            await record(
+                conn,
+                entry("refused", grant_id=2, at_ms=NOW - 1_000 + n, error_code="busy"),
+                reads=READS,
+            )
+        for _ in range(2_000):
+            await record(conn, entry("refused", grant_id=1), reads=READS)
+    found = await rows_of(engine)
+    assert sum(r.grant_id == 2 for r in found) == 10
+    assert len(found) == MAX_REFUSALS
