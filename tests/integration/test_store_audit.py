@@ -1,13 +1,12 @@
 """The record of programs' calls: kept for its age, held to its ceiling on every insert."""
 
 import asyncio
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.db.schema import mcp_audit
-from panoptes.store.audit import KEEP_MS, KEEP_REFUSALS, MAX_ROWS, Entry, record
+from panoptes.store.audit import KEEP_ACTS, KEEP_MS, MAX_REFUSALS, MAX_ROWS, Entry, record
 
 NOW = 1_800_000_000_000
 
@@ -78,63 +77,75 @@ async def fill_rows(engine: AsyncEngine, rows: list[tuple[str, str]]) -> None:
         )
 
 
-async def test_past_the_ceiling_reads_go_first_then_other_calls_then_old_refusals(
-    engine: AsyncEngine,
-) -> None:
-    rows = (
-        [("note_issue", "ok")] * 2
-        + [("overview", "refused")] * (KEEP_REFUSALS + 3)
-        + [("overview", "ok")] * 2
+async def test_a_flood_of_refusals_never_removes_a_call(engine: AsyncEngine) -> None:
+    await fill_rows(
+        engine, [("note_issue", "ok"), ("overview", "ok")] * 10 + [("get", "refused")] * 990
     )
-    rows += [("note_issue", "ok")] * (MAX_ROWS - len(rows))
-    await fill_rows(engine, rows)
+    async with engine.begin() as conn:
+        for n in range(3 * MAX_REFUSALS):
+            code = "busy" if n % 3 == 0 else "scope"
+            await record(conn, entry("refused", tool="get", error_code=code), reads=READS)
+    found = await rows_of(engine)
+    assert sum(r.outcome == "ok" for r in found) == 20
+    assert sum(r.outcome != "ok" for r in found) == MAX_REFUSALS
 
-    async def insert_ok(times: int) -> None:
-        async with engine.begin() as conn:
-            for _ in range(times):
-                await record(conn, entry("ok", tool="note_issue"), reads=READS)
 
-    def counted(found: list[Any]) -> tuple[int, int, int]:
-        return (
-            sum(r.tool == "overview" and r.outcome == "ok" for r in found),
-            sum(r.outcome == "refused" for r in found),
-            len(found),
+async def test_refusals_lose_their_oldest_busy_rows_first(engine: AsyncEngine) -> None:
+    await fill_rows(engine, [("mcp", "refused")] * 2 + [("get", "invalid")] * (MAX_REFUSALS - 2))
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(mcp_audit).where(mcp_audit.c.tool == "mcp").values(error_code="busy")
         )
-
-    await insert_ok(2)
-    # The two calls of a read went first.
-    assert counted(await rows_of(engine)) == (0, KEEP_REFUSALS + 3, MAX_ROWS)
-    await insert_ok(3)
+        await record(conn, entry("refused", tool="get", error_code="scope"), reads=READS)
     found = await rows_of(engine)
-    # Then the oldest other calls, before any refusal, however old.
-    assert counted(found) == (0, KEEP_REFUSALS + 3, MAX_ROWS)
-    assert [r.at_ms for r in found[:2]] == [NOW - 100_000 + 2, NOW - 100_000 + 3]
+    assert len(found) == MAX_REFUSALS
+    assert [r.tool for r in found].count("mcp") == 1
 
 
-async def test_a_record_of_refusals_loses_the_oldest_beyond_the_newest_kept(
-    engine: AsyncEngine,
-) -> None:
-    await fill_rows(engine, [("get", "refused")] * MAX_ROWS)
+async def test_a_flood_of_calls_never_removes_a_recent_refusal(engine: AsyncEngine) -> None:
+    await fill_rows(engine, [("get", "refused")] * 50 + [("overview", "ok")] * (MAX_ROWS - 50))
     async with engine.begin() as conn:
-        await record(conn, entry("ok", tool="get"), reads=READS)
+        for _ in range(2_000):
+            await record(conn, entry("ok", tool="overview"), reads=READS)
     found = await rows_of(engine)
-    assert len(found) == MAX_ROWS
+    assert sum(r.outcome == "refused" for r in found) == 50
+    assert sum(r.outcome == "ok" for r in found) == MAX_ROWS - MAX_REFUSALS
+
+
+async def test_calls_lose_reads_first_and_never_the_newest_acts(engine: AsyncEngine) -> None:
+    acts = MAX_ROWS - MAX_REFUSALS - 100
+    await fill_rows(engine, [("note_issue", "ok")] * acts + [("overview", "ok")] * 100)
+    async with engine.begin() as conn:
+        for _ in range(100):
+            await record(conn, entry("ok", tool="note_issue"), reads=READS)
+    found = await rows_of(engine)
+    # The reads went first, as far as the calls' share needs.
+    assert sum(r.tool == "overview" for r in found) == 0
+    assert len(found) == MAX_ROWS - MAX_REFUSALS
+    async with engine.begin() as conn:
+        for _ in range(KEEP_ACTS + 10):
+            await record(conn, entry("ok", tool="overview"), reads=READS)
+    found = await rows_of(engine)
+    # Then the oldest acts, but never the newest of them, even before newer reads.
+    acts_kept = [r for r in found if r.tool == "note_issue"]
+    assert len(acts_kept) >= KEEP_ACTS
+    assert len(found) == MAX_ROWS - MAX_REFUSALS
+
+
+async def test_the_entry_just_kept_is_never_the_one_dropped(engine: AsyncEngine) -> None:
+    await fill_rows(engine, [("get", "refused")] * MAX_REFUSALS)
+    async with engine.begin() as conn:
+        await record(conn, entry("refused"), reads=READS)
+    found = await rows_of(engine)
+    assert len(found) == MAX_REFUSALS
+    assert found[-1].at_ms == NOW
     assert found[0].at_ms == NOW - 100_000 + 1
-    assert found[-1].outcome == "ok"
-
-
-async def test_the_newest_refusals_survive_any_number_of_calls(engine: AsyncEngine) -> None:
-    await fill_rows(engine, [("get", "ok")] * (MAX_ROWS - 5) + [("get", "invalid")] * 5)
-    async with engine.begin() as conn:
-        for _ in range(2 * MAX_ROWS // 10):
-            await record(conn, entry("ok", tool="get"), reads=frozenset({"get"}))
-    found = await rows_of(engine)
-    assert len(found) == MAX_ROWS
-    assert sum(r.outcome == "invalid" for r in found) == 5
 
 
 async def test_the_ceiling_holds_under_concurrent_inserts(engine: AsyncEngine) -> None:
-    await fill_rows(engine, [("get", "ok")] * MAX_ROWS)
+    await fill_rows(
+        engine, [("get", "ok")] * (MAX_ROWS - MAX_REFUSALS) + [("get", "refused")] * MAX_REFUSALS
+    )
 
     async def one(n: int) -> None:
         async with engine.begin() as conn:
@@ -143,14 +154,4 @@ async def test_the_ceiling_holds_under_concurrent_inserts(engine: AsyncEngine) -
     await asyncio.gather(*(one(n) for n in range(20)))
     found = await rows_of(engine)
     assert len(found) == MAX_ROWS
-    assert sum(r.outcome == "refused" for r in found) == 10
-
-
-async def test_the_entry_just_kept_is_never_the_one_dropped(engine: AsyncEngine) -> None:
-    await fill(engine, ["ok"] * MAX_ROWS)
-    async with engine.begin() as conn:
-        await record(conn, entry("refused"))
-    found = await rows_of(engine)
-    assert len(found) == MAX_ROWS
-    assert found[-1].outcome == "refused"
-    assert found[0].at_ms == NOW - 1_000 + 1
+    assert sum(r.outcome != "ok" for r in found) == MAX_REFUSALS

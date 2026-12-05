@@ -58,6 +58,8 @@ class GrantRates:
         self._window_ms = window_ms
         self._most = most
         self._calls: OrderedDict[int, deque[int]] = OrderedDict()
+        # The grants over their limit that have been told so, until they are admitted again.
+        self._told: set[int] = set()
 
     def admit(self, grant_id: int, now_ms: int) -> int:
         """Count one call and return 0, or return how long until the grant may call again."""
@@ -67,11 +69,21 @@ class GrantRates:
         # Newest last, so that the grants seen least lately go first when there are too many.
         self._calls[grant_id] = calls
         while len(self._calls) > self._most:
-            self._calls.popitem(last=False)
+            forgotten, _ = self._calls.popitem(last=False)
+            self._told.discard(forgotten)
         if len(calls) >= self._limit:
             return calls[0] + self._window_ms - now_ms
         calls.append(now_ms)
+        self._told.discard(grant_id)
         return 0
+
+    def first_over(self, grant_id: int) -> bool:
+        """Whether this is the first refusal of the grant since it was last admitted: the one
+        the record keeps, so that a program hammering the hub writes one row, not one a call."""
+        if grant_id in self._told:
+            return False
+        self._told.add(grant_id)
+        return True
 
 
 def _token(scope: Scope) -> str | None:
@@ -185,15 +197,22 @@ class GrantGate:
         if wait_ms:
             # Rounded up, so that a program waiting as told is admitted.
             headers = {"retry-after": str(-(-wait_ms // 1000))}
-            # Recorded, since the grant is known: the gate's other refusals come before one is.
-            await audit(
-                scope["app"].state.engine,
-                grant=grant,
-                tool=AT_THE_GATE,
-                outcome="refused",
-                now_ms=now_ms,
-                code="busy",
-            )
+            # Recorded, since the grant is known (the gate's other refusals come before one is),
+            # once in each window, and never at the cost of the refusal itself.
+            if rates.first_over(grant.id):
+                try:
+                    await audit(
+                        scope["app"].state.engine,
+                        grant=grant,
+                        tool=AT_THE_GATE,
+                        outcome="refused",
+                        now_ms=now_ms,
+                        code="busy",
+                    )
+                except SQLAlchemyError as error:
+                    logger.warning(
+                        "A refusal could not be recorded (%s).", error.__class__.__name__
+                    )
             await refuse(429, TOO_MANY, headers=headers)(scope, receive, send)
             return
         scope.setdefault("state", {})["grant"] = grant

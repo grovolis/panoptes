@@ -436,6 +436,16 @@ def test_the_limit_forgets_the_oldest_grants_first() -> None:
     assert rates.admit(1, 4) == 0
 
 
+def test_a_grant_is_told_it_went_over_once_in_each_window() -> None:
+    rates = GrantRates(limit=1, window_ms=60_000)
+    assert rates.admit(1, 0) == 0
+    assert rates.admit(1, 1) and rates.first_over(1)
+    assert rates.admit(1, 2) and not rates.first_over(1)
+    # Admitted again, the next time it goes over starts another window.
+    assert rates.admit(1, 60_000) == 0
+    assert rates.admit(1, 60_001) and rates.first_over(1)
+
+
 async def test_the_last_address_is_the_clients(
     client: AsyncClient, program: Program, engine: AsyncEngine, token: str
 ) -> None:

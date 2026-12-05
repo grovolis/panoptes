@@ -19,12 +19,14 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, StrictInt
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message
 
 import panoptes
 from accounts import Clock
 from fakes.mcp_client import connect
+from panoptes.api import grant_gate
 from panoptes.api.app import create_app
 from panoptes.api.grant_gate import CALLS_PER_MINUTE, MAX_BODY_BYTES
 from panoptes.auth.grants import Scope
@@ -902,7 +904,7 @@ async def test_a_subclass_of_a_contract_result_fails_the_call(
     assert row.outcome == "failed"
 
 
-async def test_a_grant_over_its_rate_is_recorded_as_refused_busy(
+async def test_a_grant_over_its_rate_is_recorded_once_in_the_window(
     http: AsyncClient, engine: AsyncEngine, clock: Clock
 ) -> None:
     grant, token = await make_grant(engine, clock, Scope.READ)
@@ -910,8 +912,30 @@ async def test_a_grant_over_its_rate_is_recorded_as_refused_busy(
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     for _ in range(CALLS_PER_MINUTE):
         assert (await http.post("/mcp", json=body, headers=headers)).status_code == 200
-    assert (await http.post("/mcp", json=body, headers=headers)).status_code == 429
+    for _ in range(1_000):
+        assert (await http.post("/mcp", json=body, headers=headers)).status_code == 429
     rows = await audited(engine)
     assert [(r.grant_id, r.tool, r.outcome, r.error_code) for r in rows] == [
         (grant.id, "mcp", "refused", "busy")
     ]
+
+
+async def test_a_grant_over_its_rate_is_refused_though_the_record_cannot_be_written(
+    http: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    for _ in range(CALLS_PER_MINUTE):
+        await http.post("/mcp", json=body, headers=headers)
+
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(grant_gate, "audit", broken)
+    assert (await http.post("/mcp", json=body, headers=headers)).status_code == 429
+    assert any("could not be recorded" in r.getMessage() for r in caplog.records)

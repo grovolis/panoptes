@@ -5,16 +5,18 @@ a program sent or a log said."""
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import and_, case, delete, func, insert, select
+from sqlalchemy import ColumnElement, case, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import mcp_audit
 
 KEEP_MS = 90 * 86_400_000
 MAX_ROWS = 10_000
-# The newest refusals are kept whatever else comes, so that a program refused over and over is
-# still on the record however many calls follow.
-KEEP_REFUSALS = 1_000
+# Refusals and calls are kept apart, so that a flood of either never pushes out the other.
+MAX_REFUSALS = 1_000
+MAX_CALLS = MAX_ROWS - MAX_REFUSALS
+# The newest calls that changed something are kept whatever reads come after them.
+KEEP_ACTS = 500
 
 
 @dataclass(frozen=True)
@@ -29,9 +31,10 @@ class Entry:
 
 
 async def record(conn: AsyncConnection, entry: Entry, *, reads: Collection[str] = ()) -> None:
-    """Keeps `entry`, then holds the record to its age and its ceiling. Past the ceiling the
-    oldest calls of the tools in `reads` go first, which say least, then the oldest other calls,
-    then the oldest refusals beyond the newest `KEEP_REFUSALS`; never the row just kept."""
+    """Keeps `entry`, then holds the record to its age and its share of the ceiling: refusals
+    (anything but `ok`) to `MAX_REFUSALS`, the oldest `busy` ones first; calls to `MAX_CALLS`,
+    the oldest of the tools in `reads` first, which say least, and never the newest `KEEP_ACTS`
+    of the others. Never the row just kept."""
     a = mcp_audit.c
     added = (
         await conn.execute(
@@ -49,18 +52,43 @@ async def record(conn: AsyncConnection, entry: Entry, *, reads: Collection[str] 
         )
     ).scalar_one()
     await conn.execute(delete(mcp_audit).where(a.at_ms < entry.at_ms - KEEP_MS))
-    over = (await conn.execute(select(func.count()).select_from(mcp_audit))).scalar_one() - MAX_ROWS
+    called = a.outcome == "ok"
+    if entry.outcome == "ok":
+        read = a.tool.in_(list(reads))
+        newest_acts = select(a.id).where(called, ~read).order_by(a.id.desc()).limit(KEEP_ACTS)
+        await _hold(
+            conn,
+            bucket=called,
+            most=MAX_CALLS,
+            added=added,
+            order=case((read, 0), else_=1),
+            spared=a.id.not_in(newest_acts),
+        )
+    else:
+        await _hold(
+            conn,
+            bucket=~called,
+            most=MAX_REFUSALS,
+            added=added,
+            order=case((a.error_code == "busy", 0), else_=1),
+        )
+
+
+async def _hold(
+    conn: AsyncConnection,
+    *,
+    bucket: ColumnElement[bool],
+    most: int,
+    added: int,
+    order: ColumnElement[int],
+    spared: ColumnElement[bool] | None = None,
+) -> None:
+    """Holds the rows of one bucket to `most`, its oldest going first in `order`, never the row
+    just kept nor any `spared` excludes."""
+    a = mcp_audit.c
+    over = (await conn.execute(select(func.count()).where(bucket))).scalar_one() - most
     if over <= 0:
         return
-    newest_refusals = (
-        select(a.id).where(a.outcome != "ok").order_by(a.id.desc()).limit(KEEP_REFUSALS)
-    )
-    called = a.outcome == "ok"
-    order = case((and_(called, a.tool.in_(list(reads))), 0), (called, 1), else_=2)
-    oldest = (
-        select(a.id)
-        .where(a.id != added, a.id.not_in(newest_refusals))
-        .order_by(order, a.id)
-        .limit(over)
-    )
+    kept = [a.id != added] if spared is None else [a.id != added, spared]
+    oldest = select(a.id).where(bucket, *kept).order_by(order, a.id).limit(over)
     await conn.execute(delete(mcp_audit).where(a.id.in_(oldest)))
