@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Where it hurts counted one hour too many in today's cell in a time zone half an hour or three quarters of an hour off UTC, such as India's or Nepal's, so trouble seen in every hour so far never read as all day, and a service with trouble every day never read as every day this month.
+- Where it hurts says that trouble seen in every hour of today so far went on "since midnight", not "all day", which just after midnight was a few minutes.
 
 ## [0.1.0] - 2026-12-03
 

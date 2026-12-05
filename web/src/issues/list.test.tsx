@@ -1537,13 +1537,34 @@ test("where it hurts names the service to watch and draws a service a row and a 
   const steady = within(ledger).getAllByRole("button", {
     name: /^bluetooth proxy on Home Assistant, .*: on and off all day, warning at worst$/,
   });
-  expect(steady).toHaveLength(30);
+  // Every earlier day was all day; today is not over, so it says since when.
+  expect(steady).toHaveLength(29);
+  expect(
+    within(ledger).getByRole("button", {
+      name: /^bluetooth proxy on Home Assistant, .*: on and off since midnight, warning at worst$/,
+    }),
+  ).toBeInTheDocument();
   expect(steady[0]?.className).toContain("l2");
   expect(
     within(ledger).getByRole("button", {
       name: /^runner-2 on build-1, .*: maintenance only$/,
     }).className,
   ).toContain("mnt");
+});
+
+test("just after midnight, an issue seen in today's one hour is on and off since midnight, not all day", async () => {
+  pinClock(new Date(2026, 11, 3, 0, 10).getTime());
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  const today = await within(ledger).findByRole("button", {
+    name: /^postgres on db-1, .*: on and off since midnight, observation at worst, needs you$/,
+  });
+  fireEvent.click(today);
+  const day = screen.getByRole("complementary", { name: "postgres on db-1" });
+  expect(
+    within(day).getByText(/On and off since midnight/),
+  ).toBeInTheDocument();
+  expect(within(day).queryByText(/all day/)).toBeNull();
 });
 
 test("a day of where it hurts opens what happened then, and closes with Escape", async () => {
