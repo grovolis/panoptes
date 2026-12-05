@@ -270,6 +270,8 @@ def create_app(
     # What the routes that change a source tell, so that the change applies without a restart.
     app.state.live_sources = LiveSources(engine, box, settings.docker_host)
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
+    # Programs' reads of logs, held while each is processed too; see `mcp/tools/logs.py`.
+    app.state.mcp_log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     app.state.grant_rates = GrantRates()

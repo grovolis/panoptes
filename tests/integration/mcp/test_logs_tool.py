@@ -3,6 +3,9 @@ and cuts lines, how it shares the logs view's slots, what it hides and what it r
 
 import asyncio
 import json
+import re
+import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -24,7 +27,8 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.mcp.present import ERROR_BYTES, LOGS_BYTES, size_of
-from panoptes.mcp.tools.logs import LINE_BYTES, _cut
+from panoptes.mcp.tools.logs import LINE_BYTES, LOG_TOOLS, _cut
+from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.sources.base import SourceUnreachable
 from panoptes.sources.docker import DockerSource
 from panoptes.store.grants import create_token_grant
@@ -192,7 +196,11 @@ async def test_a_line_is_cut_at_one_kib_only_once_redacted_whole(hub: Hub) -> No
     assert not any(HELD[:n] in text for n in range(6, len(HELD) + 1))
 
 
-async def test_long_lines_in_number_stay_within_the_budget(hub: Hub) -> None:
+async def test_long_lines_in_number_stay_within_the_budget(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bounded by bytes here, not by time, however slow the machine running the test.
+    monkeypatch.setattr("panoptes.mcp.tools.logs.PROCESS_CPU_S", 60.0)
     for n in range(200):
         hub.log(10 * MIN - n * 100, f"{word(n)} " + "lorem ipsum " * 1_365)
     structured, summary = await hub.read(await hub.token(Scope.LOGS), limit=100)
@@ -201,7 +209,30 @@ async def test_long_lines_in_number_stay_within_the_budget(hub: Hub) -> None:
     assert all(len(text.encode()) <= 1024 for text in texts(structured))
     assert all(line["truncated"] for line in structured["lines"])
     assert len(structured["lines"]) + structured["omitted"] == 200
+    assert "spent" not in structured
     assert size_of(structured, summary) <= LOGS_BYTES
+
+
+class Gated:
+    """A source whose reads wait until the test opens the gate, counting those waiting."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.gate = asyncio.Event()
+        self.waiting = 0
+
+    async def read_logs(self, *args: Any, **kwargs: Any) -> Any:
+        self.waiting += 1
+        await self.gate.wait()
+        return await self.inner.read_logs(*args, **kwargs)
+
+
+async def until(condition: Any) -> None:
+    for _ in range(1_000):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("The condition never held.")
 
 
 @pytest.mark.parametrize("holders", [("web", "web"), ("mcp", "web")])
@@ -209,8 +240,9 @@ async def test_a_third_read_at_once_is_busy_whoever_asks(
     hub: Hub, account: Owner, monkeypatch: pytest.MonkeyPatch, holders: tuple[str, str]
 ) -> None:
     monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.05)
-    hub.log(MIN, "slow line")
-    hub.fake.slow = 0.5
+    hub.log(MIN, "held line")
+    gated = Gated(hub.app.state.sources[hub.source_id])
+    hub.app.state.sources[hub.source_id] = gated
     token = await hub.token(Scope.LOGS)
     transport = ASGITransport(app=hub.app)
     async with AsyncClient(transport=transport, base_url="http://test") as web:
@@ -223,18 +255,45 @@ async def test_a_third_read_at_once_is_busy_whoever_asks(
             return (await hub.call(token)).is_error
 
         held = [asyncio.create_task(web_read() if h == "web" else mcp_read()) for h in holders]
-        for _ in range(200):
-            if hub.app.state.log_reads.locked():
-                break
-            await asyncio.sleep(0.01)
+        await until(lambda: gated.waiting == 2)
         assert hub.app.state.log_reads.locked()
         structured, summary = await hub.read(token)
         assert structured["code"] == "busy"
         assert summary == "Too many log reads at once. Try again in a moment."
         assert (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code == 503
-        hub.fake.slow = 0
+        gated.gate.set()
         done = await asyncio.gather(*held)
     assert done == [200 if h == "web" else False for h in holders]
+
+
+async def test_no_more_than_two_reads_are_processed_at_once(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from panoptes.api import logs as view
+
+    hub.log(MIN, "started")
+    token = await hub.token(Scope.LOGS)
+    real = view._matching
+    lock = threading.Lock()
+    now = [0]
+    most = [0]
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.2)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            with lock:
+                now[0] -= 1
+
+    monkeypatch.setattr(view, "_matching", slow)
+    results = await asyncio.gather(*(hub.call(token) for _ in range(8)))
+    refused = [parts(result)[0].get("code") for result in results if result.is_error]
+    assert most[0] <= 2
+    assert len(refused) == 6 and set(refused) == {"busy"}
 
 
 async def test_processing_stops_at_its_time_and_says_older_lines_went(
@@ -376,3 +435,98 @@ def test_a_cut_line_stays_within_its_bytes_though_cleaning_it_again_adds_to_it()
     text = _cut("q" * 4_000, clean)
     assert len(clean(text).encode()) <= LINE_BYTES
     assert _cut("short", clean) == "short"
+
+
+def test_grep_is_never_empty() -> None:
+    (spec,) = LOG_TOOLS
+    assert spec.input_schema["properties"]["grep"]["minLength"] == 1
+
+
+async def test_a_pattern_is_the_grant_s_own_alias_of_its_fingerprint(hub: Hub) -> None:
+    hub.log(MIN, "connection refused by peer")
+    one, two = await hub.token(Scope.LOGS), await hub.token(Scope.LOGS, privacy="strict")
+    first = (await hub.read(one))[0]["lines"][0]["pattern"]
+    assert (await hub.read(one))[0]["lines"][0]["pattern"] == first
+    other = (await hub.read(two))[0]["lines"][0]["pattern"]
+    assert re.fullmatch(r"pattern-[0-9a-f]{8}", first) and first != other
+    # The unkeyed fingerprint would let a guess of the stream's name be checked offline.
+    for key in ("name:app", "name:nginx"):
+        guess = fingerprint(hub.source_id, key, template("connection refused by peer"))
+        assert guess not in (first, other) and guess[:8] not in first + other
+
+
+async def test_a_source_turned_off_is_not_found(hub: Hub) -> None:
+    async with hub.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == hub.source_id)
+            .values(enabled=False)
+        )
+    structured, summary = await hub.read(await hub.token(Scope.LOGS))
+    assert structured["code"] == "not_found"
+    assert summary == f"Stream {hub.stream_id}'s source is not read now."
+
+
+async def test_under_strict_a_name_across_the_cut_is_hidden_whole(
+    settings: Settings, engine: AsyncEngine, clock: Clock, box: SecretBox
+) -> None:
+    async for hub in make_hub(settings, engine, clock, box, HOST, STREAM):
+        hub.log(MIN, "w " * 508 + f"{HOST}.{STREAM} " + "and more " * 50)
+        structured, _ = await hub.read(await hub.token(Scope.LOGS, privacy="strict"))
+        text = texts(structured)[0]
+        assert not any(part in text for part in (HOST[:4], STREAM[:4]))
+
+
+async def watch(stop: asyncio.Event, gaps: list[float]) -> None:
+    """How long each wait of 5 ms took, until `stop`: a long one is the event loop held."""
+    last = time.perf_counter()
+    while not stop.is_set():
+        await asyncio.sleep(0.005)
+        now = time.perf_counter()
+        gaps.append(now - last)
+        last = now
+
+
+async def test_the_event_loop_is_not_held_by_a_read_among_many_names(
+    settings: Settings, engine: AsyncEngine, clock: Clock, box: SecretBox
+) -> None:
+    async for hub in make_hub(settings, engine, clock, box, "nas", "app"):
+        seed = Seed(engine, clock.now_ms)
+        for n in range(1_000):
+            await seed.stream(hub.source_id, f"svc{n}")
+        for n in range(20):
+            hub.log(10 * MIN - n * 100, f"{word(n)} " + "lorem ipsum " * 1_365)
+        token = await hub.token(Scope.LOGS, privacy="strict")
+        gaps: list[float] = []
+        stop = asyncio.Event()
+        watcher = asyncio.create_task(watch(stop, gaps))
+        structured, _ = await hub.read(token)
+        stop.set()
+        await watcher
+        assert structured["lines"]
+        assert max(gaps) < 0.5
+
+
+async def test_folding_and_cutting_are_done_off_the_event_loop(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import panoptes.mcp.tools.logs as tool
+
+    real = tool._cut
+
+    def slow(text: str, clean: Any) -> str:
+        time.sleep(0.05)
+        return real(text, clean)
+
+    monkeypatch.setattr(tool, "_cut", slow)
+    monkeypatch.setattr(tool, "PROCESS_CPU_S", 60.0)
+    for n in range(10):
+        hub.log(MIN - n * 100, f"step {word(n)} done")
+    gaps: list[float] = []
+    stop = asyncio.Event()
+    watcher = asyncio.create_task(watch(stop, gaps))
+    structured, _ = await hub.read(await hub.token(Scope.LOGS))
+    stop.set()
+    await watcher
+    assert len(structured["lines"]) == 10
+    assert max(gaps) < 0.25

@@ -158,7 +158,7 @@ def _stream_events(
 
 
 @dataclass(frozen=True)
-class _Line:
+class Line:
     ts_ns: int
     stderr: bool
     level: int | None
@@ -174,7 +174,7 @@ class StreamRead:
     """The lines a read found, each with what became of it, and what is known of the read."""
 
     source_id: int
-    found: list[_Line]
+    found: list[Line]
     made: list[dict[str, Any]]
     stored: Stored
     # Where the next tail reads from: past every line read, shown or filtered out.
@@ -184,8 +184,10 @@ class StreamRead:
     skipped: bool
     # Some lines were judged without the owner's pattern rules, which ran out of time.
     rules_cut_short: bool
-    # Whether the time allowed for the read's processing ran out before its oldest lines.
+    # Whether the time allowed for the read's processing ran out before its oldest lines, and how
+    # much of it the read spent.
     spent: bool = False
+    cpu_used_s: float = 0.0
 
 
 def _matching(
@@ -200,25 +202,28 @@ def _matching(
     levels: frozenset[int] | None = None,
     view: Callable[[str], str] | None = None,
     cpu_s: float | None = None,
-) -> tuple[list[_Line], bool, bool]:
+) -> tuple[list[Line], bool, bool, float]:
     """Every event that begins after `start_ns`, whose text as shown holds `query` and whose level
     is among `levels` when given, oldest first, each with its fingerprint; whether any were left
-    out at a cut; and whether `cpu_s` seconds of this thread's time ran out first.
+    out at a cut; whether `cpu_s` seconds of this thread's time ran out first; and how many it
+    spent.
 
-    The text shown is the redacted text passed through `view` when given. With `cpu_s`, events are
-    taken from the newest back, so that what time leaves out is the oldest.
+    The text shown is the redacted text passed through `view` when given. Joining the lines into
+    events counts against `cpu_s` but is not cut short by it; redacting and showing them is, the
+    events being taken from the newest back, so that what time leaves out is the oldest.
 
     With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
     stream's first event is left out, whatever it holds, and any that could be the rest of a
     private key block after it.
     """
+    began = time.thread_time()
+    deadline = None if cpu_s is None else began + cpu_s
     # Each output stream is joined on its own, so that a line on stdout cannot split a trace on
     # stderr, as in the pipeline.
     out, out_skipped = _stream_events(lines, False, max_line_bytes, drop_first=cut)
     err, err_skipped = _stream_events(lines, True, max_line_bytes, drop_first=cut)
     wanted = query.casefold()
-    found: list[_Line] = []
-    deadline = None if cpu_s is None else time.thread_time() + cpu_s
+    found: list[Line] = []
     spent = False
     merged = list(heapq.merge(out, err, key=lambda pair: pair[0].ts_ns))
     for event, stderr in reversed(merged):
@@ -238,9 +243,9 @@ def _matching(
             continue
         level = None if event.level is None else int(event.level)
         shape = shape_of(target.source_id, target.stream_key, text)
-        found.append(_Line(event.ts_ns, stderr, level, text, shape, shown))
+        found.append(Line(event.ts_ns, stderr, level, text, shape, shown))
     found.reverse()
-    return found, out_skipped or err_skipped, spent
+    return found, out_skipped or err_skipped, spent, time.thread_time() - began
 
 
 def _sampled(picked: list[int], shapes: list[str], limit: int) -> list[int]:
@@ -280,7 +285,7 @@ def _spread(positions: list[int], k: int) -> list[int]:
 
 
 def _made(
-    found: list[_Line], stored: Stored, *, new_from_ms: int
+    found: list[Line], stored: Stored, *, new_from_ms: int
 ) -> tuple[list[dict[str, Any]], bool]:
     """What became of each line found, and whether some were judged without the owner's pattern
     rules, which ran out of time."""
@@ -438,7 +443,8 @@ async def read_stream(
     """A stream's lines from its source, joined, redacted, matched and judged, for the logs view
     and for an assistant alike; refused with `LogsRefused`. It takes one of the hub's few read
     slots while it reads, whoever asks. `view` is the text as the reader is shown it, which
-    `query` is matched against; `cpu_s` bounds what joining and redacting may spend."""
+    `query` is matched against; `cpu_s` is what joining, redacting and showing may spend of the
+    worker thread's time, joining being counted but not cut short."""
     async with state.engine.connect() as conn:
         target = await log_target(conn, stream_id)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
@@ -474,7 +480,7 @@ async def read_stream(
     cut = window.cut or (context is not None and context.cut)
     # Joining, redacting and fingerprinting a full read takes long enough to hold up other
     # requests.
-    found, skipped, spent = await asyncio.to_thread(
+    found, skipped, spent, used = await asyncio.to_thread(
         _matching,
         joined,
         line_bytes,
@@ -496,7 +502,16 @@ async def read_stream(
         (line.ts_ns for line in lines), default=since_ns if until_ns is None else until_ns
     )
     return StreamRead(
-        target.source_id, found, made, stored, position, cut, skipped, rules_cut_short, spent
+        target.source_id,
+        found,
+        made,
+        stored,
+        position,
+        cut,
+        skipped,
+        rules_cut_short,
+        spent,
+        used,
     )
 
 

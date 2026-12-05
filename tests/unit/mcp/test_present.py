@@ -766,8 +766,13 @@ def test_the_names_a_text_is_checked_against_are_only_those_in_it() -> None:
     names = Names([f"svc-{n:04d}-worker" for n in range(5000)], [f"stream{n}" for n in range(5000)])
     text = ("error reading from upstream while svc-0042-worker waited on stream7 " * 200)[:16000]
     assert names.candidates(text) == ["svc-0042-worker", "stream7"]
-    # Text outside ASCII is matched without case beyond what lower gives, so it keeps every name.
-    assert len(names.candidates("\u212a" + text)) == 10_000
+    # Text outside ASCII is checked as it folds into ASCII under matching without case: the
+    # Kelvin sign is a k and the long s an s, and a cut's ellipsis is nothing to find.
+    assert names.candidates(text + "\u2026") == ["svc-0042-worker", "stream7"]
+    assert names.candidates("\u212a" + text) == ["svc-0042-worker", "stream7"]
+    folded = Names(["kiosk"], ["sshd"])
+    assert folded.candidates("\u212aio\u017fk and \u017f\u017fhd") == ["kiosk", "sshd"]
+    assert folded.candidates("K\u0130OSK") == ["kiosk"]
     aliases = Aliases(SecretBox(K), 1, 0)
     started = time.perf_counter()
     hidden = aliases.hide(text, names)

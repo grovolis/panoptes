@@ -3,7 +3,7 @@ import hmac
 import re
 
 from panoptes.crypto import SecretBox
-from panoptes.mcp.aliases import LABEL, Aliases
+from panoptes.mcp.aliases import LABEL, Aliases, Names
 
 K = bytes(range(32))
 OTHER = bytes(range(1, 33))
@@ -74,3 +74,20 @@ def test_a_grant_made_at_another_time_has_other_aliases() -> None:
     assert Aliases(SecretBox(K), 1, 0).alias("host", "nas") != Aliases(SecretBox(K), 1, 1).alias(
         "host", "nas"
     )
+
+
+def test_hiding_again_leaves_this_grant_s_aliases_as_they_are() -> None:
+    # A stream called `host`, `ip` or `mac` must not take an alias apart when text is hidden twice.
+    aliases = Aliases(SecretBox(K), 1, 0)
+    for streams in (["host"], ["ip"], ["email", "mac"]):
+        names = Names(["nas", "db"], streams)
+        for n in range(50):
+            text = f"nas to 192.0.2.{n + 1} via node{n}.example.test by owner{n}@example.test"
+            once = aliases.hide(text, names)
+            assert aliases.hide(once, names) == once
+
+
+def test_a_known_name_shaped_like_an_alias_is_still_hidden() -> None:
+    aliases = Aliases(SecretBox(K), 1, 0)
+    hidden = aliases.hide("started host-deadbeef", ["host-deadbeef"])
+    assert "deadbeef" not in hidden

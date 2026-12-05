@@ -6,10 +6,13 @@ import json
 import re
 from typing import Any
 
+import httpx2
 import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -22,10 +25,11 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.mcp import registry
-from panoptes.mcp.models import Facts, IssueList, Refusal, Result
+from panoptes.mcp.models import Facts, IssueList, Prompt, Refusal, Result
 from panoptes.mcp.present import ERROR_BYTES, PROMPT_BYTES, RESOURCE_BYTES
 from panoptes.mcp.registry import PromptSpec, ResourceSpec, ToolCall
-from panoptes.mcp.resources import PROMPT
+from panoptes.mcp.resources import PROMPT, what_needs_attention
+from panoptes.mcp.server import INSTRUCTIONS
 from panoptes.store.grants import create_token_grant
 from panoptes.store.model import set_model_settings
 from panoptes.store.secrets import put_secret
@@ -138,14 +142,15 @@ async def test_facts_and_rules_are_not_offered_and_not_given_under_strict(
         assert (await read(mcp_app, token, "panoptes://rules"))["rules"] == []
         return
     assert listed == ["panoptes://digest/latest"]
+    # Answered exactly as a resource that does not exist, so that Strict tells nothing of them.
+    unknown = (await refused(mcp_app, token, "panoptes://nothing")).error
     for uri in ("panoptes://facts", "panoptes://rules"):
-        error = await refused(mcp_app, token, uri)
-        assert error.error.message == (
-            "The owner's facts and rules are not offered under Strict privacy."
-        )
+        assert (await refused(mcp_app, token, uri)).error == unknown
+    assert unknown.data == {"code": "not_found"}
     assert await records(engine) == [
-        ("resources/read", "facts", "refused", "scope"),
-        ("resources/read", "rules", "refused", "scope"),
+        ("resources/read", None, "refused", "not_found"),
+        ("resources/read", "facts", "refused", "not_found"),
+        ("resources/read", "rules", "refused", "not_found"),
     ]
 
 
@@ -319,9 +324,9 @@ def stand_ins() -> tuple[tuple[ResourceSpec, ...], tuple[PromptSpec, ...]]:
             name="logs-prompt",
             scope=frozenset({Scope.READ, Scope.LOGS}),
             description="A stand-in.",
-            results=(Facts,),
+            results=(Prompt,),
             budget=PROMPT_BYTES,
-            handler=_logs_only,
+            handler=what_needs_attention,
         ),
     )
     return resources, prompts
@@ -515,3 +520,124 @@ async def test_a_read_the_sdk_refuses_before_the_server_is_recorded(
         ("resources/read", None, "invalid", None),
         ("prompts/get", None, "invalid", None),
     ]
+
+
+# --- what the server answers -------------------------------------------------------------------
+
+EXPECTED_METHODS = {
+    "ping",
+    "server/discover",
+    "tools/list",
+    "tools/call",
+    "resources/list",
+    "resources/templates/list",
+    "resources/read",
+    "prompts/list",
+    "prompts/get",
+}
+
+
+def test_the_server_answers_only_these_methods(mcp_app: FastAPI) -> None:
+    assert set(mcp_app.state.mcp._server._request_handlers) == EXPECTED_METHODS
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_server_says_what_it_is_and_offers_nothing_more(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, mode: Any
+) -> None:
+    token = await token_for(engine, clock, Scope.LOGS, Scope.ACT)
+    async with connect(mcp_app, token, mode=mode) as client:
+        assert client.instructions == INSTRUCTIONS
+        capabilities = client.server_capabilities
+    assert len(INSTRUCTIONS) <= 400
+    assert capabilities.completions is None and capabilities.logging is None
+    assert capabilities.resources is not None and not capabilities.resources.subscribe
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+    }
+    if mode == "legacy":
+        headers["mcp-protocol-version"] = "2025-11-25"
+    unanswered = [
+        ("resources/subscribe", {"uri": "panoptes://facts"}),
+        ("resources/unsubscribe", {"uri": "panoptes://facts"}),
+        ("subscriptions/listen", {}),
+        (
+            "completion/complete",
+            {
+                "ref": {"type": "ref/resource", "uri": "panoptes://digest/{date}"},
+                "argument": {"name": "date", "value": "2"},
+            },
+        ),
+        ("logging/setLevel", {"level": "debug"}),
+    ]
+    async with AsyncClient(transport=ASGITransport(app=mcp_app), base_url="http://test") as http:
+        for method, params in unanswered:
+            body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            r = await http.post("/mcp", json=body, headers=headers)
+            assert r.json()["error"]["code"] == -32601, method
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_tool_list_on_the_wire_stays_under_six_kib(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, mode: Any
+) -> None:
+    token = await token_for(engine, clock, Scope.LOGS, Scope.ACT)
+    seen: list[tuple[bytes, bytes]] = []
+
+    async def hook(response: httpx2.Response) -> None:
+        await response.aread()
+        seen.append((response.request.content, response.content))
+
+    transport = httpx2.ASGITransport(app=mcp_app)
+    async with httpx2.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+        event_hooks={"response": [hook]},
+    ) as http:
+        stream = streamable_http_client("http://test/mcp", http_client=http)
+        async with Client(stream, mode=mode, cache=None) as client:
+            await client.list_tools()
+    (listed,) = [got for sent, got in seen if json.loads(sent).get("method") == "tools/list"]
+    result = json.loads(listed)["result"]
+    assert len(result["tools"]) == len(registry.tools())
+    compact = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+    assert len(compact) <= 6 * 1024
+
+
+async def test_the_prompt_is_not_mangled_by_names_that_are_its_words(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    host = await seed.source("logs")
+    await seed.stream(host, "overview")
+    await seed.stream(host, "get")
+    app = create_app(settings, engine, box=box, clock=clock)
+    async with app.state.mcp.lifespan():
+        text = await prompt(app, await token_for(engine, clock, privacy="strict"))
+    assert text == PROMPT
+    assert "propose" not in text
+
+
+def test_a_prompt_answers_with_a_result_that_has_its_words() -> None:
+    with pytest.raises(ValueError, match="no text"):
+        PromptSpec(
+            name="bad",
+            scope=frozenset({Scope.READ}),
+            description="",
+            results=(Facts,),
+            budget=PROMPT_BYTES,
+            handler=_logs_only,
+        )
+
+
+def test_the_summaries_say_what_was_left_out_only_when_something_was() -> None:
+    assert Facts(facts=[]).summary() == "The owner has written no facts."
+    line = {"id": 1, "scope": "hub", "origin": "owner", "created_ms": 0}
+    one = Facts.model_validate({"facts": [{**line, "untrusted": {"text": "x"}}]})
+    assert one.summary() == "1 fact the owner keeps for the model."
+    assert one.model_copy(update={"omitted": 2}).summary() == (
+        "3 facts the owner keeps for the model; 2 left out."
+    )

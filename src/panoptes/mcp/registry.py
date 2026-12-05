@@ -20,6 +20,7 @@ from starlette.datastructures import State
 from panoptes.auth.grants import Scope
 from panoptes.mcp import models
 from panoptes.mcp.models import Refusal, Result
+from panoptes.mcp.present import Presentation
 from panoptes.store.grants import Grant
 
 
@@ -29,14 +30,16 @@ class NoArguments(BaseModel):
 
 @dataclass(frozen=True)
 class ToolCall:
-    """One call of a tool: whose it is, what it was given once its model read it, the hub it runs
-    in and the hub's time when it was made. A tool adds to `names` the hosts' and streams' names
-    it read that its result does not mark, so that Strict hides them in its text too."""
+    """One call of a tool, a resource or a prompt: whose it is, what it was given once its model
+    read it, the hub it runs in, the hub's time when it was made and what its answer will be
+    presented under, read when the call began. A handler adds to `names` the hosts' and streams'
+    names it read that its result does not mark, so that Strict hides them in its text too."""
 
     grant: Grant
     arguments: Any
     state: State
     now_ms: int
+    presentation: Presentation
     names: list[str] = field(default_factory=list)
 
 
@@ -123,6 +126,10 @@ class PromptSpec:
 
     def __post_init__(self) -> None:
         _check(f"The prompt {self.name}", self.results, self.budget)
+        # A prompt is sent as the words of its result, so each result must have them.
+        for result in self.results:
+            if result is not Refusal and "text" not in result.model_fields:
+                raise ValueError(f"The prompt {self.name} answers with {result.__name__}, no text.")
 
 
 # In place of the hub's own tools, resources and prompts when set, as the tests of the server set

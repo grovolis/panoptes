@@ -23,6 +23,11 @@ LABEL = "mcp-aliases"
 # only against the names that could be in it, however many the hub holds.
 _GRAM = 3
 _WORD = "[A-Za-z0-9]"
+# The only characters outside ASCII that match an ASCII letter when matching without case: the
+# dotted and dotless i, the long s and the Kelvin sign. Text is checked as they fold.
+_INTO_ASCII = str.maketrans({"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"})
+# What this grant's aliases look like, word by word: hiding text again leaves them as they are.
+_ALIAS = re.compile(r"(?<![A-Za-z0-9])(?:host|ip|email|mac)-[0-9a-f]{8}(?![A-Za-z0-9])")
 
 
 class Names:
@@ -50,20 +55,21 @@ class Names:
     def __len__(self) -> int:
         return len(self._anywhere) + len(self._words)
 
+    def __contains__(self, name: str) -> bool:
+        lowered = name.lower()
+        return lowered in self._anywhere or lowered in self._words
+
     def candidates(self, text: str) -> list[str]:
-        """The names that may be in `text`, the longest first. Every name for a text that is not
-        ASCII, where matching without case reaches beyond what `lower` gives (the Kelvin sign is a
-        k); else only those that occur in it, besides any name not in ASCII."""
-        if not text.isascii():
-            found: Iterable[str] = self._anywhere | self._words
-        else:
-            lowered = text.lower()
-            grams = {lowered[i : i + _GRAM] for i in range(len(lowered) - _GRAM + 1)}
-            possible = [name for gram in grams for name in self._by_gram.get(gram, ())]
-            found = {
-                *(name for name in (*possible, *self._short) if name in lowered),
-                *self._wide,
-            }
+        """The names that may be in `text`, the longest first: those that occur in it, read as
+        matching without case reads it (the Kelvin sign is a k), besides any name not in ASCII,
+        which is always tried."""
+        lowered = text.translate(_INTO_ASCII).lower()
+        grams = {lowered[i : i + _GRAM] for i in range(len(lowered) - _GRAM + 1)}
+        possible = [name for gram in grams for name in self._by_gram.get(gram, ())]
+        found = {
+            *(name for name in (*possible, *self._short) if name in lowered),
+            *self._wide,
+        }
         return sorted(found, key=lambda name: (-len(name), name))
 
     def pattern(self, text: str) -> tuple[re.Pattern[str], list[str]] | None:
@@ -104,7 +110,7 @@ class Aliases:
         inside an address or hostname goes with the whole of it, as Strict for the model does."""
         prepared = names if isinstance(names, Names) else Names(names)
 
-        def masked(part: str) -> str:
+        def named(part: str) -> str:
             if not part:
                 return part
             found = prepared.pattern(part)
@@ -112,6 +118,21 @@ class Aliases:
                 return part
             pattern, ordered = found
             return pattern.sub(lambda match: self.name(ordered[(match.lastindex or 1) - 1]), part)
+
+        def masked(part: str) -> str:
+            # An alias already given is left whole, so that text hidden twice reads as once: a
+            # stream called `host` would otherwise take `host-1a2b3c4d` apart. Unless it is a
+            # name the hub holds, which is hidden as any other.
+            pieces: list[str] = []
+            position = 0
+            for match in _ALIAS.finditer(part):
+                if match.group() in prepared:
+                    continue
+                pieces.append(named(part[position : match.start()]))
+                pieces.append(match.group())
+                position = match.end()
+            pieces.append(named(part[position:]))
+            return "".join(pieces)
 
         parts: list[str] = []
         position = 0

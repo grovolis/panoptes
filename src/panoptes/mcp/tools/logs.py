@@ -1,10 +1,14 @@
 """`read_logs`, under `logs`: a stream's recent lines, read from its source as the logs view reads
 them, through the same read, redaction and judging, and folded by pattern.
 
-Nothing read here is stored. A read takes one of the hub's few read slots, shared with the logs
-view, and what it may spend joining and redacting is bounded, the oldest lines going first.
+Nothing read here is stored. A read takes one of the hub's two read slots, shared with the logs
+view, while it reads, and one of programs' own two while it reads and is processed; what joining,
+redacting, folding and cutting may spend of a worker thread's time is bounded, the oldest lines
+going first.
 """
 
+import asyncio
+import time
 from collections.abc import Callable
 from typing import Annotated, cast
 
@@ -23,9 +27,8 @@ from panoptes.mcp.models import (
     Refusal,
     Result,
 )
-from panoptes.mcp.present import ELLIPSIS, LOGS_BYTES
+from panoptes.mcp.present import ELLIPSIS, LOGS_BYTES, Presentation
 from panoptes.mcp.registry import ToolCall, ToolSpec
-from panoptes.mcp.server import presentation
 from panoptes.pipeline.types import Level
 
 __all__ = ["LOG_TOOLS"]
@@ -56,7 +59,8 @@ _REFUSALS: dict[view.Refused, tuple[ErrorCode, str]] = {
     "gone": ("not_found", "Stream {stream}'s container no longer exists."),
     "no_logs": ("not_found", "Stream {stream}'s logs are not read."),
     "no_live": ("invalid", "Stream {stream} cannot be read live."),
-    "not_reading": ("busy", view.NOT_READING),
+    # Turned off by the owner, or not opened: no use trying again soon.
+    "not_reading": ("not_found", "Stream {stream}'s source is not read now."),
     "busy": ("busy", view.TOO_MANY),
     "slow": ("busy", _SLOW),
     "down": ("busy", _DOWN),
@@ -75,14 +79,23 @@ class LogArguments(BaseModel):
 
 async def read_logs(call: ToolCall) -> Result:
     args = cast(LogArguments, call.arguments)
+    # Its own two at once, held while a read is processed as well as while it is read, so that
+    # programs cannot keep more than two reads' worth of redacting going; refused, not queued.
+    slots: asyncio.Semaphore = call.state.mcp_log_reads
+    if slots.locked():
+        return Refusal(code="busy", detail=view.TOO_MANY)
+    async with slots:
+        return await _read(call, args)
+
+
+async def _read(call: ToolCall, args: LogArguments) -> Result:
     now_ms = call.now_ms
     asked = now_ms - view.DEFAULT_WINDOW_MS if args.since is None else args.since
     from_ms = min(max(asked, now_ms - view.MAX_RANGE_MS), now_ms)
-    # The text each line will be shown as, worked out on the whole event before it is cut, and
-    # what `grep` is matched against, so that a search finds only what it may be shown: never a
-    # secret redacted from it, nor under Strict a name it is shown as an alias.
-    shown = await presentation(call.state, call.grant, LOGS_BYTES)
-    clean = shown.clean
+    # Each whole event is shown as the server will show it before it is cut, and `grep` is
+    # matched against that, so that a search finds only what it may be shown: never a secret
+    # redacted from it, nor under Strict a name it is shown as an alias.
+    shown = call.presentation
     try:
         read = await view.read_stream(
             call.state,
@@ -91,23 +104,16 @@ async def read_logs(call: ToolCall) -> Result:
             until_ns=None,
             query=args.grep or "",
             new_from_ms=from_ms,
-            view=clean,
+            view=shown.clean,
             cpu_s=PROCESS_CPU_S,
         )
     except view.LogsRefused as refused:
         code, detail = _REFUSALS[refused.reason]
         return Refusal(code=code, detail=detail.format(stream=args.stream))
-    # Each pattern's lines in the read: how many, the first and the newest, oldest first.
-    patterns: dict[str, list[int]] = {}
-    for index, line in enumerate(read.found):
-        held = patterns.setdefault(line.shape.fingerprint, [0, line.ts_ns, index])
-        held[0] += 1
-        held[2] = index
-    newest = sorted(patterns.values(), key=lambda held: held[2], reverse=True)
-    lines = [
-        _line(read, count, first_ns, index, clean)
-        for count, first_ns, index in newest[: args.limit]
-    ]
+    # Folding and cutting clean text too, so off the event loop and within what the read left of
+    # its time.
+    left = max(0.0, PROCESS_CPU_S - read.cpu_used_s)
+    lines, omitted, spent = await asyncio.to_thread(_folded, read, args.limit, shown, left)
     return Logs(
         stream_id=args.stream,
         host_id=read.source_id,
@@ -115,31 +121,63 @@ async def read_logs(call: ToolCall) -> Result:
         to_ms=now_ms,
         matched=len(read.found),
         lines=lines,
-        omitted=len(newest) - len(lines),
+        omitted=omitted,
         read_cut=read.cut or read.skipped,
-        spent=read.spent,
+        spent=read.spent or spent,
     )
+
+
+def _folded(
+    read: view.StreamRead, limit: int, shown: Presentation, cpu_s: float
+) -> tuple[list[LogLine], int, bool]:
+    """The newest `limit` patterns' lines, newest first, how many patterns were left out, and
+    whether `cpu_s` of this thread's time ran out before all were made."""
+    began = time.thread_time()
+    # Each pattern's lines in the read: how many, the first and the newest.
+    patterns: dict[str, list[int]] = {}
+    for index, line in enumerate(read.found):
+        held = patterns.setdefault(line.shape.fingerprint, [0, line.ts_ns, index])
+        held[0] += 1
+        held[2] = index
+    newest = sorted(patterns.values(), key=lambda held: held[2], reverse=True)
+    lines: list[LogLine] = []
+    spent = False
+    for count, first_ns, index in newest[:limit]:
+        if time.thread_time() - began > cpu_s:
+            spent = True
+            break
+        lines.append(_line(read, count, first_ns, index, shown))
+    return lines, len(newest) - len(lines), spent
 
 
 def _cut(text: str, clean: Callable[[str], str]) -> str:
     """`text`, already shown as cleaned whole, cut so that it stays within `LINE_BYTES` once the
-    server cleans it again: a cut can leave an end that redaction reads anew."""
+    server cleans it again, since a cut can leave an end that redaction reads anew. Only the
+    piece kept is cleaned again, never the whole."""
+    piece = text if len(text.encode()) <= LINE_BYTES else _within(text, LINE_BYTES)
     limit = LINE_BYTES
-    while len(clean(text).encode()) > LINE_BYTES and limit > 0:
-        room = limit - len(ELLIPSIS.encode())
-        text = clean(text).encode()[:room].decode(errors="ignore") + ELLIPSIS
+    while len((again := clean(piece)).encode()) > LINE_BYTES and limit > 0:
         limit -= 64
-    return text
+        piece = _within(again, limit)
+    return piece
+
+
+def _within(text: str, limit: int) -> str:
+    room = limit - len(ELLIPSIS.encode())
+    return text.encode()[: max(0, room)].decode(errors="ignore") + ELLIPSIS
 
 
 def _line(
-    read: view.StreamRead, count: int, first_ns: int, index: int, clean: Callable[[str], str]
+    read: view.StreamRead, count: int, first_ns: int, index: int, shown: Presentation
 ) -> LogLine:
     line, made = read.found[index], read.made[index]
-    text = _cut(line.shown, clean)
+    text = _cut(line.shown, shown.clean)
     became = made.get("kind")
     return LogLine(
-        pattern=line.shape.fingerprint,
+        # The grant's own alias of the fingerprint, which is an unkeyed hash of the host, the
+        # stream's key and the line's shape: sent as it is, it would let a guess of a stream's
+        # name hidden under Strict be checked offline.
+        pattern=shown.aliases.alias("pattern", line.shape.fingerprint),
         count=count,
         first_ms=first_ns // _MS,
         last_ms=line.ts_ns // _MS,
@@ -167,7 +205,7 @@ LOG_TOOLS = (
             "properties": {
                 "stream": {"type": "integer", "minimum": 1},
                 "since": {"type": "integer", "minimum": 0},
-                "grep": {"type": "string", "maxLength": view.MAX_FILTER_CHARS},
+                "grep": {"type": "string", "minLength": 1, "maxLength": view.MAX_FILTER_CHARS},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT},
             },
             "required": ["stream"],
