@@ -235,9 +235,32 @@ async def until(condition: Any) -> None:
     raise AssertionError("The condition never held.")
 
 
-@pytest.mark.parametrize("holders", [("web", "web"), ("mcp", "web")])
-async def test_a_third_read_at_once_is_busy_whoever_asks(
-    hub: Hub, account: Owner, monkeypatch: pytest.MonkeyPatch, holders: tuple[str, str]
+async def test_two_reads_by_assistants_never_refuse_the_owner_s_logs_page(
+    hub: Hub, account: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.05)
+    hub.log(MIN, "held line")
+    gated = Gated(hub.app.state.sources[hub.source_id])
+    hub.app.state.sources[hub.source_id] = gated
+    token = await hub.token(Scope.LOGS)
+    transport = ASGITransport(app=hub.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as web:
+        assert (await sign_in(web, account)).status_code == 200
+        held = [asyncio.create_task(hub.call(token)) for _ in range(2)]
+        await until(lambda: gated.waiting == 2)
+        # A third assistant is refused at once; the owner's page still reads.
+        structured, summary = await hub.read(token)
+        assert structured["code"] == "busy"
+        assert summary == "Too many log reads at once. Try again in a moment."
+        page = asyncio.create_task(web.get(f"/api/streams/{hub.stream_id}/logs"))
+        await until(lambda: gated.waiting == 3)
+        gated.gate.set()
+        assert (await page).status_code == 200
+        assert [result.is_error for result in await asyncio.gather(*held)] == [False, False]
+
+
+async def test_the_owner_s_two_reads_refuse_a_third_on_the_page_and_no_assistant(
+    hub: Hub, account: Owner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.05)
     hub.log(MIN, "held line")
@@ -251,19 +274,15 @@ async def test_a_third_read_at_once_is_busy_whoever_asks(
         async def web_read() -> int:
             return (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code
 
-        async def mcp_read() -> bool:
-            return (await hub.call(token)).is_error
-
-        held = [asyncio.create_task(web_read() if h == "web" else mcp_read()) for h in holders]
+        held = [asyncio.create_task(web_read()) for _ in range(2)]
         await until(lambda: gated.waiting == 2)
         assert hub.app.state.log_reads.locked()
-        structured, summary = await hub.read(token)
-        assert structured["code"] == "busy"
-        assert summary == "Too many log reads at once. Try again in a moment."
         assert (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code == 503
+        assistant = asyncio.create_task(hub.call(token))
+        await until(lambda: gated.waiting == 3)
         gated.gate.set()
-        done = await asyncio.gather(*held)
-    assert done == [200 if h == "web" else False for h in holders]
+        assert not (await assistant).is_error
+        assert await asyncio.gather(*held) == [200, 200]
 
 
 async def test_no_more_than_two_reads_are_processed_at_once(
@@ -370,8 +389,7 @@ async def test_every_read_is_recorded_with_its_stream(
     await hub.read(logs)
     await hub.read(await hub.token())
     await hub.read(logs, limit=0)
-    monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.01)
-    slots = hub.app.state.log_reads
+    slots = hub.app.state.mcp_log_reads
     for _ in range(2):
         await slots.acquire()
     await hub.read(logs)

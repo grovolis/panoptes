@@ -80,7 +80,8 @@ class LogArguments(BaseModel):
 async def read_logs(call: ToolCall) -> Result:
     args = cast(LogArguments, call.arguments)
     # Its own two at once, held while a read is processed as well as while it is read, so that
-    # programs cannot keep more than two reads' worth of redacting going; refused, not queued.
+    # programs cannot keep more than two reads' worth of reading and redacting going; refused, not
+    # queued. The page's two are never taken, so an assistant cannot refuse the owner.
     slots: asyncio.Semaphore = call.state.mcp_log_reads
     if slots.locked():
         return Refusal(code="busy", detail=view.TOO_MANY)
@@ -106,6 +107,7 @@ async def _read(call: ToolCall, args: LogArguments) -> Result:
             new_from_ms=from_ms,
             view=shown.clean,
             cpu_s=PROCESS_CPU_S,
+            page=False,
         )
     except view.LogsRefused as refused:
         code, detail = _REFUSALS[refused.reason]

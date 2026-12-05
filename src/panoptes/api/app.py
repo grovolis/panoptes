@@ -270,6 +270,7 @@ def create_app(
     app.state.sources = dict(sources) if sources is not None else {}
     # What the routes that change a source tell, so that the change applies without a restart.
     app.state.live_sources = LiveSources(engine, box, settings.docker_host)
+    # The Logs page's reads, which programs never take.
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     # Programs' reads of logs, held while each is processed too; see `mcp/tools/logs.py`.
     app.state.mcp_log_reads = asyncio.Semaphore(logs.MAX_READS)

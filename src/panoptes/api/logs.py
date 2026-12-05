@@ -439,12 +439,15 @@ async def read_stream(
     live: bool = False,
     view: Callable[[str], str] | None = None,
     cpu_s: float | None = None,
+    page: bool = True,
 ) -> StreamRead:
     """A stream's lines from its source, joined, redacted, matched and judged, for the logs view
-    and for an assistant alike; refused with `LogsRefused`. It takes one of the hub's few read
-    slots while it reads, whoever asks. `view` is the text as the reader is shown it, which
-    `query` is matched against; `cpu_s` is what joining, redacting and showing may spend of the
-    worker thread's time, joining being counted but not cut short."""
+    and for an assistant alike; refused with `LogsRefused`. For the page it takes one of the
+    page's two read slots while it reads; an assistant's read passes `page=False` and is bounded
+    by programs' own slots instead, so that assistants can never refuse the owner. `view` is the
+    text as the reader is shown it, which `query` is matched against; `cpu_s` is what joining,
+    redacting and showing may spend of the worker thread's time, joining being counted but not cut
+    short."""
     async with state.engine.connect() as conn:
         target = await log_target(conn, stream_id)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
@@ -460,12 +463,13 @@ async def read_stream(
     # One turned off during a pass stays open here until the pass ends.
     if source is None or not target.enabled:
         raise LogsRefused("not_reading", 503, NOT_READING)
-    slots: asyncio.Semaphore = state.log_reads
-    try:
-        async with asyncio.timeout(SLOT_WAIT_S):
-            await slots.acquire()
-    except TimeoutError:
-        raise LogsRefused("busy", 503, TOO_MANY) from None
+    slots: asyncio.Semaphore | None = state.log_reads if page else None
+    if slots is not None:
+        try:
+            async with asyncio.timeout(SLOT_WAIT_S):
+                await slots.acquire()
+        except TimeoutError:
+            raise LogsRefused("busy", 503, TOO_MANY) from None
     try:
         async with asyncio.timeout(READ_DEADLINE_S):
             window, context = await _window_and_context(
@@ -474,7 +478,8 @@ async def read_stream(
     except TimeoutError:
         raise LogsRefused("slow", 503, TOO_SLOW) from None
     finally:
-        slots.release()
+        if slots is not None:
+            slots.release()
     lines = window.lines
     joined = lines if context is None else context.lines + lines
     cut = window.cut or (context is not None and context.cut)
