@@ -4,6 +4,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import AsyncIterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +86,8 @@ async def at_the_gate(program: AsyncClient, token: str) -> int:
 
 
 def database_text(settings: Settings) -> str:
-    with sqlite3.connect(settings.data_dir / "panoptes.db") as db:
+    # Closed by hand: sqlite3's own context manager ends a transaction, not the connection.
+    with closing(sqlite3.connect(settings.data_dir / "panoptes.db")) as db:
         return "\n".join(line for line in db.iterdump())
 
 
