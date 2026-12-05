@@ -16,7 +16,7 @@ def mount_web(app: FastAPI, web_dir: Path) -> None:
     @app.get("/{path:path}", include_in_schema=False)
     async def serve(path: str) -> FileResponse:
         # A mistyped API path must fail as an API would, not return the page, and a path kept for
-        # programs is never the page either, even before anything is served there.
+        # programs is never the page either, whether or not anything is served there yet.
         if path == "api" or path.startswith("api/") or reserved(f"/{path}"):
             raise HTTPException(status_code=404)
         try:

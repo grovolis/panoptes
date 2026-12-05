@@ -119,6 +119,17 @@ def app(settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock) -
 
 
 @pytest.fixture
+async def mcp_app(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> AsyncIterator[FastAPI]:
+    """The hub's app with its MCP server running and nothing else of its lifespan, so that no
+    watcher, notifier or source starts."""
+    app = create_app(settings, engine, box=box, clock=clock)
+    async with app.state.mcp.lifespan():
+        yield app
+
+
+@pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client

@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.routing import Route
 
 import panoptes
 from panoptes.api import (
@@ -57,6 +58,7 @@ from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
 from panoptes.learning import registry
 from panoptes.learning.task import Learning
+from panoptes.mcp.server import McpMount, build_mcp
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
@@ -214,7 +216,10 @@ def create_app(
             await notifier.start()
             try:
                 await scheduler.start()
-                yield
+                # Last in and first out, so that no program is served while the rest is not.
+                mcp: McpMount = started.state.mcp
+                async with mcp.lifespan():
+                    yield
             finally:
                 await notifier.stop()
                 # Before the engine is disposed of; a night's run cut off here is skipped.
@@ -315,6 +320,11 @@ def create_app(
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
+    app.state.mcp = build_mcp(app.state)
+    # Before the web app's fallback, which matches every path and would answer a POST with 405.
+    app.router.routes.append(
+        Route("/mcp", app.state.mcp.asgi, methods=["POST"], include_in_schema=False)
+    )
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

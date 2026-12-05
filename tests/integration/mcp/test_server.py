@@ -1,0 +1,296 @@
+"""The MCP server at /mcp, reached through the SDK's own client, over a registry of stand-in tools,
+since the real tools come later."""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from mcp.shared.exceptions import MCPError
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+import panoptes
+from accounts import Clock
+from fakes.mcp_client import connect
+from panoptes.api.app import create_app
+from panoptes.api.grant_gate import MAX_BODY_BYTES
+from panoptes.auth.grants import Scope
+from panoptes.config import Settings
+from panoptes.crypto import SecretBox
+from panoptes.mcp import registry
+from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.server import build_mcp
+from panoptes.store.grants import Grant, create_token_grant
+
+DAY = 86_400_000
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    },
+}
+JSON_RPC = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+class Calls:
+    """What reached the stand-in tools, and with which grant."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, int]] = []
+
+    def tool(self, name: str, *needs: Scope) -> ToolSpec:
+        async def handler(call: ToolCall) -> CallToolResult:
+            self.seen.append((name, call.grant.id))
+            return CallToolResult(content=[TextContent(type="text", text=f"{name} ran")])
+
+        return ToolSpec(
+            name=name,
+            scope=frozenset(needs),
+            description=f"A stand-in that needs {', '.join(needs)}.",
+            input_schema={"type": "object", "properties": {}},
+            annotations=ToolAnnotations(read_only_hint=True),
+            handler=handler,
+        )
+
+
+@pytest.fixture(autouse=True)
+def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
+    calls = Calls()
+    tools = (
+        calls.tool("peek", Scope.READ),
+        calls.tool("tail", Scope.LOGS),
+        calls.tool("poke", Scope.ACT),
+        calls.tool("judge", Scope.ACT, Scope.LOGS),
+    )
+    # Before the app is built, so that the hub serves these in place of its own.
+    monkeypatch.setattr(registry, "TOOLS", tools)
+    return calls
+
+
+async def make_grant(engine: AsyncEngine, clock: Clock, *scopes: Scope) -> tuple[Grant, str]:
+    async with engine.begin() as conn:
+        return await create_token_grant(
+            conn,
+            name="Laptop agent",
+            scopes=frozenset(scopes),
+            privacy="standard",
+            audience="lan",
+            expires_ms=clock.now_ms + 30 * DAY,
+            now_ms=clock.now_ms,
+        )
+
+
+@pytest.fixture
+async def http(mcp_app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=mcp_app), base_url="http://test") as client:
+        yield client
+
+
+async def test_without_a_token_the_server_is_not_reached(http: AsyncClient) -> None:
+    r = await http.post("/mcp", json=INITIALIZE, headers=JSON_RPC)
+    assert r.status_code == 401
+    assert r.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_server_names_itself_panoptes_with_its_version(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, mode: Any
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with connect(mcp_app, token, mode=mode) as client:
+        assert client.server_info is not None
+        assert client.server_info.name == "panoptes"
+        assert client.server_info.version == panoptes.__version__
+
+
+@pytest.mark.parametrize(("mode", "revision"), [("auto", "2026-07-28"), ("legacy", "2025-11-25")])
+async def test_both_ways_of_opening_reach_the_tools(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, mode: Any, revision: str
+) -> None:
+    # A current client discovers the server; one written before 2026 opens with initialize.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with connect(mcp_app, token, mode=mode) as client:
+        assert client.protocol_version == revision
+        assert [tool.name for tool in (await client.list_tools()).tools] == ["peek"]
+
+
+@pytest.mark.parametrize(
+    ("scopes", "shown"),
+    [
+        ((Scope.READ,), ["peek"]),
+        ((Scope.READ, Scope.LOGS), ["peek", "tail"]),
+        ((Scope.READ, Scope.ACT), ["peek", "poke"]),
+        ((Scope.READ, Scope.LOGS, Scope.ACT), ["peek", "tail", "poke", "judge"]),
+    ],
+)
+async def test_a_grant_is_shown_only_the_tools_its_scopes_allow(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, scopes: tuple[Scope, ...], shown: list[str]
+) -> None:
+    _, token = await make_grant(engine, clock, *scopes)
+    async with connect(mcp_app, token) as client:
+        listed = (await client.list_tools()).tools
+    assert [tool.name for tool in listed] == shown
+    assert all(tool.annotations == ToolAnnotations(read_only_hint=True) for tool in listed)
+
+
+async def test_two_grants_at_once_each_see_their_own(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    _, reader = await make_grant(engine, clock, Scope.READ)
+    _, actor = await make_grant(engine, clock, Scope.READ, Scope.ACT)
+    async with connect(mcp_app, reader) as one, connect(mcp_app, actor) as other:
+        assert [t.name for t in (await one.list_tools()).tools] == ["peek"]
+        assert [t.name for t in (await other.list_tools()).tools] == ["peek", "poke"]
+        assert [t.name for t in (await one.list_tools()).tools] == ["peek"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_tool_within_the_grant_runs_for_that_grant(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, calls: Calls, mode: Any
+) -> None:
+    grant, token = await make_grant(engine, clock, Scope.READ)
+    async with connect(mcp_app, token, mode=mode) as client:
+        result = await client.call_tool("peek", {})
+    assert not result.is_error
+    assert result.content == [TextContent(type="text", text="peek ran")]
+    assert calls.seen == [("peek", grant.id)]
+
+
+@pytest.mark.parametrize(
+    ("scopes", "tool"),
+    [
+        ((Scope.READ,), "tail"),
+        ((Scope.READ,), "poke"),
+        ((Scope.READ, Scope.ACT), "judge"),
+        ((Scope.READ, Scope.LOGS), "judge"),
+    ],
+)
+async def test_a_tool_outside_the_grant_is_refused_at_call(
+    mcp_app: FastAPI,
+    engine: AsyncEngine,
+    clock: Clock,
+    calls: Calls,
+    scopes: tuple[Scope, ...],
+    tool: str,
+) -> None:
+    # Called by name without being listed, as a program that guesses would.
+    _, token = await make_grant(engine, clock, *scopes)
+    async with connect(mcp_app, token) as client:
+        result = await client.call_tool(tool, {})
+    assert result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["code"] == "scope"
+    assert calls.seen == []
+
+
+async def test_an_unknown_tool_is_a_protocol_error(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ, Scope.LOGS, Scope.ACT)
+    async with connect(mcp_app, token) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.call_tool("nothing", {})
+    assert raised.value.error.code == -32602
+
+
+def test_a_tool_without_a_scope_cannot_be_served(app: FastAPI, calls: Calls) -> None:
+    unscoped = calls.tool("loose")
+    with pytest.raises(ValueError, match="loose"):
+        build_mcp(app.state, tools=(calls.tool("peek", Scope.READ), unscoped))
+
+
+def test_two_tools_of_one_name_cannot_be_served(app: FastAPI, calls: Calls) -> None:
+    with pytest.raises(ValueError, match="peek"):
+        build_mcp(app.state, tools=(calls.tool("peek", Scope.READ), calls.tool("peek", Scope.LOGS)))
+
+
+async def test_before_the_server_runs_a_program_is_told_to_wait(
+    app: FastAPI, client: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    # Without the lifespan nothing is running, as for a moment while the hub starts or stops.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    r = await client.post("/mcp", json=INITIALIZE, headers=headers)
+    assert r.status_code == 503
+    assert r.headers["retry-after"]
+
+
+async def test_a_body_over_the_cap_is_refused_without_a_traceback(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Streamed, with no declared length, so that the gate finds out only while it reads, after
+    # the server has begun to read too.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+
+    async def body() -> AsyncIterator[bytes]:
+        for _ in range(4):
+            yield b" " * (MAX_BODY_BYTES // 2)
+
+    with caplog.at_level(logging.DEBUG):
+        r = await http.post("/mcp", content=body(), headers=headers)
+    assert r.status_code == 413
+    assert [record for record in caplog.records if record.exc_info] == []
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
+@pytest.mark.parametrize("with_web", [False, True])
+async def test_a_post_reaches_the_server_and_never_the_web_app(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    web_dir: Path,
+    with_web: bool,
+) -> None:
+    # The web app's fallback answers only GET; a POST meeting it first would be a 405.
+    update = {"web_dir": web_dir} if with_web else {}
+    app = create_app(settings.model_copy(update=update), engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    async with (
+        app.state.mcp.lifespan(),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        r = await http.post("/mcp", json=INITIALIZE, headers=headers)
+        assert r.status_code == 200
+        assert r.json()["result"]["serverInfo"]["name"] == "panoptes"
+        # The page is still the web app's everywhere else.
+        if with_web:
+            page = await http.get("/issues/42")
+            assert "<title>Panoptes</title>" in page.text
+        async with connect(app, token) as client:
+            assert [t.name for t in (await client.list_tools()).tools] == ["peek"]
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+async def test_only_a_post_is_served(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, method: str
+) -> None:
+    # Stateless, there is no session to end, and a GET would open a stream nothing ever writes
+    # to or closes, holding a connection for as long as the program likes.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    r = await asyncio.wait_for(http.request(method, "/mcp", headers=headers), timeout=5)
+    assert r.status_code == 405
+    assert r.headers["allow"] == "POST"
+
+
+async def test_the_hub_serves_mcp_while_it_runs(engine: AsyncEngine, running_hub: int) -> None:
+    # The whole lifespan, over a socket, as the hub runs; the wall clock, as the hub's own.
+    _, token = await make_grant(engine, Clock(time.time_ns() // 1_000_000), Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    async with AsyncClient(base_url=f"http://127.0.0.1:{running_hub}") as http:
+        r = await http.post("/mcp", json=INITIALIZE, headers=headers)
+    assert r.status_code == 200
+    assert r.json()["result"]["serverInfo"] == {"name": "panoptes", "version": panoptes.__version__}

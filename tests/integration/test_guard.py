@@ -451,7 +451,7 @@ def test_every_path_has_the_gate_intended() -> None:
         RouteRow(
             "exact",
             "/mcp",
-            frozenset({"POST", "GET", "DELETE"}),
+            frozenset({"POST"}),
             "grant",
             frozenset({"lan", "public"}),
         ),

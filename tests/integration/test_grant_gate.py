@@ -119,8 +119,6 @@ async def test_a_live_grant_reaches_the_program_with_its_grant(
     assert r.status_code == 200 and r.json() == {"read": 2}
     assert [found.id for found in program.grants] == [grant.id]
     assert r.headers["cache-control"] == "no-store"
-    for method in ("GET", "DELETE"):
-        assert (await client.request(method, "/mcp", headers=bearer(token))).status_code == 200
 
 
 async def test_the_scheme_is_read_in_any_case(
@@ -475,13 +473,13 @@ async def test_only_the_exact_path_is_the_gate(
     assert program.grants == []
 
 
-@pytest.mark.parametrize("method", ["PUT", "PATCH", "HEAD", "OPTIONS"])
+@pytest.mark.parametrize("method", ["GET", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS"])
 async def test_a_method_outside_the_row_is_refused(
     client: AsyncClient, program: Program, token: str, method: str
 ) -> None:
     r = await client.request(method, "/mcp", headers=bearer(token))
     assert r.status_code == 405, method
-    assert r.headers["allow"] == "DELETE, GET, POST"
+    assert r.headers["allow"] == "POST"
     assert r.headers["cache-control"] == "no-store"
     assert program.grants == []
 
@@ -543,13 +541,13 @@ async def test_reserved_paths_are_never_the_web_app(web_client: AsyncClient, pat
         assert r.json() == {"detail": "Not Found"}
 
 
-async def test_the_gate_with_nothing_behind_it_is_not_the_web_app(
+async def test_a_get_with_a_token_is_never_the_web_app(
     web_client: AsyncClient, engine: AsyncEngine, clock: Clock
 ) -> None:
-    # Until the server is mounted, a good token finds nothing, never the page.
+    # The web app's fallback answers GET, and /mcp does not; the page must not stand in.
     _, token = await make_grant(engine, clock)
     r = await web_client.get("/mcp", headers=bearer(token))
-    assert r.status_code == 404 and "<title>" not in r.text
+    assert r.status_code == 405 and "<title>" not in r.text
 
 
 async def test_the_web_app_still_falls_back_to_its_page(web_client: AsyncClient) -> None:

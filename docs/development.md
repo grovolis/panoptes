@@ -138,6 +138,8 @@ src/panoptes/           the hub
                         through Apprise, the courier, alert planning, notices, the heartbeat and
                         the notifier's loop
   rebuild/              the configuration file: reading and checking it, exporting and restoring
+  mcp/                  the MCP server at /mcp and the tools it offers, each shown and called only
+                        by grants whose scopes allow it
   sources/              what the watcher reads: the contract every source meets, Docker, a Docker host
                         read through an agent, Home Assistant and its health checks, and local.py,
                         which opens the sources from the database
@@ -148,7 +150,8 @@ tests/scene.py          the made-up hub the screenshots are taken from
 tests/scene_logs.py     its hosts' made-up logs, written when the Logs page reads them
 tests/fakes/            fake APIs of the systems Panoptes reads and calls: Docker, Home Assistant,
                         the agent served over the fake Docker, the model providers, the notification
-                        channels (a webhook and an SMTP server) and a software passkey
+                        channels (a webhook and an SMTP server), a software passkey and a program
+                        reaching /mcp through the MCP SDK's client
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image and its agent under the documented restrictions and checks them
 scripts/e2e.sh          runs a built image beside a crashing container, directly and through an agent,

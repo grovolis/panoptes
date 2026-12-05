@@ -130,7 +130,16 @@ else
     fail "/api/settings/pipeline should be a JSON 401 without a session, got: $reply"
 fi
 
-# 6. Runs as the unprivileged user.
+# 6. A program's path asks for a bearer token, never the web app's page nor a session.
+reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code} %{content_type}' -X POST \
+    -H 'Content-Type: application/json' -d '{}' "$base/mcp" || true)
+if [ "${reply%% *}" = 401 ] && echo "$reply" | grep -qi 'json'; then
+    pass "/mcp is a JSON 401 without a token"
+else
+    fail "/mcp should be a JSON 401 without a token, got: $reply"
+fi
+
+# 7. Runs as the unprivileged user.
 uid=$(docker exec "$hub" id -u 2>&1 || true)
 if [ "$uid" = 10001 ]; then
     pass "runs as uid 10001"
@@ -138,7 +147,7 @@ else
     fail "uid should be 10001, got: $uid"
 fi
 
-# 7. The installed package reports its version.
+# 8. The installed package reports its version.
 version=$(docker exec "$hub" panoptes version 2>&1 || true)
 if echo "$version" | grep -Eq '^[0-9]+\.[0-9]+'; then
     pass "panoptes version prints $version"
@@ -146,7 +155,7 @@ else
     fail "panoptes version printed: $version"
 fi
 
-# 8. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs
+# 9. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs
 # detached and is polled for a bounded time, so that an image which ignores the problem and keeps
 # serving fails the check instead of hanging the script.
 # Every Docker command here may fail without stopping the script, so a FAIL line always says why.
@@ -170,7 +179,7 @@ else
     docker logs --tail 40 "$readonly_data" >&2 || true
 fi
 
-# 9. An empty setting is a plain error and exit code 1, not a hub serving the wrong directory.
+# 10. An empty setting is a plain error and exit code 1, not a hub serving the wrong directory.
 # It gets the writable data volume, so that nothing else stops it, and runs detached, so that an
 # image which ignores the setting and keeps serving fails the check instead of hanging the script.
 docker run -d --name "$empty_setting" ${platform:+--platform="$platform"} "${hardening[@]}" \
@@ -192,7 +201,7 @@ else
     fail "empty PANOPTES_WEB_DIR should exit 1 naming the variable, got exit $code: $errors"
 fi
 
-# 10. Started as the Compose example starts it (root, with only the SETGID and SETUID capabilities,
+# 11. Started as the Compose example starts it (root, with only the SETGID and SETUID capabilities,
 # here without the Docker socket), the hub switches to uid 10001 and serves. Read from the hub's own
 # process, since a command run with docker exec starts as the container's user, root.
 docker volume create "$root_volume" >/dev/null
@@ -215,7 +224,7 @@ else
     health_log "$as_root"
 fi
 
-# 11. The agent, started from the very snippet the hub gives the owner, with a token made as the hub
+# 12. The agent, started from the very snippet the hub gives the owner, with a token made as the hub
 # makes one and this machine's Docker socket. Only the published port is changed, to an unused one
 # on the loopback address, so that the run neither collides with nor exposes anything.
 # The snippet names the image by the reference it was built with, so that reference must be the

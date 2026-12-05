@@ -62,7 +62,9 @@ _LAN: frozenset[Audience] = frozenset({"lan"})
 # Exact rows first, then prefixes from the longest. The public listener serves only what is
 # listed for it; the sign-in and consent pages join it with OAuth.
 ROUTES: tuple[RouteRow, ...] = (
-    RouteRow("exact", "/mcp", frozenset({"POST", "GET", "DELETE"}), "grant", _LISTENERS),
+    # POST alone: the server is stateless, so there is no session to end with DELETE, and a GET
+    # would open a stream that nothing writes to.
+    RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", _LISTENERS),
     RouteRow("prefix", "/api/", None, "session", _LAN),
     RouteRow("prefix", "/", None, "web", _LAN),
 )

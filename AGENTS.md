@@ -54,6 +54,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `digest/` is the daily digest; `notify/` is alerts, notices, the courier, rendering, Apprise and the heartbeat.
 - `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`, `calibration.py`, `rhythms.py`, `routines.py` for jobs that log on a schedule, found from a stream's bursts, `stale_facts.py` for facts no longer sent, `decisions.py` for facts proposed from the owner's reasons, with `decisions_request.py` building and parsing its request and checking each fact the model proposes, `upgrades.py` for fact changes proposed after an upgrade changes a stream, with `upgrades_request.py` its request, `reflection.py` for pins and fact changes proposed once a week from what the owner did with the week's verdicts, with `reflection_request.py` building and parsing its request) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`; `calls.py` holds the steps of a model call that the producers which call a model share; `task.py` runs them in a task beside the notifier.
 - `rebuild/` is the configuration file that rebuilds a hub: the document, export and restore.
+- `mcp/` is the MCP server programs reach at `/mcp` with a grant's token: `server.py` builds it over the official SDK's stateless Streamable HTTP transport, routed before the web app's fallback and run in the hub's lifespan, and shows and lets each grant call only the tools its scopes allow; `registry.py` lists the tools, each with the scopes it needs.
 
 ### Web app (`web/`)
 
@@ -61,7 +62,7 @@ TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub se
 
 ### Tests (`tests/`)
 
-`unit/` for single modules, `integration/` against a real SQLite database and the HTTP app, `corpus/` the synthetic log lines the pipeline tests run over, and `fakes/` the fake APIs of everything Panoptes talks to (Docker, the agent, Home Assistant, Anthropic, OpenAI, webhooks, SMTP and a software passkey). Each milestone has an end-to-end `integration/test_*_journey.py`. `seed.py` writes rows straight into a database, and `scene.py` builds the made-up hub of the screenshots, whose hosts' logs `scene_logs.py` writes when they are read.
+`unit/` for single modules, `integration/` against a real SQLite database and the HTTP app, `corpus/` the synthetic log lines the pipeline tests run over, and `fakes/` the fake APIs of everything Panoptes talks to (Docker, the agent, Home Assistant, Anthropic, OpenAI, webhooks, SMTP and a software passkey), and `fakes/mcp_client.py` a program reaching `/mcp` through the SDK's own client. Each milestone has an end-to-end `integration/test_*_journey.py`. `seed.py` writes rows straight into a database, and `scene.py` builds the made-up hub of the screenshots, whose hosts' logs `scene_logs.py` writes when they are read.
 
 ### Elsewhere
 
@@ -73,7 +74,7 @@ These are not obvious from any one file. Each is held by a test; keep it true.
 
 - The agent never imports the hub's modules, and the health check imports almost nothing, since under emulation it otherwise outran Docker's 5 s timeout (`tests/unit/test_cli_agent.py`).
 - Every `/api/` route needs a session unless it is in `guard.py`'s `PUBLIC`, so a new route is protected by being registered (`tests/integration/test_guard.py`). Bodies are capped at 64 KiB, except the two restore routes.
-- Every path finds its gate in `guard.py`'s `ROUTES` or is refused: `/mcp` with a trailing slash, in another case or after empty segments, and paths under `/oauth/` and `/.well-known/`, are never the web app's page. `/mcp` takes only a bearer token for a grant made for the listener it came in on, and refuses a session cookie and a proxy's user header; `/api/` refuses any authorisation header that carries one of Panoptes's own tokens and ignores any other (`tests/integration/test_grant_gate.py`).
+- Every path finds its gate in `guard.py`'s `ROUTES` or is refused: `/mcp` with a trailing slash, in another case or after empty segments, and paths under `/oauth/` and `/.well-known/`, are never the web app's page. `/mcp` takes only POST, with only a bearer token for a grant made for the listener it came in on, and refuses a session cookie and a proxy's user header; `/api/` refuses any authorisation header that carries one of Panoptes's own tokens and ignores any other (`tests/integration/test_grant_gate.py`). A tool names the scopes it needs, or the server is not built (`tests/integration/mcp/test_server.py`).
 - Secrets are only ever written, never read back: a route that takes a key, token or address reads its own body, so that a refusal never repeats it, and answers only whether one is stored. The journey tests search every body, the log at DEBUG and the data directory for them.
 - The hub reads forwarded headers itself, so Uvicorn's `proxy_headers` stays off.
 - Text from logs, sources or the model is rendered as text in the web app and escaped in every notification format.

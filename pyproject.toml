@@ -15,6 +15,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "fastapi>=0.162.2",
     "httpx>=0.28.1",
+    "mcp==2.3.0",
     "openai>=3.49.0",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.2",

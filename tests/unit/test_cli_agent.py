@@ -30,6 +30,7 @@ HUB_MODULES = (
     "panoptes.triage",
     "panoptes.digest",
     "panoptes.commands",
+    "panoptes.mcp",
     "panoptes.config",
     "fastapi",
     "starlette",
@@ -40,6 +41,8 @@ HUB_MODULES = (
     "openai",
     "pydantic",
     "pydantic_settings",
+    "mcp",
+    "mcp_types",
 )
 
 
