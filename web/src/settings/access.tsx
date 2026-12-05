@@ -40,7 +40,15 @@ type Grant = {
   expires_ms: number;
 };
 
-type Listed = { grants: Grant[]; privacy: Privacy; expiries: number[] };
+// Revoked or expired, listed while the record still holds its calls.
+type Ended = Grant & { ended: "revoked" | "expired"; ended_ms: number };
+
+type Listed = {
+  grants: Grant[];
+  ended: Ended[];
+  privacy: Privacy;
+  expiries: number[];
+};
 
 type Call = {
   tool: string;
@@ -132,6 +140,7 @@ function MakeToken(props: {
   const [privacy, setPrivacy] = useState<Privacy>(props.privacy);
   const [days, setDays] = useState("90");
   const confirmation = useConfirmation(props.session);
+  const hint = useId();
   const { busy, error, run } = useAction();
 
   function submit(event: Event) {
@@ -169,10 +178,15 @@ function MakeToken(props: {
         <fieldset class="scopes">
           <legend>What it may do</legend>
           <label class="check">
-            <input type="checkbox" checked disabled />
+            <input
+              type="checkbox"
+              checked
+              disabled
+              aria-describedby={`${hint}-read`}
+            />
             Read
           </label>
-          <p class="hint">
+          <p id={`${hint}-read`} class="hint">
             What needs attention, issues, stories, digests and the doctor's
             checks. Every token may.
           </p>
@@ -180,13 +194,14 @@ function MakeToken(props: {
             <input
               type="checkbox"
               checked={logs}
+              aria-describedby={`${hint}-logs`}
               onChange={(event) => {
                 setLogs(event.currentTarget.checked);
               }}
             />
             Logs
           </label>
-          <p class="hint">
+          <p id={`${hint}-logs`} class="hint">
             Recent log lines and an issue's stored samples, redacted. Text in
             logs can try to steer an assistant, so give this only to one you
             watch.
@@ -195,13 +210,14 @@ function MakeToken(props: {
             <input
               type="checkbox"
               checked={act}
+              aria-describedby={`${hint}-act`}
               onChange={(event) => {
                 setAct(event.currentTarget.checked);
               }}
             />
             Act
           </label>
-          <p class="hint">
+          <p id={`${hint}-act`} class="hint">
             Changes to Panoptes's own records that cannot keep an alert from
             being sent. Nothing it does reaches a watched system.
           </p>
@@ -241,9 +257,11 @@ function MakeToken(props: {
 // and not in the DOM's text, so that it goes when the field is emptied.
 function NewToken(props: {
   token: RefObject<string | null>;
+  // The page's, so that revoking every token can empty it too.
+  field: RefObject<HTMLInputElement | null>;
   onDone: () => void;
 }) {
-  const field = useRef<HTMLInputElement>(null);
+  const { field } = props;
   const id = useId();
   useLayoutEffect(() => {
     const input = field.current;
@@ -333,7 +351,7 @@ function Activity(props: { grant: Grant }) {
   );
 }
 
-function GrantRow(props: { grant: Grant; onRevoked: () => void }) {
+function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
   const { grant } = props;
   const [open, setOpen] = useState<"activity" | "revoke" | null>(null);
   const triggers = {
@@ -357,7 +375,7 @@ function GrantRow(props: { grant: Grant; onRevoked: () => void }) {
     if (busy) return;
     void run(async () => {
       await api("DELETE", `/api/access/${String(grant.id)}`);
-      props.onRevoked();
+      await props.onRevoked();
     });
   }
 
@@ -404,7 +422,8 @@ function GrantRow(props: { grant: Grant; onRevoked: () => void }) {
         <ConfirmBox title={`Revoke ${grant.name}?`} onCancel={close}>
           <p>
             A program using it is refused from its next call. This cannot be
-            undone; make a new token to let it in again.
+            undone; make a new token to let it in again. Its activity stays
+            readable under Ended.
           </p>
           <ErrorAlert message={error} />
           <div class="actions">
@@ -419,7 +438,43 @@ function GrantRow(props: { grant: Grant; onRevoked: () => void }) {
   );
 }
 
-function RevokeAll(props: { session: Session; onRevoked: () => void }) {
+// An ended token can do nothing more, so its row offers only what it did.
+function EndedRow(props: { grant: Ended }) {
+  const { grant } = props;
+  const [open, setOpen] = useState(false);
+  return (
+    <li class="channel">
+      <div class="channel-head">
+        <span class="channel-name">{grant.name}</span>
+      </div>
+      <p class="channel-meta muted">
+        <span>
+          {grant.ended === "revoked" ? "Revoked" : "Expired"}{" "}
+          {dateOf(grant.ended_ms)}
+        </span>
+        <span>{scopeWords(grant.scopes)}</span>
+        <span>{PRIVACY_WORDS[grant.privacy]}</span>
+      </p>
+      <div class="actions">
+        <RowButton
+          label={`Activity of ${grant.name}`}
+          expanded={open}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          Activity
+        </RowButton>
+      </div>
+      {open && <Activity grant={grant} />}
+    </li>
+  );
+}
+
+function RevokeAll(props: {
+  session: Session;
+  onRevoked: () => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
   const [ended, setEnded] = useState<number | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -442,8 +497,8 @@ function RevokeAll(props: { session: Session; onRevoked: () => void }) {
         "/api/access/revoke-all",
         confirmed,
       );
+      await props.onRevoked();
       setEnded(answer.ended);
-      props.onRevoked();
       close();
     });
   }
@@ -510,8 +565,21 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   const [shown, setShown] = useState(false);
   // Handed from the answer to the field, and emptied there.
   const fresh = useRef<string | null>(null);
+  const tokenField = useRef<HTMLInputElement>(null);
   const makeButton = useRef<HTMLButtonElement>(null);
   const listPlace = useRef<HTMLElement>(null);
+  // Where focus goes once the page has drawn what replaced the control that
+  // held it: a row gone with its token, or the token's field gone on Done.
+  const [focus, setFocus] = useState<{ to: "make" | "list"; n: number }>({
+    to: "list",
+    n: 0,
+  });
+
+  useEffect(() => {
+    if (focus.n === 0) return;
+    if (focus.to === "make") makeButton.current?.focus();
+    else listPlace.current?.focus();
+  }, [focus]);
 
   useEffect(() => {
     api<Listed>("GET", "/api/access").then(setListed, (failed: unknown) => {
@@ -523,6 +591,22 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     setListed((was) =>
       was === null ? was : { ...was, grants: next(was.grants) },
     );
+  }
+
+  function moveFocus(to: "make" | "list") {
+    setFocus((was) => ({ to, n: was.n + 1 }));
+  }
+
+  // Read again after a revocation, since only the hub knows whether an ended
+  // token has calls on record to list; if it cannot be read, the ended one at
+  // least leaves the live list.
+  async function reload(otherwise: (grants: Grant[]) => Grant[]) {
+    try {
+      setListed(await api<Listed>("GET", "/api/access"));
+    } catch {
+      change(otherwise);
+    }
+    moveFocus("list");
   }
 
   const grants = listed?.grants ?? [];
@@ -565,20 +649,30 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
                     <GrantRow
                       key={grant.id}
                       grant={grant}
-                      onRevoked={() => {
-                        change((all) => all.filter((g) => g.id !== grant.id));
-                        listPlace.current?.focus();
-                      }}
+                      onRevoked={() =>
+                        reload((all) => all.filter((g) => g.id !== grant.id))
+                      }
                     />
                   ))}
                 </ul>
               )}
+              {listed.ended.length > 0 && (
+                <details class="ended">
+                  <summary>{`Ended tokens (${String(listed.ended.length)})`}</summary>
+                  <ul class="channels" aria-label="Ended tokens">
+                    {listed.ended.map((grant) => (
+                      <EndedRow key={grant.id} grant={grant} />
+                    ))}
+                  </ul>
+                </details>
+              )}
               {shown && (
                 <NewToken
                   token={fresh}
+                  field={tokenField}
                   onDone={() => {
                     setShown(false);
-                    makeButton.current?.focus();
+                    moveFocus("make");
                   }}
                 />
               )}
@@ -619,8 +713,11 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
       </Panel>
       <RevokeAll
         session={session}
-        onRevoked={() => {
-          change(() => []);
+        onRevoked={async () => {
+          // A token still shown is one of those just ended.
+          if (tokenField.current !== null) tokenField.current.value = "";
+          setShown(false);
+          await reload(() => []);
         }}
       />
     </>

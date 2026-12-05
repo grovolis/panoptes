@@ -3676,6 +3676,7 @@ a.btn.quiet:hover {
 .confirm h3 {
   font-size: 14px;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .confirm h3:focus {
@@ -7671,8 +7672,9 @@ button.wh-cell.mnt {
   }
 }
 
-/* Settings, Access: a token shown once in a field of its own, and a token's recent calls, each
-   a line that wraps on a phone. */
+/* Settings, Access: a token shown once in a field of its own, a token's recent calls, each a
+   line that wraps on a phone, and the ended tokens folded away under a line that is a 44 px
+   target like any control. */
 .scopes {
   display: grid;
   min-width: 0;
@@ -7712,4 +7714,12 @@ button.wh-cell.mnt {
   gap: var(--s1) var(--s3);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.ended summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
 }

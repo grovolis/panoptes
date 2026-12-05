@@ -11,10 +11,13 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX, Clock, Owner, csrf_headers, sign_in
+from panoptes.api.app import create_app
 from panoptes.config import Settings
+from panoptes.crypto import SecretBox
 from panoptes.store.audit import Entry, record
 from panoptes.store.auth import get_failures
 from panoptes.store.grants import EPOCH_FILE, read_epoch, read_epoch_file
@@ -34,6 +37,9 @@ INITIALIZE = {
 }
 JSON_RPC = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 ROOT = Path(__file__).parents[2]
+NAME_RULE = "A token's name is 1 to 60 characters, and holds no token or password."
+PROXY_HEADER = "Remote-User"
+PROXY_SECRET = "synthetic-proxy-secret-0123456789abcdefg"  # noqa: S105  (made up for the tests)
 
 
 @pytest.fixture
@@ -85,6 +91,23 @@ async def at_the_gate(program: AsyncClient, token: str) -> int:
     return (await program.post("/mcp", json=INITIALIZE, headers=headers)).status_code
 
 
+def leaks(response: Response, token: str) -> bool:
+    seen = response.text + "".join(f"{k}: {v}\n" for k, v in response.headers.items())
+    return token in seen or token[4:12] in seen
+
+
+def entry(grant_id: int, at_ms: int) -> Entry:
+    return Entry(
+        grant_id=grant_id,
+        tool="overview",
+        target=None,
+        result_bytes=10,
+        outcome="ok",
+        error_code=None,
+        at_ms=at_ms,
+    )
+
+
 def database_text(settings: Settings) -> str:
     # Closed by hand: sqlite3's own context manager ends a transaction, not the connection.
     with closing(sqlite3.connect(settings.data_dir / "panoptes.db")) as db:
@@ -102,7 +125,12 @@ async def test_a_new_hub_lists_no_grants_and_offers_its_own_privacy(
 ) -> None:
     r = await owner_hub.get("/api/access")
     assert r.status_code == 200
-    assert r.json() == {"grants": [], "privacy": "standard", "expiries": [30, 90, 365]}
+    assert r.json() == {
+        "grants": [],
+        "ended": [],
+        "privacy": "standard",
+        "expiries": [30, 90, 365],
+    }
     async with engine.begin() as conn:
         await set_model_settings(conn, {"privacy": "strict"}, box=BOX)
     assert (await owner_hub.get("/api/access")).json()["privacy"] == "strict"
@@ -121,8 +149,10 @@ async def test_making_a_token_needs_the_password(
 
 async def test_a_token_is_answered_once_and_its_grant_listed_without_it(
     owner_hub: AsyncClient,
+    program: AsyncClient,
     account: Owner,
     clock: Clock,
+    engine: AsyncEngine,
     settings: Settings,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -145,10 +175,27 @@ async def test_a_token_is_answered_once_and_its_grant_listed_without_it(
     }
     listed = await owner_hub.get("/api/access")
     assert listed.json()["grants"] == [grant]
-    assert token not in listed.text
-    # Held only as a hash, and never written to the log.
+    # Used once, recorded, revoked and ended with the rest: none of it repeats the token.
+    assert await at_the_gate(program, token) == 200
+    async with engine.begin() as conn:
+        await record(conn, entry(grant["id"], clock.now_ms))
+    answers = [
+        listed,
+        await owner_hub.get("/api/access"),
+        await owner_hub.get(f"/api/access/{grant['id']}/activity"),
+        await delete(owner_hub, f"/api/access/{grant['id']}"),
+        await post(owner_hub, "/api/access/revoke-all", {"password": account.password}),
+        await owner_hub.get("/api/access"),
+    ]
+    for answer in answers:
+        assert not leaks(answer, token)
+    # Held only as a hash, and never written to the log or anywhere in the data directory.
     assert token not in database_text(settings)
     assert token[4:12] not in caplog.text
+    for path in settings.data_dir.rglob("*"):
+        if path.is_file():
+            held = path.read_bytes()
+            assert token.encode() not in held and token[4:12].encode() not in held, path
 
 
 async def test_the_new_token_reaches_the_gate(
@@ -161,12 +208,10 @@ async def test_the_new_token_reaches_the_gate(
 @pytest.mark.parametrize(
     ("change", "detail"),
     [
-        ({"name": ""}, "A token's name is 1 to 60 characters, and no secret or address."),
-        ({"name": "x" * 61}, "A token's name is 1 to 60 characters, and no secret or address."),
-        (
-            {"name": "agent password=synthetic-7f3a"},
-            "A token's name is 1 to 60 characters, and no secret or address.",
-        ),
+        ({"name": ""}, NAME_RULE),
+        ({"name": "x" * 61}, NAME_RULE),
+        ({"name": "agent password=synthetic-7f3a"}, NAME_RULE),
+        ({"name": f"agent pno_{'a' * 43}"}, NAME_RULE),
         ({"scopes": ["admin"]}, "The request is not valid."),
         ({"privacy": "loose"}, "The request is not valid."),
         ({"expires_days": 45}, "The request is not valid."),
@@ -392,3 +437,102 @@ def test_every_mention_of_the_access_page_names_its_title() -> None:
                     text[at.start() : at.start() + 40],
                 )
     assert named >= 3
+
+
+async def test_a_name_may_say_where_the_program_runs(
+    owner_hub: AsyncClient, account: Owner
+) -> None:
+    # The owner's own label: an address in it is theirs to keep, unlike a token or a password.
+    made = await make(owner_hub, account, name="agent on 192.0.2.10")
+    assert made["grant"]["name"] == "agent on 192.0.2.10"
+
+
+async def test_revoke_all_counts_only_the_tokens_still_in_force(
+    owner_hub: AsyncClient, account: Owner, clock: Clock
+) -> None:
+    await make(owner_hub, account, expires_days=30)
+    clock.advance(29 * DAY)
+    # Sessions end after 72 idle hours, so the owner signs in again each time.
+    assert (await sign_in(owner_hub, account)).status_code == 200
+    await make(owner_hub, account, name="Desktop agent")
+    clock.advance(2 * DAY)
+    assert (await sign_in(owner_hub, account)).status_code == 200
+    r = await post(owner_hub, "/api/access/revoke-all", {"password": account.password})
+    assert r.json() == {"ended": 1}
+
+
+async def test_an_ended_token_is_listed_apart_while_its_calls_are_on_record(
+    owner_hub: AsyncClient, account: Owner, engine: AsyncEngine, clock: Clock
+) -> None:
+    revoked = (await make(owner_hub, account, name="Revoked agent"))["grant"]
+    expired = (await make(owner_hub, account, name="Expired agent", expires_days=30))["grant"]
+    quiet = (await make(owner_hub, account, name="Quiet agent"))["grant"]
+    async with engine.begin() as conn:
+        await record(conn, entry(revoked["id"], clock.now_ms))
+        await record(conn, entry(expired["id"], clock.now_ms + 1))
+    await delete(owner_hub, f"/api/access/{revoked['id']}")
+    await delete(owner_hub, f"/api/access/{quiet['id']}")
+    revoked_ms = clock.now_ms
+    clock.advance(30 * DAY)
+    assert (await sign_in(owner_hub, account)).status_code == 200
+    listed = (await owner_hub.get("/api/access")).json()
+    assert listed["grants"] == []
+    # The newest ending first; one with nothing on record has nothing to show.
+    assert listed["ended"] == [
+        expired | {"ended": "expired", "ended_ms": expired["expires_ms"]},
+        revoked | {"ended": "revoked", "ended_ms": revoked_ms},
+    ]
+    r = await owner_hub.get(f"/api/access/{expired['id']}/activity")
+    assert len(r.json()["calls"]) == 1
+
+
+def proxied(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={
+            "proxy_user_header": PROXY_HEADER,
+            "proxy_secret": SecretStr(PROXY_SECRET),
+            "trusted_proxies": "172.18.0.0/16",
+        }
+    )
+
+
+@pytest.fixture
+async def through_proxy(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock, account: Owner
+) -> AsyncIterator[AsyncClient]:
+    """A browser the authenticating proxy signed in, as the owner, with no password typed."""
+    app = create_app(proxied(settings), engine, box=box, clock=clock)
+    origin = "https://hub.example.test"
+    vouched = {
+        "X-Forwarded-For": "192.0.2.77",
+        "X-Forwarded-Proto": "https",
+        "X-Panoptes-Proxy-Secret": PROXY_SECRET,
+        PROXY_HEADER: account.username,
+        "Origin": origin,
+    }
+    transport = ASGITransport(app=app, client=("172.18.0.2", 50000))
+    async with AsyncClient(transport=transport, base_url=origin, headers=vouched) as client:
+        assert (await client.get("/api/auth/state")).json()["via"] == "proxy"
+        yield client
+
+
+async def test_a_proxy_session_makes_a_token_with_a_code_never_a_password(
+    through_proxy: AsyncClient, account: Owner
+) -> None:
+    r = await post(through_proxy, "/api/access/tokens", new_token(password=account.password))
+    assert r.status_code == 422
+    r = await post(through_proxy, "/api/access/tokens", new_token(code=account.code()))
+    assert r.status_code == 200, r.text
+    assert r.json()["token"].startswith("pno_")
+
+
+async def test_a_proxy_session_revokes_every_token_with_a_code_never_a_password(
+    through_proxy: AsyncClient, account: Owner
+) -> None:
+    await post(through_proxy, "/api/access/tokens", new_token(code=account.code()))
+    account.clock.advance(30_000)
+    r = await post(through_proxy, "/api/access/revoke-all", {"password": account.password})
+    assert r.status_code == 422
+    r = await post(through_proxy, "/api/access/revoke-all", {"code": account.code()})
+    assert r.status_code == 200
+    assert r.json() == {"ended": 1}

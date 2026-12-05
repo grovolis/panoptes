@@ -25,7 +25,7 @@ An assistant is shown only the tools its token's scopes allow, and each call is 
 ## Making a token
 
 1. Open **Settings**, then **Access**, and choose **Make a token**.
-2. Give it a name, such as the machine or the assistant it is for, so that you can tell your tokens apart. A name is 1 to 60 characters, and is refused if it looks like a token, an address or another secret, since it is stored and shown as plain text.
+2. Give it a name, such as the machine or the assistant it is for, so that you can tell your tokens apart. A name is 1 to 60 characters, and is refused if it holds a token or a password, since it is stored and shown as plain text. An address, such as the machine's, is yours to put in it.
 3. Tick **Logs** only for an assistant you watch, and leave **Act** unticked for now (see [Scopes](#scopes)).
 4. Choose its **Privacy** level. It starts at the hub's own level, and the stricter of the two applies (see [Privacy](#privacy)).
 5. Choose when it expires: after 30, 90 or 365 days.
@@ -34,13 +34,13 @@ An assistant is shown only the tools its token's scopes allow, and each call is 
 
 A token starts with `pno_`, so that one pasted in the wrong place, or written to a log, says what it is. Redaction knows the shape, so a token that turns up in a container's log is stored and sent as `[redacted]`.
 
-Each token is listed with its scopes, its privacy level, when it was made, when it was last used and from which address, and when it expires. The last use is written at most once a minute, so it can lag a busy assistant by that much. A token that has expired or been revoked is no longer listed.
+Each token is listed with its scopes, its privacy level, when it was made, when it was last used and from which address, and when it expires. The last use is written at most once a minute, so it can lag a busy assistant by that much. A token that has expired or been revoked moves to **Ended tokens**, folded away below the list, for as long as the record holds its calls (see [What is recorded](#what-is-recorded)); there it offers only its **Activity**. One that never made a call is not listed once it ends.
 
 **Activity** beside a token lists its latest 50 calls and refusals (see [What is recorded](#what-is-recorded)).
 
 ### Revoking a token
 
-Choose **Revoke** beside it and confirm. An assistant using it is refused from its next call, with a 401. Revoking cannot be undone; make a new token to let the assistant in again.
+Choose **Revoke** beside it and confirm. An assistant using it is refused from its next call, with a 401. Revoking cannot be undone; make a new token to let the assistant in again. What it did stays readable under **Ended tokens**.
 
 **Revoke all**, below the list, ends every token at once and asks for your password first, or on a session your proxy opened a code or a passkey. Use it when you are not sure which token went where, and after restoring a copy of the whole data volume (see [docs/backups.md](backups.md)).
 
@@ -57,6 +57,32 @@ The server speaks MCP's Streamable HTTP transport at `/mcp` on the hub's own por
 
 A token made on the Access page works only on the hub's own port, which is the one your reverse proxy forwards to. Keep that port, and the proxy's name for it, on your own network or a VPN, as the README says for the web app: anyone who holds a token and can reach the hub can read what it allows.
 
+If your proxy signs you in to Panoptes, as [docs/sign-in.md](sign-in.md#signing-in-through-a-proxy) describes, `/mcp` must go round its login: an assistant cannot pass Authelia's page, and the hub refuses a request to `/mcp` that carries the proxy's user header, so that the proxy's word never stands in for a token. With Caddy, send `/mcp` straight on before `forward_auth`, without the user header or the secret:
+
+```
+hub.example.test {
+    route {
+        request_header -Remote-User
+        request_header -X-Panoptes-Proxy-Secret
+
+        handle /mcp {
+            reverse_proxy panoptes:7266
+        }
+
+        forward_auth authelia:9091 {
+            uri /api/authz/forward-auth
+            copy_headers Remote-User
+        }
+
+        reverse_proxy panoptes:7266 {
+            header_up X-Panoptes-Proxy-Secret {env.PANOPTES_PROXY_SECRET}
+        }
+    }
+}
+```
+
+The token is then all that lets an assistant in, so keep that name off the internet as before.
+
 ### Claude Code
 
 Add the hub as an HTTP server, with the token in a header:
@@ -66,7 +92,7 @@ claude mcp add --transport http panoptes https://hub.example.test/mcp \
   --header "Authorization: Bearer pno_..."
 ```
 
-On your own network without a proxy, the address is the hub's, such as `http://192.0.2.5:7266/mcp`. Claude Code saves the header in its own settings, so the token is kept there in clear; treat that file as you would the token. `/mcp` in Claude Code then lists Panoptes, and a token that does not work shows a failed connection with its status, 401.
+On your own network without a proxy, the address is the hub's, such as `http://192.0.2.5:7266/mcp`. Over `http://` the token crosses the network in clear, as the web app's password does, so anyone who can watch that network can take it: use the proxy's `https://` address wherever you have one. Claude Code saves the header in its own settings, so the token is kept there in clear; treat that file as you would the token. The hub answers 401 to a token that has ended or was never made, before anything else.
 
 For a project's `.mcp.json`, which may be shared, keep the token out of the file and in an environment variable of your own:
 
@@ -120,8 +146,8 @@ A result over its budget is cut at whole items and says how many were left out (
 - **`limit` counts patterns, not lines.** Lines that differ only in what varies (numbers, ids, times) are one pattern. The answer is the newest `limit` patterns, 20 by default and 100 at most, newest first, each with its newest line, how many lines it stood for in the read, its first and last time, its level, what became of it as the Logs page says (ignored by a rule, seen before, new and judged harmless or not yet judged, or part of an issue) and the id of that rule or issue. `matched` is how many lines matched before they were folded.
 - **`grep` and the cut work on the line as the token sees it.** A search is matched against each line after redaction and, under Strict, after hiding, so it never finds a redacted secret or the name behind an alias. Each line is then cut at 1 KiB, marked `truncated` when it was.
 - **Each pattern is named by an alias** (`pattern-` and eight hexadecimal digits) of the token's own, at every privacy level, so an assistant can tell a pattern seen in two reads, and two tokens cannot match theirs.
-- **It stops on time.** Folding, redacting and hiding a read stop after about two seconds of work, from the newest line back; the oldest lines are then left out and the answer is marked `spent`. When the source gave only its newest lines, the answer is marked `read_cut`, since it may start later than `since`.
-- **It waits for no one.** It shares the Logs page's two reads at once, so a third read, from the page or an assistant, is refused `busy`, and assistants together may have at most two reads being worked through. A source that does not answer in time is `busy` too; a source you turned off, or one whose logs are not read, is `not_found`.
+- **It stops on time.** Folding, redacting and hiding a read stop after about two seconds of work, from the newest line back; the oldest lines are then left out and the answer is marked `spent`. Hiding under Strict is most of that work on a hub with many sources and streams, so a Strict read of a busy stream is the likeliest to be cut short. When the source gave only its newest lines, the answer is marked `read_cut`, since it may start later than `since`.
+- **It waits for no one, and never for you.** Assistants together may have at most two reads being read and worked through, and a third is refused `busy` at once. They never take the Logs page's own two reads, so an assistant can never keep you from reading logs on the page. A source that does not answer in time is `busy` too; a source you turned off, or one whose logs are not read, is `not_found`.
 
 Every `read_logs` call is recorded, and when the record is full it is among the last calls to go.
 
@@ -146,9 +172,9 @@ Each token has its own privacy level, and what it is shown follows the stricter 
 
 ## What is recorded
 
-Every call and every refusal is recorded with its token, the tool, what it was about (ids only, such as `issue:42` or `stream:7`), the size of what was sent back and how it ended: answered, refused with its code, arguments refused, a tool that does not exist, or failed. Nothing an assistant sent is recorded, nor any text of what it was sent. The record keeps 90 days and at most 10,000 rows. Refusals keep at most 1,000 of them, and when that is full the token with the most refusals loses its own oldest first, so a misbehaving assistant cannot push out another's; calls keep the rest, the oldest reads going first. A token that goes over 120 calls a minute is recorded once for that minute, not for every call refused.
+Every call and every refusal is recorded with its token, the tool, what it was about (ids only, such as `issue:42` or `stream:7`), the size of what was sent back and how it ended: answered, refused with its code, arguments refused, a tool that does not exist, or failed. Nothing an assistant sent is recorded, nor any text of what it was sent. The record keeps 90 days, pruned as each call is recorded and again in the nightly step, and at most 10,000 rows. Refusals keep at most 1,000 of them, and when that is full the token with the most refusals loses its own oldest first, so a misbehaving assistant cannot push out another's; calls keep the rest, the oldest reads going first. A token that goes over 120 calls a minute is recorded once for that minute, not for every call refused.
 
-The Access page shows each token's latest 50 rows under **Activity**, and the record outlives a revoked token.
+The Access page shows each token's latest 50 rows under **Activity**, and the record outlives an ended token, which stays listed under **Ended tokens** until its last row goes.
 
 ## What the gate refuses
 

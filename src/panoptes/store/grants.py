@@ -11,13 +11,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, delete, select, true, update
+from sqlalchemy import ColumnElement, delete, func, select, true, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth.grants import Audience, Privacy, Scope, new_owner_token
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
-from panoptes.db.schema import grant_tokens, grants, settings
+from panoptes.db.schema import grant_tokens, grants, mcp_audit, settings
 from panoptes.pipeline.redact import Redactor
 
 logger = logging.getLogger(__name__)
@@ -174,8 +174,8 @@ def grant_name(value: str) -> str | None:
     name = re.sub(" {2,}", " ", value.strip())
     if not (0 < len(name) <= MAX_NAME and name.isprintable()):
         return None
-    # Shown as plain text on the Access page and in an issue's history, so a token or an address
-    # pasted into it is refused, as in a passkey's name.
+    # Shown as plain text on the Access page and in an issue's history, so a token or a password
+    # pasted into it is refused. An address is the owner's own label for where a program runs.
     if Redactor().redact(name) != name:
         return None
     return name
@@ -200,6 +200,14 @@ async def live_grants(conn: AsyncConnection, now_ms: int) -> list[Grant]:
     rows = await conn.execute(
         select(*_COLUMNS).where(_live(now_ms)).order_by(grants.c.created_ms, grants.c.id)
     )
+    return [_grant(row) for row in rows]
+
+
+async def ended_grants(conn: AsyncConnection, now_ms: int) -> list[Grant]:
+    """The grants revoked or expired that programs' calls are still on record for, so that the
+    owner can read what each did; the record's own retention decides how long."""
+    called = select(mcp_audit.c.grant_id).where(mcp_audit.c.grant_id == grants.c.id).exists()
+    rows = await conn.execute(select(*_COLUMNS).where(~_live(now_ms), called))
     return [_grant(row) for row in rows]
 
 
@@ -388,5 +396,8 @@ async def revoke(conn: AsyncConnection, grant_id: int, now_ms: int, *, rotation:
 
 
 async def revoke_all(conn: AsyncConnection, now_ms: int, *, rotation: Rotation) -> int:
-    """End every grant and its tokens, and say how many were still live."""
-    return len(await _end(conn, true(), now_ms, rotation))
+    """End every grant and its tokens, and say how many were still live: one already expired is
+    ended too, for its tokens to go, but let no program in before."""
+    live = (await conn.execute(select(func.count()).where(_live(now_ms)))).scalar_one()
+    await _end(conn, true(), now_ms, rotation)
+    return int(live)

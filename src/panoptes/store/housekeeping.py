@@ -26,6 +26,9 @@ What is kept, each period a pipeline setting:
   as its members' samples and hours, which are what it speaks of, and one still open for good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
+
+Programs' calls are kept for `store/audit.py`'s fixed `KEEP_MS`, not a setting: they are pruned as
+each is recorded, and here as well, so that a hub no program calls any more still lets them go.
 """
 
 import json
@@ -60,6 +63,7 @@ from panoptes.db.schema import (
     issue_samples,
     issues,
     maintenance_windows,
+    mcp_audit,
     model_calls,
     notifications,
     outages,
@@ -74,6 +78,7 @@ from panoptes.db.schema import (
     streams,
 )
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.audit import KEEP_MS as AUDIT_KEEP_MS
 from panoptes.store.model import UNPRICED, call_tokens
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
@@ -111,6 +116,7 @@ class Pruned:
     stories: int = 0
     bursts: int = 0
     routine_runs: int = 0
+    mcp_audit: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -329,6 +335,11 @@ async def housekeep(
         delete(stories).where(_by_id(stories.c.id, over_before(resolved_before)))
     )
 
+    a = mcp_audit.c
+    pruned_audit = await prune(
+        delete(mcp_audit).where(_by_id(a.id, select(a.id).where(a.at_ms < now_ms - AUDIT_KEEP_MS)))
+    )
+
     result = Pruned(
         runs=pruned_runs,
         model_calls=calls,
@@ -344,12 +355,13 @@ async def housekeep(
         stories=pruned_stories,
         bursts=pruned_bursts,
         routine_runs=pruned_routine_runs,
+        mcp_audit=pruned_audit,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
-        "%d stories, %d bursts and %d judged slots of routines.",
+        "%d stories, %d bursts, %d judged slots of routines and %d calls by programs.",
         *astuple(result),
     )
     return result

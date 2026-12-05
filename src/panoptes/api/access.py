@@ -15,6 +15,7 @@ from panoptes.store.grants import (
     MAX_NAME,
     Grant,
     create_token_grant,
+    ended_grants,
     grant_exists,
     grant_name,
     live_grants,
@@ -29,7 +30,7 @@ router = APIRouter()
 EXPIRIES = (30, 90, 365)
 ACTIVITY_SHOWN = 50
 _DAY_MS = 86_400_000
-NAME_RULE = f"A token's name is 1 to {MAX_NAME} characters, and no secret or address."
+NAME_RULE = f"A token's name is 1 to {MAX_NAME} characters, and holds no token or password."
 NO_SUCH_GRANT = "There is no such token."
 
 
@@ -63,15 +64,31 @@ def _shown(grant: Grant) -> dict[str, Any]:
     }
 
 
+def _ended(grant: Grant) -> dict[str, Any]:
+    # Revoked, or past either expiry, whichever came first.
+    if grant.revoked_ms is not None:
+        return _shown(grant) | {"ended": "revoked", "ended_ms": grant.revoked_ms}
+    ends = [grant.expires_ms, *([grant.idle_expires_ms] if grant.idle_expires_ms else [])]
+    return _shown(grant) | {"ended": "expired", "ended_ms": min(ends)}
+
+
 @router.get("/api/access")
 async def read_access(request: Request) -> JSONResponse:
     session_of(request)
     state = request.app.state
     async with state.engine.connect() as conn:
-        found = await live_grants(conn, state.clock())
+        now_ms: int = state.clock()
+        found = await live_grants(conn, now_ms)
+        ended = await ended_grants(conn, now_ms)
         privacy = (await get_model_settings(conn)).privacy
+    shown_ended = sorted((_ended(g) for g in ended), key=lambda g: (-g["ended_ms"], -g["id"]))
     return JSONResponse(
-        {"grants": [_shown(g) for g in found], "privacy": privacy, "expiries": list(EXPIRIES)}
+        {
+            "grants": [_shown(g) for g in found],
+            "ended": shown_ended,
+            "privacy": privacy,
+            "expiries": list(EXPIRIES),
+        }
     )
 
 

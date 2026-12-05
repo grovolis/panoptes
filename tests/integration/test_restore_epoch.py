@@ -40,7 +40,9 @@ T = 1_700_000_000_000
 DAY = 86_400_000
 
 
-async def make(engine: AsyncEngine, name: str = "Laptop agent") -> Grant:
+async def make(
+    engine: AsyncEngine, name: str = "Laptop agent", *, expires_ms: int = T + 30 * DAY
+) -> Grant:
     async with engine.begin() as conn:
         grant, _ = await create_token_grant(
             conn,
@@ -48,7 +50,7 @@ async def make(engine: AsyncEngine, name: str = "Laptop agent") -> Grant:
             scopes=frozenset({Scope.READ}),
             privacy="standard",
             audience="lan",
-            expires_ms=T + 30 * DAY,
+            expires_ms=expires_ms,
             now_ms=T,
         )
     return grant
@@ -268,7 +270,8 @@ async def test_the_hub_checks_the_epoch_before_it_serves(
     app: FastAPI, engine: AsyncEngine, settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     await check_epoch(engine, settings.data_dir, T)
-    await make(engine)
+    # Still in force by the app's own clock, since only those are counted as ended.
+    await make(engine, expires_ms=app.state.clock() + 30 * DAY)
     (settings.data_dir / EPOCH_FILE).unlink()
     with caplog.at_level(logging.WARNING, logger="panoptes"):
         async with app.router.lifespan_context(app):

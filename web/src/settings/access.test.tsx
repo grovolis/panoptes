@@ -1,9 +1,16 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  fill,
+  healthy,
+  pinClock,
+  press,
+  stubApi,
+} from "../test-helpers";
 import { PAGES } from "./index";
 
 const DAY = 86_400_000;
@@ -40,9 +47,16 @@ function grant(overrides: Partial<Grant> = {}): Grant {
   };
 }
 
-function listed(grants: Grant[], privacy = "standard") {
-  return { body: { grants, privacy, expiries: [30, 90, 365] } };
+type Ended = Grant & { ended: "revoked" | "expired"; ended_ms: number };
+
+function listed(grants: Grant[], privacy = "standard", ended: Ended[] = []) {
+  return { body: { grants, ended, privacy, expiries: [30, 90, 365] } };
 }
+
+// Dates read with the year only outside the current one, so the clock is held.
+beforeEach(() => {
+  pinClock();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -175,6 +189,45 @@ test("a token is made with the password and shown once, in a read-only field", a
   press("Done");
   expect(field.value).toBe("");
   expect(screen.queryByLabelText("New token")).toBeNull();
+  // Back on the button that started it, which was not there while the token was.
+  await vi.waitFor(() => {
+    expect(screen.getByRole("button", { name: "Make a token" })).toHaveFocus();
+  });
+});
+
+test("each scope's box is described by what it allows", async () => {
+  await openPage({ "GET /api/access": listed([]) });
+  press("Make a token");
+  expect(
+    screen.getByRole("checkbox", { name: /Logs/ }),
+  ).toHaveAccessibleDescription(/Recent log lines/);
+  expect(
+    screen.getByRole("checkbox", { name: /Act/ }),
+  ).toHaveAccessibleDescription(/cannot keep an alert from being sent/);
+});
+
+test("revoking every token takes a token still shown away too", async () => {
+  await openPage({
+    "GET /api/access": [listed([]), listed([])],
+    "POST /api/access/tokens": { body: { grant: grant(), token: TOKEN } },
+    "POST /api/access/revoke-all": { body: { ended: 1 } },
+  });
+  press("Make a token");
+  fill("Name", "Laptop agent");
+  fireEvent.input(screen.getByLabelText("Password"), {
+    target: { value: "the owner's password" },
+  });
+  press("Make token");
+  const field = await screen.findByLabelText<HTMLInputElement>("New token");
+  press("Revoke all");
+  const box = screen.getByRole("group", { name: "Revoke every token?" });
+  fireEvent.input(within(box).getByLabelText("Password"), {
+    target: { value: "the owner's password" },
+  });
+  press("Revoke every token");
+  expect(await screen.findByText("1 token was revoked.")).toBeInTheDocument();
+  expect(field.value).toBe("");
+  expect(screen.queryByLabelText("New token")).toBeNull();
 });
 
 test("a session the proxy opened makes a token with a code", async () => {
@@ -220,24 +273,66 @@ test("a refusal is shown and no token field appears", async () => {
 
 test("revoking a token asks first, and Cancel keeps it", async () => {
   const api = await openPage({
-    "GET /api/access": listed([grant()]),
+    "GET /api/access": [listed([grant()]), listed([])],
     "DELETE /api/access/7": { status: 204 },
   });
   press("Revoke Laptop agent");
   expect(screen.getByText(/refused from its next call/)).toBeInTheDocument();
+  expect(screen.getByText(/stays readable under Ended/)).toBeInTheDocument();
   press("Cancel");
   expect(api.to("DELETE /api/access/7")).toHaveLength(0);
   press("Revoke Laptop agent");
   press("Revoke token");
-  await vi.waitFor(() => {
-    expect(within(tokens()).queryAllByRole("listitem")).toHaveLength(0);
-  });
+  const empty = await screen.findByText(/No tokens yet/);
   expect(api.to("DELETE /api/access/7")).toHaveLength(1);
+  // The row that held the focus is gone; it goes to what stands in the list's place.
+  await vi.waitFor(() => {
+    expect(empty).toHaveFocus();
+  });
+});
+
+test("ended tokens are listed apart, collapsed, with their activity only", async () => {
+  await openPage({
+    "GET /api/access": listed([grant()], "standard", [
+      {
+        ...grant({ id: 9, name: "Old laptop" }),
+        ended: "revoked",
+        ended_ms: MADE_AT + DAY,
+      },
+      {
+        ...grant({ id: 10, name: "Spare" }),
+        ended: "expired",
+        ended_ms: MADE_AT + 2 * DAY,
+      },
+    ]),
+    "GET /api/access/9/activity": { body: { calls: [] } },
+  });
+  const section = screen.getByText("Ended tokens (2)").closest("details");
+  expect(section).not.toBeNull();
+  expect(section?.open).toBe(false);
+  const live = screen.getByRole("list", { name: "Your tokens" });
+  expect(within(live).getAllByRole("listitem")).toHaveLength(1);
+  const ended = within(section as HTMLElement).getAllByRole("listitem");
+  expect(ended[0]).toHaveTextContent("Old laptop");
+  expect(ended[0]).toHaveTextContent("Revoked 2 Nov");
+  expect(ended[1]).toHaveTextContent("Expired 3 Nov");
+  expect(
+    within(section as HTMLElement).queryByRole("button", { name: /Revoke/ }),
+  ).toBeNull();
+  fireEvent.click(
+    within(section as HTMLElement).getByRole("button", {
+      name: "Activity of Old laptop",
+    }),
+  );
+  expect(await screen.findByText("No calls yet.")).toBeInTheDocument();
 });
 
 test("revoke all asks for the password and empties the list", async () => {
   const api = await openPage({
-    "GET /api/access": listed([grant(), grant({ id: 8, name: "Desktop" })]),
+    "GET /api/access": [
+      listed([grant(), grant({ id: 8, name: "Desktop" })]),
+      listed([]),
+    ],
     "POST /api/access/revoke-all": { body: { ended: 2 } },
   });
   press("Revoke all");
@@ -315,6 +410,9 @@ test("its styles keep a phone's width and a touch screen's targets", () => {
       .map((m) => m[1] ?? "")
       .join("");
   expect(rule(".token-once")).toContain("min-width: 0;");
+  // A long name in "Revoke … ?" wraps rather than widening the page.
+  expect(rule(".confirm h3")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".ended summary")).toContain("min-height: 44px;");
   expect(rule(".activity li")).toContain("overflow-wrap: anywhere;");
   expect(rule(".activity li")).toContain("min-width: 0;");
   // Buttons, fields and boxes to tick are 44 px on a touch screen already.
