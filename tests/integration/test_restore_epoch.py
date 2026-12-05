@@ -2,7 +2,10 @@
 hub that finds the two apart when it starts ends every grant before it serves."""
 
 import logging
+import os
+import shutil
 import stat
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,9 +13,14 @@ from fastapi import FastAPI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import Owner
 from panoptes.auth.grants import Scope
+from panoptes.backup import nightly_name, write_backup
 from panoptes.config import Settings
+from panoptes.db.engine import create_engine
 from panoptes.db.schema import settings as settings_table
+from panoptes.recovery import reset_password
+from panoptes.restore import restore_copy
 from panoptes.store import grants as store
 from panoptes.store.grants import (
     EPOCH_FILE,
@@ -20,6 +28,7 @@ from panoptes.store.grants import (
     Grant,
     check_epoch,
     create_token_grant,
+    grant_for_bearer,
     list_grants,
     read_epoch,
     revoke,
@@ -292,3 +301,91 @@ async def test_the_epoch_row_is_text_in_the_settings_table(
             )
         ).scalar_one()
     assert value == on_disk(settings.data_dir)
+
+
+async def token_grant(engine: AsyncEngine) -> str:
+    async with engine.begin() as conn:
+        _, token = await create_token_grant(
+            conn,
+            name="Laptop agent",
+            scopes=frozenset({Scope.READ}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=T + 30 * DAY,
+            now_ms=T,
+        )
+    return token
+
+
+async def presented(database: Path, token: str, now_ms: int) -> Grant | None:
+    engine = create_engine(database)
+    try:
+        async with engine.begin() as conn:
+            return await grant_for_bearer(conn, token, "lan", now_ms)
+    finally:
+        await engine.dispose()
+
+
+async def test_a_token_revoked_after_a_copy_is_refused_once_the_copy_is_put_back_by_hand(
+    engine: AsyncEngine, settings: Settings
+) -> None:
+    await check_epoch(engine, settings.data_dir, T)
+    token = await token_grant(engine)
+    copy = write_backup(settings.database_path, "by-hand.db")
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        await revoke_all(conn, T + 1, rotation=rotation)
+    await engine.dispose()
+    for path in settings.data_dir.glob("panoptes.db*"):
+        path.unlink()
+    shutil.copyfile(copy, settings.database_path)
+    # The copy alone would let it in again; the hub's start is what refuses it.
+    assert await presented(settings.database_path, token, T + 2) is not None
+    restarted = create_engine(settings.database_path)
+    try:
+        assert await check_epoch(restarted, settings.data_dir, T + 3) == 1
+    finally:
+        await restarted.dispose()
+    assert await presented(settings.database_path, token, T + 4) is None
+
+
+async def test_a_token_is_refused_after_reset_password(
+    engine: AsyncEngine, settings: Settings, account: Owner
+) -> None:
+    await check_epoch(engine, settings.data_dir, T)
+    token = await token_grant(engine)
+    await reset_password(
+        engine, "another synthetic passphrase", now_ms=T + 1, data_dir=settings.data_dir
+    )
+    assert await presented(settings.database_path, token, T + 2) is None
+
+
+async def test_a_token_is_refused_after_a_copy_is_restored(
+    engine: AsyncEngine, settings: Settings
+) -> None:
+    await check_epoch(engine, settings.data_dir, T)
+    token = await token_grant(engine)
+    write_backup(settings.database_path, nightly_name(date(2023, 11, 14), "0028"))
+    await engine.dispose()
+    restore_copy(settings, nightly_name(date(2023, 11, 14), "0028"), now_ms=T + 1)
+    assert await presented(settings.database_path, token, T + 2) is None
+
+
+async def test_an_epoch_file_written_only_in_part_is_not_left_behind(
+    engine: AsyncEngine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await check_epoch(engine, settings.data_dir, T)
+    await make(engine)
+
+    def full(handle: int, *args: object, **kwargs: object) -> object:
+        os.close(handle)
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("panoptes.store.grants.os.fdopen", full)
+        async with revoking(engine, settings.data_dir) as (conn, rotation):
+            await revoke_all(conn, T + 1, rotation=rotation)
+    assert staged(settings.data_dir) == []
+    assert "no space left on device" in caplog.text

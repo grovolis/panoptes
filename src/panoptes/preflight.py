@@ -1,4 +1,5 @@
 import errno
+import fcntl
 import os
 import socket
 import tempfile
@@ -41,6 +42,34 @@ def _reason(error: OSError) -> str:
     return error.strerror or type(error).__name__
 
 
+# Held by a running hub for its whole life, so that a second hub or `panoptes restore` on the same
+# volume, in this container or another, can tell. flock's lock goes with the process however it
+# ends, so a hub killed outright leaves none behind.
+HUB_LOCK = "hub.lock"
+
+
+class LockHeld(Exception):
+    """Another process holds the hub's lock."""
+
+
+def take_hub_lock(data_dir: Path) -> int:
+    """Lock `hub.lock` for as long as the returned descriptor stays open.
+
+    Raises LockHeld while another process holds it, and the OSError of a file system that keeps
+    no locks. The file is never removed, so that two processes never lock two different files.
+    """
+    descriptor = os.open(data_dir / HUB_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(descriptor)
+        raise LockHeld from None
+    except OSError:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
 def check_web_dir(web_dir: Path) -> None:
     if not (web_dir / "index.html").is_file():
         raise StartupError(
@@ -48,34 +77,22 @@ def check_web_dir(web_dir: Path) -> None:
         )
 
 
-def port_in_use(host: str, port: int) -> bool:
-    """Whether something on this machine listens on the port, as a running hub would.
-
-    Raises the OSError of any other reason the port could not be bound.
-    """
-    family, kind, proto, _, address = socket.getaddrinfo(
-        host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
-    )[0]
-    with socket.socket(family, kind, proto) as probe:
-        # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
-        # running process.
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            probe.bind(address)
-        except OSError as error:
-            if error.errno == errno.EADDRINUSE:
-                return True
-            raise
-    return False
-
-
 def check_port_free(host: str, port: int) -> None:
     try:
-        in_use = port_in_use(host, port)
+        family, kind, proto, _, address = socket.getaddrinfo(
+            host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
+        )[0]
+        with socket.socket(family, kind, proto) as probe:
+            # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
+            # running process.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(address)
     except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            raise StartupError(
+                f"Port {port} is already in use. Set PANOPTES_PORT to a free port."
+            ) from None
         raise StartupError(
             f"Cannot listen on {host} port {port} ({error.strerror}). "
             "Check PANOPTES_HOST and PANOPTES_PORT."
         ) from None
-    if in_use:
-        raise StartupError(f"Port {port} is already in use. Set PANOPTES_PORT to a free port.")

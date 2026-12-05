@@ -228,6 +228,17 @@ else
     fail "doctor --json should answer \"ok\": true, got: $said"
 fi
 
+# 6c. A restore from a second container on the same volume refuses while the hub runs, since the
+# hub holds the volume's lock however long it has been idle.
+if said=$(docker run --rm ${platform:+--platform="$platform"} "${compose_style[@]}" \
+    -v "$volume:/data" "$image" restore no-such-copy.db 2>&1); then
+    fail "restore beside a running hub should refuse, got: $said"
+elif echo "$said" | grep -q 'The hub is running'; then
+    pass "restore from a second container refuses while the hub runs"
+else
+    fail "restore beside a running hub should say the hub is running, got: $said"
+fi
+
 # 7. Without the socket, the hub stays healthy and says why it cannot read Docker.
 docker volume create "$blind_volume" >/dev/null
 docker run -d --name "$blind" ${platform:+--platform="$platform"} "${compose_style[@]}" \

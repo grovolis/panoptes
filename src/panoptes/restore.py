@@ -8,11 +8,12 @@ migrates the copy, so that a copy made before an upgrade can be restored for the
 """
 
 import contextlib
+import errno
 import json
 import os
 import shutil
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from panoptes.backup import backup_dir
 from panoptes.config import Settings
 from panoptes.db.migrate import known_revisions, stored_revision
 from panoptes.errors import StartupError
-from panoptes.preflight import port_in_use
+from panoptes.preflight import LockHeld, take_hub_lock
 from panoptes.store.grants import EPOCH_KEY, Rotation, new_epoch
 from panoptes.store.pipeline import LEASE_KEY
 
@@ -30,7 +31,15 @@ DATABASE_FILES = ("panoptes.db", "panoptes.db-wal", "panoptes.db-shm", "panoptes
 INCOMING = "panoptes.db.restoring"
 RUNNING = (
     "The hub is running. Stop it first with docker compose stop panoptes, then run the restore "
-    "with docker compose run --rm --no-deps panoptes restore <copy>."
+    "with docker compose run --rm --no-deps --user 10001:10001 panoptes restore <copy>."
+)
+NO_LOCKS = (
+    "The data directory cannot be locked ({reason}), so a running hub cannot be told from a "
+    "stopped one. Stop the hub and restore the copy by hand, as docs/backups.md describes."
+)
+LEASE_HELD = (
+    "A pass holds the run lease until {until}: one cut short, panoptes run-once, or a hub older "
+    "than this version. Stop any that runs, or wait until then, and run the restore again."
 )
 
 
@@ -48,31 +57,50 @@ class Restored:
 
 
 def restore_copy(settings: Settings, given: str, *, now_ms: int) -> Restored:
+    lock = _lock(settings.data_dir)
+    try:
+        return _restore(settings, given, now_ms)
+    finally:
+        os.close(lock)
+
+
+def _lock(data_dir: Path) -> int:
+    # The hub holds it for as long as it runs, from whichever container shares the volume.
+    try:
+        return take_hub_lock(data_dir)
+    except LockHeld:
+        raise RestoreRefused(RUNNING) from None
+    except OSError as error:
+        raise RestoreRefused(NO_LOCKS.format(reason=_reason(error))) from None
+
+
+def _restore(settings: Settings, given: str, now_ms: int) -> Restored:
     database = settings.database_path
     copy = _find(database, given)
-    _refuse_while_running(settings, now_ms)
+    _refuse_while_leased(database, now_ms)
     incoming = database.with_name(INCOMING)
     rotation = Rotation(settings.data_dir)
+    moved = _Moved()
     try:
+        # Whatever a restore cut short left behind, so that nothing of it is mistaken for the copy.
+        _remove_incoming(incoming)
         _copy(copy, incoming)
         _check(incoming, given)
         ended = _clear(incoming, rotation, now_ms)
-        aside = _move_aside(database, now_ms)
+        _move_aside(database, now_ms, moved)
+        try:
+            os.replace(incoming, database)
+        except OSError as error:
+            raise RestoreRefused(
+                f"The copy could not be put in place ({_reason(error)}); the database is as it was."
+            ) from None
     except BaseException:
+        moved.put_back()
         _remove_incoming(incoming)
         rotation.discard()
         raise
-    try:
-        os.replace(incoming, database)
-    except OSError as error:
-        _put_back(database, aside)
-        _remove_incoming(incoming)
-        rotation.discard()
-        raise RestoreRefused(
-            f"The copy could not be put in place ({_reason(error)}); the database is as it was."
-        ) from None
     rotation.settle()
-    return Restored(copy=copy, aside=aside, grants_ended=ended)
+    return Restored(copy=copy, aside=moved.folder, grants_ended=ended)
 
 
 def _find(database: Path, given: str) -> Path:
@@ -89,21 +117,18 @@ def _find(database: Path, given: str) -> Path:
     raise RestoreRefused(f"There is no copy at {' or '.join(str(c) for c in candidates)}.")
 
 
-def _refuse_while_running(settings: Settings, now_ms: int) -> None:
-    # Run with `docker compose exec`, the command shares the running hub's port.
-    try:
-        if port_in_use(settings.host, settings.port):
-            raise RestoreRefused(RUNNING)
-    except OSError:
-        pass
-    # Run beside it in another container, it sees the run lease a pass holds.
-    if _lease_held(settings.database_path, now_ms):
-        raise RestoreRefused(RUNNING)
+def _refuse_while_leased(database: Path, now_ms: int) -> None:
+    # The lock says no hub of this version runs; a lease still held is a pass of something else.
+    until = _lease_held(database, now_ms)
+    if until is not None:
+        stamp = datetime.fromtimestamp(until / 1000, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        raise RestoreRefused(LEASE_HELD.format(until=stamp))
 
 
-def _lease_held(database: Path, now_ms: int) -> bool:
+def _lease_held(database: Path, now_ms: int) -> int | None:
+    """When the run lease runs out, while a process that may still be running holds it."""
     if not database.is_file():
-        return False
+        return None
     try:
         connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -114,20 +139,22 @@ def _lease_held(database: Path, now_ms: int) -> bool:
             connection.close()
     except sqlite3.Error:
         # A damaged database is a reason to restore, and no hub can be running a pass on it.
-        return False
+        return None
     if row is None:
-        return False
+        return None
     try:
         owner = json.loads(row[0])
     except ValueError, TypeError, RecursionError:
-        return False
+        return None
     if not isinstance(owner, dict):
-        return False
+        return None
     expires = owner.get("expires_ms")
     if not isinstance(expires, int) or expires <= now_ms:
-        return False
+        return None
     # A pass of a process that has ended on this machine, as a hub killed mid-pass leaves.
-    return not (process.same_place(owner, process.identity()) and process.has_gone(owner))
+    if process.same_place(owner, process.identity()) and process.has_gone(owner):
+        return None
+    return expires
 
 
 def _copy(copy: Path, incoming: Path) -> None:
@@ -169,7 +196,9 @@ def _clear(incoming: Path, rotation: Rotation, now_ms: int) -> int:
         # A copy made before grants has none to clear.
         if "grants" in tables:
             ended = connection.execute(
-                "SELECT count(*) FROM grants WHERE revoked_ms IS NULL"
+                "SELECT count(*) FROM grants WHERE revoked_ms IS NULL AND expires_ms > ? "
+                "AND (idle_expires_ms IS NULL OR idle_expires_ms > ?)",
+                (now_ms, now_ms),
             ).fetchone()[0]
             connection.execute(
                 "DELETE FROM suggestions WHERE status = 'open' AND grant_id IS NOT NULL"
@@ -198,40 +227,56 @@ def _clear(incoming: Path, rotation: Rotation, now_ms: int) -> int:
     return int(ended)
 
 
-def _move_aside(database: Path, now_ms: int) -> Path | None:
+@dataclass
+class _Moved:
+    """What a restore moved aside, so that a failure puts back exactly that and nothing else."""
+
+    folder: Path | None = None
+    files: list[Path] = field(default_factory=list)
+
+    def put_back(self) -> None:
+        if self.folder is None:
+            return
+        for path in self.files:
+            with contextlib.suppress(OSError):
+                os.replace(self.folder / path.name, path)
+        with contextlib.suppress(OSError):
+            self.folder.rmdir()
+
+
+def _move_aside(database: Path, now_ms: int, moved: _Moved) -> None:
     present = [
         database.with_name(name) for name in DATABASE_FILES if database.with_name(name).exists()
     ]
     if not present:
-        return None
+        return
     stamp = datetime.fromtimestamp(now_ms / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
-    aside = database.with_name(f"before-restore-{stamp}")
     try:
-        # A folder of its own each time, so that a second restore never overwrites the first's.
-        aside.mkdir(mode=0o700)
+        moved.folder = _new_folder(database.with_name(f"before-restore-{stamp}"))
         for path in present:
-            os.replace(path, aside / path.name)
+            os.replace(path, moved.folder / path.name)
+            moved.files.append(path)
     except OSError as error:
-        _put_back(database, aside if aside.is_dir() else None)
         raise RestoreRefused(
             f"The database could not be moved aside ({_reason(error)}); it is as it was."
         ) from None
-    return aside
 
 
-def _put_back(database: Path, aside: Path | None) -> None:
-    if aside is None:
-        return
-    for name in DATABASE_FILES:
-        with contextlib.suppress(OSError):
-            if (aside / name).exists():
-                os.replace(aside / name, database.with_name(name))
-    with contextlib.suppress(OSError):
-        aside.rmdir()
+def _new_folder(wanted: Path) -> Path:
+    # A folder of its own each time, so that a second restore never touches the first's, even in
+    # the same second.
+    for n in range(1, 1000):
+        folder = wanted if n == 1 else wanted.with_name(f"{wanted.name}-{n}")
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return folder
+    raise FileExistsError(errno.EEXIST, "Too many folders of earlier restores")
 
 
 def _remove_incoming(incoming: Path) -> None:
-    for name in (incoming.name, f"{incoming.name}-journal"):
+    for name in (incoming.name, *(f"{incoming.name}-{end}" for end in ("journal", "wal", "shm"))):
         with contextlib.suppress(OSError):
             incoming.with_name(name).unlink(missing_ok=True)
 

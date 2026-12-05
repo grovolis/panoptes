@@ -2,8 +2,8 @@
 and every grant, its tokens and its assistant's open proposals ended before the hub serves again."""
 
 import asyncio
+import errno
 import os
-import socket
 import sqlite3
 import stat
 import subprocess
@@ -17,6 +17,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from sqlalchemy.ext.asyncio import AsyncEngine
+from test_hub_lock import held_elsewhere, is_held
 
 from accounts import KEY, SECRET_KEY
 from panoptes import process
@@ -28,8 +29,15 @@ from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import _config
+from panoptes.preflight import HUB_LOCK
 from panoptes.restore import Restored, RestoreRefused, restore_copy
-from panoptes.store.grants import EPOCH_FILE, EPOCH_KEY, check_epoch, create_token_grant
+from panoptes.store.grants import (
+    EPOCH_FILE,
+    EPOCH_KEY,
+    Rotation,
+    check_epoch,
+    create_token_grant,
+)
 from panoptes.store.pipeline import LEASE_KEY, take_lease
 
 T = 1_800_000_000_000
@@ -40,10 +48,8 @@ COPY = nightly_name(date(2027, 1, 14), "0028")
 
 
 @pytest.fixture
-def hub(settings: Settings, unused_tcp_port: int) -> Settings:
-    # A port nothing listens on, so that a hub the machine running the tests may have does not
-    # count as this one running.
-    return settings.model_copy(update={"host": "127.0.0.1", "port": unused_tcp_port})
+def hub(settings: Settings) -> Settings:
+    return settings
 
 
 async def add_grant(engine: AsyncEngine, name: str) -> int:
@@ -193,8 +199,13 @@ async def test_restore_takes_a_copy_made_before_there_were_grants(
 
 
 def names_in(folder: Path) -> set[str]:
-    # Without the companions SQLite makes and removes as the database is read in WAL mode.
-    return {p.name for p in folder.iterdir() if not p.name.endswith(("-wal", "-shm"))}
+    # Without the companions SQLite makes and removes as the database is read in WAL mode, and
+    # the lock, which is left in place once taken.
+    return {
+        p.name
+        for p in folder.iterdir()
+        if not p.name.endswith(("-wal", "-shm")) and p.name != HUB_LOCK
+    }
 
 
 def unchanged(hub: Settings, names: set[str]) -> None:
@@ -202,7 +213,7 @@ def unchanged(hub: Settings, names: set[str]) -> None:
     assert setting(hub.database_path, "test.after_the_copy") == 1
 
 
-async def test_restore_refuses_while_a_live_hub_holds_the_run_lease(
+async def test_restore_refuses_while_a_pass_holds_the_run_lease(
     copied: Path, hub: Settings
 ) -> None:
     engine = create_engine(hub.database_path)
@@ -215,7 +226,62 @@ async def test_restore_refuses_while_a_live_hub_holds_the_run_lease(
     names = names_in(hub.data_dir)
     with pytest.raises(RestoreRefused) as refused:
         restore_copy(hub, COPY, now_ms=T + DAY + 1)
+    # No hub holds the lock, so the lease is a pass cut short, or one run without a hub.
+    assert str(refused.value) == (
+        "A pass holds the run lease until 2027-01-16 08:01 UTC: one cut short, panoptes run-once, "
+        "or a hub older than this version. Stop any that runs, or wait until then, and run the "
+        "restore again."
+    )
+    unchanged(hub, names)
+
+
+async def test_restore_refuses_while_a_hub_holds_the_lock(copied: Path, hub: Settings) -> None:
+    names = names_in(hub.data_dir)
+    holder = held_elsewhere(hub.data_dir)
+    try:
+        with pytest.raises(RestoreRefused) as refused:
+            restore_copy(hub, COPY, now_ms=T + DAY)
+    finally:
+        holder.kill()
+        holder.wait()
     assert str(refused.value) == restoring.RUNNING
+    unchanged(hub, names)
+
+
+async def test_restore_holds_the_lock_while_it_works_and_lets_it_go(
+    copied: Path, hub: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+    real_settle = Rotation.settle
+
+    def settle(self: Rotation) -> None:
+        seen.append(is_held(hub.data_dir))
+        real_settle(self)
+
+    monkeypatch.setattr(Rotation, "settle", settle)
+    restore_copy(hub, COPY, now_ms=T + DAY)
+    assert seen == [True]
+    assert not is_held(hub.data_dir)
+    # The lock is the volume's, not the database's, so it is never moved aside.
+    assert (hub.data_dir / HUB_LOCK).exists()
+    assert not list(hub.data_dir.glob(f"before-restore-*/{HUB_LOCK}"))
+    with pytest.raises(RestoreRefused):
+        restore_copy(hub, "no-such-copy.db", now_ms=T + DAY)
+    assert not is_held(hub.data_dir)
+
+
+async def test_restore_refuses_on_a_file_system_without_locks(
+    copied: Path, hub: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_locks(fd: int, operation: int) -> None:
+        raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+    monkeypatch.setattr("panoptes.preflight.fcntl.flock", no_locks)
+    names = names_in(hub.data_dir)
+    with pytest.raises(RestoreRefused) as refused:
+        restore_copy(hub, COPY, now_ms=T + DAY)
+    assert str(refused.value) == restoring.NO_LOCKS.format(reason="operation not supported")
+    assert "docs/backups.md" in str(refused.value)
     unchanged(hub, names)
 
 
@@ -243,17 +309,6 @@ async def test_restore_goes_ahead_past_a_lease_no_hub_holds(
     finally:
         await engine.dispose()
     assert restore_copy(hub, COPY, now_ms=T + DAY).grants_ended == 2
-
-
-async def test_restore_refuses_while_a_hub_listens_on_its_port(copied: Path, hub: Settings) -> None:
-    names = names_in(hub.data_dir)
-    with socket.socket() as listening:
-        listening.bind(("127.0.0.1", hub.port))
-        listening.listen()
-        with pytest.raises(RestoreRefused) as refused:
-            restore_copy(hub, COPY, now_ms=T + DAY)
-    assert str(refused.value) == restoring.RUNNING
-    unchanged(hub, names)
 
 
 async def test_restore_reads_past_a_database_that_cannot_be_read(
@@ -345,8 +400,6 @@ async def test_the_restore_command(
     monkeypatch.setenv("PANOPTES_DATA_DIR", str(hub.data_dir))
     monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
     monkeypatch.setenv("PANOPTES_SECRET_KEY", SECRET_KEY)
-    monkeypatch.setenv("PANOPTES_HOST", hub.host)
-    monkeypatch.setenv("PANOPTES_PORT", str(hub.port))
     assert await asyncio.to_thread(main, ["restore", COPY]) == 0
     out, err = capsys.readouterr()
     aside = next(hub.data_dir.glob("before-restore-*"))
@@ -368,3 +421,136 @@ async def test_the_restore_command_is_in_the_usage(capsys: pytest.CaptureFixture
     with pytest.raises(SystemExit):
         main(["--help"])
     assert "restore" in capsys.readouterr().out
+
+
+async def test_two_restores_in_the_same_second_keep_both_databases_aside(
+    copied: Path, hub: Settings
+) -> None:
+    first = restore_copy(hub, COPY, now_ms=T + DAY)
+    engine = create_engine(hub.database_path)
+    try:
+        await add_setting(engine, "test.between_the_restores", True)
+    finally:
+        await engine.dispose()
+    second = restore_copy(hub, COPY, now_ms=T + DAY + 400)
+    assert first.aside is not None and second.aside is not None
+    assert second.aside.name == f"{first.aside.name}-2"
+    assert setting(first.aside / "panoptes.db", "test.after_the_copy") == 1
+    assert setting(second.aside / "panoptes.db", "test.between_the_restores") == 1
+    assert setting(hub.database_path, "test.between_the_restores") is None
+
+
+async def test_restore_counts_only_the_grants_still_live(
+    engine: AsyncEngine, settings: Settings, hub: Settings
+) -> None:
+    await add_grant(engine, "Live")
+    async with engine.begin() as conn:
+        await create_token_grant(
+            conn,
+            name="Expired",
+            scopes=frozenset({Scope.READ}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=T + 1,
+            now_ms=T,
+        )
+    write_backup(settings.database_path, COPY)
+    await engine.dispose()
+    assert restore_copy(hub, COPY, now_ms=T + DAY).grants_ended == 1
+
+
+async def test_restore_clears_what_an_earlier_restore_left_half_done(
+    copied: Path, hub: Settings
+) -> None:
+    for name in ("panoptes.db.restoring", "panoptes.db.restoring-journal"):
+        (hub.data_dir / name).write_bytes(b"left by a restore that was cut short")
+    restore_copy(hub, COPY, now_ms=T + DAY)
+    assert sorted(p.name for p in hub.data_dir.glob("panoptes.db*")) == ["panoptes.db"]
+
+
+def _copy_fails(monkeypatch: pytest.MonkeyPatch) -> str:
+    def full(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("panoptes.restore.shutil.copyfile", full)
+    return "could not be copied (no space left on device)"
+
+
+def _clear_fails(monkeypatch: pytest.MonkeyPatch) -> str:
+    real = sqlite3.connect
+
+    class Refusing:
+        def __init__(self, connection: sqlite3.Connection) -> None:
+            self._connection = connection
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith("DELETE FROM grants"):
+                raise sqlite3.OperationalError("disk I/O error")
+            return self._connection.execute(sql, *args)
+
+        def close(self) -> None:
+            self._connection.close()
+
+    def connect(*args: Any, **kwargs: Any) -> Any:
+        connection = real(*args, **kwargs)
+        return Refusing(connection) if kwargs.get("isolation_level", "") is None else connection
+
+    monkeypatch.setattr("panoptes.restore.sqlite3.connect", connect)
+    return "could not be made ready (OperationalError)"
+
+
+def _move_fails(monkeypatch: pytest.MonkeyPatch) -> str:
+    real = os.replace
+
+    def failing(source: Any, target: Any) -> None:
+        # The database goes first and the write-ahead log after it, which fails.
+        if Path(source).name == "panoptes.db-wal":
+            raise OSError(errno.EACCES, "Permission denied")
+        real(source, target)
+
+    monkeypatch.setattr("panoptes.restore.os.replace", failing)
+    return "could not be moved aside (permission denied)"
+
+
+@pytest.mark.parametrize("fails", [_copy_fails, _clear_fails, _move_fails])
+async def test_a_restore_that_fails_on_the_way_leaves_everything_as_it_was(
+    copied: Path, hub: Settings, monkeypatch: pytest.MonkeyPatch, fails: Any
+) -> None:
+    (hub.data_dir / "panoptes.db-wal").write_bytes(b"")
+    names = names_in(hub.data_dir) | {"panoptes.db-wal"}
+    epoch = (hub.data_dir / EPOCH_FILE).read_text()
+    says = fails(monkeypatch)
+    with pytest.raises(RestoreRefused) as refused:
+        restore_copy(hub, COPY, now_ms=T + DAY)
+    monkeypatch.undo()
+    assert says in str(refused.value)
+    # The log is kept here, unlike names_in, so that one moved aside must have come back.
+    kept = {p.name for p in hub.data_dir.iterdir() if p.name != HUB_LOCK}
+    assert kept - {"panoptes.db-shm"} == names
+    assert setting(hub.database_path, "test.after_the_copy") == 1
+    # No epoch was staged and left behind, and the one in place is the old one.
+    assert (hub.data_dir / EPOCH_FILE).read_text() == epoch
+    assert list(hub.data_dir.glob(f"{EPOCH_FILE}.*")) == []
+
+
+async def test_an_epoch_that_cannot_be_put_in_place_fails_closed_after_a_restore(
+    copied: Path, hub: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.replace
+
+    def failing(source: Any, target: Any) -> None:
+        if Path(target).name == EPOCH_FILE:
+            raise OSError(errno.EACCES, "Permission denied")
+        real(source, target)
+
+    monkeypatch.setattr("panoptes.store.grants.os.replace", failing)
+    restore_copy(hub, COPY, now_ms=T + DAY)
+    monkeypatch.undo()
+    assert list(hub.data_dir.glob(f"{EPOCH_FILE}.*")) == []
+    # The copy holds no grant, and a start that finds the pair apart writes it afresh.
+    engine = create_engine(hub.database_path)
+    try:
+        assert await check_epoch(engine, hub.data_dir, T + DAY) == 0
+        assert await check_epoch(engine, hub.data_dir, T + DAY) is None
+    finally:
+        await engine.dispose()

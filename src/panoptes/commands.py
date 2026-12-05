@@ -7,6 +7,7 @@ heavy modules are imported inside the function that needs them.
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import UTC, date, datetime
@@ -96,12 +97,53 @@ def hub(arguments: argparse.Namespace) -> int:
     if settings.web_dir is not None:
         check_web_dir(settings.web_dir)
     prepare_data_dir(settings.data_dir)
-    check_port_free(settings.host, settings.port)
-    box = _open_database(settings)
-    _configure_logging(settings.log_level)
-    app = create_app(settings, create_engine(settings.database_path), box=box)
-    uvicorn.run(app, **server_options(settings))
+    # Taken before anything else touches the database, and held until the server returns.
+    lock = _hub_lock(settings)
+    try:
+        _refuse_half_restored(settings)
+        check_port_free(settings.host, settings.port)
+        box = _open_database(settings)
+        _configure_logging(settings.log_level)
+        app = create_app(settings, create_engine(settings.database_path), box=box)
+        uvicorn.run(app, **server_options(settings))
+    finally:
+        if lock is not None:
+            os.close(lock)
     return 0
+
+
+def _hub_lock(settings: Settings) -> int | None:
+    from panoptes.preflight import LockHeld, take_hub_lock
+
+    try:
+        return take_hub_lock(settings.data_dir)
+    except LockHeld:
+        raise StartupError(
+            f"Another hub is already running on {settings.data_dir}. Stop it first, or give this "
+            "one a data directory of its own."
+        ) from None
+    except OSError as error:
+        # A file system that keeps no locks, as some network mounts: the hub still runs, and the
+        # owner learns that restore cannot see it.
+        reason = (error.strerror or type(error).__name__).lower()
+        print(
+            f"panoptes: warning: {settings.data_dir} cannot be locked ({reason}), so "
+            "panoptes restore cannot tell that this hub is running; stop the hub before "
+            "restoring a copy.",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _refuse_half_restored(settings: Settings) -> None:
+    from panoptes.restore import INCOMING
+
+    # Started now, the hub could find no database and make an empty one in its place.
+    if (settings.data_dir / INCOMING).exists():
+        raise StartupError(
+            f"A restore was cut short, and left {settings.data_dir / INCOMING} behind. Run "
+            "panoptes restore again with the copy you chose, before starting the hub."
+        )
 
 
 def server_options(settings: Settings) -> dict[str, Any]:

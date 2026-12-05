@@ -233,12 +233,15 @@ class Rotation:
     def stage(self, epoch: str) -> None:
         """Write the epoch to a file of its own beside the database, for settle() to rename."""
         self.epoch = epoch
+        name: str | None = None
         try:
             # A name of its own, so that two revocations side by side never write the same file.
             handle, name = tempfile.mkstemp(dir=self._data_dir, prefix=f"{EPOCH_FILE}.")
             with os.fdopen(handle, "w", encoding="ascii") as file:
                 file.write(f"{epoch}\n")
         except OSError as error:
+            if name is not None:
+                _remove(Path(name))
             logger.warning(
                 "The new grants epoch could not be written beside the database (%s); the hub "
                 "will end every grant when it next starts.",
@@ -248,6 +251,9 @@ class Rotation:
         self._staged = Path(name)
 
     def settle(self) -> None:
+        # Two processes revoking at once, such as a reset in the container while the hub revokes,
+        # can rename in the other order from their commits, leaving the file behind the row: the
+        # next start then ends every grant, which fails closed.
         staged, self._staged = self._staged, None
         if staged is None:
             return

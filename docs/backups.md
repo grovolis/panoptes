@@ -41,13 +41,13 @@ The copies are in the same volume as the database, so they help against a bad up
 2. Choose a copy. This lists them:
 
    ```sh
-   docker compose run --rm --no-deps --entrypoint ls panoptes /data/backups
+   docker compose run --rm --no-deps --user 10001:10001 --entrypoint ls panoptes /data/backups
    ```
 
 3. Restore it, by its name in `/data/backups` or by its path in the container:
 
    ```sh
-   docker compose run --rm --no-deps panoptes restore panoptes-nightly-2026-11-19-r0012.db
+   docker compose run --rm --no-deps --user 10001:10001 panoptes restore panoptes-nightly-2026-11-19-r0012.db
    ```
 
 4. Start the hub with the same secret key as when the copy was made:
@@ -56,13 +56,28 @@ The copies are in the same volume as the database, so they help against a bad up
    docker compose up -d
    ```
 
-The restore checks the copy before it changes anything, and refuses a file that is not a Panoptes database, one that fails its check, and one made by a newer Panoptes than the image it runs from. It refuses while the hub is running, when it finds the hub's port in use or a pass holding the run lease, so stop the hub first, and run it with `docker compose run` as above rather than `docker compose exec`, which would run it beside the hub. It does not upgrade the copy: the hub does that when it starts, as after any upgrade, so a copy made before an upgrade can be restored for the version it was made with (see Rolling back).
+The restore checks the copy before it changes anything, and refuses a file that is not a Panoptes database, one that fails its check, and one made by a newer Panoptes than the image it runs from. It refuses while the hub is running: a running hub holds a lock on `/data/hub.lock` for as long as it runs, which the restore sees from any container that shares the volume, and the restore holds the same lock while it works, so the hub cannot start beneath it. A second hub started on the same volume refuses for the same reason. The restore also refuses while a pass holds the run lease, which happens after a pass was cut short, while `panoptes run-once` runs, or while a hub older than this version runs, since an older hub holds no lock; it says when the lease runs out. Run it with `docker compose run` as above rather than `docker compose exec`, which would run it beside the hub. It does not upgrade the copy: the hub does that when it starts, as after any upgrade, so a copy made before an upgrade can be restored for the version it was made with (see Rolling back).
 
-The database and its companion files are moved into a folder of their own, `/data/before-restore-` followed by the time in UTC, such as `/data/before-restore-20261119T082210Z`, and the copy is put in their place. A restore that fails part of the way puts them back. Everything Panoptes recorded after the copy was made is gone. Once the hub is working, delete the `before-restore-` folder.
+The database and its companion files are moved into a folder of their own, `/data/before-restore-` followed by the time in UTC, such as `/data/before-restore-20261119T082210Z` (with `-2`, `-3` after it for a second restore in the same second), and the copy is put in their place. A restore that fails part of the way puts them back. A restore cut off outright, by a power cut or a killed container, leaves `/data/panoptes.db.restoring` behind, and the hub then refuses to start until `panoptes restore` is run again. Everything Panoptes recorded after the copy was made is gone. Once the hub is working, delete the `before-restore-` folder.
 
 The restore ends every grant for programs that the copy holds, with its tokens and the open proposals its assistant made, since the copy may hold a grant you revoked after it was made. Make new tokens in Settings, Access. A proposal you already accepted or dismissed stays, without the grant.
 
 A database copied back by hand, rather than with `panoptes restore`, is caught when the hub starts: the hub keeps a mark in the database and the same mark in `/data/grants.epoch`, changes both whenever a grant is revoked, and ends every grant when the two differ, saying so in its log.
+
+**On a file system that keeps no locks**, as some network mounts, the hub starts with a warning that the restore cannot tell whether it is running, and the restore refuses. Restore by hand there, with the hub stopped:
+
+```sh
+docker compose stop panoptes
+docker compose run --rm --no-deps --user 10001:10001 --entrypoint sh panoptes
+cd /data
+mkdir before-restore
+mv panoptes.db panoptes.db-wal panoptes.db-shm panoptes.db-journal before-restore/
+cp backups/panoptes-nightly-2026-11-19-r0012.db panoptes.db
+exit
+docker compose up -d
+```
+
+`mv` may say that a companion file is missing, which is fine. The hub ends every grant when it starts, as for any database copied back by hand.
 
 **Restoring the whole data volume**, from a backup of the volume or of the machine, brings back `grants.epoch` with the database, so the two agree and every grant the volume held when it was copied works again, including any you revoked since. After restoring a volume, choose **Revoke all** in Settings, Access, and make new tokens for the programs you still use.
 
