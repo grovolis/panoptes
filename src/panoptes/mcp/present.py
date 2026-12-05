@@ -12,20 +12,35 @@ whole items and says how many it left out; an item alone over the budget, or a r
 list to cut, has its longest texts cut short and says so.
 """
 
+import itertools
 import json
+import math
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Annotated, Any, cast, get_args, get_origin
 
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel
+from pydantic.fields import FieldInfo
 
 from panoptes.auth.grants import Privacy
 from panoptes.mcp.aliases import Aliases
-from panoptes.mcp.models import Echo, ErrorCode, Item, Origin, Refusal, Result, Untrusted
-from panoptes.pipeline.redact import Redactor
+from panoptes.mcp.models import (
+    Echo,
+    ErrorCode,
+    Item,
+    Origin,
+    OwnSentence,
+    Refusal,
+    Result,
+    Untrusted,
+)
+from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.pipeline.redaction.text import IGNORABLE
 from panoptes.store.grants import Grant
+from panoptes.triage.request import redact_for_model
 
 __all__ = [
     "ACT_BYTES",
@@ -67,21 +82,30 @@ _ELLIPSIS_BYTES = len(ELLIPSIS.encode())
 # Each cut shortens the longest text left, so a result converges in a few; this only stops a bug
 # from spinning.
 _MAX_CUTS = 10_000
+# Texts cut shorter than this say too little to be worth keeping each; a list of them loses its
+# last entries instead.
+_READABLE = 64
 
 # C0 and C1 controls but the line feed and the tab, which text keeps; the bidirectional marks,
 # embeddings, overrides and isolates; the line and paragraph separators; and lone surrogates,
-# which cannot be encoded at all.
+# which cannot be encoded at all. Characters drawn as nothing (`IGNORABLE`, and every other format
+# character) go too: one inside a secret, an address or a source's name would hide it from the
+# redactor and from Strict, and a run of tag characters spells a sentence no one sees.
 _CONTROLS = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]"
 )
 
 
 def strip_controls(text: str) -> str:
-    return _CONTROLS.sub("", text)
+    text = IGNORABLE.sub("", _CONTROLS.sub("", text))
+    if text.isascii():
+        return text
+    return "".join(char for char in text if unicodedata.category(char) != "Cf")
 
 
 def effective_privacy(hub: Privacy, grant: Privacy) -> Privacy:
-    return "strict" if "strict" in (hub, grant) else "standard"
+    # Anything but two standards is strict, so a level this version does not know hides more.
+    return "standard" if (hub, grant) == ("standard", "standard") else "strict"
 
 
 @dataclass(frozen=True)
@@ -104,8 +128,8 @@ class Presentation:
     def clean(self, text: str) -> str:
         """Outside text as a program may see it."""
         # Controls go first, since one inside a secret would hide it from the redactor and then
-        # be stripped, leaving the secret whole.
-        text = self.redactor.redact(strip_controls(text))
+        # be stripped, leaving the secret whole. Redacted as for the model, key lines included.
+        text = redact_for_model(strip_controls(text), self.redactor)
         if self.privacy == "strict":
             text = self.aliases.hide(text, self.known_names)
         return text
@@ -205,23 +229,39 @@ def _fit_list(model: Result, field: str, ctx: Presentation, budget: int) -> Resu
         return base.model_copy(update={field: items, "omitted": already + len(raw) - len(items)})
 
     room = budget - _size(with_items([]), ctx)
+    if room < 0:
+        # The rest of the result is over by itself: it is cut short as a whole, with no items.
+        return with_items([])
     kept, _ = cut(range(len(raw)), room, lambda index: _item_size(item(index)))
     count = len(kept)
     while count > 0 and _excess(with_items([item(i) for i in range(count)]), ctx, budget) > 0:
         count -= 1
     if count == 0 and raw:
         first = _shrink(item(0), lambda part: _excess(with_items([part]), ctx, budget))
-        if first is not None:
-            return with_items([first])
+        if first is None:
+            raise OverBudget(f"An item of {type(model).__name__} is over its budget by itself.")
+        return with_items([first])
     return with_items([item(i) for i in range(count)])
 
 
 def _parts(result: Result, ctx: Presentation) -> tuple[dict[str, Any], str]:
-    return result.model_dump(mode="json"), _summary(result, ctx)
+    return _scrubbed(result.model_dump(mode="json")), _summary(result, ctx)
+
+
+def _scrubbed(value: Any) -> Any:
+    """Every string of the JSON, keys included, stripped once more: the last word whatever type
+    a model declared."""
+    if isinstance(value, str):
+        return strip_controls(value)
+    if isinstance(value, list):
+        return [_scrubbed(item) for item in value]
+    if isinstance(value, dict):
+        return {_scrubbed(key): _scrubbed(item) for key, item in value.items()}
+    return value
 
 
 def _summary(result: Result, ctx: Presentation) -> str:
-    blind = cast(Result, _rebuild(result, _blinded, lambda text: text))
+    blind = cast(Result, _rebuild(result, _blinded, _same))
     return ctx.clean(blind.summary())
 
 
@@ -242,11 +282,22 @@ def _item_size(item: object) -> int:
     return _encoded(value) + 1
 
 
-def _handled[M: BaseModel](model: M, ctx: Presentation) -> M:
-    def group(value: Untrusted) -> Untrusted:
-        return _group_texts(value, ctx.clean, lambda key, _index: _key(ctx.clean(key)))
+def _same(text: str) -> str:
+    return text
 
-    return cast(M, _rebuild(model, group, _own_words))
+
+def _handled[M: BaseModel](model: M, ctx: Presentation) -> M:
+    def pair(key: str, value: str, cleaned: str) -> str:
+        # A mapping's key says what its value is (`password`), which the value alone does not.
+        key, value = strip_controls(key), strip_controls(value)
+        together = redact_for_model(f"{key}={value}", ctx.redactor)
+        apart = f"{redact_for_model(key, ctx.redactor)}={redact_for_model(value, ctx.redactor)}"
+        return cleaned if together == apart else REDACTED
+
+    def group(value: Untrusted) -> Untrusted:
+        return _group_texts(value, ctx.clean, lambda key, _index: _key(ctx.clean(key)), pair)
+
+    return cast(M, _rebuild(model, group, _own_words, ctx.clean))
 
 
 def _own_words(text: str) -> str:
@@ -267,20 +318,38 @@ def _blinded(group: Untrusted) -> Untrusted:
     return _group_texts(group, lambda _text: "", lambda _key, index: str(index))
 
 
-def _rebuild(value: Any, group: Callable[[Untrusted], Untrusted], own: Callable[[str], str]) -> Any:
-    """`value` with each untrusted group replaced by `group`'s and each other text by `own`'s."""
+def _is_sentence(field: FieldInfo) -> bool:
+    def marked(annotation: Any) -> bool:
+        if get_origin(annotation) is Annotated and any(
+            isinstance(mark, OwnSentence) for mark in annotation.__metadata__
+        ):
+            return True
+        return any(marked(arg) for arg in get_args(annotation))
+
+    return any(isinstance(mark, OwnSentence) for mark in field.metadata) or marked(field.annotation)
+
+
+def _rebuild(
+    value: Any,
+    group: Callable[[Untrusted], Untrusted],
+    own: Callable[[str], str],
+    sentence: Callable[[str], str] | None = None,
+) -> Any:
+    """`value` with each untrusted group replaced by `group`'s, each sentence of Panoptes's by
+    `sentence`'s (by `own`'s when it is None) and each other text by `own`'s."""
     if isinstance(value, Untrusted):
         return group(value)
     if isinstance(value, BaseModel):
-        fields = type(value).model_fields
-        return value.model_copy(
-            update={name: _rebuild(getattr(value, name), group, own) for name in fields}
-        )
+        update = {}
+        for name, field in type(value).model_fields.items():
+            text = sentence if sentence is not None and _is_sentence(field) else own
+            update[name] = _rebuild(getattr(value, name), group, text, sentence)
+        return value.model_copy(update=update)
     if isinstance(value, list | tuple):
-        return type(value)(_rebuild(item, group, own) for item in value)
+        return type(value)(_rebuild(item, group, own, sentence) for item in value)
     if isinstance(value, dict):
         return {
-            (own(key) if isinstance(key, str) else key): _rebuild(item, group, own)
+            (own(key) if isinstance(key, str) else key): _rebuild(item, group, own, sentence)
             for key, item in value.items()
         }
     if isinstance(value, str):
@@ -289,7 +358,10 @@ def _rebuild(value: Any, group: Callable[[Untrusted], Untrusted], own: Callable[
 
 
 def _group_texts(
-    group: Untrusted, text: Callable[[str], str], key: Callable[[str, int], str]
+    group: Untrusted,
+    text: Callable[[str], str],
+    key: Callable[[str, int], str],
+    pair: Callable[[str, str, str], str] | None = None,
 ) -> Untrusted:
     def texts(value: Any) -> Any:
         if isinstance(value, str):
@@ -303,7 +375,10 @@ def _group_texts(
                 # Two keys that read the same once handled, both redacted say, are both kept.
                 while label in mapped:
                     label = f"{label} ({index})"
-                mapped[label] = texts(item)
+                kept = texts(item)
+                if pair is not None and isinstance(item, str):
+                    kept = pair(name, item, kept)
+                mapped[label] = kept
             return mapped
         return value
 
@@ -312,19 +387,69 @@ def _group_texts(
 
 
 def _shrink[M: BaseModel](part: M, excess: Callable[[M], int]) -> M | None:
-    """`part`, marked as cut short, with its longest untrusted texts cut to one length until
-    `excess` is no longer above nothing, or None if emptying them all is not enough. The longest
-    go first and alike, so that what is kept of each is as much as the budget allows."""
+    """`part`, marked as cut short, cut until `excess` is no longer above nothing, or None if
+    nothing outside is left to cut. Its longest untrusted texts go first and alike, so that what
+    is kept of each is as much as the budget allows; but where that would leave texts too short
+    to read, a list or mapping of them loses its last entries instead."""
     part = part.model_copy(update={"truncated": True})
     for _ in range(_MAX_CUTS):
         over = excess(part)
         if over <= 0:
             return part
         lengths = _lengths(part)
-        if not any(lengths):
+        level = _level(lengths, over) if any(lengths) else 0
+        entries = _entries(part)
+        biggest = max(range(len(entries)), key=lambda i: entries[i][0], default=-1)
+        count, size = entries[biggest] if entries else (0, 0)
+        if (count > 1 and level < _READABLE) or (count and not any(lengths)):
+            # As many entries as their share of the size says are over, and at least one.
+            keep = min(count - 1, count - math.ceil(over * count / max(size, 1)))
+            part = _dropped(part, biggest, max(0, keep))
+        elif any(lengths):
+            part = _texts_in(part, _shortened_to(level))
+        else:
             return None
-        part = _texts_in(part, _shortened_to(_level(lengths, over)))
     return None
+
+
+def _entries(part: BaseModel) -> list[tuple[int, int]]:
+    """The number of entries and the size of each list or mapping in an untrusted group."""
+    found: list[tuple[int, int]] = []
+
+    def measure(value: Any) -> Any:
+        found.append((len(value), _encoded(value)))
+        return value
+
+    _collections_in(part, measure)
+    return found
+
+
+def _dropped[M: BaseModel](part: M, which: int, keep: int) -> M:
+    seen = itertools.count()
+
+    def drop(value: Any) -> Any:
+        if next(seen) != which:
+            return value
+        if isinstance(value, dict):
+            return dict(list(value.items())[:keep])
+        return type(value)(list(value)[:keep])
+
+    return _collections_in(part, drop)
+
+
+def _collections_in[M: BaseModel](part: M, collection: Callable[[Any], Any]) -> M:
+    """`part` with each list or mapping held by an untrusted group passed through `collection`,
+    in a fixed order."""
+
+    def group(value: Untrusted) -> Untrusted:
+        fields = [name for name in type(value).model_fields if name != "origin"]
+        update = {}
+        for name in fields:
+            held = getattr(value, name)
+            update[name] = collection(held) if isinstance(held, list | tuple | dict) else held
+        return value.model_copy(update=update)
+
+    return cast(M, _rebuild(part, group, _same))
 
 
 def _lengths(part: BaseModel) -> list[int]:
@@ -369,4 +494,4 @@ def _texts_in[M: BaseModel](part: M, text: Callable[[str], str]) -> M:
     def group(value: Untrusted) -> Untrusted:
         return _group_texts(value, text, lambda name, _index: name)
 
-    return cast(M, _rebuild(part, group, lambda own: own))
+    return cast(M, _rebuild(part, group, _same))

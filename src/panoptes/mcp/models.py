@@ -4,27 +4,46 @@
 
 Text that came from outside Panoptes (a log, a source, the model, the owner's notes, a client's
 name, an assistant's note) is only ever held in an `Untrusted` group, the field named `untrusted`,
-so that a program can tell data from Panoptes's own words wherever it reads. Any other text is
-Panoptes's own (`Own`), a fixed choice (`Literal`) or a number; a test walks every model here to
-hold that.
+so that a program can tell data from Panoptes's own words wherever it reads. Any other text is a
+value Panoptes made (`Opaque`, held to a few characters), a sentence Panoptes wrote (`Sentence`,
+which is cleaned as outside text is, since it may name what it is about), a fixed choice
+(`Literal`) or a number; a test walks every model here to hold that.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Origin = Literal["log", "source", "model", "owner", "client", "assistant"]
 ErrorCode = Literal["stale", "over_cap", "budget_spent", "scope", "not_found", "busy"]
 
 
 @dataclass(frozen=True)
-class OwnWords:
-    """Marks text Panoptes wrote itself: a time it formatted, an opaque cursor, a sentence of its
-    own. Never anything read from outside."""
+class OpaqueText:
+    """Marks a value Panoptes made: a time it formatted, a cursor, a version. Never anything read
+    from outside."""
 
 
-Own = Annotated[str, OwnWords()]
+@dataclass(frozen=True)
+class OwnSentence:
+    """Marks a sentence Panoptes wrote, which may name a host or quote an id: cleaned and hidden
+    under Strict as the summary is."""
+
+
+_OPAQUE = re.compile(r"[A-Za-z0-9._:+=/~-]{0,256}")
+
+
+def _opaque(value: str) -> str:
+    # Held to these characters so that nothing read from outside can pass as one.
+    if not _OPAQUE.fullmatch(value):
+        raise ValueError("An opaque value holds only letters, digits and ._:+=/~- (256 at most).")
+    return value
+
+
+Opaque = Annotated[str, OpaqueText(), AfterValidator(_opaque)]
+Sentence = Annotated[str, OwnSentence()]
 
 
 def _unset(value: object) -> bool:
@@ -74,7 +93,7 @@ class Refusal(Result):
     """A call the hub refused, with what the program sent that the refusal is about, if any."""
 
     code: ErrorCode
-    detail: Own
+    detail: Sentence
     untrusted: Echo | None = Field(default=None, exclude_if=_unset)
 
     def summary(self) -> str:

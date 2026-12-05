@@ -1,24 +1,44 @@
 """Every result model holds outside text only inside `untrusted`.
 
 The walk reads each model's declared types, so a model added to `panoptes.mcp.models` later is
-held by it with no change here: a plain `str` anywhere outside an `Untrusted` group, as a field,
-an item of a list or a key or value of a mapping, fails unless it is marked as Panoptes's own
-words. Inside a group there is only text, and a group is always the field named `untrusted`."""
+held by it with no change here. Outside an `Untrusted` group only the types it knows pass: numbers,
+booleans, enums, fixed choices, Panoptes's own text (`Opaque` or `Sentence`), models it walks in
+turn, and lists, tuples, mappings and unions of those. Anything else fails, so a type it has not
+been taught (a set, `Any`, bytes, a dataclass, a URL) cannot carry text past it. Inside a group
+there is only text, and a group is always the field named `untrusted`. A model may not add to its
+JSON beyond its fields (computed fields, serialisers, extra fields), and every result writes its
+own summary."""
 
+import enum
 import inspect
 import types
-from typing import Annotated, Any, ClassVar, Literal, Union, get_args, get_origin
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from ipaddress import IPv4Address
+from typing import Annotated, Any, ClassVar, Literal, NewType, Union, get_args, get_origin
 
 import pytest
-from pydantic import BaseModel
+from pydantic import (
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    computed_field,
+    field_serializer,
+    model_serializer,
+)
 
 from panoptes.mcp import models
-from panoptes.mcp.models import Item, Own, OwnWords, Result, Untrusted
+from panoptes.mcp.models import Item, Opaque, OpaqueText, OwnSentence, Result, Sentence, Untrusted
+
+_MARKS = (OpaqueText, OwnSentence)
+_NUMBERS = (bool, int, float, type(None))
+_CONTAINERS = (list, tuple, dict)
+_UNIONS = (Union, types.UnionType)
 
 
 def _own(annotation: Any) -> bool:
     return get_origin(annotation) is Annotated and any(
-        isinstance(mark, OwnWords) for mark in annotation.__metadata__
+        isinstance(mark, _MARKS) for mark in annotation.__metadata__
     )
 
 
@@ -27,9 +47,26 @@ def _text_only(annotation: Any) -> bool:
     if annotation is str or annotation is type(None):
         return True
     origin = get_origin(annotation)
-    if origin in (Union, types.UnionType, list, tuple, dict):
+    if origin is dict:
+        key, value = get_args(annotation)
+        return key is str and _text_only(value)
+    if origin in (*_UNIONS, list, tuple):
         return all(_text_only(arg) for arg in get_args(annotation) if arg is not Ellipsis)
     return False
+
+
+def _shape(model: type[BaseModel]) -> list[str]:
+    found: list[str] = []
+    if model.model_config.get("extra") != "forbid":
+        found.append(f"{model.__name__} takes fields it does not declare")
+    if model.model_computed_fields:
+        found.append(f"{model.__name__} computes fields")
+    decorators = model.__pydantic_decorators__
+    if decorators.field_serializers or decorators.model_serializers:
+        found.append(f"{model.__name__} writes its own JSON")
+    if issubclass(model, Result) and model is not Result and model.summary is Result.summary:
+        found.append(f"{model.__name__} writes no summary")
+    return found
 
 
 def violations(model: type[BaseModel], seen: set[type[BaseModel]] | None = None) -> list[str]:
@@ -37,12 +74,12 @@ def violations(model: type[BaseModel], seen: set[type[BaseModel]] | None = None)
     if model in seen:
         return []
     seen.add(model)
-    found: list[str] = []
+    found = _shape(model)
     for name, field in model.model_fields.items():
         where = f"{model.__name__}.{name}"
         annotation: Any = field.annotation
-        if field.metadata and any(isinstance(mark, OwnWords) for mark in field.metadata):
-            annotation = Annotated[annotation, OwnWords()]
+        if any(isinstance(mark, _MARKS) for mark in field.metadata):
+            annotation = Annotated[annotation, *field.metadata]
         if issubclass(model, Untrusted):
             if name != "origin" and not _text_only(annotation):
                 found.append(f"{where} is in a group, which holds text only")
@@ -53,9 +90,11 @@ def violations(model: type[BaseModel], seen: set[type[BaseModel]] | None = None)
 
 def _check(annotation: Any, where: str, name: str, seen: set[type[BaseModel]]) -> list[str]:
     if _own(annotation):
+        return [] if get_args(annotation)[0] is str else [f"{where} marks something not text"]
+    if annotation in _NUMBERS:
         return []
-    if annotation is str:
-        return [f"{where} is text outside untrusted"]
+    if inspect.isclass(annotation) and issubclass(annotation, enum.Enum):
+        return []
     if inspect.isclass(annotation) and issubclass(annotation, Untrusted):
         problems = [] if name == "untrusted" else [f"{where} holds a group not named untrusted"]
         return problems + violations(annotation, seen)
@@ -66,16 +105,16 @@ def _check(annotation: Any, where: str, name: str, seen: set[type[BaseModel]]) -
         return []
     if origin is Annotated:
         return _check(get_args(annotation)[0], where, name, seen)
-    if origin in (Union, types.UnionType, list, tuple, dict):
+    if origin in (*_UNIONS, *_CONTAINERS):
         found: list[str] = []
         for arg in get_args(annotation):
             if arg is not Ellipsis:
                 # A group inside a list or a mapping is no longer the field named untrusted.
-                found.extend(
-                    _check(arg, where, name if origin in (Union, types.UnionType) else "", seen)
-                )
+                found.extend(_check(arg, where, name if origin in _UNIONS else "", seen))
         return found
-    return []
+    if annotation is str:
+        return [f"{where} is text outside untrusted"]
+    return [f"{where} is of a type the walk does not know: {annotation!r}"]
 
 
 def cut_violations(model: type[BaseModel]) -> list[str]:
@@ -121,11 +160,22 @@ class _Text(Untrusted):
     detail: dict[str, str] | None = None
 
 
+class _Level(enum.StrEnum):
+    ALERT = "alert"
+
+
 class _Good(Result):
     id: int
     status: Literal["open", "resolved"]
-    seen: Own
+    level: _Level
+    seen: Opaque
+    note: Sentence | None = None
+    ratio: float
+    counts: dict[Literal["alert"], int]
     untrusted: _Text
+
+    def summary(self) -> str:
+        return ""
 
 
 class _Row(Item):
@@ -136,6 +186,9 @@ class _GoodList(Result):
     cut_at: ClassVar[str | None] = "rows"
     rows: list[_Row]
     omitted: int = 0
+
+    def summary(self) -> str:
+        return ""
 
 
 class _Uncounted(Result):
@@ -185,16 +238,160 @@ class _GroupInList(Result):
     groups: list[_Text]
 
 
-def test_the_walk_passes_text_held_inside_untrusted_and_marked_own_words() -> None:
+class _Sequence(Result):
+    lines: Sequence[str]
+
+
+class _Set(Result):
+    tags: set[str]
+
+
+class _Frozen(Result):
+    tags: frozenset[str]
+
+
+class _Mapping(Result):
+    counts: Mapping[str, int]
+
+
+class _Anything(Result):
+    value: Any
+
+
+class _Object(Result):
+    value: object
+
+
+class _Bytes(Result):
+    raw: bytes
+
+
+Name = NewType("Name", str)
+
+
+class _NewType(Result):
+    name: Name
+
+
+type Alias = str
+
+
+class _TypeAlias(Result):
+    name: Alias
+
+
+class _Url(Result):
+    url: AnyUrl
+
+
+class _Address(Result):
+    address: IPv4Address
+
+
+@dataclass
+class _Plain:
+    title: str
+
+
+class _Dataclass(Result):
+    plain: _Plain
+
+
+class _MarkedNumber(Result):
+    count: Annotated[int, OpaqueText()]
+
+
+class _Computed(Result):
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def title(self) -> str:
+        return ""
+
+    def summary(self) -> str:
+        return ""
+
+
+class _Serialised(Result):
+    id: int
+
+    @field_serializer("id")
+    def _id(self, value: int) -> str:
+        return str(value)
+
+    def summary(self) -> str:
+        return ""
+
+
+class _WholeSerialised(Result):
+    id: int
+
+    @model_serializer
+    def _whole(self) -> dict[str, Any]:
+        return {}
+
+    def summary(self) -> str:
+        return ""
+
+
+class _Open(Result):
+    model_config = ConfigDict(extra="allow")
+
+    def summary(self) -> str:
+        return ""
+
+
+class _Silent(Result):
+    id: int
+
+
+def test_the_walk_passes_what_it_knows() -> None:
     assert violations(_Good) == []
     assert violations(_GoodList) == []
 
 
 @pytest.mark.parametrize(
-    "model", [_PlainText, _OptionalText, _TextList, _TextKeys, _Nested, _Misnamed, _GroupInList]
+    "model",
+    [
+        _PlainText,
+        _OptionalText,
+        _TextList,
+        _TextKeys,
+        _Nested,
+        _Misnamed,
+        _GroupInList,
+        _Sequence,
+        _Set,
+        _Frozen,
+        _Mapping,
+        _Anything,
+        _Object,
+        _Bytes,
+        _NewType,
+        _TypeAlias,
+        _Url,
+        _Address,
+        _Dataclass,
+        _MarkedNumber,
+    ],
 )
-def test_the_walk_finds_text_outside_untrusted(model: type[BaseModel]) -> None:
+def test_the_walk_finds_what_could_carry_text_outside_untrusted(model: type[BaseModel]) -> None:
     assert violations(model) != []
+
+
+@pytest.mark.parametrize(
+    ("model", "problem"),
+    [
+        (_Computed, "_Computed computes fields"),
+        (_Serialised, "_Serialised writes its own JSON"),
+        (_WholeSerialised, "_WholeSerialised writes its own JSON"),
+        (_Open, "_Open takes fields it does not declare"),
+        (_Silent, "_Silent writes no summary"),
+    ],
+)
+def test_the_walk_refuses_a_model_that_adds_to_its_json_or_writes_no_summary(
+    model: type[BaseModel], problem: str
+) -> None:
+    assert problem in violations(model)
 
 
 def test_the_walk_refuses_a_group_that_holds_more_than_text() -> None:

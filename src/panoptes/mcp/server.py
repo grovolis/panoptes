@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
+import pydantic_core
 from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -46,9 +47,14 @@ NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
 FAILED = "The hub could not answer. The owner can find why in its log."
-# A request's id comes back in its answer, so a long one would be echoed whole.
-MAX_ID_CHARS = 128
-LONG_ID = f"A request's id is at most {MAX_ID_CHARS} characters, with no control characters."
+# A request's id comes back in its answer, so a long one would be echoed whole; a number past
+# 2**53 is one no JSON reader in a browser or in JavaScript holds exactly.
+MAX_ID_BYTES = 128
+MAX_ID_NUMBER = 2**53
+LONG_ID = (
+    f"A request's id is at most {MAX_ID_BYTES} bytes with no control characters, "
+    f"or a whole number within 2^53."
+)
 # In place of the SDK's own message, when it is too long for the error budget: the SDK quotes what
 # the program sent (a method's name, pieces of a batch) in full.
 _IN_SHORT = {
@@ -168,16 +174,20 @@ async def _whole_body(receive: Receive, limit: int) -> bytes | None:
 
 def _unbounded_id(body: bytes) -> bool:
     try:
-        message = json.loads(body)
+        # The SDK's own reader, so that a key given twice is read as the SDK reads it.
+        message = pydantic_core.from_json(body)
     except ValueError:
         # The SDK refuses it, and its refusal is bounded on the way out.
         return False
     if not isinstance(message, dict):
         return False
     request_id = message.get("id")
-    return isinstance(request_id, str) and (
-        len(request_id) > MAX_ID_CHARS or strip_controls(request_id) != request_id
-    )
+    if isinstance(request_id, str):
+        return (
+            len(request_id.encode(errors="surrogatepass")) > MAX_ID_BYTES
+            or strip_controls(request_id) != request_id
+        )
+    return isinstance(request_id, int) and abs(request_id) > MAX_ID_NUMBER
 
 
 def _jsonrpc_error(code: int, message: str) -> Response:
@@ -337,7 +347,13 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         # Checked again here, since a program may call a tool it was never shown.
         if not tool.scope <= grant.scopes:
             return refusal("scope", OUT_OF_SCOPE.format(name=tool.name))
-        return await tool.handler(ToolCall(grant, params.arguments or {}, state))
+        try:
+            return await tool.handler(ToolCall(grant, params.arguments or {}, state))
+        except Exception:
+            # Even a protocol error: a tool refuses by returning a refusal, which is presented,
+            # and anything it raises would carry its own text outside every budget and label.
+            logger.exception("The tool %s failed.", tool.name)
+            raise MCPError(INTERNAL_ERROR, FAILED) from None
 
     server: Server[Any] = Server(
         "panoptes",

@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
-from mcp.types import INTERNAL_ERROR, CallToolResult, TextContent, ToolAnnotations
+from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, CallToolResult, TextContent, ToolAnnotations
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message
 
@@ -31,7 +31,7 @@ from panoptes.crypto import SecretBox
 from panoptes.mcp import registry
 from panoptes.mcp.present import ERROR_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
-from panoptes.mcp.server import build_mcp
+from panoptes.mcp.server import LONG_ID, _bounded_reply, build_mcp
 from panoptes.store.grants import Grant, create_token_grant
 
 DAY = 86_400_000
@@ -494,3 +494,74 @@ async def test_a_short_unknown_method_is_still_named_back(
     r = await _post(http, token, {"jsonrpc": "2.0", "id": 7, "method": "nope", "params": {}}, era)
     assert r.json()["id"] == 7
     assert r.json()["error"]["code"] in (-32601, -32602)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_protocol_error_a_tool_raises_says_nothing_of_why(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: Any,
+) -> None:
+    # A tool refuses by returning a refusal; a protocol error it raises would leave with its own
+    # text, outside every budget and every label.
+    async def handler(_call: ToolCall) -> CallToolResult:
+        raise MCPError(INVALID_PARAMS, SENTINEL, data={"echo": SENTINEL})
+
+    raising = replace(calls.tool("raise", Scope.READ), handler=handler)
+    monkeypatch.setattr(registry, "TOOLS", (raising,))
+    app = create_app(settings, engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token, mode=mode) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.call_tool("raise", {})
+    assert raised.value.error.code == INTERNAL_ERROR
+    assert "sentinel" not in raised.value.message
+    assert raised.value.data is None
+
+
+@pytest.mark.parametrize("era", ERAS)
+@pytest.mark.parametrize(
+    "request_id",
+    [
+        pytest.param("\U0001f600" * 33, id="wide-id"),
+        pytest.param(2**53 + 1, id="huge-integer"),
+        pytest.param(-(2**53) - 1, id="huge-negative"),
+    ],
+)
+async def test_an_id_is_bounded_in_bytes_and_as_a_number(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, request_id: object, era: Mapping[str, str]
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ)
+    r = await _post(http, token, {"jsonrpc": "2.0", "id": request_id, "method": "tools/list"}, era)
+    assert r.status_code == 400
+    assert r.json()["id"] is None
+    assert r.json()["error"]["message"] == LONG_ID
+
+
+async def test_an_id_given_twice_is_judged_as_the_sdk_reads_it(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    # Two parsers may keep different copies of a key given twice; the check reads as the SDK does.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    for body in (
+        '{"jsonrpc":"2.0","id":"' + FILLER + '","method":"tools/list","id":1}',
+        '{"jsonrpc":"2.0","id":1,"method":"tools/list","id":"' + FILLER + '"}',
+    ):
+        r = await _post(http, token, body.encode(), {})
+        assert len(r.content) <= ERROR_BYTES
+        assert "QQQQQQQQ" not in r.text
+
+
+def test_a_reply_too_long_for_its_id_loses_the_id() -> None:
+    # Unreachable from outside while ids are bounded; the last step of the bound all the same.
+    reply = {"jsonrpc": "2.0", "id": FILLER, "error": {"code": -32601, "message": "x"}}
+    bounded = json.loads(_bounded_reply(json.dumps(reply).encode()))
+    assert bounded == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32601, "message": "There is no such method."},
+    }
