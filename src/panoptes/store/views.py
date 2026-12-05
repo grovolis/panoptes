@@ -2413,6 +2413,121 @@ async def _bucket_page(
     )
 
 
+# The table's columns, and how it may group its rows.
+TABLE_SORTS = ("issue", "host", "svc", "state", "began", "last", "seen")
+TABLE_GROUPS = ("none", "todo", "host")
+# The groups by what to do in their order, as the table names a resolved issue's.
+_TODO_ORDER = {"needs": 0, "live": 1, "wait": 2, "stopped": 3, "aside": 4}
+_RESOLVED_GROUP = "resolved"
+
+
+@dataclass(frozen=True)
+class TableGroup:
+    key: str
+    count: int
+
+
+@dataclass(frozen=True)
+class TablePage:
+    issues: list[IssueRow]
+    # How many rows match, over every page.
+    total: int
+    # Each group's count over every page, in the table's order; none when not grouped.
+    groups: list[TableGroup]
+
+
+async def table_page(
+    conn: AsyncConnection,
+    *,
+    now_ms: int,
+    status: str = "open",
+    source_id: int | None = None,
+    stream_id: int | None = None,
+    q: str | None = None,
+    min_level: int | None = None,
+    kind: str | None = None,
+    severity: str | None = None,
+    topic: str | None = None,
+    title: str | None = None,
+    type_: str | None = None,
+    maintenance: int | None = None,
+    sort: str = "state",
+    descending: bool = False,
+    group: str = "none",
+    offset: int = 0,
+    limit: int = 50,
+) -> TablePage:
+    """A page of the table, sorted and grouped over every row that matches, so that a sort or a
+    group's count is true of them all and not only of a page. It holds what the table showed:
+    the open issues outside Set aside, when they are grouped by what to do, else the whole list
+    under the filters. Ordered as the table did: the group, then the column, then the id."""
+    c = issues.c
+    if maintenance is not None:
+        status = "all"
+    filters = [
+        *_list_filters(
+            status=status,
+            source_id=source_id,
+            stream_id=stream_id,
+            q=q,
+            min_level=min_level,
+            kind=kind,
+            severity=severity,
+            topic=topic,
+            title=title,
+            maintenance=maintenance,
+        ),
+        *([] if type_ is None else [_type_of() == type_]),
+    ]
+    query = _row_query(now_ms).where(*filters)
+    if status == "open" and maintenance is None:
+        placed = placed_subquery(filters, now_ms)
+        query = query.where(c.id.in_(select(placed.c.id).where(placed.c.placed != "aside")))
+    t = query.subquery("t")
+    todo = case(_TODO_ORDER, value=t.c.own_bucket, else_=len(_TODO_ORDER))
+    host = func.lower(t.c.source_name)
+    named = case((and_(t.c.topic.is_not(None), t.c.topic != ""), t.c.topic), else_=t.c.title)
+    # Each column's keys, with whether each runs upward when the column is sorted upward.
+    columns: dict[str, list[tuple[Any, bool]]] = {
+        # What to do first, and within it the newest first.
+        "state": [(todo, True), (t.c.first_seen_ms, False)],
+        "issue": [(func.lower(named), True)],
+        "host": [(host, True)],
+        "svc": [(func.lower(func.coalesce(t.c.stream_name, "")), True)],
+        "began": [(t.c.first_seen_ms, True)],
+        "last": [(t.c.last_seen_ms, True)],
+        "seen": [(t.c.occurrences, True)],
+    }
+    keys = [*columns[sort], (t.c.id, True)]
+    order = [k if up != descending else k.desc() for k, up in keys]
+    if group == "todo":
+        order = [todo, *order]
+    elif group == "host":
+        order = [host, t.c.source_name, *order]
+    found = list(await conn.execute(select(t).order_by(*order).offset(offset).limit(limit)))
+    total = int(await conn.scalar(select(func.count()).select_from(t)) or 0)
+    groups: list[TableGroup] = []
+    if group == "todo":
+        named_group = func.coalesce(t.c.own_bucket, _RESOLVED_GROUP)
+        groups = [
+            TableGroup(key, n)
+            for key, n in await conn.execute(
+                select(named_group, func.count()).group_by(named_group).order_by(func.min(todo))
+            )
+        ]
+    elif group == "host":
+        groups = [
+            TableGroup(key, n)
+            for key, n in await conn.execute(
+                select(t.c.source_name, func.count())
+                .group_by(t.c.source_name)
+                .order_by(func.lower(t.c.source_name), t.c.source_name)
+            )
+        ]
+    rows = await _with_activity(conn, [_issue_row(row, now_ms) for row in found], now_ms)
+    return TablePage(rows, total, groups)
+
+
 @dataclass(frozen=True)
 class Timeline:
     first_hour_ms: int

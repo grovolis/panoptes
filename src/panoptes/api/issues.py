@@ -22,12 +22,15 @@ from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
+    TABLE_GROUPS,
+    TABLE_SORTS,
     TYPES,
     IssueDetail,
     IssueRow,
     issue_detail,
     issue_row,
     list_issues,
+    table_page,
 )
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.agent_text import AgentFacts, agent_text
@@ -140,9 +143,27 @@ def parse_issue_id(raw: str) -> int:
     return path_id(raw, NO_SUCH_ISSUE)
 
 
-@router.get("/api/issues")
-async def issues(request: Request) -> JSONResponse:
-    positive = "{} must be a positive whole number."
+_POSITIVE = "{} must be a positive whole number."
+
+
+@dataclasses.dataclass(frozen=True)
+class _Filters:
+    """What narrows the issues, as the list and the table both take it."""
+
+    status: str | None
+    kind: str | None
+    severity: str | None
+    min_level: int | None
+    source_id: int | None
+    stream_id: int | None
+    maintenance: int | None
+    q: str | None
+    topic: str | None
+    title: str | None
+    type_: str | None
+
+
+def _filters_of(request: Request) -> _Filters:
     status = choice(
         request, "status", ("open", "resolved", "all"), "status must be open, resolved or all."
     )
@@ -153,9 +174,6 @@ async def issues(request: Request) -> JSONResponse:
         ("alert", "digest", "ignore"),
         "severity must be alert, digest or ignore.",
     )
-    limit = whole_number(
-        request, "limit", 1, MAX_LIST, f"limit must be a whole number from 1 to {MAX_LIST}."
-    )
     min_level = whole_number(
         request,
         "min_level",
@@ -163,11 +181,9 @@ async def issues(request: Request) -> JSONResponse:
         MAX_LEVEL,
         f"min_level must be a whole number from 0 to {MAX_LEVEL}.",
     )
-    source_id = whole_number(request, "source_id", 1, MAX_ID, positive.format("source_id"))
-    before_id = whole_number(request, "before_id", 1, MAX_ID, positive.format("before_id"))
-    stream_id = whole_number(request, "stream_id", 1, MAX_ID, positive.format("stream_id"))
-    since = whole_number(request, "since", 1, MAX_ID, positive.format("since"))
-    maintenance = whole_number(request, "maintenance", 1, MAX_ID, positive.format("maintenance"))
+    source_id = whole_number(request, "source_id", 1, MAX_ID, _POSITIVE.format("source_id"))
+    stream_id = whole_number(request, "stream_id", 1, MAX_ID, _POSITIVE.format("stream_id"))
+    maintenance = whole_number(request, "maintenance", 1, MAX_ID, _POSITIVE.format("maintenance"))
     q = request.query_params.get("q")
     if q is not None and not 1 <= len(q) <= MAX_SEARCH_CHARS:
         raise HTTPException(
@@ -189,6 +205,20 @@ async def issues(request: Request) -> JSONResponse:
         TYPES,
         "type must be observation, critical, error, warning, info, debug or other.",
     )
+    return _Filters(
+        status, kind, severity, min_level, source_id, stream_id, maintenance, q, topic, title, type_
+    )
+
+
+@router.get("/api/issues")
+async def issues(request: Request) -> JSONResponse:
+    found = _filters_of(request)
+    status, maintenance = found.status, found.maintenance
+    limit = whole_number(
+        request, "limit", 1, MAX_LIST, f"limit must be a whole number from 1 to {MAX_LIST}."
+    )
+    before_id = whole_number(request, "before_id", 1, MAX_ID, _POSITIVE.format("before_id"))
+    since = whole_number(request, "since", 1, MAX_ID, _POSITIVE.format("since"))
     bucket = choice(
         request, "bucket", BUCKETS, "bucket must be needs, live, wait, stopped or aside."
     )
@@ -220,15 +250,15 @@ async def issues(request: Request) -> JSONResponse:
                 conn,
                 now_ms=now_ms,
                 status=status or "open",
-                source_id=source_id,
-                stream_id=stream_id,
-                q=q,
-                min_level=min_level,
-                kind=kind,
-                severity=severity,
-                topic=topic,
-                title=title,
-                type_=type_,
+                source_id=found.source_id,
+                stream_id=found.stream_id,
+                q=found.q,
+                min_level=found.min_level,
+                kind=found.kind,
+                severity=found.severity,
+                topic=found.topic,
+                title=found.title,
+                type_=found.type_,
                 limit=DEFAULT_LIMIT if limit is None else limit,
                 before_id=before_id,
                 bucket=bucket,
@@ -302,6 +332,61 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         related_issues=[issue_body(row) for row in found.related],
     )
     return JSONResponse(body)
+
+
+# The furthest into the table a page may start: far beyond any hub, and a bound on the scan.
+MAX_OFFSET = 1_000_000
+
+
+# Registered before /api/issues/{issue_id}, which would otherwise take the path.
+@router.get("/api/issues/table")
+async def issue_table(request: Request) -> JSONResponse:
+    """A page of the table, sorted and grouped by the hub over every row that matches."""
+    if request.query_params.get("bucket") is not None:
+        raise HTTPException(status_code=422, detail="bucket is not taken by the table.")
+    found = _filters_of(request)
+    sort = choice(
+        request, "sort", TABLE_SORTS, "sort must be issue, host, svc, state, began, last or seen."
+    )
+    direction = choice(request, "dir", ("asc", "desc"), "dir must be asc or desc.")
+    group = choice(request, "group", TABLE_GROUPS, "group must be none, todo or host.")
+    offset = whole_number(
+        request, "offset", 0, MAX_OFFSET, f"offset must be a whole number from 0 to {MAX_OFFSET}."
+    )
+    limit = whole_number(
+        request, "limit", 1, MAX_LIST, f"limit must be a whole number from 1 to {MAX_LIST}."
+    )
+    now_ms = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        page = await table_page(
+            conn,
+            now_ms=now_ms,
+            status=found.status or "open",
+            source_id=found.source_id,
+            stream_id=found.stream_id,
+            q=found.q,
+            min_level=found.min_level,
+            kind=found.kind,
+            severity=found.severity,
+            topic=found.topic,
+            title=found.title,
+            type_=found.type_,
+            maintenance=found.maintenance,
+            sort=sort or "state",
+            descending=direction == "desc",
+            group=group or "none",
+            offset=offset or 0,
+            limit=DEFAULT_LIMIT if limit is None else limit,
+        )
+    return JSONResponse(
+        {
+            "issues": [issue_body(row) for row in page.issues],
+            "total": page.total,
+            "offset": offset or 0,
+            "groups": [dataclasses.asdict(g) for g in page.groups],
+            "now_ms": now_ms,
+        }
+    )
 
 
 @router.get("/api/issues/{issue_id}")

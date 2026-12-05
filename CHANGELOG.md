@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The daily digest email shows each host's last hours as a strip, shaded as on the dashboard, and what needs you as the dashboard's list at the period's end, with one line for what can wait and a count of what was fixed. Its subject says how many need you, and a digest is sent whenever something needs you, even with the all-clear turned off. The model's summary and the full list stay on the digest's page, which the email links to.
 - Emails have a dark version, which Apple Mail and other clients that follow the system's appearance show in dark mode.
 - The Issues page loads faster on a busy hub. It works out its totals once rather than for every group, sends a story's set-aside members without their rows, opens Where it hurts without first reading the list, and fills the host and service filters from a light read of the hosts rather than the whole overview.
+- The Issues table shows 50 rows a page with Previous and Next, sorted and grouped by the hub over every issue that matches, so a sort or a group's count is true of them all. When a page is all ticked, you can select every issue that matches, and an action takes the first 1,000.
 
 ### Fixed
 

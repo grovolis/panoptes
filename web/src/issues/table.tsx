@@ -9,16 +9,18 @@ import type { IssueRow } from "./issue";
 import { kindText } from "./kinds";
 import {
   asTimeline,
-  groupOrder,
   nextSort,
   type Sort,
   type SortKey,
-  sortRows,
   stateName,
   whenWords,
 } from "./words";
 
 export type Grouping = "none" | "todo" | "host";
+
+// A group of the table as the hub counts it over every page: by what to do,
+// a group's name ("needs", or "resolved"), or a host's.
+export type TableGroup = { key: string; count: number };
 
 const COLUMNS: [SortKey, string, boolean][] = [
   ["issue", "Issue", false],
@@ -45,14 +47,12 @@ function keyOf(issue: IssueRow, grouping: Grouping): string | null {
   return null;
 }
 
-function grouped(rows: IssueRow[], grouping: Grouping): IssueRow[] {
-  if (grouping === "none") return rows;
-  // Stable, so that within a group the chosen sort holds.
-  return [...rows].sort((a, b) =>
-    grouping === "todo"
-      ? groupOrder(a.bucket) - groupOrder(b.bucket)
-      : a.source.name.localeCompare(b.source.name),
-  );
+// A group's heading as a row's `keyOf` names it.
+function headingOf(group: TableGroup, grouping: Grouping): string {
+  if (grouping === "host") return group.key;
+  return group.key === "resolved"
+    ? stateName({ status: "resolved" })
+    : stateName({ status: "open", bucket: group.key });
 }
 
 // Seven bars, a day each: how many hours of the day the issue was seen in.
@@ -138,10 +138,15 @@ function PickAll(props: {
   );
 }
 
-// The issues one to a row, for working through many: sorted by any column,
-// grouped by what to do or by host, ticked for one action over several.
+// The issues one to a row, for working through many: a page of them, sorted
+// by any column and grouped by what to do or by host by the hub over every
+// page, ticked for one action over several.
 export function IssueTable(props: {
   rows: IssueRow[];
+  // Each group's count over every page.
+  groups: TableGroup[];
+  // The first page is still being read.
+  reading: boolean;
   // The hours each row was seen in over the last seven days, once read.
   week: IssueHours | null;
   now: number;
@@ -157,15 +162,19 @@ export function IssueTable(props: {
   foot: ComponentChildren;
   empty: string;
 }) {
-  const { now, grouping } = props;
-  const rows = grouped(sortRows(props.rows, props.sort), grouping);
+  const { now, grouping, rows } = props;
+  const counts = new Map(
+    props.groups.map((g) => [headingOf(g, grouping), g.count]),
+  );
   let head: string | null = null;
   const body: ComponentChildren[] = [];
   for (const issue of rows) {
     const key = keyOf(issue, grouping);
     if (key !== null && key !== head) {
       head = key;
-      const n = rows.filter((r) => keyOf(r, grouping) === key).length;
+      const n =
+        counts.get(key) ??
+        rows.filter((r) => keyOf(r, grouping) === key).length;
       body.push(
         <tr key={`group-${key}`} class="it-grp">
           <th colSpan={SPAN} scope="colgroup">
@@ -301,7 +310,7 @@ export function IssueTable(props: {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={SPAN} class="it-empty">
-                  {props.empty}
+                  {props.reading ? "Reading the issues." : props.empty}
                 </td>
               </tr>
             )}

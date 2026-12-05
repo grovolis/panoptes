@@ -19,6 +19,8 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import type { IssueRow } from "./issue";
+import { groupOrder, type Sort, type SortKey, sortRows } from "./words";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -175,6 +177,60 @@ function hub(call: Call): Reply {
   }
 }
 
+const TABLE_ROWS = [DISK, BILLING, ...WAIT_ALL, ...STOPPED];
+
+// The hub's table over `rows`: sorted, grouped and paged in the table's order,
+// which the hub keeps to.
+function tableOf(rows: Body[] = TABLE_ROWS): (call: Call) => Reply {
+  return (call) => {
+    const q = query(call);
+    const sort: Sort = {
+      key: (q.sort ?? "state") as SortKey,
+      dir: q.dir === "desc" ? -1 : 1,
+    };
+    const group = q.group ?? "none";
+    const keyOf = (r: IssueRow) =>
+      group === "todo" ? (r.bucket ?? "resolved") : r.source.name;
+    let sorted = sortRows(rows as unknown as IssueRow[], sort);
+    if (group !== "none") {
+      sorted = [...sorted].sort((a, b) =>
+        group === "todo"
+          ? groupOrder(a.bucket) - groupOrder(b.bucket)
+          : a.source.name.localeCompare(b.source.name),
+      );
+    }
+    const groups =
+      group === "none"
+        ? []
+        : [...new Set(sorted.map(keyOf))].map((key) => ({
+            key,
+            count: sorted.filter((r) => keyOf(r) === key).length,
+          }));
+    const offset = Number(q.offset ?? "0");
+    const limit = Number(q.limit ?? "50");
+    return {
+      body: {
+        issues: sorted.slice(offset, offset + limit),
+        total: sorted.length,
+        offset,
+        groups,
+        now_ms: Date.now(),
+      },
+    };
+  };
+}
+
+// Sixty made-up issues that can wait, more than a page of the table holds.
+const MANY = Array.from({ length: 60 }, (_, i) =>
+  row({ id: 200 + i, level: 30, topic: `Many ${String(i)}`, count: i + 1 }),
+);
+
+function tableReads(fetched: { calls: Call[] }): Record<string, string>[] {
+  return fetched.calls
+    .filter((c) => c.method === "GET" && c.path.startsWith("/api/issues/table"))
+    .map(query);
+}
+
 function detail(issue: Body, extra: Body = {}): Reply {
   return {
     body: {
@@ -222,6 +278,7 @@ function open(
     signedInRoutes({
       "GET /api/sources/streams": pickerSources(),
       "GET /api/issues": issues,
+      "GET /api/issues/table": tableOf(),
       ...more,
     }),
   );
@@ -660,8 +717,19 @@ test("over 7 days the list reads its rows' hours once and draws them on a week f
 test("the table holds every open issue outside Set aside, sorted by what to do", async () => {
   const fetched = open("/issues?view=table");
   const table = await screen.findByRole("table");
-  // The whole of each group, so that sorting and ticking cover them all.
-  expect(issueReads(fetched).every((q) => q.limit === "200")).toBe(true);
+  // One page sorted by the hub, beside the totals; no groups and no stories.
+  expect(tableReads(fetched)).toEqual([
+    {
+      status: "open",
+      sort: "state",
+      dir: "asc",
+      group: "none",
+      offset: "0",
+      limit: "50",
+    },
+  ]);
+  expect(issueReads(fetched).map((q) => q.limit)).toEqual(["1"]);
+  expect(fetched.calls.some((c) => c.path === "/api/stories")).toBe(false);
   const names = within(table)
     .getAllByRole("row")
     .slice(1)
@@ -670,7 +738,7 @@ test("the table holds every open issue outside Set aside, sorted by what to do",
   expect(names[1]).toContain("Upstream timeouts");
   expect(names).toHaveLength(9);
   expect(
-    screen.getByText("Showing 9 of 9 open issues. 228 more are set aside."),
+    screen.getByText("Rows 1 to 9 of 9. 228 more are set aside."),
   ).toBeInTheDocument();
   expect(
     within(table).getByRole("columnheader", { name: /State/ }),
@@ -734,12 +802,81 @@ test("a column head sorts by it, and again the other way", async () => {
       .getAllByRole("row")
       .slice(1)
       .map((r) => r.querySelector(".it-num")?.textContent);
-  expect(counts()[0]).toBe("900");
+  await waitFor(() => {
+    expect(counts()[0]).toBe("900");
+  });
   expect(
     within(table).getByRole("columnheader", { name: /Seen/ }),
   ).toHaveAttribute("aria-sort", "descending");
   fireEvent.click(seen);
-  expect(counts()[0]).toBe("3");
+  await waitFor(() => {
+    expect(counts()[0]).toBe("3");
+  });
+});
+
+test("the table shows fifty rows a page, with Previous and Next, kept in the address", async () => {
+  const fetched = open("/issues?view=table", {
+    "GET /api/issues/table": tableOf(MANY),
+  });
+  const table = await screen.findByRole("table");
+  const rows = () => within(table).getAllByRole("row").slice(1);
+  expect(rows()).toHaveLength(50);
+  expect(screen.getByText(/^Rows 1 to 50 of 60\./)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText(/^Rows 51 to 60 of 60\./);
+  expect(window.location.search).toBe("?view=table&page=2");
+  expect(rows()).toHaveLength(10);
+  expect(tableReads(fetched).at(-1)).toMatchObject({ offset: "50" });
+  expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  // A new sort starts again at the first page.
+  fireEvent.click(within(table).getByRole("button", { name: /^Seen/ }));
+  await screen.findByText(/^Rows 1 to 50 of 60\./);
+  expect(window.location.search).toBe("?view=table");
+  expect(tableReads(fetched).at(-1)).toMatchObject({
+    sort: "seen",
+    dir: "desc",
+    offset: "0",
+  });
+});
+
+test("a page past the last steps back to the last", async () => {
+  open("/issues?view=table&page=9", { "GET /api/issues/table": tableOf(MANY) });
+  await screen.findByText(/^Rows 51 to 60 of 60\./);
+  expect(window.location.search).toBe("?view=table&page=2");
+});
+
+test("every row that matches can be selected, and an action reads them all", async () => {
+  const resolves = Object.fromEntries(
+    MANY.map((r) => [
+      `POST /api/issues/${String(r.id)}/resolve`,
+      { body: { ...r, status: "resolved" } },
+    ]),
+  );
+  const fetched = open("/issues?view=table", {
+    "GET /api/issues/table": tableOf(MANY),
+    ...resolves,
+  });
+  const table = await screen.findByRole("table");
+  fireEvent.click(
+    within(table).getByRole("checkbox", { name: "Select every row" }),
+  );
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  expect(within(bar).getByText("50 selected")).toBeInTheDocument();
+  fireEvent.click(
+    within(bar).getByRole("button", { name: "Select all 60 that match" }),
+  );
+  expect(
+    within(bar).getByText("All 60 that match are selected"),
+  ).toBeInTheDocument();
+  const before = tableReads(fetched).length;
+  fireEvent.click(within(bar).getByRole("button", { name: /^Resolve/ }));
+  await screen.findByText("Resolved 60.");
+  expect(tableReads(fetched)[before]).toMatchObject({
+    offset: "0",
+    limit: "200",
+  });
+  expect(posts(fetched)).toHaveLength(60);
 });
 
 test("grouped by host, each host heads its rows with its count", async () => {
@@ -748,6 +885,7 @@ test("grouped by host, each host heads its rows with its count", async () => {
   const heads = [...table.querySelectorAll(".it-grp th")].map(
     (th) => th.textContent,
   );
+  // Counted by the hub over every page.
   expect(heads).toEqual(["db-1 1", "web-1 8"]);
 });
 
@@ -1801,6 +1939,14 @@ test("in the table a member says Story of n, which opens the story, and its pane
     {
       "GET /api/stories": { body: { stories: [STORY] } },
       "GET /api/issues/31": detail(BACKUP),
+      "GET /api/issues/table": tableOf([
+        DISK_TOLD,
+        BACKUP,
+        BILLING,
+        LAG,
+        ...WAIT_ALL,
+        ...STOPPED,
+      ]),
     },
     storyHub,
   );
