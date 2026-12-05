@@ -321,7 +321,8 @@ def create_app(
     app.include_router(streams.router)
     app.include_router(suggestions.router)
     app.state.mcp = build_mcp(app.state)
-    # Before the web app's fallback, which matches every path and would answer a POST with 405.
+    # Its own route, which Starlette prefers to the web app's fallback since it matches the path
+    # and the method; the guard answers any method other than POST before either is reached.
     app.router.routes.append(
         Route("/mcp", app.state.mcp.asgi, methods=["POST"], include_in_schema=False)
     )

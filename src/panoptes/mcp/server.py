@@ -7,7 +7,8 @@ program is kept between its calls but its grant.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+import logging
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -16,6 +17,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     CallToolRequestParams,
     CallToolResult,
@@ -28,7 +30,7 @@ from starlette.datastructures import State
 from starlette.types import Message, Receive, Scope, Send
 
 import panoptes
-from panoptes.api.guard import MAX_BODY_BYTES, refuse
+from panoptes.api.guard import MAX_BODY_BYTES, TOO_LARGE, refuse
 from panoptes.mcp import registry
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.store.grants import Grant
@@ -38,6 +40,9 @@ __all__ = ["McpMount", "build_mcp"]
 NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
+FAILED = "The hub could not answer. The owner can find why in its log."
+
+logger = logging.getLogger(__name__)
 
 
 class McpMount:
@@ -55,7 +60,8 @@ class McpMount:
             app=self._server,
             json_response=True,
             stateless=True,
-            # The hub's host check and the grant gate's origin check stand in front of this.
+            # Off, since /mcp honours no credential a browser sends by itself: a page that rebinds
+            # a name to the hub has no token to send, and the gate refuses the session cookie.
             security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
             max_request_body_size=MAX_BODY_BYTES,
         )
@@ -73,7 +79,16 @@ class McpMount:
                 finally:
                     self._manager = None
 
+        def ended(task: asyncio.Task[None]) -> None:
+            # Programs would get 503 from then on, so a server that stops by itself is told.
+            if stop.is_set() or task.cancelled():
+                return
+            error = task.exception()
+            exc_info = (type(error), error, error.__traceback__) if error else None
+            logger.error("The MCP server stopped while the hub was running.", exc_info=exc_info)
+
         task = asyncio.create_task(run())
+        task.add_done_callback(ended)
         waiting = asyncio.create_task(started.wait())
         await asyncio.wait([task, waiting], return_when=asyncio.FIRST_COMPLETED)
         waiting.cancel()
@@ -86,13 +101,18 @@ class McpMount:
             await task
 
     async def serve(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            body = await _whole_body(receive, MAX_BODY_BYTES)
+        except _TooLarge:
+            await refuse(413, TOO_LARGE)(scope, receive, send)
+            return
+        if body is None:
+            # The program went away, or the gate has answered 413 already: nothing to serve.
+            return
+        # Only now, since the hub may have begun to stop while the body arrived.
         manager = self._manager
         if manager is None:
             await refuse(503, NOT_RUNNING, headers={"retry-after": "5"})(scope, receive, send)
-            return
-        body = await _whole_body(receive)
-        if body is None:
-            # The program went away, or the gate has answered 413 already: nothing to serve.
             return
         given: list[Message] = [{"type": "http.request", "body": body, "more_body": False}]
 
@@ -102,15 +122,25 @@ class McpMount:
         await manager.handle_request(scope, replay, send)
 
 
-async def _whole_body(receive: Receive) -> bytes | None:
+class _TooLarge(Exception):
+    pass
+
+
+async def _whole_body(receive: Receive, limit: int) -> bytes | None:
     """The request's body, read here so that one cut short ends quietly; the SDK logs an error
-    with a traceback for every body that does not arrive whole."""
+    with a traceback for every body that does not arrive whole. Bounded here too, rather than
+    trusting the gate in front to have bounded it."""
     chunks: list[bytes] = []
+    size = 0
     while True:
         message = await receive()
         if message["type"] != "http.request":
             return None
-        chunks.append(message.get("body", b""))
+        chunk: bytes = message.get("body", b"")
+        size += len(chunk)
+        if size > limit:
+            raise _TooLarge
+        chunks.append(chunk)
         if not message.get("more_body", False):
             return b"".join(chunks)
 
@@ -140,6 +170,20 @@ def _refusal(code: str, detail: str) -> CallToolResult:
     )
 
 
+async def _sanitised[T](method: str, work: Awaitable[T]) -> T:
+    """`work`'s result, or an error that says nothing of what went wrong: for a client of the
+    initialize handshake the SDK sends an unexpected exception's own text, which may hold
+    whatever the tool was reading."""
+    try:
+        return await work
+    except MCPError:
+        raise
+    except Exception:
+        # The traceback, never the request: a program's arguments are its own text.
+        logger.exception("%s failed.", method)
+        raise MCPError(INTERNAL_ERROR, FAILED) from None
+
+
 def _checked(tools: Sequence[ToolSpec]) -> dict[str, ToolSpec]:
     by_name: dict[str, ToolSpec] = {}
     for tool in tools:
@@ -155,6 +199,16 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
     by_name = _checked(registry.TOOLS if tools is None else tools)
 
     async def list_tools(
+        ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return await _sanitised("tools/list", _list_tools(ctx, params))
+
+    async def call_tool(
+        ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
+    ) -> CallToolResult:
+        return await _sanitised("tools/call", _call_tool(ctx, params))
+
+    async def _list_tools(
         ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
         scopes = _grant(ctx).scopes
@@ -171,7 +225,7 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         # Private, since another grant is shown another list.
         return ListToolsResult(tools=shown, cache_scope="private")
 
-    async def call_tool(
+    async def _call_tool(
         ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
     ) -> CallToolResult:
         grant = _grant(ctx)

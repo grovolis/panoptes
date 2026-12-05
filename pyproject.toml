@@ -44,6 +44,7 @@ packages = ["src/panoptes"]
 [dependency-groups]
 dev = [
     "aiosmtpd>=1.4.6",
+    "httpx2>=2.16.0",
     "hypothesis>=6.170.24",
     "mypy>=2.4.1",
     "pytest>=9.2.0",

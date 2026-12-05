@@ -131,12 +131,14 @@ else
 fi
 
 # 6. A program's path asks for a bearer token, never the web app's page nor a session.
-reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code} %{content_type}' -X POST \
+headers=$(curl -s --max-time "$request_timeout" -o /dev/null -D - -X POST \
     -H 'Content-Type: application/json' -d '{}' "$base/mcp" || true)
-if [ "${reply%% *}" = 401 ] && echo "$reply" | grep -qi 'json'; then
-    pass "/mcp is a JSON 401 without a token"
+if echo "$headers" | head -n 1 | grep -q ' 401' \
+    && echo "$headers" | grep -qi '^content-type:.*json' \
+    && echo "$headers" | grep -qi '^www-authenticate: *Bearer'; then
+    pass "/mcp is a JSON 401 asking for a bearer token without one"
 else
-    fail "/mcp should be a JSON 401 without a token, got: $reply"
+    fail "/mcp should be a JSON 401 with WWW-Authenticate: Bearer without a token, got: $headers"
 fi
 
 # 7. Runs as the unprivileged user.

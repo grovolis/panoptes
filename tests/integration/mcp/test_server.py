@@ -4,16 +4,20 @@ since the real tools come later."""
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import INTERNAL_ERROR, CallToolResult, TextContent, ToolAnnotations
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Message
 
 import panoptes
 from accounts import Clock
@@ -149,9 +153,12 @@ async def test_two_grants_at_once_each_see_their_own(
     _, reader = await make_grant(engine, clock, Scope.READ)
     _, actor = await make_grant(engine, clock, Scope.READ, Scope.ACT)
     async with connect(mcp_app, reader) as one, connect(mcp_app, actor) as other:
-        assert [t.name for t in (await one.list_tools()).tools] == ["peek"]
-        assert [t.name for t in (await other.list_tools()).tools] == ["peek", "poke"]
-        assert [t.name for t in (await one.list_tools()).tools] == ["peek"]
+        # In flight together, so that one request's grant cannot be another's.
+        listings = await asyncio.gather(
+            *[client.list_tools() for _ in range(10) for client in (one, other)]
+        )
+    names = [[tool.name for tool in listed.tools] for listed in listings]
+    assert names == [["peek"], ["peek", "poke"]] * 10
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
@@ -166,6 +173,7 @@ async def test_a_tool_within_the_grant_runs_for_that_grant(
     assert calls.seen == [("peek", grant.id)]
 
 
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize(
     ("scopes", "tool"),
     [
@@ -182,10 +190,11 @@ async def test_a_tool_outside_the_grant_is_refused_at_call(
     calls: Calls,
     scopes: tuple[Scope, ...],
     tool: str,
+    mode: Any,
 ) -> None:
     # Called by name without being listed, as a program that guesses would.
     _, token = await make_grant(engine, clock, *scopes)
-    async with connect(mcp_app, token) as client:
+    async with connect(mcp_app, token, mode=mode) as client:
         result = await client.call_tool(tool, {})
     assert result.is_error
     assert result.structured_content is not None
@@ -229,7 +238,7 @@ async def test_a_body_over_the_cap_is_refused_without_a_traceback(
     http: AsyncClient, engine: AsyncEngine, clock: Clock, caplog: pytest.LogCaptureFixture
 ) -> None:
     # Streamed, with no declared length, so that the gate finds out only while it reads, after
-    # the server has begun to read too.
+    # the server has begun to read the body too.
     _, token = await make_grant(engine, clock, Scope.READ)
     headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
 
@@ -294,3 +303,117 @@ async def test_the_hub_serves_mcp_while_it_runs(engine: AsyncEngine, running_hub
         r = await http.post("/mcp", json=INITIALIZE, headers=headers)
     assert r.status_code == 200
     assert r.json()["result"]["serverInfo"] == {"name": "panoptes", "version": panoptes.__version__}
+
+
+SENTINEL = "sentinel-7f3a\x1b[31m"
+
+
+class Breaks(Mapping[str, Any]):
+    """An input schema that cannot be read, so that listing the tools fails."""
+
+    def __getitem__(self, key: str) -> Any:
+        raise RuntimeError(SENTINEL)
+
+    def __iter__(self) -> Iterator[str]:
+        raise RuntimeError(SENTINEL)
+
+    def __len__(self) -> int:
+        raise RuntimeError(SENTINEL)
+
+
+@pytest.fixture
+def breaking(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def handler(_call: ToolCall) -> CallToolResult:
+        raise RuntimeError(SENTINEL)
+
+    broken = replace(calls.tool("crash", Scope.READ), handler=handler)
+    monkeypatch.setattr(registry, "TOOLS", (*registry.TOOLS, broken))
+
+
+@pytest.mark.usefixtures("breaking")
+async def test_a_tool_that_fails_tells_the_program_nothing_of_why(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The same sentence in both eras: the handshake era would otherwise carry the exception's own
+    # text, which may hold anything the tool was reading.
+    app = create_app(settings, engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    codes = []
+    async with app.state.mcp.lifespan():
+        for mode in ("auto", "legacy"):
+            async with connect(app, token, mode=mode) as client:
+                with pytest.raises(MCPError) as raised:
+                    await client.call_tool("crash", {"secret": SENTINEL})
+            assert "sentinel" not in raised.value.message
+            assert raised.value.data is None or "sentinel" not in str(raised.value.data)
+            codes.append(raised.value.error.code)
+    assert codes == [INTERNAL_ERROR, INTERNAL_ERROR]
+    logged = [r for r in caplog.records if r.name == "panoptes.mcp.server"]
+    assert logged and all(r.levelno == logging.ERROR for r in logged)
+    # The failure is logged with its traceback, never with what the program sent.
+    assert all("secret" not in r.getMessage() for r in logged)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_listing_that_fails_tells_the_program_nothing_of_why(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: Any,
+) -> None:
+    broken = replace(calls.tool("crash", Scope.READ), input_schema=Breaks())
+    monkeypatch.setattr(registry, "TOOLS", (broken,))
+    app = create_app(settings, engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token, mode=mode) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.list_tools()
+    assert raised.value.error.code == INTERNAL_ERROR
+    assert "sentinel" not in raised.value.message
+
+
+async def test_a_body_over_the_cap_is_refused_by_the_server_itself(mcp_app: FastAPI) -> None:
+    # Without the gate in front, as a check of its own rather than a trust in what is before it.
+    sent: list[Message] = []
+    chunks = [b" " * MAX_BODY_BYTES, b" "]
+
+    async def receive() -> Message:
+        body = chunks.pop(0)
+        return {"type": "http.request", "body": body, "more_body": bool(chunks)}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/mcp",
+        "headers": [(b"content-type", b"application/json")],
+        "state": {},
+    }
+    await mcp_app.state.mcp.asgi(scope, receive, send)
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 413
+
+
+async def test_a_server_that_cannot_start_stops_the_lifespan_and_is_logged(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    @asynccontextmanager
+    async def broken(_manager: object) -> AsyncIterator[None]:
+        raise OSError("no task group today")
+        yield
+
+    monkeypatch.setattr(StreamableHTTPSessionManager, "run", broken)
+    with pytest.raises(OSError, match="no task group"):
+        async with app.state.mcp.lifespan():
+            pass
+    logged = [r for r in caplog.records if r.name == "panoptes.mcp.server"]
+    assert [r.levelno for r in logged] == [logging.ERROR]
+    assert logged[0].exc_info is not None
