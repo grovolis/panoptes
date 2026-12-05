@@ -2,11 +2,13 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { hoursSince } from "../issues/hours";
 import { KEYS } from "../issues/keys";
 import css from "../style.css?raw";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 // Thursday 3 December 2026 at 22:47.
+const H = 3_600_000;
 const NOW = new Date(2026, 11, 3, 22, 47).getTime();
 const at = (day: number, hour: number, minute = 0) =>
   new Date(2026, day <= 3 ? 11 : 10, day, hour, minute).getTime();
@@ -421,9 +423,10 @@ test("the chosen host shows its figures, its reach and its services", async () =
 });
 
 test("each service's last seven days are a bar a day, from one read of the host's hours", async () => {
-  // From Friday's midnight to the current hour, 22:00 today.
-  const hours = 6 * 24 + 23;
-  const first = at(27, 0);
+  // From Friday's midnight to the current hour, 22:00 today: 6 * 24 + 23,
+  // and one more where the hub's hours begin half an hour before midnight.
+  const hours = hoursSince(NOW, 7);
+  const first = NOW - (NOW % H) - (hours - 1) * H;
   const events = (byDay: number[]) =>
     Array.from({ length: hours }, (_, i) =>
       i % 24 === 12 ? (byDay[Math.floor(i / 24)] ?? 0) : 0,

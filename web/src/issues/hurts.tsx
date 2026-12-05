@@ -6,7 +6,7 @@ import { type IssueType, TYPE_NAMES } from "../dashboard/timeline-model";
 import { count, plural } from "../format";
 import { Link } from "../router";
 import { maintenanceHref } from "../maintenance";
-import { hoursSince, midnight } from "./hours";
+import { hoursSince, hubHoursIn, midnight } from "./hours";
 
 const H = 3_600_000;
 const DAYS = 30;
@@ -142,7 +142,7 @@ function dayOf(
 // How many hours of a day had passed: all of an earlier one, today's so far.
 function hoursOfDay(d: number, starts: number[], now: number): number {
   const end = starts[d + 1] ?? now - (now % H) + H;
-  return Math.round((end - (starts[d] ?? end)) / H);
+  return hubHoursIn(starts[d] ?? end, end);
 }
 
 function trendOf(row: Omit<Row, "trend" | "score" | "rising">, cells: Cell[]) {

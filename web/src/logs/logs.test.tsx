@@ -325,7 +325,8 @@ test("a bar of the strip reads only its hour, and a second press shows everythin
   const chosen = current - 3 * H;
   const bar = bars[20] as HTMLElement;
   expect(bar).toHaveAccessibleName(
-    expect.stringMatching(/^\d\d:00 to \d\d:00, 2,100 lines$/),
+    // The hub's hours begin on UTC's, at :30 or :45 in some zones.
+    expect.stringMatching(/^\d\d:\d\d to \d\d:\d\d, 2,100 lines$/),
   );
   fireEvent.click(bar);
   expect(window.location.search).toBe(
@@ -352,7 +353,7 @@ test("a bar of the strip reads only its hour, and a second press shows everythin
     expect(button).toHaveAttribute("aria-pressed", "false");
   }
   expect(screen.getByRole("checkbox", { name: "Follow live" })).toBeDisabled();
-  expect(screen.getByText(/^Only \d\d:00 to \d\d:00\.$/)).toBeVisible();
+  expect(screen.getByText(/^Only \d\d:\d\d to \d\d:\d\d\.$/)).toBeVisible();
   fireEvent.click(
     within(screen.getByRole("group", { name: "Lines each hour" })).getAllByRole(
       "button",
