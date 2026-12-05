@@ -52,7 +52,8 @@ FAILED = "The hub could not answer. The owner can find why in its log."
 MAX_ID_BYTES = 128
 MAX_ID_NUMBER = 2**53
 LONG_ID = (
-    f"A request's id is at most {MAX_ID_BYTES} bytes with no control characters, "
+    f"A request's id is at most {MAX_ID_BYTES} bytes with no control character, "
+    f"line feed or tab, "
     f"or a whole number within 2^53."
 )
 # In place of the SDK's own message, when it is too long for the error budget: the SDK quotes what
@@ -183,9 +184,12 @@ def _unbounded_id(body: bytes) -> bool:
         return False
     request_id = message.get("id")
     if isinstance(request_id, str):
+        # The line feed and the tab too, which text may keep but an id has no use for.
         return (
             len(request_id.encode(errors="surrogatepass")) > MAX_ID_BYTES
             or strip_controls(request_id) != request_id
+            or "\n" in request_id
+            or "\t" in request_id
         )
     return isinstance(request_id, int) and abs(request_id) > MAX_ID_NUMBER
 

@@ -19,6 +19,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Annotated, Any, cast, get_args, get_origin
 
 from mcp.types import CallToolResult, TextContent
@@ -31,11 +32,13 @@ from panoptes.mcp.models import (
     Echo,
     ErrorCode,
     Item,
+    OpaqueText,
     Origin,
     OwnSentence,
     Refusal,
     Result,
     Untrusted,
+    check_opaque,
 )
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.redaction.text import IGNORABLE
@@ -85,6 +88,7 @@ _MAX_CUTS = 10_000
 # Texts cut shorter than this say too little to be worth keeping each; a list of them loses its
 # last entries instead.
 _READABLE = 64
+_ORIGINS = frozenset((*get_args(Origin), None))
 
 # C0 and C1 controls but the line feed and the tab, which text keeps; the bidirectional marks,
 # embeddings, overrides and isolates; the line and paragraph separators; and lone surrogates,
@@ -97,10 +101,16 @@ _CONTROLS = re.compile(
 
 
 def strip_controls(text: str) -> str:
-    text = IGNORABLE.sub("", _CONTROLS.sub("", text))
+    text = _CONTROLS.sub("", text)
     if text.isascii():
         return text
-    return "".join(char for char in text if unicodedata.category(char) != "Cf")
+    # Every other character of category C (format, private use, unassigned) splits a word as
+    # surely as a control does, and none of it is drawn as text.
+    return "".join(
+        char
+        for char in IGNORABLE.sub("", text)
+        if char in "\n\t" or not unicodedata.category(char).startswith("C")
+    )
 
 
 def effective_privacy(hub: Privacy, grant: Privacy) -> Privacy:
@@ -131,8 +141,15 @@ class Presentation:
         # be stripped, leaving the secret whole. Redacted as for the model, key lines included.
         text = redact_for_model(strip_controls(text), self.redactor)
         if self.privacy == "strict":
-            text = self.aliases.hide(text, self.known_names)
+            text = self.aliases.hide(text, self._names)
         return text
+
+    @cached_property
+    def _names(self) -> tuple[str, ...]:
+        # Stripped as the text is, or a name holding a character the text loses (a variation
+        # selector after an emoji) would never be found in it; one stripped to nothing is gone.
+        stripped = (strip_controls(name) for name in self.known_names)
+        return tuple(name for name in stripped if name)
 
 
 class OverBudget(Exception):
@@ -201,9 +218,9 @@ def _present(model: Result, ctx: Presentation, budget: int) -> tuple[dict[str, A
     if model.cut_at is not None:
         result = _fit_list(model, model.cut_at, ctx, budget)
     else:
-        result = _handled(model, ctx)
+        result = _handled(_trimmed(model, budget), ctx)
     if _excess(result, ctx, budget) > 0:
-        shrunk = _shrink(result, lambda part: _excess(part, ctx, budget))
+        shrunk = _shrink(result, lambda part: _excess(part, ctx, budget), budget)
         if shrunk is None:
             raise OverBudget(f"{type(model).__name__} is over its budget in its own words.")
         result = shrunk
@@ -217,30 +234,32 @@ def _fit_list(model: Result, field: str, ctx: Presentation, budget: int) -> Resu
         raise TypeError(f"{type(model).__name__} cuts its {field} but cannot say how many.")
     raw: list[Item] = list(getattr(model, field))
     already: int = getattr(model, "omitted", 0)
-    base = _handled(model.model_copy(update={field: []}), ctx)
+    base = _handled(_trimmed(model.model_copy(update={field: []}), budget), ctx)
     handled: dict[int, Item] = {}
 
     def item(index: int) -> Item:
         if index not in handled:
-            handled[index] = _handled(raw[index], ctx)
+            handled[index] = _handled(_trimmed(raw[index], budget), ctx)
         return handled[index]
 
     def with_items(items: list[Item]) -> Result:
         return base.model_copy(update={field: items, "omitted": already + len(raw) - len(items)})
 
     room = budget - _size(with_items([]), ctx)
-    if room < 0:
-        # The rest of the result is over by itself: it is cut short as a whole, with no items.
-        return with_items([])
     kept, _ = cut(range(len(raw)), room, lambda index: _item_size(item(index)))
     count = len(kept)
     while count > 0 and _excess(with_items([item(i) for i in range(count)]), ctx, budget) > 0:
         count -= 1
     if count == 0 and raw:
-        first = _shrink(item(0), lambda part: _excess(with_items([part]), ctx, budget))
-        if first is None:
+        first = _shrink(item(0), lambda part: _excess(with_items([part]), ctx, budget), budget)
+        if first is not None:
+            return with_items([first])
+        # The outside text beside the list leaves no room even for the item cut short: the whole
+        # result is cut, that text with it, keeping the one item.
+        whole = _shrink(with_items([item(0)]), lambda part: _excess(part, ctx, budget), budget)
+        if whole is None:
             raise OverBudget(f"An item of {type(model).__name__} is over its budget by itself.")
-        return with_items([first])
+        return whole
     return with_items([item(i) for i in range(count)])
 
 
@@ -318,15 +337,23 @@ def _blinded(group: Untrusted) -> Untrusted:
     return _group_texts(group, lambda _text: "", lambda _key, index: str(index))
 
 
-def _is_sentence(field: FieldInfo) -> bool:
+def _marked(field: FieldInfo, kind: type) -> bool:
     def marked(annotation: Any) -> bool:
         if get_origin(annotation) is Annotated and any(
-            isinstance(mark, OwnSentence) for mark in annotation.__metadata__
+            isinstance(mark, kind) for mark in annotation.__metadata__
         ):
             return True
         return any(marked(arg) for arg in get_args(annotation))
 
-    return any(isinstance(mark, OwnSentence) for mark in field.metadata) or marked(field.annotation)
+    return any(isinstance(mark, kind) for mark in field.metadata) or marked(field.annotation)
+
+
+def _opaque(text: str) -> str:
+    # Again here, since a model copied or constructed without validation skips the check.
+    try:
+        return check_opaque(text)
+    except ValueError:
+        raise ValueError("A result holds an opaque value outside its characters.") from None
 
 
 def _rebuild(
@@ -342,7 +369,13 @@ def _rebuild(
     if isinstance(value, BaseModel):
         update = {}
         for name, field in type(value).model_fields.items():
-            text = sentence if sentence is not None and _is_sentence(field) else own
+            text: Callable[[str], str]
+            if _marked(field, OpaqueText):
+                text = _opaque
+            elif sentence is not None and _marked(field, OwnSentence):
+                text = sentence
+            else:
+                text = own
             update[name] = _rebuild(getattr(value, name), group, text, sentence)
         return value.model_copy(update=update)
     if isinstance(value, list | tuple):
@@ -376,17 +409,31 @@ def _group_texts(
                 while label in mapped:
                     label = f"{label} ({index})"
                 kept = texts(item)
-                if pair is not None and isinstance(item, str):
-                    kept = pair(name, item, kept)
+                if pair is not None:
+                    kept = _paired(name, item, kept, pair)
                 mapped[label] = kept
             return mapped
         return value
 
     fields = [name for name in type(group).model_fields if name != "origin"]
-    return group.model_copy(update={name: texts(getattr(group, name)) for name in fields})
+    update = {name: texts(getattr(group, name)) for name in fields}
+    # Neither cleaned nor cut, so only one of the contract's own words is kept.
+    if group.origin not in _ORIGINS:
+        update["origin"] = None
+    return group.model_copy(update=update)
 
 
-def _shrink[M: BaseModel](part: M, excess: Callable[[M], int]) -> M | None:
+def _paired(key: str, raw: Any, kept: Any, pair: Callable[[str, str, str], str]) -> Any:
+    """`kept` with each text under `key`, in a list however deep, judged with the key; a mapping
+    within is judged by its own keys."""
+    if isinstance(raw, str):
+        return pair(key, raw, kept)
+    if isinstance(raw, list | tuple):
+        return type(kept)(_paired(key, r, k, pair) for r, k in zip(raw, kept, strict=True))
+    return kept
+
+
+def _shrink[M: BaseModel](part: M, excess: Callable[[M], int], budget: int) -> M | None:
     """`part`, marked as cut short, cut until `excess` is no longer above nothing, or None if
     nothing outside is left to cut. Its longest untrusted texts go first and alike, so that what
     is kept of each is as much as the budget allows; but where that would leave texts too short
@@ -428,13 +475,61 @@ def _dropped[M: BaseModel](part: M, which: int, keep: int) -> M:
     seen = itertools.count()
 
     def drop(value: Any) -> Any:
-        if next(seen) != which:
-            return value
-        if isinstance(value, dict):
-            return dict(list(value.items())[:keep])
-        return type(value)(list(value)[:keep])
+        return value if next(seen) != which else _first(value, keep)
 
     return _collections_in(part, drop)
+
+
+def _trimmed[M: BaseModel](part: M, budget: int) -> M:
+    """`part` with no group holding more entries, nested ones counted, than could fit at three
+    bytes each, marked as cut short when any went: done before anything is cleaned, so that a
+    group of a million lines costs what can be sent, not what was read."""
+    cap = max(1, budget // 3)
+    cut_any = [False]
+
+    def cap_one(held: Any) -> Any:
+        capped = _capped(held, [cap])
+        if _count(capped) != _count(held):
+            cut_any[0] = True
+        return capped
+
+    trimmed = _collections_in(part, cap_one)
+    return trimmed.model_copy(update={"truncated": True}) if cut_any[0] else part
+
+
+def _count(held: Any) -> int:
+    if isinstance(held, dict):
+        return len(held) + sum(_count(value) for value in held.values())
+    if isinstance(held, list | tuple):
+        return len(held) + sum(_count(value) for value in held)
+    return 0
+
+
+def _capped(held: Any, left: list[int]) -> Any:
+    """`held` with at most `left[0]` entries in all, nested ones counted, the first kept."""
+    if isinstance(held, dict):
+        kept_items = {}
+        for key, value in held.items():
+            if left[0] <= 0:
+                break
+            left[0] -= 1
+            kept_items[key] = _capped(value, left)
+        return kept_items
+    if isinstance(held, list | tuple):
+        kept: list[Any] = []
+        for value in held:
+            if left[0] <= 0:
+                break
+            left[0] -= 1
+            kept.append(_capped(value, left))
+        return type(held)(kept)
+    return held
+
+
+def _first(held: Any, keep: int) -> Any:
+    if isinstance(held, dict):
+        return dict(itertools.islice(held.items(), keep))
+    return type(held)(itertools.islice(held, keep))
 
 
 def _collections_in[M: BaseModel](part: M, collection: Callable[[Any], Any]) -> M:

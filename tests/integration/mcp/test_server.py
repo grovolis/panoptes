@@ -440,6 +440,7 @@ TRANSPORT_BODIES = [
     pytest.param({"jsonrpc": "2.0", "method": FILLER}, id="unknown-notification"),
     pytest.param({"jsonrpc": "2.0", "id": FILLER, "method": "tools/list"}, id="long-id"),
     pytest.param({"jsonrpc": "2.0", "id": "a\u202eb", "method": "tools/list"}, id="hostile-id"),
+    pytest.param({"jsonrpc": "2.0", "id": "a\nb", "method": "tools/list"}, id="line-feed-id"),
     pytest.param({"jsonrpc": "2.0", "id": {"x": FILLER}, "method": "x"}, id="object-id"),
     pytest.param(b'{"jsonrpc": "2.0", "id": 1, "method": "' + FILLER.encode(), id="malformed"),
     pytest.param(FILLER.encode(), id="not-json"),

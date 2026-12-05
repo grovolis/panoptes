@@ -35,14 +35,16 @@ class OwnSentence:
 _OPAQUE = re.compile(r"[A-Za-z0-9._:+=/~-]{0,256}")
 
 
-def _opaque(value: str) -> str:
-    # Held to these characters so that nothing read from outside can pass as one.
+def check_opaque(value: str) -> str:
+    # Held to these characters so that no space, control, quote, bracket or markup can be in one.
+    # It is no proof of where a value came from (a host name or an address passes), so only what
+    # Panoptes made itself is to be marked so.
     if not _OPAQUE.fullmatch(value):
         raise ValueError("An opaque value holds only letters, digits and ._:+=/~- (256 at most).")
     return value
 
 
-Opaque = Annotated[str, OpaqueText(), AfterValidator(_opaque)]
+Opaque = Annotated[str, OpaqueText(), AfterValidator(check_opaque)]
 Sentence = Annotated[str, OwnSentence()]
 
 

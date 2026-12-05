@@ -19,18 +19,31 @@ from typing import Annotated, Any, ClassVar, Literal, NewType, Union, get_args, 
 
 import pytest
 from pydantic import (
+    AfterValidator,
     AnyUrl,
     BaseModel,
     ConfigDict,
+    PlainSerializer,
+    SerializeAsAny,
     computed_field,
     field_serializer,
     model_serializer,
 )
 
 from panoptes.mcp import models
-from panoptes.mcp.models import Item, Opaque, OpaqueText, OwnSentence, Result, Sentence, Untrusted
+from panoptes.mcp.models import (
+    Item,
+    Opaque,
+    OpaqueText,
+    OwnSentence,
+    Result,
+    Sentence,
+    Untrusted,
+    check_opaque,
+)
 
 _MARKS = (OpaqueText, OwnSentence)
+_ORIGIN = Untrusted.model_fields["origin"].annotation
 _NUMBERS = (bool, int, float, type(None))
 _CONTAINERS = (list, tuple, dict)
 _UNIONS = (Union, types.UnionType)
@@ -40,6 +53,24 @@ def _own(annotation: Any) -> bool:
     return get_origin(annotation) is Annotated and any(
         isinstance(mark, _MARKS) for mark in annotation.__metadata__
     )
+
+
+def _known(mark: object) -> bool:
+    """Metadata the walk knows: the two marks and the check that holds an opaque value. Anything
+    else (a serialiser above all) could change what reaches the JSON."""
+    if isinstance(mark, _MARKS):
+        return True
+    return isinstance(mark, AfterValidator) and mark.func is check_opaque
+
+
+def _unknown_metadata(annotation: Any, where: str) -> list[str]:
+    found: list[str] = []
+    if get_origin(annotation) is Annotated and not all(map(_known, annotation.__metadata__)):
+        found.append(f"{where} carries metadata the walk does not know")
+    for arg in get_args(annotation):
+        if arg is not Ellipsis and not isinstance(arg, str | int | float | bool):
+            found.extend(_unknown_metadata(arg, where))
+    return found
 
 
 def _text_only(annotation: Any) -> bool:
@@ -78,10 +109,17 @@ def violations(model: type[BaseModel], seen: set[type[BaseModel]] | None = None)
     for name, field in model.model_fields.items():
         where = f"{model.__name__}.{name}"
         annotation: Any = field.annotation
+        if not all(map(_known, field.metadata)):
+            found.append(f"{where} carries metadata the walk does not know")
+        found.extend(_unknown_metadata(annotation, where))
         if any(isinstance(mark, _MARKS) for mark in field.metadata):
             annotation = Annotated[annotation, *field.metadata]
         if issubclass(model, Untrusted):
-            if name != "origin" and not _text_only(annotation):
+            if name == "origin":
+                # Neither cleaned nor cut, so it must stay the fixed choice the contract names.
+                if annotation != _ORIGIN:
+                    found.append(f"{where} is not the contract's origin")
+            elif not _text_only(annotation):
                 found.append(f"{where} is in a group, which holds text only")
             continue
         found.extend(_check(annotation, where, name, seen))
@@ -344,6 +382,39 @@ class _Silent(Result):
     id: int
 
 
+class _Serialised2(Result):
+    id: Annotated[int, PlainSerializer(lambda value: "x" * value)]
+
+    def summary(self) -> str:
+        return ""
+
+
+class _SerialisedInList(Result):
+    ids: list[Annotated[int, PlainSerializer(lambda value: str(value))]]
+
+    def summary(self) -> str:
+        return ""
+
+
+class _AsAny(Result):
+    row: SerializeAsAny[_Row]
+
+    def summary(self) -> str:
+        return ""
+
+
+class _MarkedAndMore(Result):
+    at: Annotated[str, OpaqueText(), PlainSerializer(lambda value: value)]
+
+    def summary(self) -> str:
+        return ""
+
+
+class _OwnOrigin(Untrusted):
+    origin: str | None = None  # type: ignore[assignment]
+    title: str
+
+
 def test_the_walk_passes_what_it_knows() -> None:
     assert violations(_Good) == []
     assert violations(_GoodList) == []
@@ -372,6 +443,11 @@ def test_the_walk_passes_what_it_knows() -> None:
         _Address,
         _Dataclass,
         _MarkedNumber,
+        _Serialised2,
+        _SerialisedInList,
+        _AsAny,
+        _MarkedAndMore,
+        _OwnOrigin,
     ],
 )
 def test_the_walk_finds_what_could_carry_text_outside_untrusted(model: type[BaseModel]) -> None:

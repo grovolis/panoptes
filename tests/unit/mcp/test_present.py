@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from collections.abc import Iterator
 from dataclasses import fields
 from typing import Any, ClassVar, Literal, cast
@@ -536,3 +537,106 @@ def test_a_sentence_inside_an_optional_or_a_list_is_cleaned_too() -> None:
     structured, _ = present(Noted(note=f"on {SOURCE}", notes=[f"{SOURCE} again"]), ctx)
     alias = ctx.aliases.alias("host", SOURCE)
     assert structured == {"note": f"on {alias}", "notes": [f"{alias} again"]}
+
+
+# A source's name may hold a character text loses (a variation selector after an emoji is a
+# printable name); stripped from the text, it must be stripped from the name too.
+DRAWN = "Solar\ufe0f"
+
+
+def test_a_known_name_holding_a_character_text_loses_is_still_hidden() -> None:
+    ctx = context(hub="strict", names=(DRAWN, "\u200b"))
+    text = f"{DRAWN} went offline"
+    model = Detail(id=1, untrusted=LineText(title=text, detail={text: "v"}))
+    structured, _ = present(model, ctx)
+    labelled, summary = present(Lines(label=text, rows=[]), ctx)
+    error, _ = present_error("not_found", "There is no such issue.", ctx, text)
+    alias = ctx.aliases.alias("host", "solar")
+    shown = json.dumps([structured, labelled, summary, error], ensure_ascii=False).lower()
+    assert "solar" not in shown
+    assert structured["untrusted"]["title"] == f"{alias} went offline"
+    assert summary.startswith(f"0 {alias} went offline lines")
+
+
+class Headed(Result):
+    cut_at: ClassVar[str | None] = "rows"
+    rows: list[Line]
+    omitted: int = 0
+    untrusted: LineText | None = None
+
+    def summary(self) -> str:
+        return f"{len(self.rows)} lines, {self.omitted} left out."
+
+
+@pytest.mark.parametrize("budget", [2 * 1024, 8 * 1024])
+def test_a_long_heading_never_leaves_an_item_without_room(budget: int) -> None:
+    # Whatever the length of the outside text beside the list, the result is cut to fit.
+    rows = [Line(id=n, untrusted=LineText(title=f"line {n}")) for n in range(5)]
+    for length in range(budget - 400, budget + 50, 7):
+        model = Headed(untrusted=LineText(title="B" * length), rows=rows)
+        structured, summary = present(model, context(budget=budget))
+        assert size(structured, summary) <= budget
+
+
+def test_an_opaque_value_is_checked_again_when_presented() -> None:
+    for model in (
+        Stamped.model_construct(at="a b"),
+        Stamped(at="x").model_copy(update={"at": "x\u202e"}),
+    ):
+        with pytest.raises(ValueError, match="opaque"):
+            present(model, context())
+
+
+def test_an_origin_the_contract_does_not_name_is_left_out() -> None:
+    model = Detail(id=1, untrusted=LineText.model_construct(origin="evil", title="t"))
+    structured, _ = present(model, context())
+    assert "origin" not in structured["untrusted"]
+
+
+class Nested(Untrusted):
+    detail: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class NestedDetail(Result):
+    untrusted: Nested
+
+    def summary(self) -> str:
+        return ""
+
+
+def test_a_value_nested_under_a_key_is_redacted_with_the_key_in_mind() -> None:
+    model = NestedDetail(untrusted=Nested(detail={"password": ["hunter2", "x"]}))
+    structured, _ = present(model, context())
+    assert structured["untrusted"]["detail"] == {"password": [REDACTED, REDACTED]}
+
+
+def test_every_character_of_category_c_goes_but_the_line_feed_and_the_tab() -> None:
+    # A private-use character and one not yet assigned split words as a format character does.
+    assert strip_controls("a\ue000b\u0378c\n\td") == "abc\n\td"
+
+
+def test_a_group_with_a_hundred_thousand_lines_is_cut_to_its_budget() -> None:
+    model = Detail(id=1, untrusted=LineText(title="t", lines=["x"] * 100_000))
+    structured, summary = present(model, context(budget=1024))
+    assert size(structured, summary) <= 1024
+    assert structured["truncated"] is True
+
+
+class Deep(Untrusted):
+    nested: list[list[str]] = Field(default_factory=list)
+
+
+class DeepDetail(Result):
+    untrusted: Deep
+
+    def summary(self) -> str:
+        return ""
+
+
+def test_nested_lists_are_capped_with_every_entry_counted() -> None:
+    lines = [["x"] * max(0, 2_000 - 4 * n) for n in range(600)]
+    started = time.perf_counter()
+    structured, summary = present(DeepDetail(untrusted=Deep(nested=lines)), context(budget=4096))
+    assert size(structured, summary) <= 4096
+    # Not a benchmark: before the cap counted nested entries this took seconds.
+    assert time.perf_counter() - started < 2
