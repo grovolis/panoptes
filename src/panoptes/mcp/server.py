@@ -7,6 +7,7 @@ program is kept between its calls but its grant.
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import asynccontextmanager
@@ -19,19 +20,23 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
+    INVALID_REQUEST,
+    METHOD_NOT_FOUND,
+    PARSE_ERROR,
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
-    TextContent,
     Tool,
 )
-from starlette.datastructures import State
+from starlette.datastructures import MutableHeaders, State
+from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
 import panoptes
 from panoptes.api.guard import MAX_BODY_BYTES, TOO_LARGE, refuse
 from panoptes.mcp import registry
+from panoptes.mcp.present import ERROR_BYTES, refusal, strip_controls
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.store.grants import Grant
 
@@ -41,6 +46,19 @@ NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
 FAILED = "The hub could not answer. The owner can find why in its log."
+# A request's id comes back in its answer, so a long one would be echoed whole.
+MAX_ID_CHARS = 128
+LONG_ID = f"A request's id is at most {MAX_ID_CHARS} characters, with no control characters."
+# In place of the SDK's own message, when it is too long for the error budget: the SDK quotes what
+# the program sent (a method's name, pieces of a batch) in full.
+_IN_SHORT = {
+    PARSE_ERROR: "The body is not JSON.",
+    INVALID_REQUEST: "The body is not one JSON-RPC request.",
+    METHOD_NOT_FOUND: "There is no such method.",
+    INVALID_PARAMS: "The request's parameters are not valid.",
+    INTERNAL_ERROR: FAILED,
+}
+REFUSED = "The request was refused."
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +132,15 @@ class McpMount:
         if manager is None:
             await refuse(503, NOT_RUNNING, headers={"retry-after": "5"})(scope, receive, send)
             return
+        if _unbounded_id(body):
+            await _jsonrpc_error(INVALID_REQUEST, LONG_ID)(scope, receive, send)
+            return
         given: list[Message] = [{"type": "http.request", "body": body, "more_body": False}]
 
         async def replay() -> Message:
             return given.pop() if given else await receive()
 
-        await manager.handle_request(scope, replay, send)
+        await manager.handle_request(scope, replay, _BoundedErrors(send))
 
 
 class _TooLarge(Exception):
@@ -145,6 +166,95 @@ async def _whole_body(receive: Receive, limit: int) -> bytes | None:
             return b"".join(chunks)
 
 
+def _unbounded_id(body: bytes) -> bool:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        # The SDK refuses it, and its refusal is bounded on the way out.
+        return False
+    if not isinstance(message, dict):
+        return False
+    request_id = message.get("id")
+    return isinstance(request_id, str) and (
+        len(request_id) > MAX_ID_CHARS or strip_controls(request_id) != request_id
+    )
+
+
+def _jsonrpc_error(code: int, message: str) -> Response:
+    reply = {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
+    return Response(_compact(reply), status_code=400, media_type="application/json")
+
+
+def _compact(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _bounded_reply(body: bytes) -> bytes:
+    """A JSON-RPC error within the error budget, stripped of controls; any other body as it is.
+
+    What the SDK refuses before a tool runs (a body it cannot read, a batch, a method it does not
+    know) it answers with the program's own input quoted back, outside `present`."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(reply, dict) or not isinstance(reply.get("error"), dict):
+        return body
+    error = dict(reply["error"])
+    if isinstance(error.get("message"), str):
+        error["message"] = strip_controls(error["message"])
+    if "data" in error:
+        error["data"] = _stripped(error["data"])
+    reply = {**reply, "error": error}
+    # What fits is left as the SDK wrote it, so a program can still tell what it got wrong.
+    if len(_compact(reply)) > ERROR_BYTES:
+        error.pop("data", None)
+    if len(_compact(reply)) > ERROR_BYTES:
+        code = error.get("code")
+        error["message"] = _IN_SHORT.get(code, REFUSED) if isinstance(code, int) else REFUSED
+    if len(_compact(reply)) > ERROR_BYTES:
+        reply["id"] = None
+    return _compact(reply)
+
+
+def _stripped(value: Any) -> Any:
+    if isinstance(value, str):
+        return strip_controls(value)
+    if isinstance(value, list):
+        return [_stripped(item) for item in value]
+    if isinstance(value, dict):
+        return {strip_controls(str(key)): _stripped(item) for key, item in value.items()}
+    return value
+
+
+class _BoundedErrors:
+    """The SDK's `send`, holding a JSON answer until it is whole so that an error in it can be
+    bounded, with its length told again."""
+
+    def __init__(self, send: Send) -> None:
+        self._send = send
+        self._start: Message | None = None
+        self._body: list[bytes] = []
+
+    async def __call__(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            content_type = MutableHeaders(raw=list(message.get("headers", []))).get("content-type")
+            if content_type is not None and content_type.startswith("application/json"):
+                self._start = message
+                return
+        elif message["type"] == "http.response.body" and self._start is not None:
+            self._body.append(message.get("body", b""))
+            if message.get("more_body", False):
+                return
+            body = _bounded_reply(b"".join(self._body))
+            headers = MutableHeaders(raw=list(self._start.get("headers", [])))
+            headers["content-length"] = str(len(body))
+            await self._send({**self._start, "headers": headers.raw})
+            await self._send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        await self._send(message)
+
+
 class _Endpoint:
     # An object rather than a bound method, which a route would take for a request handler.
     def __init__(self, mount: McpMount) -> None:
@@ -160,14 +270,6 @@ def _grant(ctx: ServerRequestContext[Any, Any]) -> Grant:
         raise RuntimeError("A request reached the MCP server without passing the grant gate.")
     grant: Grant = ctx.request.scope["state"]["grant"]
     return grant
-
-
-def _refusal(code: str, detail: str) -> CallToolResult:
-    return CallToolResult(
-        content=[TextContent(type="text", text=detail)],
-        structured_content={"code": code, "detail": detail},
-        is_error=True,
-    )
 
 
 async def _sanitised[T](method: str, work: Awaitable[T]) -> T:
@@ -234,7 +336,7 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
             raise MCPError(INVALID_PARAMS, UNKNOWN_TOOL)
         # Checked again here, since a program may call a tool it was never shown.
         if not tool.scope <= grant.scopes:
-            return _refusal("scope", OUT_OF_SCOPE.format(name=tool.name))
+            return refusal("scope", OUT_OF_SCOPE.format(name=tool.name))
         return await tool.handler(ToolCall(grant, params.arguments or {}, state))
 
     server: Server[Any] = Server(

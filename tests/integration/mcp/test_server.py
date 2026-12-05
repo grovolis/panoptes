@@ -2,6 +2,7 @@
 since the real tools come later."""
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -28,6 +29,7 @@ from panoptes.auth.grants import Scope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.mcp import registry
+from panoptes.mcp.present import ERROR_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.mcp.server import build_mcp
 from panoptes.store.grants import Grant, create_token_grant
@@ -417,3 +419,78 @@ async def test_a_server_that_cannot_start_stops_the_lifespan_and_is_logged(
     logged = [r for r in caplog.records if r.name == "panoptes.mcp.server"]
     assert [r.levelno for r in logged] == [logging.ERROR]
     assert logged[0].exc_info is not None
+
+
+# What the SDK answers before any tool runs: a body it cannot read, a batch, a method it does not
+# know. Left alone it echoes the program's own input back, a method's name in full (tens of KB)
+# and pieces of a batch in a validation message, outside every budget the results keep.
+FILLER = "Q" * 20_000
+ERAS = [
+    pytest.param({}, id="no-version"),
+    pytest.param({"MCP-Protocol-Version": "2025-11-25"}, id="handshake"),
+    pytest.param({"MCP-Protocol-Version": "2026-07-28"}, id="modern"),
+]
+TRANSPORT_BODIES = [
+    pytest.param(
+        [{"jsonrpc": "2.0", "id": n, "method": FILLER[:2_000]} for n in range(3)], id="batch"
+    ),
+    pytest.param(
+        {"jsonrpc": "2.0", "id": 1, "method": f"\u202e{FILLER}", "params": {}}, id="unknown-method"
+    ),
+    pytest.param({"jsonrpc": "2.0", "method": FILLER}, id="unknown-notification"),
+    pytest.param({"jsonrpc": "2.0", "id": FILLER, "method": "tools/list"}, id="long-id"),
+    pytest.param({"jsonrpc": "2.0", "id": "a\u202eb", "method": "tools/list"}, id="hostile-id"),
+    pytest.param({"jsonrpc": "2.0", "id": {"x": FILLER}, "method": "x"}, id="object-id"),
+    pytest.param(b'{"jsonrpc": "2.0", "id": 1, "method": "' + FILLER.encode(), id="malformed"),
+    pytest.param(FILLER.encode(), id="not-json"),
+    pytest.param(b"\xff" * 1_000, id="not-utf8"),
+]
+
+
+async def _post(http: AsyncClient, token: str, body: object, era: Mapping[str, str]) -> Any:
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}", **era}
+    if isinstance(body, bytes):
+        return await http.post("/mcp", content=body, headers=headers)
+    return await http.post("/mcp", json=body, headers=headers)
+
+
+@pytest.mark.parametrize("era", ERAS)
+@pytest.mark.parametrize("body", TRANSPORT_BODIES)
+async def test_a_transport_refusal_carries_no_more_than_an_error_budget(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, body: object, era: Mapping[str, str]
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ)
+    r = await _post(http, token, body, era)
+    assert len(r.content) <= ERROR_BYTES
+    assert "QQQQQQQQ" not in r.text
+    if r.content:
+        assert r.headers["content-length"] == str(len(r.content))
+        reply = r.json()
+        assert "error" in reply
+        assert "\u202e" not in json.dumps(reply, ensure_ascii=False)
+
+
+async def test_a_version_the_hub_does_not_speak_is_refused_within_the_budget(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    _, token = await make_grant(engine, clock, Scope.READ)
+    era = {"MCP-Protocol-Version": FILLER[:4_000]}
+    # A notification, which the modern era checks the version of before anything else; the SDK
+    # quotes the version asked for back in full.
+    notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    r = await _post(http, token, notification, era)
+    assert len(r.content) <= ERROR_BYTES
+    assert "QQQQQQQQ" not in r.text
+    assert r.json()["error"]["code"] == -32022
+
+
+@pytest.mark.parametrize("era", ERAS)
+async def test_a_short_unknown_method_is_still_named_back(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, era: Mapping[str, str]
+) -> None:
+    # What fits the budget is left as the SDK wrote it, so that a program can tell what it got
+    # wrong; only the excess goes.
+    _, token = await make_grant(engine, clock, Scope.READ)
+    r = await _post(http, token, {"jsonrpc": "2.0", "id": 7, "method": "nope", "params": {}}, era)
+    assert r.json()["id"] == 7
+    assert r.json()["error"]["code"] in (-32601, -32602)

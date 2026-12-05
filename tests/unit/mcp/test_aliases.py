@@ -1,0 +1,69 @@
+import hashlib
+import hmac
+import re
+
+from panoptes.crypto import SecretBox
+from panoptes.mcp.aliases import LABEL, Aliases
+
+K = bytes(range(32))
+OTHER = bytes(range(1, 33))
+
+
+def test_an_alias_is_the_kind_and_eight_hex_of_a_keyed_hash() -> None:
+    box = SecretBox(K)
+    expected = hmac.new(box.derive(LABEL), b"7:host:nas.example.org", hashlib.sha256).hexdigest()
+    assert Aliases(box, 7).alias("host", "nas.example.org") == f"host-{expected[:8]}"
+    assert re.fullmatch(r"ip-[0-9a-f]{8}", Aliases(box, 7).alias("ip", "192.0.2.10"))
+
+
+def test_an_alias_is_stable_for_a_grant_and_differs_across_grants_kinds_and_keys() -> None:
+    one = Aliases(SecretBox(K), 1)
+    assert one.alias("host", "nas") == Aliases(SecretBox(K), 1).alias("host", "nas")
+    assert one.alias("host", "nas") != Aliases(SecretBox(K), 2).alias("host", "nas")
+    assert one.alias("host", "nas") != one.alias("email", "nas")
+    assert one.alias("host", "nas") != Aliases(SecretBox(OTHER), 1).alias("host", "nas")
+
+
+def test_hide_replaces_addresses_and_hostnames() -> None:
+    aliases = Aliases(SecretBox(K), 1)
+    text = "nas.example.org at 192.0.2.10 mailed owner@example.org from 02:42:ac:11:00:02"
+    hidden = aliases.hide(text, ())
+    for value in ("nas.example.org", "192.0.2.10", "owner@example.org", "02:42:ac:11:00:02"):
+        assert value not in hidden
+    assert aliases.alias("host", "nas.example.org") in hidden
+    assert aliases.alias("ip", "192.0.2.10") in hidden
+    assert aliases.alias("email", "owner@example.org") in hidden
+    assert aliases.alias("mac", "02:42:ac:11:00:02") in hidden
+
+
+def test_hide_masks_a_known_single_word_name_in_any_case_and_inside_words() -> None:
+    aliases = Aliases(SecretBox(K), 1)
+    alias = aliases.alias("host", "atlas")
+    hidden = aliases.hide("Atlas restarted; atlas-web and myatlas2 too", ["atlas"])
+    assert "atlas" not in hidden.lower()
+    assert hidden == f"{alias} restarted; {alias}-web and my{alias}2 too"
+
+
+def test_a_name_inside_a_hostname_goes_with_the_hostname() -> None:
+    aliases = Aliases(SecretBox(K), 1)
+    hidden = aliases.hide("atlas.lan is down", ["atlas"])
+    assert hidden == f"{aliases.alias('host', 'atlas.lan')} is down"
+
+
+def test_a_name_and_the_host_of_a_url_with_that_name_share_an_alias() -> None:
+    aliases = Aliases(SecretBox(K), 1)
+    hidden = aliases.hide("http://atlas/x and atlas", ["atlas"])
+    alias = aliases.alias("host", "atlas")
+    assert hidden == f"http://{alias}/x and {alias}"
+
+
+def test_text_shaped_like_an_alias_hides_nothing_less() -> None:
+    aliases = Aliases(SecretBox(K), 1)
+    hidden = aliases.hide("host-deadbeef.example.org and nashost-12345678", ["nashost"])
+    assert "example.org" not in hidden
+    assert "nashost" not in hidden
+    assert hidden.startswith(aliases.alias("host", "host-deadbeef.example.org"))
+
+
+def test_an_empty_name_hides_nothing() -> None:
+    assert Aliases(SecretBox(K), 1).hide("plain words", ["", "absent"]) == "plain words"

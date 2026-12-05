@@ -1,0 +1,372 @@
+"""Every result a program is given passes here: labelled, hidden and bounded.
+
+Text from outside Panoptes is redacted again on the way out, whatever stage it passed before, and
+stripped of control and bidirectional-override characters, which can rewrite what a terminal or
+an assistant's window shows. Under Strict, for the hub or for the grant, it is hidden as Strict
+hides a request to the model, behind the grant's own aliases. Panoptes's own words are stripped
+too. The summary beside a result is written from the result with its untrusted text emptied, so
+it can only count and point, then handled as the rest is.
+
+A budget counts the structured result and the summary together, as compact JSON. A list is cut at
+whole items and says how many it left out; an item alone over the budget, or a result with no
+list to cut, has its longest texts cut short and says so.
+"""
+
+import json
+import re
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
+from typing import Any, cast
+
+from mcp.types import CallToolResult, TextContent
+from pydantic import BaseModel
+
+from panoptes.auth.grants import Privacy
+from panoptes.mcp.aliases import Aliases
+from panoptes.mcp.models import Echo, ErrorCode, Item, Origin, Refusal, Result, Untrusted
+from panoptes.pipeline.redact import Redactor
+from panoptes.store.grants import Grant
+
+__all__ = [
+    "ACT_BYTES",
+    "DOCTOR_BYTES",
+    "ERROR_BYTES",
+    "GET_BYTES",
+    "KEY_BYTES",
+    "LIST_BYTES",
+    "LOGS_BYTES",
+    "OVERVIEW_BYTES",
+    "PROMPT_BYTES",
+    "RESOURCE_BYTES",
+    "OverBudget",
+    "Presentation",
+    "as_result",
+    "cut",
+    "effective_privacy",
+    "present",
+    "present_error",
+    "refusal",
+    "size_of",
+    "strip_controls",
+]
+
+OVERVIEW_BYTES = 6 * 1024
+LIST_BYTES = 8 * 1024
+GET_BYTES = 8 * 1024
+LOGS_BYTES = 16 * 1024
+DOCTOR_BYTES = 4 * 1024
+ACT_BYTES = 2 * 1024
+RESOURCE_BYTES = 8 * 1024
+PROMPT_BYTES = 1024
+ERROR_BYTES = 512
+
+# A key of a mapping is a label, never a body of text; a longer one is cut here, before any budget.
+KEY_BYTES = 256
+ELLIPSIS = "\u2026"
+_ELLIPSIS_BYTES = len(ELLIPSIS.encode())
+# Each cut shortens the longest text left, so a result converges in a few; this only stops a bug
+# from spinning.
+_MAX_CUTS = 10_000
+
+# C0 and C1 controls but the line feed and the tab, which text keeps; the bidirectional marks,
+# embeddings, overrides and isolates; the line and paragraph separators; and lone surrogates,
+# which cannot be encoded at all.
+_CONTROLS = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]"
+)
+
+
+def strip_controls(text: str) -> str:
+    return _CONTROLS.sub("", text)
+
+
+def effective_privacy(hub: Privacy, grant: Privacy) -> Privacy:
+    return "strict" if "strict" in (hub, grant) else "standard"
+
+
+@dataclass(frozen=True)
+class Presentation:
+    """What a result is presented under: whose it is, the hub's privacy level, the hub's redactor
+    (with the secrets it holds), the grant's aliases, the source names Strict hides whole, and
+    the tool's budget in bytes."""
+
+    grant: Grant
+    hub_privacy: Privacy
+    redactor: Redactor
+    aliases: Aliases
+    known_names: Collection[str]
+    budget: int
+
+    @property
+    def privacy(self) -> Privacy:
+        return effective_privacy(self.hub_privacy, self.grant.privacy)
+
+    def clean(self, text: str) -> str:
+        """Outside text as a program may see it."""
+        # Controls go first, since one inside a secret would hide it from the redactor and then
+        # be stripped, leaving the secret whole.
+        text = self.redactor.redact(strip_controls(text))
+        if self.privacy == "strict":
+            text = self.aliases.hide(text, self.known_names)
+        return text
+
+
+class OverBudget(Exception):
+    """A result too large for its budget in Panoptes's own words alone, which is a bug in the
+    tool: there is nothing outside to cut."""
+
+
+def present(model: Result, ctx: Presentation) -> tuple[dict[str, Any], str]:
+    """The structured result and its summary, handled and within `ctx.budget`."""
+    return _present(model, ctx, ctx.budget)
+
+
+def present_error(
+    code: ErrorCode,
+    detail: str,
+    ctx: Presentation,
+    echoed: str | None = None,
+    origin: Origin = "assistant",
+) -> tuple[dict[str, Any], str]:
+    """A refusal within the error budget. `echoed` is what the program sent that the refusal is
+    about, kept inside `untrusted`."""
+    untrusted = None if echoed is None else Echo(origin=origin, text=echoed)
+    return _present(Refusal(code=code, detail=detail, untrusted=untrusted), ctx, ERROR_BYTES)
+
+
+def refusal(code: ErrorCode, detail: str) -> CallToolResult:
+    """A refusal in Panoptes's own words alone, which needs no grant's context to present."""
+    model = Refusal(code=code, detail=strip_controls(detail))
+    structured = model.model_dump(mode="json")
+    if size_of(structured, model.detail) > ERROR_BYTES:
+        raise OverBudget(f"A refusal of {code} is over the error budget.")
+    return as_result(structured, model.detail, error=True)
+
+
+def as_result(structured: dict[str, Any], summary: str, *, error: bool = False) -> CallToolResult:
+    return CallToolResult(
+        content=[TextContent(type="text", text=summary)],
+        structured_content=structured,
+        is_error=error,
+    )
+
+
+def size_of(structured: dict[str, Any], summary: str) -> int:
+    """What a budget counts: both parts as compact JSON, the summary as the string it is sent as."""
+    return _encoded(structured) + _encoded(summary)
+
+
+def cut[T](
+    items: Sequence[T], budget: int, measure: Callable[[T], int] | None = None
+) -> tuple[list[T], int]:
+    """The items from the first that fit in `budget` bytes together, and how many were left out.
+    `measure` is an item's size, by default its compact JSON and a separator; it is not called
+    past the first item that does not fit."""
+    size = measure or _item_size
+    kept: list[T] = []
+    used = 0
+    for item in items:
+        used += size(item)
+        if used > budget:
+            break
+        kept.append(item)
+    return kept, len(items) - len(kept)
+
+
+def _present(model: Result, ctx: Presentation, budget: int) -> tuple[dict[str, Any], str]:
+    if model.cut_at is not None:
+        result = _fit_list(model, model.cut_at, ctx, budget)
+    else:
+        result = _handled(model, ctx)
+    if _excess(result, ctx, budget) > 0:
+        shrunk = _shrink(result, lambda part: _excess(part, ctx, budget))
+        if shrunk is None:
+            raise OverBudget(f"{type(model).__name__} is over its budget in its own words.")
+        result = shrunk
+    return _parts(result, ctx)
+
+
+def _fit_list(model: Result, field: str, ctx: Presentation, budget: int) -> Result:
+    """The result with as many whole items as fit, each handled only once it may be kept, so
+    that a long list costs only what is sent."""
+    if "omitted" not in type(model).model_fields:
+        raise TypeError(f"{type(model).__name__} cuts its {field} but cannot say how many.")
+    raw: list[Item] = list(getattr(model, field))
+    already: int = getattr(model, "omitted", 0)
+    base = _handled(model.model_copy(update={field: []}), ctx)
+    handled: dict[int, Item] = {}
+
+    def item(index: int) -> Item:
+        if index not in handled:
+            handled[index] = _handled(raw[index], ctx)
+        return handled[index]
+
+    def with_items(items: list[Item]) -> Result:
+        return base.model_copy(update={field: items, "omitted": already + len(raw) - len(items)})
+
+    room = budget - _size(with_items([]), ctx)
+    kept, _ = cut(range(len(raw)), room, lambda index: _item_size(item(index)))
+    count = len(kept)
+    while count > 0 and _excess(with_items([item(i) for i in range(count)]), ctx, budget) > 0:
+        count -= 1
+    if count == 0 and raw:
+        first = _shrink(item(0), lambda part: _excess(with_items([part]), ctx, budget))
+        if first is not None:
+            return with_items([first])
+    return with_items([item(i) for i in range(count)])
+
+
+def _parts(result: Result, ctx: Presentation) -> tuple[dict[str, Any], str]:
+    return result.model_dump(mode="json"), _summary(result, ctx)
+
+
+def _summary(result: Result, ctx: Presentation) -> str:
+    blind = cast(Result, _rebuild(result, _blinded, lambda text: text))
+    return ctx.clean(blind.summary())
+
+
+def _size(result: Result, ctx: Presentation) -> int:
+    return size_of(*_parts(result, ctx))
+
+
+def _excess(result: Result, ctx: Presentation, budget: int) -> int:
+    return _size(result, ctx) - budget
+
+
+def _encoded(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _item_size(item: object) -> int:
+    value = item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+    return _encoded(value) + 1
+
+
+def _handled[M: BaseModel](model: M, ctx: Presentation) -> M:
+    def group(value: Untrusted) -> Untrusted:
+        return _group_texts(value, ctx.clean, lambda key, _index: _key(ctx.clean(key)))
+
+    return cast(M, _rebuild(model, group, _own_words))
+
+
+def _own_words(text: str) -> str:
+    stripped = strip_controls(text)
+    # The same object when nothing changed, so that an enum's member stays one.
+    return text if stripped == text else stripped
+
+
+def _key(text: str) -> str:
+    encoded = text.encode()
+    if len(encoded) <= KEY_BYTES:
+        return text
+    return encoded[: KEY_BYTES - _ELLIPSIS_BYTES].decode(errors="ignore") + ELLIPSIS
+
+
+def _blinded(group: Untrusted) -> Untrusted:
+    # Keys become their places, so that a summary can still count a mapping's entries.
+    return _group_texts(group, lambda _text: "", lambda _key, index: str(index))
+
+
+def _rebuild(value: Any, group: Callable[[Untrusted], Untrusted], own: Callable[[str], str]) -> Any:
+    """`value` with each untrusted group replaced by `group`'s and each other text by `own`'s."""
+    if isinstance(value, Untrusted):
+        return group(value)
+    if isinstance(value, BaseModel):
+        fields = type(value).model_fields
+        return value.model_copy(
+            update={name: _rebuild(getattr(value, name), group, own) for name in fields}
+        )
+    if isinstance(value, list | tuple):
+        return type(value)(_rebuild(item, group, own) for item in value)
+    if isinstance(value, dict):
+        return {
+            (own(key) if isinstance(key, str) else key): _rebuild(item, group, own)
+            for key, item in value.items()
+        }
+    if isinstance(value, str):
+        return own(value)
+    return value
+
+
+def _group_texts(
+    group: Untrusted, text: Callable[[str], str], key: Callable[[str, int], str]
+) -> Untrusted:
+    def texts(value: Any) -> Any:
+        if isinstance(value, str):
+            return text(value)
+        if isinstance(value, list | tuple):
+            return type(value)(texts(item) for item in value)
+        if isinstance(value, dict):
+            mapped: dict[str, Any] = {}
+            for index, (name, item) in enumerate(value.items()):
+                label = key(name, index)
+                # Two keys that read the same once handled, both redacted say, are both kept.
+                while label in mapped:
+                    label = f"{label} ({index})"
+                mapped[label] = texts(item)
+            return mapped
+        return value
+
+    fields = [name for name in type(group).model_fields if name != "origin"]
+    return group.model_copy(update={name: texts(getattr(group, name)) for name in fields})
+
+
+def _shrink[M: BaseModel](part: M, excess: Callable[[M], int]) -> M | None:
+    """`part`, marked as cut short, with its longest untrusted texts cut to one length until
+    `excess` is no longer above nothing, or None if emptying them all is not enough. The longest
+    go first and alike, so that what is kept of each is as much as the budget allows."""
+    part = part.model_copy(update={"truncated": True})
+    for _ in range(_MAX_CUTS):
+        over = excess(part)
+        if over <= 0:
+            return part
+        lengths = _lengths(part)
+        if not any(lengths):
+            return None
+        part = _texts_in(part, _shortened_to(_level(lengths, over)))
+    return None
+
+
+def _lengths(part: BaseModel) -> list[int]:
+    lengths: list[int] = []
+
+    def measure(text: str) -> str:
+        lengths.append(len(text.encode()))
+        return text
+
+    _texts_in(part, measure)
+    return lengths
+
+
+def _shortened_to(level: int) -> Callable[[str], str]:
+    def shorten(text: str) -> str:
+        encoded = text.encode()
+        if len(encoded) <= level:
+            return text
+        if level == 0:
+            return ""
+        return encoded[:level].decode(errors="ignore") + ELLIPSIS
+
+    return shorten
+
+
+def _level(lengths: Sequence[int], over: int) -> int:
+    """The length, in bytes before the mark of a cut, to cut every longer text to so that
+    together they lose at least `over` bytes."""
+    ordered = [*sorted(lengths, reverse=True), 0]
+    total = 0
+    for count, length in enumerate(ordered[:-1], start=1):
+        total += length
+        level = (total - count * _ELLIPSIS_BYTES - over) // count
+        if level >= ordered[count]:
+            return max(0, level)
+    return 0
+
+
+def _texts_in[M: BaseModel](part: M, text: Callable[[str], str]) -> M:
+    """`part` with each untrusted text, keys apart, passed through `text` in a fixed order."""
+
+    def group(value: Untrusted) -> Untrusted:
+        return _group_texts(value, text, lambda name, _index: name)
+
+    return cast(M, _rebuild(part, group, lambda own: own))

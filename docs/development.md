@@ -139,7 +139,8 @@ src/panoptes/           the hub
                         the notifier's loop
   rebuild/              the configuration file: reading and checking it, exporting and restoring
   mcp/                  the MCP server at /mcp and the tools it offers, each shown and called only
-                        by grants whose scopes allow it
+                        by grants whose scopes allow it, the models of its results, and how each
+                        result is labelled, hidden by a grant's own aliases and kept to a budget
   sources/              what the watcher reads: the contract every source meets, Docker, a Docker host
                         read through an agent, Home Assistant and its health checks, and local.py,
                         which opens the sources from the database

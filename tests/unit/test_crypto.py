@@ -161,3 +161,16 @@ def test_key_mismatch_names_every_secret() -> None:
         "type the model keys, the channels' addresses, the Home Assistant token and the "
         "heartbeat's address again, and add each Docker host again."
     )
+
+
+def test_derive_is_stable_for_a_label_and_differs_across_labels() -> None:
+    box = SecretBox(K)
+    first = box.derive("mcp-aliases")
+    assert len(first) == 32
+    assert first == SecretBox(K).derive("mcp-aliases")
+    assert first != box.derive("another purpose")
+    assert first != K
+
+
+def test_derive_differs_across_keys() -> None:
+    assert SecretBox(K).derive("mcp-aliases") != SecretBox(OTHER).derive("mcp-aliases")
