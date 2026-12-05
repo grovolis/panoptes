@@ -1,11 +1,14 @@
-"""The tools the MCP server offers, each with the scopes a grant needs to see and call it.
+"""The tools, resources and prompts the MCP server offers, each with the scopes a grant needs to
+see and use it.
 
-A tool answers with a result model of the contract (`panoptes.mcp.models`), never with a reply of
-its own: the server presents what it returns under the calling grant, so no tool can send text
-that was not labelled, hidden and bounded. A tool reads its arguments through a model of its own,
-since the SDK leaves them unchecked for clients of the initialize handshake.
+A tool, a resource and a prompt each answer with a result model of the contract
+(`panoptes.mcp.models`), never with a reply of its own: the server presents what it returns under
+the calling grant, so none can send text that was not labelled, hidden and bounded. A tool reads
+its arguments through a model of its own, since the SDK leaves them unchecked for clients of the
+initialize handshake.
 """
 
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -62,24 +65,71 @@ class ToolSpec:
     target: Callable[[Any], str | None] = _no_target
 
     def __post_init__(self) -> None:
-        if not self.results:
-            raise ValueError(f"The tool {self.name} names no result.")
-        for result in self.results:
-            if (
-                not issubclass(result, Result)
-                or result in (Result, Refusal)
-                or result.__module__ != models.__name__
-            ):
-                raise ValueError(
-                    f"The tool {self.name} answers with {result.__name__}, which is not a result "
-                    "of the contract."
-                )
-        if self.budget <= 0:
-            raise ValueError(f"The tool {self.name} has no budget.")
+        _check(f"The tool {self.name}", self.results, self.budget)
 
 
-# In place of the hub's own tools when set, as the tests of the server set it.
+def _check(what: str, results: tuple[type[Result], ...], budget: int) -> None:
+    if not results:
+        raise ValueError(f"{what} names no result.")
+    for result in results:
+        if (
+            not issubclass(result, Result)
+            or result in (Result, Refusal)
+            or result.__module__ != models.__name__
+        ):
+            raise ValueError(
+                f"{what} answers with {result.__name__}, which is not a result of the contract."
+            )
+    if budget <= 0:
+        raise ValueError(f"{what} has no budget.")
+
+
+@dataclass(frozen=True)
+class ResourceSpec:
+    """A resource at one URI (`uri`), or at each URI of a template (`template`), which `pattern`
+    matches whole; its handler is given the pattern's named groups as its arguments."""
+
+    name: str
+    scope: frozenset[Scope]
+    description: str
+    pattern: re.Pattern[str]
+    results: tuple[type[Result], ...]
+    budget: int
+    handler: Handler
+    uri: str | None = None
+    template: str | None = None
+    # Not offered where the grant's effective privacy is strict: what it holds is the owner's own
+    # words about their systems, which Strict cannot hide by name.
+    standard_only: bool = False
+    # What a read is about, for the audit, from the pattern's groups: ids only, never text.
+    target: Callable[[Mapping[str, str]], str | None] = _no_target
+
+    def __post_init__(self) -> None:
+        _check(f"The resource {self.name}", self.results, self.budget)
+        if (self.uri is None) == (self.template is None):
+            raise ValueError(f"The resource {self.name} needs a URI or a template, not both.")
+        if self.uri is not None and not self.pattern.fullmatch(self.uri):
+            raise ValueError(f"The resource {self.name} does not match its own URI.")
+
+
+@dataclass(frozen=True)
+class PromptSpec:
+    name: str
+    scope: frozenset[Scope]
+    description: str
+    results: tuple[type[Result], ...]
+    budget: int
+    handler: Handler
+
+    def __post_init__(self) -> None:
+        _check(f"The prompt {self.name}", self.results, self.budget)
+
+
+# In place of the hub's own tools, resources and prompts when set, as the tests of the server set
+# them.
 TOOLS: tuple[ToolSpec, ...] | None = None
+RESOURCES: tuple[ResourceSpec, ...] | None = None
+PROMPTS: tuple[PromptSpec, ...] | None = None
 
 
 def tools() -> tuple[ToolSpec, ...]:
@@ -87,6 +137,23 @@ def tools() -> tuple[ToolSpec, ...]:
     if TOOLS is not None:
         return TOOLS
     # Imported only here, since each tool's module builds its specs from this one.
+    from panoptes.mcp.tools.logs import LOG_TOOLS
     from panoptes.mcp.tools.read import READ_TOOLS
 
-    return READ_TOOLS
+    return (*READ_TOOLS, *LOG_TOOLS)
+
+
+def resources() -> tuple[ResourceSpec, ...]:
+    if RESOURCES is not None:
+        return RESOURCES
+    from panoptes.mcp.resources import HUB_RESOURCES
+
+    return HUB_RESOURCES
+
+
+def prompts() -> tuple[PromptSpec, ...]:
+    if PROMPTS is not None:
+        return PROMPTS
+    from panoptes.mcp.resources import HUB_PROMPTS
+
+    return HUB_PROMPTS

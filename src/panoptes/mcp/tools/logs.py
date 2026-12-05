@@ -1,0 +1,184 @@
+"""`read_logs`, under `logs`: a stream's recent lines, read from its source as the logs view reads
+them, through the same read, redaction and judging, and folded by pattern.
+
+Nothing read here is stored. A read takes one of the hub's few read slots, shared with the logs
+view, and what it may spend joining and redacting is bounded, the oldest lines going first.
+"""
+
+from collections.abc import Callable
+from typing import Annotated, cast
+
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+
+from panoptes.api import logs as view
+from panoptes.auth.grants import Scope
+from panoptes.mcp.models import (
+    Became,
+    ErrorCode,
+    LogLevel,
+    LogLine,
+    Logs,
+    LogText,
+    Refusal,
+    Result,
+)
+from panoptes.mcp.present import ELLIPSIS, LOGS_BYTES
+from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.server import presentation
+from panoptes.pipeline.types import Level
+
+__all__ = ["LOG_TOOLS"]
+
+DEFAULT_LIMIT = 20
+MAX_LIMIT = 100
+# Each line is cut to this once redacted whole, so that a secret is gone before any cut.
+LINE_BYTES = 1024
+# This thread's time that joining, redacting and hiding one read may spend.
+PROCESS_CPU_S = 2.0
+_MAX_MS = 2**53
+_MS = 1_000_000
+_LEVELS: dict[int, LogLevel] = {
+    Level.DEBUG: "debug",
+    Level.INFO: "info",
+    Level.WARNING: "warning",
+    Level.ERROR: "error",
+    Level.CRITICAL: "critical",
+}
+_BECAME: frozenset[str] = frozenset({"ignored", "issue", "harmless", "new", "known"})
+
+_DOWN = "The stream's source could not be reached. Try again later."
+_SLOW = "Reading these logs took too long. Ask for a shorter period."
+# Panoptes's own sentences for the view's refusals: a source's own words, which the view shows the
+# owner, may name an address.
+_REFUSALS: dict[view.Refused, tuple[ErrorCode, str]] = {
+    "no_stream": ("not_found", "There is no stream {stream}."),
+    "gone": ("not_found", "Stream {stream}'s container no longer exists."),
+    "no_logs": ("not_found", "Stream {stream}'s logs are not read."),
+    "no_live": ("invalid", "Stream {stream} cannot be read live."),
+    "not_reading": ("busy", view.NOT_READING),
+    "busy": ("busy", view.TOO_MANY),
+    "slow": ("busy", _SLOW),
+    "down": ("busy", _DOWN),
+}
+
+
+class LogArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    stream: Annotated[StrictInt, Field(ge=1, le=_MAX_MS)]
+    # From when, in milliseconds since the epoch: 15 minutes ago by default, 7 days at most.
+    since: Annotated[StrictInt, Field(ge=0, le=_MAX_MS)] | None = None
+    grep: Annotated[StrictStr, Field(min_length=1, max_length=view.MAX_FILTER_CHARS)] | None = None
+    limit: Annotated[StrictInt, Field(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT
+
+
+async def read_logs(call: ToolCall) -> Result:
+    args = cast(LogArguments, call.arguments)
+    now_ms = call.now_ms
+    asked = now_ms - view.DEFAULT_WINDOW_MS if args.since is None else args.since
+    from_ms = min(max(asked, now_ms - view.MAX_RANGE_MS), now_ms)
+    # The text each line will be shown as, worked out on the whole event before it is cut, and
+    # what `grep` is matched against, so that a search finds only what it may be shown: never a
+    # secret redacted from it, nor under Strict a name it is shown as an alias.
+    shown = await presentation(call.state, call.grant, LOGS_BYTES)
+    clean = shown.clean
+    try:
+        read = await view.read_stream(
+            call.state,
+            args.stream,
+            since_ns=from_ms * _MS - 1,
+            until_ns=None,
+            query=args.grep or "",
+            new_from_ms=from_ms,
+            view=clean,
+            cpu_s=PROCESS_CPU_S,
+        )
+    except view.LogsRefused as refused:
+        code, detail = _REFUSALS[refused.reason]
+        return Refusal(code=code, detail=detail.format(stream=args.stream))
+    # Each pattern's lines in the read: how many, the first and the newest, oldest first.
+    patterns: dict[str, list[int]] = {}
+    for index, line in enumerate(read.found):
+        held = patterns.setdefault(line.shape.fingerprint, [0, line.ts_ns, index])
+        held[0] += 1
+        held[2] = index
+    newest = sorted(patterns.values(), key=lambda held: held[2], reverse=True)
+    lines = [
+        _line(read, count, first_ns, index, clean)
+        for count, first_ns, index in newest[: args.limit]
+    ]
+    return Logs(
+        stream_id=args.stream,
+        host_id=read.source_id,
+        from_ms=from_ms,
+        to_ms=now_ms,
+        matched=len(read.found),
+        lines=lines,
+        omitted=len(newest) - len(lines),
+        read_cut=read.cut or read.skipped,
+        spent=read.spent,
+    )
+
+
+def _cut(text: str, clean: Callable[[str], str]) -> str:
+    """`text`, already shown as cleaned whole, cut so that it stays within `LINE_BYTES` once the
+    server cleans it again: a cut can leave an end that redaction reads anew."""
+    limit = LINE_BYTES
+    while len(clean(text).encode()) > LINE_BYTES and limit > 0:
+        room = limit - len(ELLIPSIS.encode())
+        text = clean(text).encode()[:room].decode(errors="ignore") + ELLIPSIS
+        limit -= 64
+    return text
+
+
+def _line(
+    read: view.StreamRead, count: int, first_ns: int, index: int, clean: Callable[[str], str]
+) -> LogLine:
+    line, made = read.found[index], read.made[index]
+    text = _cut(line.shown, clean)
+    became = made.get("kind")
+    return LogLine(
+        pattern=line.shape.fingerprint,
+        count=count,
+        first_ms=first_ns // _MS,
+        last_ms=line.ts_ns // _MS,
+        level=None if line.level is None else _LEVELS.get(line.level),
+        stderr=line.stderr,
+        became=cast(Became, became if became in _BECAME else "known"),
+        issue_id=made.get("issue"),
+        rule_id=made.get("rule"),
+        truncated=text != line.shown,
+        untrusted=LogText(origin="log", text=text),
+    )
+
+
+LOG_TOOLS = (
+    ToolSpec(
+        name="read_logs",
+        scope=frozenset({Scope.READ, Scope.LOGS}),
+        description=(
+            "A stream's recent lines by its id, read from its source and redacted, newest first, "
+            "repeats folded with counts: 20 by default, 100 at most, from `since` (ms since epoch; "
+            "15 minutes ago by default, 7 days at most), holding `grep` when given."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "stream": {"type": "integer", "minimum": 1},
+                "since": {"type": "integer", "minimum": 0},
+                "grep": {"type": "string", "maxLength": view.MAX_FILTER_CHARS},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT},
+            },
+            "required": ["stream"],
+            "additionalProperties": False,
+        },
+        # Open world, since it reads from the stream's source as it is called.
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
+        results=(Logs,),
+        budget=LOGS_BYTES,
+        handler=read_logs,
+        arguments=LogArguments,
+        target=lambda args: f"stream:{args.stream}",
+    ),
+)

@@ -26,8 +26,21 @@ from mcp.types import (
     PARSE_ERROR,
     CallToolRequestParams,
     CallToolResult,
+    GetPromptRequestParams,
+    GetPromptResult,
+    ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
     ListToolsResult,
     PaginatedRequestParams,
+    Prompt,
+    PromptMessage,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
+    ResourceTemplate,
+    TextContent,
+    TextResourceContents,
     Tool,
 )
 from pydantic import ValidationError
@@ -37,24 +50,37 @@ from starlette.types import Message, Receive, Scope, Send
 
 import panoptes
 from panoptes.api.guard import MAX_BODY_BYTES, TOO_LARGE, refuse
+from panoptes.auth.grants import Privacy
 from panoptes.mcp import registry
 from panoptes.mcp.aliases import Aliases
+from panoptes.mcp.audit import PROMPT_IN_AUDIT, RESOURCE_IN_AUDIT, Outcome, audit
 from panoptes.mcp.audit import UNKNOWN_TOOL as UNKNOWN_IN_AUDIT
-from panoptes.mcp.audit import Outcome, audit
 from panoptes.mcp.models import Refusal, Result
-from panoptes.mcp.present import ERROR_BYTES, Presentation, present, strip_controls
-from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.present import (
+    ERROR_BYTES,
+    Presentation,
+    effective_privacy,
+    present,
+    strip_controls,
+)
+from panoptes.mcp.registry import Handler, PromptSpec, ResourceSpec, ToolCall, ToolSpec
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.grants import Grant
 from panoptes.store.model import get_model_settings
 from panoptes.store.secrets import held_secrets
 from panoptes.store.triage import source_names, stream_names
 
-__all__ = ["McpMount", "build_mcp"]
+__all__ = ["McpMount", "build_mcp", "presentation", "tool_listing"]
 
 NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
+NO_SUCH_RESOURCE = (
+    "There is no such resource. resources/list and resources/templates/list say what there is."
+)
+NO_SUCH_PROMPT = "There is no such prompt."
+NOT_UNDER_STRICT = "The owner's facts and rules are not offered under Strict privacy."
+NO_PROMPT_ARGUMENTS = "The prompt {name} takes no arguments."
 BAD_ARGUMENTS = "For {name}, {problems}. Its input schema says what it takes."
 FAILED = "The hub could not answer. The owner can find why in its log."
 # A request's id comes back in its answer, so a long one would be echoed whole; a number past
@@ -161,7 +187,7 @@ class McpMount:
         async def replay() -> Message:
             return given.pop() if given else await receive()
 
-        called = _called_tool(body)
+        called = _audited(body, self._tools)
         state = scope.setdefault("state", {})
         state[_RECORDED] = False
         bounded = _BoundedErrors(send)
@@ -178,7 +204,7 @@ class McpMount:
         await audit(
             self._state.engine,
             grant=grant,
-            tool=called if called in self._tools else UNKNOWN_IN_AUDIT,
+            tool=called,
             outcome="invalid",
             now_ms=self._state.clock(),
         )
@@ -210,18 +236,26 @@ async def _whole_body(receive: Receive, limit: int) -> bytes | None:
 _RECORDED = "mcp_recorded"
 
 
-def _called_tool(body: bytes) -> str | None:
-    """The name of the tool a `tools/call` asks for, as text the audit checks against the tools
-    it knows, or "" for one that names none; None for any other request."""
+def _audited(body: bytes, tools: Collection[str]) -> str | None:
+    """What the audit records a request as, should the SDK refuse it before the server sees it:
+    a `tools/call` by the tool it names when that tool is registered, else as `unknown`; a read
+    of a resource or a prompt by its method; None for any other request, which is not recorded."""
     try:
         message = pydantic_core.from_json(body)
     except ValueError:
         return None
-    if not isinstance(message, dict) or message.get("method") != "tools/call":
+    if not isinstance(message, dict):
+        return None
+    method = message.get("method")
+    if method == "resources/read":
+        return RESOURCE_IN_AUDIT
+    if method == "prompts/get":
+        return PROMPT_IN_AUDIT
+    if method != "tools/call":
         return None
     params = message.get("params")
     name = params.get("name") if isinstance(params, dict) else None
-    return name if isinstance(name, str) else ""
+    return name if isinstance(name, str) and name in tools else UNKNOWN_IN_AUDIT
 
 
 def _unbounded_id(body: bytes) -> bool:
@@ -363,15 +397,37 @@ async def _sanitised[T](method: str, work: Awaitable[T]) -> T:
         raise MCPError(INTERNAL_ERROR, FAILED) from None
 
 
-def _checked(tools: Sequence[ToolSpec]) -> dict[str, ToolSpec]:
-    by_name: dict[str, ToolSpec] = {}
-    for tool in tools:
-        if not tool.scope:
-            raise ValueError(f"The tool {tool.name} names no scope, so no grant is denied it.")
-        if tool.name in by_name:
-            raise ValueError(f"Two tools are named {tool.name}.")
-        by_name[tool.name] = tool
+def _checked[S: (ToolSpec, ResourceSpec, PromptSpec)](
+    what: str, specs: Sequence[S]
+) -> dict[str, S]:
+    by_name: dict[str, S] = {}
+    for spec in specs:
+        if not spec.scope:
+            raise ValueError(f"The {what} {spec.name} names no scope, so no grant is denied it.")
+        if spec.name in by_name:
+            raise ValueError(f"Two {what}s are named {spec.name}.")
+        by_name[spec.name] = spec
     return by_name
+
+
+def tool_listing(tools: Sequence[ToolSpec], scopes: Collection[str]) -> list[Tool]:
+    """The tools a grant with `scopes` is shown, as `tools/list` gives them."""
+    return [
+        Tool(
+            name=tool.name,
+            description=tool.description,
+            input_schema=dict(tool.input_schema),
+            annotations=tool.annotations,
+        )
+        for tool in tools
+        if tool.scope <= frozenset(scopes)
+    ]
+
+
+async def _privacy(state: State, grant: Grant) -> Privacy:
+    async with state.engine.connect() as conn:
+        hub = (await get_model_settings(conn)).privacy
+    return effective_privacy(hub, grant.privacy)
 
 
 async def presentation(
@@ -429,8 +485,15 @@ def _stripped_all(values: Sequence[str]) -> list[str]:
     return [stripped for stripped in map(strip_controls, values) if stripped]
 
 
-def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount:
-    by_name = _checked(registry.tools() if tools is None else tools)
+def build_mcp(
+    state: State,
+    tools: Sequence[ToolSpec] | None = None,
+    resources: Sequence[ResourceSpec] | None = None,
+    prompts: Sequence[PromptSpec] | None = None,
+) -> McpMount:
+    by_name = _checked("tool", registry.tools() if tools is None else tools)
+    resource_specs = _checked("resource", registry.resources() if resources is None else resources)
+    prompt_specs = _checked("prompt", registry.prompts() if prompts is None else prompts)
 
     async def list_tools(
         ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
@@ -445,26 +508,11 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
     async def _list_tools(
         ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        scopes = _grant(ctx).scopes
-        shown = [
-            Tool(
-                name=tool.name,
-                description=tool.description,
-                input_schema=dict(tool.input_schema),
-                annotations=tool.annotations,
-            )
-            for tool in by_name.values()
-            if tool.scope <= scopes
-        ]
+        shown = tool_listing(list(by_name.values()), _grant(ctx).scopes)
         # Private, since another grant is shown another list.
         return ListToolsResult(tools=shown, cache_scope="private")
 
-    async def _call_tool(
-        ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
-    ) -> CallToolResult:
-        grant = _grant(ctx)
-        now_ms: int = state.clock()
-
+    def recorder(ctx: ServerRequestContext[Any, Any], grant: Grant, now_ms: int) -> Any:
         async def record(
             tool: str,
             outcome: Outcome,
@@ -483,6 +531,28 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
                 result=result,
             )
 
+        return record
+
+    async def answered(
+        name: str, handler: Handler, results: tuple[type[Result], ...], budget: int, call: ToolCall
+    ) -> CallToolResult:
+        """What `handler` answers, held to its `results` and presented under the call's grant."""
+        answer = await handler(call)
+        # Exactly these types: a subclass made elsewhere could add to what is sent.
+        if type(answer) not in (*results, Refusal):
+            raise TypeError(f"{name} answered with {type(answer).__name__}.")
+        under = await presentation(state, call.grant, budget, call.names)
+        return await _presented(answer, under)
+
+    async def refusal(grant: Grant, refused: Refusal) -> CallToolResult:
+        return await _presented(refused, await presentation(state, grant, ERROR_BYTES))
+
+    async def _call_tool(
+        ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
+    ) -> CallToolResult:
+        grant = _grant(ctx)
+        now_ms: int = state.clock()
+        record = recorder(ctx, grant, now_ms)
         tool = by_name.get(params.name)
         if tool is None:
             await record(UNKNOWN_IN_AUDIT, "unknown")
@@ -490,7 +560,7 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         # Checked again here, since a program may call a tool it was never shown.
         if not tool.scope <= grant.scopes:
             refused = Refusal(code="scope", detail=OUT_OF_SCOPE.format(name=tool.name))
-            result = await _presented(refused, await presentation(state, grant, ERROR_BYTES))
+            result = await refusal(grant, refused)
             await record(tool.name, "refused", result=result)
             return result
         try:
@@ -499,19 +569,16 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
             # A tool error the model can correct from, naming only arguments the tool declares:
             # never pydantic's message, which quotes what the program sent.
             invalid = Refusal(code="invalid", detail=_bad_arguments(tool, error))
-            result = await _presented(invalid, await presentation(state, grant, ERROR_BYTES))
+            result = await refusal(grant, invalid)
             await record(tool.name, "invalid", result=result)
             return result
         target = None
         try:
             target = tool.target(arguments)
             call = ToolCall(grant, arguments, state, now_ms)
-            answer = await tool.handler(call)
-            # Exactly these types: a subclass made elsewhere could add to what is sent.
-            if type(answer) not in (*tool.results, Refusal):
-                raise TypeError(f"The tool {tool.name} answered with {type(answer).__name__}.")
-            under = await presentation(state, grant, tool.budget, call.names)
-            result = await _presented(answer, under)
+            result = await answered(
+                f"The tool {tool.name}", tool.handler, tool.results, tool.budget, call
+            )
         except Exception:
             # Even a protocol error: a tool refuses by returning a refusal, which is presented,
             # and anything it raises would carry its own text outside every budget and label.
@@ -521,10 +588,187 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         await record(tool.name, "refused" if result.is_error else "ok", target, result)
         return result
 
+    # --- resources and prompts: listed and read through the same presenting as tools ---
+
+    async def offered(grant: Grant) -> list[ResourceSpec]:
+        strict = any(spec.standard_only for spec in resource_specs.values()) and (
+            await _privacy(state, grant) == "strict"
+        )
+        return [
+            spec
+            for spec in resource_specs.values()
+            if spec.scope <= grant.scopes and not (strict and spec.standard_only)
+        ]
+
+    async def list_resources(
+        ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
+    ) -> ListResourcesResult:
+        async def listing() -> ListResourcesResult:
+            shown = [
+                Resource(
+                    name=spec.name,
+                    uri=spec.uri,
+                    description=spec.description,
+                    mime_type=_JSON,
+                )
+                for spec in await offered(_grant(ctx))
+                if spec.uri is not None
+            ]
+            return ListResourcesResult(resources=shown, cache_scope="private")
+
+        return await _sanitised("resources/list", listing())
+
+    async def list_resource_templates(
+        ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
+    ) -> ListResourceTemplatesResult:
+        async def listing() -> ListResourceTemplatesResult:
+            shown = [
+                ResourceTemplate(
+                    name=spec.name,
+                    uri_template=spec.template,
+                    description=spec.description,
+                    mime_type=_JSON,
+                )
+                for spec in await offered(_grant(ctx))
+                if spec.template is not None
+            ]
+            return ListResourceTemplatesResult(resource_templates=shown, cache_scope="private")
+
+        return await _sanitised("resources/templates/list", listing())
+
+    async def read_resource(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceRequestParams
+    ) -> ReadResourceResult:
+        return await _sanitised("resources/read", _read_resource(ctx, params))
+
+    async def _read_resource(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceRequestParams
+    ) -> ReadResourceResult:
+        grant = _grant(ctx)
+        record = recorder(ctx, grant, state.clock())
+        matched = _resource_for(resource_specs.values(), params.uri)
+        if matched is None:
+            # Never by the URI the program sent, which is its own text.
+            refused = await refusal(grant, Refusal(code="not_found", detail=NO_SUCH_RESOURCE))
+            await record(RESOURCE_IN_AUDIT, "refused", result=refused)
+            raise _refused(refused)
+        spec, groups = matched
+        target = spec.target(groups)
+        detail = None
+        if not spec.scope <= grant.scopes:
+            detail = Refusal(code="scope", detail=OUT_OF_SCOPE.format(name=spec.name))
+        # Checked again here, since a program may read a resource it was never shown.
+        elif spec.standard_only and await _privacy(state, grant) == "strict":
+            detail = Refusal(code="scope", detail=NOT_UNDER_STRICT)
+        if detail is not None:
+            refused = await refusal(grant, detail)
+            await record(RESOURCE_IN_AUDIT, "refused", target, refused)
+            raise _refused(refused)
+        try:
+            call = ToolCall(grant, groups, state, state.clock())
+            result = await answered(
+                f"The resource {spec.name}", spec.handler, spec.results, spec.budget, call
+            )
+        except Exception:
+            logger.exception("The resource %s failed.", spec.name)
+            await record(RESOURCE_IN_AUDIT, "failed", target)
+            raise MCPError(INTERNAL_ERROR, FAILED) from None
+        await record(RESOURCE_IN_AUDIT, "refused" if result.is_error else "ok", target, result)
+        if result.is_error:
+            raise _refused(result)
+        contents = TextResourceContents(
+            # The URI matched a pattern of Panoptes's own, so it is no text of the program's.
+            uri=params.uri,
+            mime_type=_JSON,
+            text=_compact(result.structured_content or {}).decode(),
+        )
+        return ReadResourceResult(contents=[contents])
+
+    async def list_prompts(
+        ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
+    ) -> ListPromptsResult:
+        async def listing() -> ListPromptsResult:
+            scopes = _grant(ctx).scopes
+            shown = [
+                Prompt(name=spec.name, description=spec.description)
+                for spec in prompt_specs.values()
+                if spec.scope <= scopes
+            ]
+            return ListPromptsResult(prompts=shown, cache_scope="private")
+
+        return await _sanitised("prompts/list", listing())
+
+    async def get_prompt(
+        ctx: ServerRequestContext[Any, Any], params: GetPromptRequestParams
+    ) -> GetPromptResult:
+        return await _sanitised("prompts/get", _get_prompt(ctx, params))
+
+    async def _get_prompt(
+        ctx: ServerRequestContext[Any, Any], params: GetPromptRequestParams
+    ) -> GetPromptResult:
+        grant = _grant(ctx)
+        record = recorder(ctx, grant, state.clock())
+        spec = prompt_specs.get(params.name)
+        if spec is None:
+            refused = await refusal(grant, Refusal(code="not_found", detail=NO_SUCH_PROMPT))
+            await record(PROMPT_IN_AUDIT, "refused", result=refused)
+            raise _refused(refused)
+        if not spec.scope <= grant.scopes:
+            detail = Refusal(code="scope", detail=OUT_OF_SCOPE.format(name=spec.name))
+            refused = await refusal(grant, detail)
+            await record(PROMPT_IN_AUDIT, "refused", spec.name, refused)
+            raise _refused(refused)
+        if params.arguments:
+            detail = Refusal(code="invalid", detail=NO_PROMPT_ARGUMENTS.format(name=spec.name))
+            refused = await refusal(grant, detail)
+            await record(PROMPT_IN_AUDIT, "invalid", spec.name, refused)
+            raise _refused(refused)
+        try:
+            call = ToolCall(grant, {}, state, state.clock())
+            result = await answered(
+                f"The prompt {spec.name}", spec.handler, spec.results, spec.budget, call
+            )
+        except Exception:
+            logger.exception("The prompt %s failed.", spec.name)
+            await record(PROMPT_IN_AUDIT, "failed", spec.name)
+            raise MCPError(INTERNAL_ERROR, FAILED) from None
+        await record(PROMPT_IN_AUDIT, "refused" if result.is_error else "ok", spec.name, result)
+        structured = result.structured_content or {}
+        text = structured.get("text")
+        if result.is_error or not isinstance(text, str):
+            raise _refused(result)
+        message = PromptMessage(role="user", content=TextContent(type="text", text=text))
+        return GetPromptResult(description=spec.description, messages=[message])
+
     server: Server[Any] = Server(
         "panoptes",
         version=panoptes.__version__,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
+        on_list_resources=list_resources,
+        on_list_resource_templates=list_resource_templates,
+        on_read_resource=read_resource,
+        on_list_prompts=list_prompts,
+        on_get_prompt=get_prompt,
     )
     return McpMount(server, state, by_name)
+
+
+_JSON = "application/json"
+
+
+def _resource_for(
+    specs: Collection[ResourceSpec], uri: str
+) -> tuple[ResourceSpec, dict[str, str]] | None:
+    for spec in specs:
+        found = spec.pattern.fullmatch(uri)
+        if found is not None:
+            return spec, found.groupdict()
+    return None
+
+
+def _refused(result: CallToolResult) -> MCPError:
+    """A refused read of a resource or a prompt, which have no error result of their own, as a
+    protocol error carrying the presented refusal's sentence, within the error budget."""
+    said = "".join(part.text for part in result.content if isinstance(part, TextContent))
+    return MCPError(INVALID_PARAMS, said or REFUSED)

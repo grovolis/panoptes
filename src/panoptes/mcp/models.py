@@ -473,3 +473,136 @@ class Doctor(Result):
         if not self.failed and not self.warned:
             return f"All is well: {_plural(count, 'check')}."
         return f"{self.failed} failed and {self.warned} warned of {_plural(count, 'check')}."
+
+
+# --- the logs ----------------------------------------------------------------------------------
+
+LogLevel = Literal["debug", "info", "warning", "error", "critical"]
+# What became of a line: held by an ignore rule, folded into an issue (or one the model judged
+# harmless), new in the period read or not yet stored, or known from before it.
+Became = Literal["ignored", "issue", "harmless", "new", "known"]
+
+
+class LogText(Untrusted):
+    text: str
+
+
+class LogLine(Item):
+    """A line, standing for every line of its pattern in the read: `count` of them, from
+    `first_ms` to `last_ms`, the text being the newest. Cut at 1 KiB, it says so in `truncated`."""
+
+    pattern: Opaque
+    count: int
+    first_ms: int
+    last_ms: int
+    level: LogLevel | None = Field(default=None, exclude_if=_unset)
+    stderr: bool = Field(default=False, exclude_if=_unset)
+    became: Became
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    rule_id: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: LogText
+
+
+class Logs(Result):
+    cut_at: ClassVar[str | None] = "lines"
+
+    stream_id: int
+    host_id: int
+    from_ms: int
+    to_ms: int
+    # Lines read that matched, before repeats were folded.
+    matched: int
+    # The newest first, one for each pattern.
+    lines: list[LogLine]
+    # Patterns not in this answer, past the limit or past the budget.
+    omitted: int = 0
+    # The source gave only its newest lines, so the read may start after `from_ms`.
+    read_cut: bool = Field(default=False, exclude_if=_unset)
+    # Time to process the read ran out before its oldest lines, which were left out.
+    spent: bool = Field(default=False, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.lines and not self.omitted:
+            said = f"No line matched in stream {self.stream_id}."
+        else:
+            shown = _plural(len(self.lines), "line")
+            said = f"{shown} of {_plural(self.matched, 'matching line')}, repeats folded"
+            said += f", {self.omitted} more patterns." if self.omitted else "."
+        if self.spent or self.read_cut:
+            said += " Older lines were left out: ask for a shorter period."
+        return said
+
+
+# --- the resources and the prompt --------------------------------------------------------------
+
+
+class FactText(Untrusted):
+    text: str
+    host: HostName | None = Field(default=None, exclude_if=_unset)
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+
+
+class FactLine(Item):
+    id: int
+    scope: Literal["hub", "host", "stream"]
+    host_id: int | None = Field(default=None, exclude_if=_unset)
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    # The owner wrote it, or accepted it from a suggestion.
+    origin: Literal["owner", "suggestion"]
+    created_ms: int
+    last_used_ms: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: FactText
+
+
+class Facts(Result):
+    cut_at: ClassVar[str | None] = "facts"
+
+    facts: list[FactLine]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        count = len(self.facts) + self.omitted
+        if not count:
+            return "The owner has written no facts."
+        return f"{_plural(count, 'fact')} the owner keeps for the model; {self.omitted} left out."
+
+
+class RuleText(Untrusted):
+    # A fingerprint's key, a stream's name, a pattern or a title, as the kind says.
+    value: str
+    note: str | None = Field(default=None, exclude_if=_unset)
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    # Why a pass passed the rule over.
+    problem: str | None = Field(default=None, exclude_if=_unset)
+
+
+class RuleLine(Item):
+    id: int
+    kind: Literal["fingerprint", "stream", "regex", "title"]
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    # The issue a fingerprint rule was made from, while it is kept.
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    created_ms: int
+    untrusted: RuleText
+
+
+class Rules(Result):
+    cut_at: ClassVar[str | None] = "rules"
+
+    rules: list[RuleLine]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        count = len(self.rules) + self.omitted
+        if not count:
+            return "The owner has made no ignore rules."
+        return f"{_plural(count, 'ignore rule')}; {self.omitted} left out."
+
+
+class Prompt(Result):
+    """The words a prompt starts a conversation with: Panoptes's own."""
+
+    text: Sentence
+
+    def summary(self) -> str:
+        return "A prompt that starts with overview."

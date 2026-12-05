@@ -138,10 +138,10 @@ src/panoptes/           the hub
                         through Apprise, the courier, alert planning, notices, the heartbeat and
                         the notifier's loop
   rebuild/              the configuration file: reading and checking it, exporting and restoring
-  mcp/                  the MCP server at /mcp and the tools it offers (tools/), each shown and
-                        called only by grants whose scopes allow it, the models of its results,
-                        how each result is labelled, hidden by a grant's own aliases and kept to a
-                        budget, and the record of every call
+  mcp/                  the MCP server at /mcp and the tools (tools/), resources and prompt it
+                        offers, each shown and used only by grants whose scopes allow it, the
+                        models of its results, how each result is labelled, hidden by a grant's
+                        own aliases and kept to a budget, and the record of every call
   sources/              what the watcher reads: the contract every source meets, Docker, a Docker host
                         read through an agent, Home Assistant and its health checks, and local.py,
                         which opens the sources from the database

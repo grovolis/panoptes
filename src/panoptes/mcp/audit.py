@@ -12,7 +12,14 @@ from panoptes.mcp.present import size_of
 from panoptes.store.audit import Entry, record
 from panoptes.store.grants import Grant
 
-__all__ = ["AT_THE_GATE", "UNKNOWN_TOOL", "Outcome", "audit"]
+__all__ = [
+    "AT_THE_GATE",
+    "PROMPT_IN_AUDIT",
+    "RESOURCE_IN_AUDIT",
+    "UNKNOWN_TOOL",
+    "Outcome",
+    "audit",
+]
 
 # `invalid` for arguments a tool's own model refused, `unknown` for a tool that does not exist,
 # `failed` for a tool that raised: none of them has a refusal's code.
@@ -21,8 +28,12 @@ Outcome = Literal["ok", "refused", "invalid", "unknown", "failed"]
 UNKNOWN_TOOL = "unknown"
 # In place of a tool for a request the gate refused before its body, and so its tool, was read.
 AT_THE_GATE = "mcp"
-# Their calls say least of what a program did, so the record lets them go first when full.
-READS = frozenset({"overview", "list_issues", "get", "doctor"})
+# A read of a resource or a prompt, by its method, the resource or prompt being its target.
+RESOURCE_IN_AUDIT = "resources/read"
+PROMPT_IN_AUDIT = "prompts/get"
+# Their calls say least of what a program did, so the record lets them go first when full. A read
+# of logs is not among them: what a program read of them is kept as long as its acts.
+READS = frozenset({"overview", "list_issues", "get", "doctor", RESOURCE_IN_AUDIT, PROMPT_IN_AUDIT})
 _CODES = frozenset(get_args(ErrorCode))
 
 

@@ -74,7 +74,7 @@ from panoptes.store.views import (
     read_hub_summary,
 )
 
-__all__ = ["READ_TOOLS"]
+__all__ = ["READ_TOOLS", "digest"]
 
 TOP = 3
 DEFAULT_LIMIT = 10
@@ -412,7 +412,9 @@ def _stored_names(items: Sequence[Any]) -> list[str]:
     ]
 
 
-async def _digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list[str]]:
+async def digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list[str]]:
+    """The digest by id, `latest` or the day it is dated, and every host's and stream's name it
+    stores, for Strict to hide."""
     if isinstance(wanted, int):
         found = await store_digests.get_digest(conn, wanted)
     elif wanted == "latest":
@@ -452,7 +454,7 @@ async def get(call: ToolCall) -> Result:
     args = cast(GetArguments, call.arguments)
     async with call.state.engine.connect() as conn:
         if args.kind == "digest":
-            result, names = await _digest(conn, args.id)
+            result, names = await digest(conn, args.id)
             call.names.extend(names)
             return result
         # The validator holds an issue's and a story's id to a whole number.
