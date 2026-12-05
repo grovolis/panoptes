@@ -119,6 +119,7 @@ Plain HTTP on your own network is fine for trying it out. For everyday use, put 
 | Serve it over HTTPS, sign in with a passkey or through an authenticating proxy | [docs/sign-in.md](docs/sign-in.md) |
 | Watch another Docker host through an agent | [docs/agents.md](docs/agents.md) |
 | Watch Home Assistant, with a dedicated user and token | [docs/home-assistant.md](docs/home-assistant.md) |
+| Ask an assistant such as Claude Code what is wrong, with a token you make | [docs/mcp.md](docs/mcp.md) |
 | Choose a model provider, and see what a pass costs | [docs/providers.md](docs/providers.md) |
 | See exactly what is sent to the model, and what Strict hides | [docs/privacy.md](docs/privacy.md) |
 | Set up email, Pushover and other channels | [docs/notifications.md](docs/notifications.md) |
@@ -138,7 +139,7 @@ docker compose exec -it panoptes panoptes reset-password
 docker compose exec -it panoptes panoptes reset-2fa     # a new authenticator and recovery codes
 ```
 
-The two reset commands are how you get back in after losing a password or an authenticator. Anyone who can run a command in the container can run them, which is why access to Docker on the host is access to Panoptes.
+The two reset commands are how you get back in after losing a password or an authenticator, and both end every session and every token for programs. Anyone who can run a command in the container can run them, which is why access to Docker on the host is access to Panoptes.
 
 ### Security notes
 

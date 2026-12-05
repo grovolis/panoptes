@@ -110,8 +110,9 @@ src/panoptes/           the hub
                         token, sign-in, body size), sign-in, passkeys and the account, the setup
                         wizard and restore, and one module for each page's routes: the dashboard,
                         issues, logs, maintenance, digests, learning, sources and hosts, settings,
-                        the model, notifications, the heartbeat, the export, diagnostics; also the
-                        health endpoint and static file serving
+                        the model, notifications, the heartbeat, the export, diagnostics, and the
+                        tokens of programs (access.py); also the health endpoint and static file
+                        serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   model/                the provider presets, as data (see providers.md), the adapters
                         that call Anthropic and OpenAI-compatible APIs, spend and the caps, the cost
@@ -169,6 +170,7 @@ docs/agents.md          watching another machine's Docker through an agent
 docs/backups.md         the nightly copies, upgrades, rolling back and rebuilding from an exported file
 docs/development.md     this guide
 docs/home-assistant.md  setting up Home Assistant, what is read and each health check
+docs/mcp.md             connecting an assistant or a script: tokens, scopes, the tools, the record
 docs/notifications.md   channels, how messages are written and sent, and the heartbeat
 docs/privacy.md         what each privacy level sends, and what Strict does not hide
 docs/providers.md       the model providers and where each preset's values came from

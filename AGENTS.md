@@ -34,8 +34,9 @@ Each owner-facing document makes promises that a change to the code it covers mu
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |
 | `docs/backups.md` | the owner: copies, restore, upgrade, rebuilding from a file | `backup.py`, `restore.py`, `db/migrate.py`, `rebuild/` |
 | `docs/sign-in.md` | the owner: passkeys, HTTPS, an authenticating proxy | `api/passkeys.py`, `auth/passkeys.py`, `api/forwarded.py`, `api/guard.py` |
-| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `triage/story_request.py`, `learning/decisions_request.py`, `learning/upgrades_request.py`, `learning/reflection_request.py`, `store/facts.py` |
+| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `triage/story_request.py`, `learning/decisions_request.py`, `learning/upgrades_request.py`, `learning/reflection_request.py`, `store/facts.py`, `mcp/present.py`, `mcp/aliases.py` |
 | `docs/providers.md` | where each model preset's values came from | `model/presets.py` |
+| `docs/mcp.md` | the owner connecting an assistant or a script: tokens, scopes, the tools, what is recorded | `api/access.py`, `mcp/`, `api/grant_gate.py`, `store/grants.py`, `store/audit.py` |
 | `docs/development.md` | a contributor setting up a working copy | the tooling |
 
 ### Hub (`src/panoptes/`)
@@ -43,7 +44,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `cli.py` is the entry point. `healthcheck`, `healthcheck agent` and `version` import almost nothing, and `agent` imports only `panoptes.agent` and `privileges.py`; everything else goes through `commands.py` (`hub`, `run-once`, `status`, `doctor`, `reset-password`, `reset-2fa`, `restore`, `export-config`, `import-config`).
 - `config.py` reads the `PANOPTES_*` settings; `crypto.py` seals secrets with the key from `PANOPTES_SECRET_KEY` or `secret.key`; `privileges.py` leaves root; `backup.py`, `nightly.py`, `doctor.py` and `recovery.py` are the copies, the nightly step, `panoptes doctor` (and the snapshot of its checks the `doctor` tool reads) and the two reset commands; `restore.py` puts a copy back with the hub stopped, ending every grant.
 - `agent/` is the read-only relay that runs on a watched Docker host: its identity (`keys.py`), the relay (`relay.py`), serving it (`serve.py`), the protocol shared with the hub (`protocol.py`) and the Compose snippet (`snippet.py`).
-- `api/` is the HTTP app (`app.py`'s `create_app` and the lifespan). The middleware, outermost first, is `headers.py`, `forwarded.py` and `guard.py`, whose `ROUTES` gives every path its gate, with `grant_gate.py` the gate of programs' bearer tokens at `/mcp`; the rest are routes, one module for each area; `facts.py` is the owner's facts; `logs.py`'s `read_stream` is the logs view's read of a stream, which `read_logs` shares, slots included.
+- `api/` is the HTTP app (`app.py`'s `create_app` and the lifespan). The middleware, outermost first, is `headers.py`, `forwarded.py` and `guard.py`, whose `ROUTES` gives every path its gate, with `grant_gate.py` the gate of programs' bearer tokens at `/mcp`; the rest are routes, one module for each area; `facts.py` is the owner's facts; `access.py` is Settings, Access, where the owner makes, follows and revokes the tokens of programs; `logs.py`'s `read_stream` is the logs view's read of a stream, which `read_logs` shares, slots included.
 - `auth/` holds the credential primitives (passwords, TOTP, recovery codes, throttling, sessions, passkeys, proxy settings, and the scopes and tokens of the grants that let programs call the hub), none of which touch the database.
 - `db/` is the engine, `schema.py`, the Alembic migrations and `migrate.py`, which copies the database before an upgrade and refuses one it does not know.
 - `store/` is every read and write of the database, one module for each area; the routes and the pipeline go through it; `facts.py` keeps the facts, the checks an owner's fact must pass and the choice of those a request carries.
@@ -80,7 +81,7 @@ These are not obvious from any one file. Each is held by a test; keep it true.
 - The hub reads forwarded headers itself, so Uvicorn's `proxy_headers` stays off.
 - Text from logs, sources or the model is rendered as text in the web app and escaped in every notification format.
 - A change to a redaction rule needs a row in `tests/unit/pipeline/test_redact_matrix.py`.
-- A fix printed by `panoptes doctor` names a settings page by a title in `web/src/settings/index.tsx`'s `PAGES` (`tests/integration/test_doctor.py`).
+- A fix printed by `panoptes doctor` names a settings page by a title in `web/src/settings/index.tsx`'s `PAGES` (`tests/integration/test_doctor.py`), and so does every "Settings, ..." in the hub's source and the docs (`tests/integration/test_access_api.py`).
 - Only `notify/send.py` sends through Apprise, and only `sources/ha_client.py` talks to Home Assistant.
 - The tests set `PANOPTES_DOCKER_HOST` to `none`, so that no test reads the Docker of the machine it runs on, and swap the password hasher for a cheap one.
 - Keep this file a map. Update it when a top-level module, a document or a convention changes; behaviour belongs in the code, its tests and `docs/`.

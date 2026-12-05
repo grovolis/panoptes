@@ -98,6 +98,22 @@ If a name matters to you, do not put it in your notes about the setup, and name 
 
 Strict is also not a promise that a provider cannot work out more than it is shown. It is protection against sending what is easy to recognise, and against having addresses in a provider's logs.
 
+## Assistants and programs
+
+An assistant or a script that reads Panoptes through its MCP server ([docs/mcp.md](mcp.md)) is shown what its token allows, and its token has a privacy level of its own, chosen when you make it on the Access page. What it is shown follows the stricter of that level and the hub's: Standard only when both are Standard, and Strict otherwise, so a Strict token on a Standard hub sees Strict, and a Standard token on a Strict hub does too. The hub's level still decides what the model is sent, whichever tokens exist.
+
+Every result is redacted again on its way out, at every level, with the secrets the hub holds among what it removes, and stripped of control and invisible characters. Under Strict it then hides what Strict hides from the model, with these differences:
+
+- **Each token has its own aliases** in place of the model's numbered placeholders: `host-`, `ip-`, `email-` or `mac-` and eight hexadecimal digits, made from the token, the value and a key derived from the hub's secret key. The same value reads the same for one token in every call, and differently for any other token, so two assistants cannot match their aliases to tell they are looking at the same machine. Nothing is written for them: the placeholder table is neither read nor filled by an assistant's reads. A token's aliases change if the secret key does.
+- **Your sources' and streams' names are hidden too.** A host's or a stream's name in its own field is replaced whole by an alias, whether or not the hub still has that source. In free text, the name of every host the hub knows is hidden wherever it runs into other words, and the name of every stream only as a word of its own, since a stream is often called `web` or `db`; a host's name inside a hostname goes with the whole hostname. The names in a digest's stored items and a story's issues are hidden in the same way.
+- **A log pattern is named by an alias** (`pattern-` and eight hexadecimal digits) of the token's own, at Standard as well, never by its fingerprint.
+- **Searching cannot find what is hidden.** `read_logs` matches its search against each line as the token is shown it, redacted and hidden, so a search for a name never finds the line its alias stands in.
+- **Your facts and ignore rules are not given.** The resources `panoptes://facts` and `panoptes://rules` are offered only where the token and the hub are both Standard, since they are your own words and name your setup freely.
+
+What Strict does not hide from an assistant is what it does not hide from the model (the list above): service and image names that are not a source's or a stream's, Home Assistant names, user names, paths and free prose, with any address written in a form Strict does not recognise. One more thing stays in clear: a source or stream you have renamed or removed is no longer among the names Panoptes knows, so its former name, inside the title, verdict or sample lines of an older issue, is shown as it was written. Panoptes keeps no list of former names, so it cannot hide them there; in the name's own field it is still an alias.
+
+What an assistant does with what it reads, and where its own provider sends it, is outside Panoptes. A Strict token is the way to keep addresses and names away from an assistant whose provider is in the cloud.
+
 ## Choosing
 
 Use Standard with a local model, or when your hostnames and addresses are not a worry. Use Strict when the provider is in the cloud and you would rather it did not learn the layout of your network. Strict costs a little in how readable a line is to the model, and nothing in what Panoptes shows you.

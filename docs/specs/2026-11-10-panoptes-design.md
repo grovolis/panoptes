@@ -42,7 +42,7 @@ Since milestone 5, also a small operations team or a single administrator at a b
 - Fixing anything. It reports; the user acts.
 - Multiple user accounts or roles.
 - A mobile app, or acting on notifications by replying to them.
-- A public, versioned HTTP API.
+- A public, versioned HTTP API. (A departure, as built from December 2026: the tools of the MCP server at `/mcp` became the one versioned interface for programs, used by every MCP client, versioned with Panoptes and reached with a token the owner makes in Settings, Access. `/api/` stays the web app's own, unversioned, and refuses a program's token. [docs/mcp.md](../mcp.md) describes it.)
 
 **Anti-goals (failure even if it works)**
 
@@ -421,7 +421,7 @@ As built, the Hosts page of the December redesign shows the routines a host has 
 ## 11. Security model
 
 - Read-only everywhere: `GET` to Docker, read-only calls to Home Assistant, read-only agent.
-- Log text is untrusted. It is redacted before storage, sent to a model with no tools, and its influence is limited to one issue's severity; hard rules cannot be suppressed by it. Everything derived from logs or the model is escaped on display and in notifications.
+- Log text is untrusted. It is redacted before storage, sent to a model with no tools, and its influence is limited to one issue's severity; hard rules cannot be suppressed by it. Everything derived from logs or the model is escaped on display and in notifications. (A departure, as built from December 2026: an assistant reading through the MCP server is a model with tools, some of them not Panoptes's, and log text reaches it labelled as untrusted, redacted again and, under Strict, hidden behind the grant's own aliases. Panoptes keeps every change that could silence an alert behind the owner's click, so the limit above still holds for Panoptes itself, but it cannot govern what an assistant does with its other tools; [docs/threat-model.md](../threat-model.md) names that boundary and its residual risk.)
 - Outbound network calls go only to configured sources, the configured model provider and configured notification channels. No telemetry, no update check.
 - The container runs as a non-root user, works with a read-only root filesystem, and needs one writable volume. As built, the Compose example starts it as root with only the `SETUID` and `SETGID` capabilities, so that it can join whatever group owns the Docker socket on the host; every command that opens the database then switches to uid 10001 before anything else and refuses to run if it could regain root.
 - A documented threat model in the repository, and a `SECURITY.md` with private reporting.
