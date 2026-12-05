@@ -144,10 +144,11 @@ def tools() -> tuple[ToolSpec, ...]:
     if TOOLS is not None:
         return TOOLS
     # Imported only here, since each tool's module builds its specs from this one.
+    from panoptes.mcp.tools.act import ACT_TOOLS
     from panoptes.mcp.tools.logs import LOG_TOOLS
     from panoptes.mcp.tools.read import READ_TOOLS
 
-    return (*READ_TOOLS, *LOG_TOOLS)
+    return (*READ_TOOLS, *LOG_TOOLS, *ACT_TOOLS)
 
 
 def resources() -> tuple[ResourceSpec, ...]:

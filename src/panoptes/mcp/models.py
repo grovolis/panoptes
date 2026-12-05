@@ -151,6 +151,8 @@ EventType = Literal[
     "pinned",
     "reopened",
     "ignored",
+    "noted",
+    "acknowledged",
 ]
 SuggestedAction = Literal[
     "mute_hour",
@@ -531,6 +533,45 @@ class Logs(Result):
         if self.spent or self.read_cut:
             said += " Older lines were left out: ask for a shorter period."
         return said
+
+
+# --- the acts ----------------------------------------------------------------------------------
+
+
+class NoteText(Untrusted):
+    text: str
+
+
+class NoteKept(Result):
+    """An assistant's note on an issue as it was kept, redacted: the grant's own words, which
+    change nothing about the issue."""
+
+    issue_id: int
+    at_ms: int
+    # Kept already under the same key, so nothing was added.
+    again: bool = Field(default=False, exclude_if=_unset)
+    untrusted: NoteText
+
+    def summary(self) -> str:
+        if self.again:
+            return f"Already noted on issue {self.issue_id} with this key; nothing was added."
+        return f"Noted on issue {self.issue_id}; its status, severity and alerts are unchanged."
+
+
+class Acknowledged(Result):
+    """That a grant has seen an issue in its current episode, which began at `episode_ms`."""
+
+    issue_id: int
+    at_ms: int
+    episode_ms: int
+    # Acknowledged already in this episode, so nothing was added.
+    again: bool = Field(default=False, exclude_if=_unset)
+
+    def summary(self) -> str:
+        issue = f"Issue {self.issue_id}"
+        if self.again:
+            return f"{issue} was already acknowledged in this episode; nothing changed."
+        return f"{issue} acknowledged; its status, severity and alerts are unchanged."
 
 
 # --- the resources and the prompt --------------------------------------------------------------

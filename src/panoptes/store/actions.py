@@ -1,5 +1,6 @@
 """What the owner changes by hand: an issue's mute, pin and status, a stream's pin, and the ignore
-rules.
+rules; and what an assistant may add to an issue, a note or an acknowledgement, which changes
+none of them.
 
 Each function that reads an issue before it writes takes the write lock first, so that a run
 committing between the read and the write can neither be undone by the action nor undo it.
@@ -30,6 +31,13 @@ from panoptes.store.views import Ref
 
 MAX_LISTED_RULES = 500
 BY_OWNER = {"by": "owner"}
+# What an assistant adds to an issue through a grant: events of their own, which nothing an alert,
+# a pass, learning or the owner's reasons reads.
+ASSISTANT_EVENTS = ("noted", "acknowledged")
+BY_ASSISTANT = "assistant"
+# A grant's notes on one issue, since the issue's page shows only its latest events and an
+# assistant must not be able to push the owner's own history off it.
+MAX_NOTES = 10
 # A stream holds up to `max_patterns_per_stream` issues (5 000 by default) and each keeps up to
 # 200 samples, so a rule that read them all could read a million rows in one request. A rule's
 # pass looks at this many open log issues, oldest first, in chunks that hold at most
@@ -216,7 +224,9 @@ async def give_reason(conn: AsyncConnection, issue_id: int, reason: str) -> bool
     latest = (
         await conn.execute(
             select(e.id, e.type, e.detail)
-            .where(e.issue_id == issue_id)
+            # An assistant's note or acknowledgement says nothing of what the owner did, so one
+            # written after the owner's action must not take the reason away from it.
+            .where(e.issue_id == issue_id, e.type.not_in(ASSISTANT_EVENTS))
             .order_by(e.at_ms.desc(), e.id.desc())
             .limit(1)
         )
@@ -234,6 +244,103 @@ async def give_reason(conn: AsyncConnection, issue_id: int, reason: str) -> bool
         .values(detail=latest.detail | {"reason": reason})
     )
     return True
+
+
+class NoteRefused(Enum):
+    NO_SUCH_ISSUE = auto()
+    FULL = auto()
+
+
+@dataclass(frozen=True)
+class Noted:
+    at_ms: int
+    text: str
+    # Kept already under its key: what was kept then is what is answered.
+    again: bool
+
+
+@dataclass(frozen=True)
+class Acknowledgement:
+    at_ms: int
+    # The episode acknowledged, by when it began.
+    episode_ms: int
+    again: bool
+
+
+def _assistant(grant_id: int, name: str) -> dict[str, Any]:
+    # The grant's name as it was, since a restore deletes grants while the history stays.
+    return {"by": BY_ASSISTANT, "grant": grant_id, "name": name}
+
+
+async def add_assistant_note(
+    conn: AsyncConnection,
+    issue_id: int,
+    grant_id: int,
+    key: str,
+    text: str,
+    *,
+    name: str,
+    now_ms: int,
+) -> Noted | NoteRefused:
+    """Add a grant's note to an issue, once for each key the grant gives it there, so that a
+    note sent again after a lost answer is not kept twice. `text` is kept as given, redacted by
+    the caller as a log line is."""
+    if not await _lock(conn, issue_id):
+        return NoteRefused.NO_SUCH_ISSUE
+    e = issue_events.c
+    mine = (
+        e.issue_id == issue_id,
+        e.type == "noted",
+        func.json_extract(e.detail, "$.grant") == grant_id,
+    )
+    kept = (
+        await conn.execute(
+            select(e.at_ms, e.detail)
+            .where(*mine, func.json_extract(e.detail, "$.key") == key)
+            .order_by(e.id)
+            .limit(1)
+        )
+    ).first()
+    if kept is not None:
+        said = kept.detail.get("text") if isinstance(kept.detail, dict) else None
+        return Noted(kept.at_ms, said if isinstance(said, str) else "", again=True)
+    held = await conn.scalar(select(func.count()).select_from(issue_events).where(*mine))
+    if (held or 0) >= MAX_NOTES:
+        return NoteRefused.FULL
+    detail = _assistant(grant_id, name) | {"key": key, "text": text}
+    await _event(conn, issue_id, now_ms, "noted", detail)
+    return Noted(now_ms, text, again=False)
+
+
+async def acknowledge(
+    conn: AsyncConnection, issue_id: int, grant_id: int, *, name: str, now_ms: int
+) -> Acknowledgement | None:
+    """Record that a grant has seen an issue, once for each of its episodes: a return begins a
+    new one, which is news again. None when there is no such issue."""
+    if not await _lock(conn, issue_id):
+        return None
+    episode = int(
+        (
+            await conn.execute(select(issues.c.episode_started_ms).where(issues.c.id == issue_id))
+        ).scalar_one()
+    )
+    e = issue_events.c
+    kept = await conn.scalar(
+        select(e.at_ms)
+        .where(
+            e.issue_id == issue_id,
+            e.type == "acknowledged",
+            func.json_extract(e.detail, "$.grant") == grant_id,
+            func.json_extract(e.detail, "$.episode") == episode,
+        )
+        .order_by(e.id)
+        .limit(1)
+    )
+    if kept is not None:
+        return Acknowledgement(int(kept), episode, again=True)
+    detail = _assistant(grant_id, name) | {"episode": episode}
+    await _event(conn, issue_id, now_ms, "acknowledged", detail)
+    return Acknowledgement(now_ms, episode, again=False)
 
 
 async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | None:

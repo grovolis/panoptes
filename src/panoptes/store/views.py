@@ -114,6 +114,8 @@ _ISSUE_VERBS = {
     "ignored": "was ignored",
     "verdict": "was assessed",
     "alert_sent": "was alerted",
+    "noted": "was noted by an assistant",
+    "acknowledged": "was acknowledged by an assistant",
 }
 _CHANGE_TEXTS = {
     "created": "{} was started as a new container",

@@ -112,6 +112,8 @@ Every result is redacted again on its way out, at every level, with the secrets 
 
 What Strict does not hide from an assistant is what it does not hide from the model (the list above): service and image names that are not a source's or a stream's, Home Assistant names, user names, paths and free prose, with any address written in a form Strict does not recognise. One more thing stays in clear: a source or stream you have renamed or removed is no longer among the names Panoptes knows, so its former name, inside the title, verdict or sample lines of an older issue, is shown as it was written. Panoptes keeps no list of former names, so it cannot hide them there; in the name's own field it is still an alias.
 
+A note an assistant leaves on an issue, with the `act` scope, is redacted with the hub's secrets when it is kept, as a log line is, at every level, and hidden like any other text when it is shown back to that token. The issue's page shows it to you as kept. No other token is given a note's words, and no note is sent to the model.
+
 What an assistant does with what it reads, and where its own provider sends it, is outside Panoptes. A Strict token is the way to keep addresses and names away from an assistant whose provider is in the cloud.
 
 ## Choosing

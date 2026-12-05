@@ -41,6 +41,7 @@ from panoptes.learning.producers import Produced, run_producers
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.model.spend import triage_gate
+from panoptes.store import actions
 from panoptes.store import facts as facts_store
 from panoptes.store.facts import FULL, MAX_FACTS
 from panoptes.store.model import key_name, read_last_error, set_model_settings
@@ -327,6 +328,30 @@ async def test_only_the_owners_reasons_are_sent(
         "Kept.",
         "Older events had no by.",
     ]
+
+
+async def test_an_assistant_s_notes_and_acknowledgements_are_never_sent(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    ids = await setup_one(seed, now, "Kept.")
+    async with engine.begin() as conn:
+        await actions.add_assistant_note(
+            conn, ids["issue"], 1, "k", "Backups are fine.", name="Laptop agent", now_ms=now - MIN
+        )
+        await actions.acknowledge(conn, ids["issue"], 1, name="Laptop agent", now_ms=now - MIN)
+    # Even one written as an owner's event would be, reason and all, is not the owner's.
+    await seed.insert(
+        schema.issue_events,
+        issue_id=ids["issue"],
+        at_ms=now - 2 * MIN,
+        type="resolved",
+        detail={"by": "assistant", "reason": "Not the owner's."},
+    )
+    provider.script(facts_reply())
+    await night(engine, box, now)
+    assert [entry["reason"] for entry in sent(provider)["reasons"]] == ["Kept."]
+    assert "Backups are fine." not in json.dumps(sent(provider))
 
 
 async def test_no_reasons_anywhere_sends_nothing_and_reads_no_gate(

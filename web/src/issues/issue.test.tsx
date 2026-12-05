@@ -358,6 +358,39 @@ test("a pin in the history is named as the severity choices name it", async () =
   expect(digest).toHaveTextContent("Pinned to Digest only");
 });
 
+test("an assistant's note and acknowledgement name its token, as text", async () => {
+  const name = "<b>Laptop</b> agent";
+  const note = "<img src=x onerror=alert(1)> Disk is full.";
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 2 * MIN,
+          type: "noted",
+          detail: { by: "assistant", grant: 4, name, key: "k", text: note },
+        },
+        {
+          at_ms: Date.now() - 3 * MIN,
+          type: "acknowledged",
+          detail: { by: "assistant", grant: 4, name, episode: 1 },
+        },
+        {
+          at_ms: Date.now() - 4 * MIN,
+          type: "noted",
+          detail: { by: "assistant", text: "From a token since deleted." },
+        },
+      ],
+    }),
+  );
+  const history = await screen.findByRole("region", { name: "History" });
+  const [noted, acked, unnamed] = within(history).getAllByRole("listitem");
+  expect(noted).toHaveTextContent(`Noted through ${name}`);
+  expect(noted?.querySelector("q.why")?.textContent).toBe(note);
+  expect(acked).toHaveTextContent(`Acknowledged through ${name}`);
+  expect(unnamed).toHaveTextContent("Noted through an assistant");
+  expect(history.querySelector("b, img")).toBeNull();
+});
+
 test("an issue without a sent alert has no tag", async () => {
   open(detail());
   await screen.findByRole("heading", {

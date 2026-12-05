@@ -243,6 +243,26 @@ async def test_activity_is_text_not_markup(signed_in: AsyncClient, seed: Seed) -
     assert r.headers["content-type"] == "application/json"
 
 
+async def test_an_assistant_s_note_and_acknowledgement_say_whose_they_are(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR a")
+    for at_ms, kind in ((seed.now_ms - 2 * MIN, "noted"), (seed.now_ms - MIN, "acknowledged")):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=at_ms,
+            type=kind,
+            detail={"by": "assistant", "grant": 1, "name": "Laptop agent"},
+        )
+    activity = (await signed_in.get("/api/dashboard")).json()["activity"]
+    assert [a["text"] for a in activity[:2]] == [
+        'app: "ERROR a" was acknowledged by an assistant',
+        'app: "ERROR a" was noted by an assistant',
+    ]
+
+
 class Stand:
     """What the dashboard reads the schedule's interval from."""
 

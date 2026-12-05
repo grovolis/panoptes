@@ -218,8 +218,8 @@ function MakeToken(props: {
             Act
           </label>
           <p id={`${hint}-act`} class="hint">
-            Changes to Panoptes's own records that cannot keep an alert from
-            being sent. Nothing it does reaches a watched system.
+            Notes and acknowledgements in an issue's history, which cannot keep
+            an alert from being sent. Nothing it does reaches a watched system.
           </p>
         </fieldset>
         <SelectField
