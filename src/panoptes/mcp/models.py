@@ -12,7 +12,7 @@ which is cleaned as outside text is, since it may name what it is about), a fixe
 
 import re
 from dataclasses import dataclass
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -86,6 +86,12 @@ class Result(BaseModel):
         result with every untrusted text emptied, so it can never quote one."""
         raise NotImplementedError
 
+    def after_cut(self, kept: list[Any]) -> Self:
+        """The result once a budget has kept `kept` of its list. A result that pages sets its
+        cursor here, from the items kept, so that the program resumes after the last it was
+        sent and the cursor is counted in the budget."""
+        return self
+
 
 class Echo(Untrusted):
     text: str
@@ -100,3 +106,348 @@ class Refusal(Result):
 
     def summary(self) -> str:
         return self.detail
+
+
+# --- the read tools ----------------------------------------------------------------------------
+
+Severity = Literal["alert", "digest", "ignore"]
+IssueStatus = Literal["new", "untriaged", "open", "worse", "returned", "resolved"]
+IssueKind = Literal["log", "observation"]
+HostState = Literal["healthy", "attention", "unreachable", "not_read", "off"]
+HubState = Literal["empty", "reading", "attention", "learning", "quiet"]
+NeedReason = Literal[
+    "unreachable",
+    "unread",
+    "hard_rule",
+    "urgent",
+    "worse",
+    "returned",
+    "new",
+    "untriaged",
+    "silent",
+]
+Group = Literal["needs", "live", "wait", "stopped", "aside"]
+CheckStatus = Literal["ok", "warn", "fail"]
+EventType = Literal[
+    "created",
+    "escalated",
+    "resolved",
+    "returned",
+    "flapping",
+    "verdict",
+    "alert_sent",
+    "muted",
+    "unmuted",
+    "pinned",
+    "reopened",
+    "ignored",
+]
+SuggestedAction = Literal[
+    "mute_hour",
+    "mute_day",
+    "mute_week",
+    "ignore_pattern",
+    "pin_ignore",
+    "pin_digest",
+    "pin_alert",
+    "resolve",
+    "fix",
+]
+
+
+class Part(BaseModel):
+    """A part of a result that a budget does not cut on its own."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+class Named(Untrusted):
+    name: str
+
+
+class HostLine(Item):
+    id: int
+    state: HostState
+    last_read_ms: int | None = Field(default=None, exclude_if=_unset)
+    open: int
+    untrusted: Named
+
+
+class NeedText(Untrusted):
+    title: str
+    host: str
+    stream: str | None = Field(default=None, exclude_if=_unset)
+
+
+class NeedLine(Part):
+    """Something that needs the owner: an issue, several folded as one, or a host or stream not
+    read, which has no issue of its own yet."""
+
+    reason: NeedReason
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    story_id: int | None = Field(default=None, exclude_if=_unset)
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    since_ms: int
+    # How many issues the line stands for, when several are folded into it.
+    folded: int = Field(default=1, exclude_if=lambda value: value == 1)
+    untrusted: NeedText
+
+
+class BySeverity(Part):
+    """Open issues by how much they matter; `unjudged` have no severity yet."""
+
+    alert: int = 0
+    digest: int = 0
+    ignore: int = 0
+    unjudged: int = 0
+
+
+class Overview(Result):
+    cut_at: ClassVar[str | None] = "hosts"
+
+    state: HubState
+    needs: int
+    open: int
+    by_severity: BySeverity
+    # Windows of maintenance under way, whose issues wait until each settles.
+    maintenance: int
+    top: list[NeedLine]
+    last_run_ms: int | None = Field(default=None, exclude_if=_unset)
+    next_run_ms: int | None = Field(default=None, exclude_if=_unset)
+    hosts: list[HostLine]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        if self.state == "empty":
+            return "No host is watched yet."
+        said = f"{_plural(self.needs, 'thing')} need attention; {self.open} issues open."
+        if self.top:
+            first = self.top[0]
+            pointer = (
+                f"get issue {first.issue_id}"
+                if first.issue_id is not None
+                else f"host {first.host_id}"
+            )
+            said += f" First: {first.reason}, {pointer}."
+        if self.maintenance:
+            said += f" {_plural(self.maintenance, 'maintenance window')} under way."
+        return said
+
+
+class IssueText(Untrusted):
+    title: str
+    host: str
+    stream: str | None = Field(default=None, exclude_if=_unset)
+
+
+class IssueLine(Item):
+    id: int
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    kind: IssueKind
+    severity: Severity | None = Field(default=None, exclude_if=_unset)
+    status: IssueStatus
+    first_seen_ms: int
+    last_seen_ms: int
+    count: int
+    untrusted: IssueText
+
+
+class IssueList(Result):
+    cut_at: ClassVar[str | None] = "issues"
+
+    issues: list[IssueLine]
+    # Matches not in this page, past the budget or past the limit.
+    omitted: int = 0
+    # Passed back as `cursor` for the next page; absent on the last.
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.issues:
+            return "No issue matches."
+        said = f"{_plural(len(self.issues), 'issue')} listed"
+        if self.cursor is not None:
+            return f"{said}, {self.omitted} more: call again with cursor {self.cursor}."
+        return f"{said}. Use get with kind issue and an id for its detail."
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        # After the last row sent, so a page cut short by the budget is resumed, not skipped.
+        last = kept[-1].id if kept and self.omitted else None
+        return self.model_copy(update={"cursor": None if last is None else str(last)})
+
+
+class IssueDetailText(Untrusted):
+    title: str
+    # The model's name for the problem, its summary and its likely cause, when it gave them.
+    topic: str | None = Field(default=None, exclude_if=_unset)
+    summary: str | None = Field(default=None, exclude_if=_unset)
+    cause: str | None = Field(default=None, exclude_if=_unset)
+    action_reason: str | None = Field(default=None, exclude_if=_unset)
+    host: str
+    stream: str | None = Field(default=None, exclude_if=_unset)
+
+
+class IssueEvent(Part):
+    at_ms: int
+    type: EventType
+
+
+class SampleText(Untrusted):
+    text: str
+
+
+class IssueSample(Part):
+    at_ms: int
+    untrusted: SampleText
+
+
+class IssueDetail(Result):
+    kind: Literal["issue"] = "issue"
+    id: int
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    issue_kind: IssueKind
+    status: IssueStatus
+    severity: Severity | None = Field(default=None, exclude_if=_unset)
+    level: int | None = Field(default=None, exclude_if=_unset)
+    hard_rule: bool = Field(default=False, exclude_if=_unset)
+    muted: bool = Field(default=False, exclude_if=_unset)
+    pin: Severity | None = Field(default=None, exclude_if=_unset)
+    count: int
+    first_seen_ms: int
+    last_seen_ms: int
+    story_id: int | None = Field(default=None, exclude_if=_unset)
+    # What the assessment suggests doing, when it suggests something.
+    action: SuggestedAction | None = Field(default=None, exclude_if=_unset)
+    # Sightings in each of the last 24 clock hours, the current one last.
+    last_day: list[int]
+    # The newest first.
+    events: list[IssueEvent]
+    # Stored log lines, for a grant with `logs` only.
+    samples: list[IssueSample] = Field(default_factory=list, exclude_if=lambda value: not value)
+    untrusted: IssueDetailText
+
+    def summary(self) -> str:
+        said = f"Issue {self.id}: {self.status}"
+        if self.severity is not None:
+            said += f", {self.severity}"
+        said += f", seen {self.count} times, {_plural(len(self.events), 'event')}."
+        if self.story_id is not None:
+            said += f" Part of story {self.story_id}."
+        return said
+
+
+class StoryText(Untrusted):
+    title: str
+    cause: str | None = Field(default=None, exclude_if=_unset)
+    hosts: list[str]
+
+
+class MemberText(Untrusted):
+    title: str
+    host: str
+    stream: str | None = Field(default=None, exclude_if=_unset)
+
+
+class StoryMember(Item):
+    issue_id: int
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    joined_by: Literal["together", "names", "late"]
+    onset_ms: int
+    last_seen_ms: int
+    # The issue's group by its own state; absent once it is resolved.
+    group: Group | None = Field(default=None, exclude_if=_unset)
+    untrusted: MemberText
+
+
+class StoryDetail(Result):
+    cut_at: ClassVar[str | None] = "members"
+
+    kind: Literal["story"] = "story"
+    id: int
+    began_ms: int
+    resolved_ms: int | None = Field(default=None, exclude_if=_unset)
+    group: Group | None = Field(default=None, exclude_if=_unset)
+    members: list[StoryMember]
+    omitted: int = 0
+    untrusted: StoryText
+
+    def summary(self) -> str:
+        state = "over" if self.resolved_ms is not None else "going on"
+        count = len(self.members) + self.omitted
+        return f"Story {self.id}, {state}: {_plural(count, 'issue')} that began together."
+
+
+class DigestText(Untrusted):
+    broke: str | None = Field(default=None, exclude_if=_unset)
+    still_broken: str | None = Field(default=None, exclude_if=_unset)
+    can_wait: str | None = Field(default=None, exclude_if=_unset)
+
+
+class DigestEntryText(Untrusted):
+    title: str
+    host: str
+    stream: str | None = Field(default=None, exclude_if=_unset)
+    summary: str | None = Field(default=None, exclude_if=_unset)
+
+
+class DigestEntry(Item):
+    issue_id: int
+    category: Literal["new", "worse", "open", "fixed"]
+    severity: Severity | None = Field(default=None, exclude_if=_unset)
+    count: int
+    untrusted: DigestEntryText
+
+
+class DigestDetail(Result):
+    cut_at: ClassVar[str | None] = "items"
+
+    kind: Literal["digest"] = "digest"
+    id: int
+    period_start_ms: int
+    period_end_ms: int
+    created_ms: int
+    digest_kind: Literal["summary", "list", "all_clear"]
+    delivered: Literal["sent", "failed", "pending", "logged", "none"]
+    items: list[DigestEntry]
+    omitted: int = 0
+    untrusted: DigestText | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        count = len(self.items) + self.omitted
+        return f"Digest {self.id} ({self.digest_kind}, {self.delivered}): {_plural(count, 'item')}."
+
+
+class CheckText(Untrusted):
+    name: str
+    summary: str
+    fix: str | None = Field(default=None, exclude_if=_unset)
+
+
+class DoctorCheck(Item):
+    status: CheckStatus
+    untrusted: CheckText
+
+
+class Doctor(Result):
+    cut_at: ClassVar[str | None] = "checks"
+
+    ok: bool
+    # When the checks were made: they are made at most once in five minutes across the hub.
+    checked_ms: int
+    # Failures first, then warnings, so that a cut leaves out what is fine.
+    checks: list[DoctorCheck]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        failed = sum(check.status == "fail" for check in self.checks)
+        warned = sum(check.status == "warn" for check in self.checks)
+        count = len(self.checks) + self.omitted
+        verdict = "All is well" if self.ok and not warned else f"{failed} failed, {warned} warn"
+        return f"{verdict}: {_plural(count, 'check')}."

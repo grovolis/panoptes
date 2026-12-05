@@ -20,14 +20,11 @@ from panoptes.mcp.present import (
     KEY_BYTES,
     OverBudget,
     Presentation,
-    as_result,
     cut,
     effective_privacy,
-    present,
-    present_error,
-    refusal,
     strip_controls,
 )
+from panoptes.mcp.present import present as reply
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store import placeholders as store_placeholders
 from panoptes.store.grants import Grant
@@ -108,6 +105,22 @@ def context(
         known_names=names,
         budget=budget,
     )
+
+
+def present(model: Result, ctx: Presentation) -> tuple[dict[str, Any], str]:
+    """The two parts of the reply, as a budget counts them."""
+    result = reply(model, ctx)
+    assert result.structured_content is not None
+    (text,) = result.content
+    assert isinstance(text, TextContent)
+    return result.structured_content, text.text
+
+
+def present_error(
+    code: Any, detail: str, ctx: Presentation, echoed: str | None = None
+) -> tuple[dict[str, Any], str]:
+    untrusted = None if echoed is None else Echo(origin="assistant", text=echoed)
+    return present(Refusal(code=code, detail=detail, untrusted=untrusted), ctx)
 
 
 def size(structured: dict[str, Any], summary: str) -> int:
@@ -331,18 +344,20 @@ def test_an_error_is_bounded_and_keeps_what_was_echoed_inside_untrusted() -> Non
     assert structured["truncated"] is True
 
 
-def test_a_refusal_in_own_words_is_a_bounded_error_result() -> None:
-    result = refusal("scope", f"Not allowed{HOSTILE}.")
+def test_a_refusal_is_an_error_within_the_error_budget_whatever_the_tool_s() -> None:
+    result = reply(Refusal(code="scope", detail=f"Not allowed{HOSTILE}."), context(budget=8192))
     assert result.is_error
     assert result.structured_content == {"code": "scope", "detail": "Not allowed."}
     assert result.content == [TextContent(type="text", text="Not allowed.")]
+    long = reply(Refusal(code="busy", detail="b", untrusted=Echo(text="e" * 4096)), context())
+    assert long.structured_content is not None
+    assert size(long.structured_content, "b") <= ERROR_BYTES
 
 
-def test_as_result_carries_both_parts() -> None:
-    result = as_result({"id": 1}, "One.")
+def test_a_result_is_not_an_error() -> None:
+    result = reply(Detail(id=1, untrusted=LineText(title="t")), context())
     assert not result.is_error
-    assert result.structured_content == {"id": 1}
-    assert result.content == [TextContent(type="text", text="One.")]
+    assert result.content == [TextContent(type="text", text="Issue 1: ")]
 
 
 def test_strip_controls_keeps_text_lines_and_tabs() -> None:
@@ -401,7 +416,7 @@ def test_a_list_that_cannot_say_how_many_it_cut_is_refused() -> None:
 
 def test_a_refusal_over_the_error_budget_is_refused() -> None:
     with pytest.raises(OverBudget):
-        refusal("busy", "x" * ERROR_BYTES)
+        present(Refusal(code="busy", detail="x" * ERROR_BYTES), context())
 
 
 HELD = "synthetic-held-secret-value-0123456789"
@@ -640,3 +655,36 @@ def test_nested_lists_are_capped_with_every_entry_counted() -> None:
     assert size(structured, summary) <= 4096
     # Not a benchmark: before the cap counted nested entries this took seconds.
     assert time.perf_counter() - started < 2
+
+
+class Paged(Result):
+    cut_at: ClassVar[str | None] = "rows"
+    rows: list[Line]
+    omitted: int = 0
+    cursor: Opaque | None = None
+
+    def summary(self) -> str:
+        return f"{len(self.rows)} rows."
+
+    def after_cut(self, kept: list[Any]) -> Paged:
+        # Long on purpose, so that a cursor left out of the count would break the budget.
+        last = kept[-1].id if kept and self.omitted else None
+        return self.model_copy(update={"cursor": None if last is None else f"{'c' * 200}{last}"})
+
+
+@pytest.mark.parametrize("budget", [1024, 1536, 2048, 4096])
+def test_a_cursor_is_made_from_the_items_kept_and_counted_in_the_budget(budget: int) -> None:
+    rows = [Line(id=i, untrusted=LineText(title="t" * 60)) for i in range(1, 41)]
+    structured, summary = present(Paged(rows=rows), context(budget=budget))
+    assert size(structured, summary) <= budget
+    kept = [row["id"] for row in structured["rows"]]
+    assert kept == list(range(1, len(kept) + 1))
+    assert structured["omitted"] == 40 - len(kept)
+    assert structured["cursor"] == f"{'c' * 200}{kept[-1]}"
+
+
+def test_a_page_with_nothing_left_out_has_no_cursor() -> None:
+    rows = [Line(id=i, untrusted=LineText(title="t")) for i in range(1, 4)]
+    structured, _ = present(Paged(rows=rows), context())
+    assert structured["cursor"] is None
+    assert structured["omitted"] == 0

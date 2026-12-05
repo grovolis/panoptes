@@ -56,6 +56,7 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
+from panoptes.doctor import DoctorSnapshot, run_checks
 from panoptes.learning import registry
 from panoptes.learning.task import Learning
 from panoptes.mcp.server import McpMount, build_mcp
@@ -320,6 +321,9 @@ def create_app(
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
+    # Made once for the hub, so that however many programs ask, the checks probe sources and
+    # providers at most once in a while.
+    app.state.doctor = DoctorSnapshot(lambda now_ms: run_checks(settings, now_ms=now_ms))
     app.state.mcp = build_mcp(app.state)
     # Its own route, which Starlette prefers to the web app's fallback since it matches the path
     # and the method; the guard answers any method other than POST before either is reached.

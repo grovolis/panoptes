@@ -29,8 +29,6 @@ from pydantic.fields import FieldInfo
 from panoptes.auth.grants import Privacy
 from panoptes.mcp.aliases import Aliases
 from panoptes.mcp.models import (
-    Echo,
-    ErrorCode,
     Item,
     OpaqueText,
     Origin,
@@ -58,12 +56,9 @@ __all__ = [
     "RESOURCE_BYTES",
     "OverBudget",
     "Presentation",
-    "as_result",
     "cut",
     "effective_privacy",
     "present",
-    "present_error",
-    "refusal",
     "size_of",
     "strip_controls",
 ]
@@ -157,38 +152,15 @@ class OverBudget(Exception):
     tool: there is nothing outside to cut."""
 
 
-def present(model: Result, ctx: Presentation) -> tuple[dict[str, Any], str]:
-    """The structured result and its summary, handled and within `ctx.budget`."""
-    return _present(model, ctx, ctx.budget)
-
-
-def present_error(
-    code: ErrorCode,
-    detail: str,
-    ctx: Presentation,
-    echoed: str | None = None,
-    origin: Origin = "assistant",
-) -> tuple[dict[str, Any], str]:
-    """A refusal within the error budget. `echoed` is what the program sent that the refusal is
-    about, kept inside `untrusted`."""
-    untrusted = None if echoed is None else Echo(origin=origin, text=echoed)
-    return _present(Refusal(code=code, detail=detail, untrusted=untrusted), ctx, ERROR_BYTES)
-
-
-def refusal(code: ErrorCode, detail: str) -> CallToolResult:
-    """A refusal in Panoptes's own words alone, which needs no grant's context to present."""
-    model = Refusal(code=code, detail=strip_controls(detail))
-    structured = model.model_dump(mode="json")
-    if size_of(structured, model.detail) > ERROR_BYTES:
-        raise OverBudget(f"A refusal of {code} is over the error budget.")
-    return as_result(structured, model.detail, error=True)
-
-
-def as_result(structured: dict[str, Any], summary: str, *, error: bool = False) -> CallToolResult:
+def present(model: Result, ctx: Presentation) -> CallToolResult:
+    """The reply a program is sent for `model`, handled and within its budget: a refusal within
+    the error budget and marked as an error, whatever the tool's own budget is."""
+    refused = isinstance(model, Refusal)
+    structured, summary = _present(model, ctx, ERROR_BYTES if refused else ctx.budget)
     return CallToolResult(
         content=[TextContent(type="text", text=summary)],
         structured_content=structured,
-        is_error=error,
+        is_error=refused,
     )
 
 
@@ -243,7 +215,9 @@ def _fit_list(model: Result, field: str, ctx: Presentation, budget: int) -> Resu
         return handled[index]
 
     def with_items(items: list[Item]) -> Result:
-        return base.model_copy(update={field: items, "omitted": already + len(raw) - len(items)})
+        kept = base.model_copy(update={field: items, "omitted": already + len(raw) - len(items)})
+        # Inside the fitting, so that a cursor made from the items kept is counted too.
+        return kept.after_cut(items)
 
     room = budget - _size(with_items([]), ctx)
     kept, _ = cut(range(len(raw)), room, lambda index: _item_size(item(index)))

@@ -7,6 +7,7 @@ import dataclasses
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
+from starlette.datastructures import State
 
 from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
@@ -27,9 +28,13 @@ router = APIRouter()
 
 
 async def current_interval(request: Request, conn: AsyncConnection) -> int:
+    return await scheduled_interval(request.app.state, conn)
+
+
+async def scheduled_interval(state: State, conn: AsyncConnection) -> int:
     """The interval the schedule is sleeping for, which may be the one before a change that it
     has not read yet; the setting when no schedule runs."""
-    scheduler = getattr(request.app.state, "scheduler", None)
+    scheduler = getattr(state, "scheduler", None)
     if scheduler is None:
         return (await get_pipeline_settings(conn)).interval_seconds
     return int(scheduler.interval_seconds)

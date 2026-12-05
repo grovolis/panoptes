@@ -11,7 +11,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -114,6 +114,32 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
     if database_path.exists():
         checks.append(_database_size(size))
     return checks
+
+
+# The checks list sources and ask the model for its models, so a hub probes at most this often
+# however many programs ask.
+PROBE_EVERY_MS = 300_000
+
+
+class DoctorSnapshot:
+    """The doctor's checks for the hub's own use, made by one caller at a time and kept for
+    `PROBE_EVERY_MS`: callers that arrive while the checks are being made wait for them rather
+    than make their own."""
+
+    def __init__(self, probe: Callable[[int], Awaitable[list[Check]]]) -> None:
+        self._probe = probe
+        self._lock = asyncio.Lock()
+        self._checks: list[Check] = []
+        self._made_ms: int | None = None
+
+    async def checks(self, now_ms: int) -> tuple[list[Check], int]:
+        """The checks and when they were made."""
+        async with self._lock:
+            made = self._made_ms
+            if made is None or not 0 <= now_ms - made < PROBE_EVERY_MS:
+                self._checks = await self._probe(now_ms)
+                self._made_ms = made = now_ms
+            return list(self._checks), made
 
 
 def render(checks: Sequence[Check]) -> str:

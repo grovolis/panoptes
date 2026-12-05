@@ -30,6 +30,7 @@ from mcp.types import (
     PaginatedRequestParams,
     Tool,
 )
+from pydantic import ValidationError
 from starlette.datastructures import MutableHeaders, State
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
@@ -37,15 +38,24 @@ from starlette.types import Message, Receive, Scope, Send
 import panoptes
 from panoptes.api.guard import MAX_BODY_BYTES, TOO_LARGE, refuse
 from panoptes.mcp import registry
-from panoptes.mcp.present import ERROR_BYTES, refusal, strip_controls
+from panoptes.mcp.aliases import Aliases
+from panoptes.mcp.audit import UNKNOWN_TOOL as UNKNOWN_IN_AUDIT
+from panoptes.mcp.audit import Outcome, audit
+from panoptes.mcp.models import Refusal
+from panoptes.mcp.present import ERROR_BYTES, Presentation, present, strip_controls
 from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.pipeline.redact import Redactor
 from panoptes.store.grants import Grant
+from panoptes.store.model import get_model_settings
+from panoptes.store.secrets import held_secrets
+from panoptes.store.triage import source_names, stream_names
 
 __all__ = ["McpMount", "build_mcp"]
 
 NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
+BAD_ARGUMENTS = "The arguments are not what {name} takes; its input schema says what it does."
 FAILED = "The hub could not answer. The owner can find why in its log."
 # A request's id comes back in its answer, so a long one would be echoed whole; a number past
 # 2**53 is one no JSON reader in a browser or in JavaScript holds exactly.
@@ -311,8 +321,33 @@ def _checked(tools: Sequence[ToolSpec]) -> dict[str, ToolSpec]:
     return by_name
 
 
+async def presentation(state: State, grant: Grant, budget: int) -> Presentation:
+    """What a reply to `grant` is presented under, read afresh for each call, so that a secret
+    the owner adds, a source renamed or a change of the hub's level holds from the next call."""
+    async with state.engine.connect() as conn:
+        held = await held_secrets(conn, state.box)
+        hub_privacy = (await get_model_settings(conn)).privacy
+        names = [*await source_names(conn), *await stream_names(conn)]
+    return Presentation(
+        grant=grant,
+        hub_privacy=hub_privacy,
+        # Stripped as the text is before it is redacted, or a secret holding a character the
+        # text loses would never be found in it.
+        redactor=Redactor(
+            literals=_stripped_all(held.whole), token_literals=_stripped_all(held.parts)
+        ),
+        aliases=Aliases(state.box, grant.id, grant.created_ms),
+        known_names=names,
+        budget=budget,
+    )
+
+
+def _stripped_all(values: Sequence[str]) -> list[str]:
+    return [stripped for stripped in map(strip_controls, values) if stripped]
+
+
 def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount:
-    by_name = _checked(registry.TOOLS if tools is None else tools)
+    by_name = _checked(registry.tools() if tools is None else tools)
 
     async def list_tools(
         ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
@@ -345,19 +380,55 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
     ) -> CallToolResult:
         grant = _grant(ctx)
+        now_ms: int = state.clock()
+
+        async def record(
+            tool: str,
+            outcome: Outcome,
+            target: str | None = None,
+            result: CallToolResult | None = None,
+        ) -> None:
+            await audit(
+                state.engine,
+                grant=grant,
+                tool=tool,
+                outcome=outcome,
+                now_ms=now_ms,
+                target=target,
+                result=result,
+            )
+
         tool = by_name.get(params.name)
         if tool is None:
+            await record(UNKNOWN_IN_AUDIT, "unknown")
             raise MCPError(INVALID_PARAMS, UNKNOWN_TOOL)
         # Checked again here, since a program may call a tool it was never shown.
         if not tool.scope <= grant.scopes:
-            return refusal("scope", OUT_OF_SCOPE.format(name=tool.name))
+            refused = Refusal(code="scope", detail=OUT_OF_SCOPE.format(name=tool.name))
+            result = present(refused, await presentation(state, grant, ERROR_BYTES))
+            await record(tool.name, "refused", result=result)
+            return result
         try:
-            return await tool.handler(ToolCall(grant, params.arguments or {}, state))
+            arguments = tool.arguments.model_validate(params.arguments or {})
+        except ValidationError:
+            # Never pydantic's message, which quotes what the program sent.
+            await record(tool.name, "invalid")
+            raise MCPError(INVALID_PARAMS, BAD_ARGUMENTS.format(name=tool.name)) from None
+        target = None
+        try:
+            target = tool.target(arguments)
+            answer = await tool.handler(ToolCall(grant, arguments, state, now_ms))
+            if not isinstance(answer, (*tool.results, Refusal)):
+                raise TypeError(f"The tool {tool.name} answered with {type(answer).__name__}.")
+            result = present(answer, await presentation(state, grant, tool.budget))
         except Exception:
             # Even a protocol error: a tool refuses by returning a refusal, which is presented,
             # and anything it raises would carry its own text outside every budget and label.
             logger.exception("The tool %s failed.", tool.name)
+            await record(tool.name, "failed", target)
             raise MCPError(INTERNAL_ERROR, FAILED) from None
+        await record(tool.name, "refused" if result.is_error else "ok", target, result)
+        return result
 
     server: Server[Any] = Server(
         "panoptes",

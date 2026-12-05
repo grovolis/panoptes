@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, CallToolResult, TextContent, ToolAnnotations
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message
 
@@ -28,11 +30,15 @@ from panoptes.api.grant_gate import MAX_BODY_BYTES
 from panoptes.auth.grants import Scope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
+from panoptes.db.schema import mcp_audit
 from panoptes.mcp import registry
-from panoptes.mcp.present import ERROR_BYTES
+from panoptes.mcp.models import Doctor, Echo, IssueLine, IssueList, IssueText, Refusal, Result
+from panoptes.mcp.present import ERROR_BYTES, LIST_BYTES, size_of
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.mcp.server import LONG_ID, _bounded_reply, build_mcp
 from panoptes.store.grants import Grant, create_token_grant
+from panoptes.store.secrets import put_secret
+from seed import Seed
 
 DAY = 86_400_000
 INITIALIZE = {
@@ -55,9 +61,9 @@ class Calls:
         self.seen: list[tuple[str, int]] = []
 
     def tool(self, name: str, *needs: Scope) -> ToolSpec:
-        async def handler(call: ToolCall) -> CallToolResult:
+        async def handler(call: ToolCall) -> Result:
             self.seen.append((name, call.grant.id))
-            return CallToolResult(content=[TextContent(type="text", text=f"{name} ran")])
+            return IssueList(issues=[])
 
         return ToolSpec(
             name=name,
@@ -65,6 +71,8 @@ class Calls:
             description=f"A stand-in that needs {', '.join(needs)}.",
             input_schema={"type": "object", "properties": {}},
             annotations=ToolAnnotations(read_only_hint=True),
+            results=(IssueList,),
+            budget=LIST_BYTES,
             handler=handler,
         )
 
@@ -171,7 +179,8 @@ async def test_a_tool_within_the_grant_runs_for_that_grant(
     async with connect(mcp_app, token, mode=mode) as client:
         result = await client.call_tool("peek", {})
     assert not result.is_error
-    assert result.content == [TextContent(type="text", text="peek ran")]
+    assert result.content == [TextContent(type="text", text="No issue matches.")]
+    assert result.structured_content == {"issues": [], "omitted": 0}
     assert calls.seen == [("peek", grant.id)]
 
 
@@ -323,13 +332,18 @@ class Breaks(Mapping[str, Any]):
         raise RuntimeError(SENTINEL)
 
 
+class Secretive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    secret: str = ""
+
+
 @pytest.fixture
 def breaking(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def handler(_call: ToolCall) -> CallToolResult:
+    async def handler(_call: ToolCall) -> Result:
         raise RuntimeError(SENTINEL)
 
-    broken = replace(calls.tool("crash", Scope.READ), handler=handler)
-    monkeypatch.setattr(registry, "TOOLS", (*registry.TOOLS, broken))
+    broken = replace(calls.tool("crash", Scope.READ), handler=handler, arguments=Secretive)
+    monkeypatch.setattr(registry, "TOOLS", (*registry.tools(), broken))
 
 
 @pytest.mark.usefixtures("breaking")
@@ -509,7 +523,7 @@ async def test_a_protocol_error_a_tool_raises_says_nothing_of_why(
 ) -> None:
     # A tool refuses by returning a refusal; a protocol error it raises would leave with its own
     # text, outside every budget and every label.
-    async def handler(_call: ToolCall) -> CallToolResult:
+    async def handler(_call: ToolCall) -> Result:
         raise MCPError(INVALID_PARAMS, SENTINEL, data={"echo": SENTINEL})
 
     raising = replace(calls.tool("raise", Scope.READ), handler=handler)
@@ -566,3 +580,250 @@ def test_a_reply_too_long_for_its_id_loses_the_id() -> None:
         "id": None,
         "error": {"code": -32601, "message": "There is no such method."},
     }
+
+
+# --- what a tool may answer with, and the record of every call ---------------------------------
+
+HOST = "zqhost"
+ADDRESS = "192.0.2.77"
+# A secret the hub holds, with a character drawn as nothing inside it, as a log may print it.
+HELD = "zqheld​secret0123456789"
+
+
+class Peek(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    n: StrictInt = 0
+
+
+class NotTheContract(Result):
+    def summary(self) -> str:
+        return ""
+
+
+@pytest.mark.parametrize("result", [NotTheContract, Result, Refusal])
+def test_a_tool_answers_only_with_a_result_of_the_contract(calls: Calls, result: Any) -> None:
+    with pytest.raises(ValueError, match="peek"):
+        replace(calls.tool("peek", Scope.READ), results=(result,))
+
+
+def test_a_tool_has_a_budget(calls: Calls) -> None:
+    with pytest.raises(ValueError, match="budget"):
+        replace(calls.tool("peek", Scope.READ), budget=0)
+
+
+async def audited(engine: AsyncEngine) -> list[Any]:
+    async with engine.connect() as conn:
+        return list(await conn.execute(sa.select(mcp_audit).order_by(mcp_audit.c.id)))
+
+
+def serving(monkeypatch: pytest.MonkeyPatch, *tools: ToolSpec) -> None:
+    monkeypatch.setattr(registry, "TOOLS", tools)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(
+            lambda: CallToolResult(content=[TextContent(type="text", text=SENTINEL)]), id="reply"
+        ),
+        pytest.param(lambda: Doctor(ok=True, checked_ms=0, checks=[]), id="another-result"),
+        pytest.param(lambda: {"text": SENTINEL}, id="dict"),
+    ],
+)
+async def test_a_tool_that_answers_with_anything_else_fails_and_is_recorded(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Any,
+    mode: Any,
+) -> None:
+    async def handler(_call: ToolCall) -> Any:
+        return answer()
+
+    serving(monkeypatch, replace(calls.tool("peek", Scope.READ), handler=handler))
+    app = create_app(settings, engine, box=box, clock=clock)
+    grant, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token, mode=mode) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.call_tool("peek", {})
+    assert raised.value.error.code == INTERNAL_ERROR
+    assert "sentinel" not in raised.value.message
+    (row,) = await audited(engine)
+    assert (row.grant_id, row.tool, row.outcome, row.result_bytes) == (
+        grant.id,
+        "peek",
+        "failed",
+        None,
+    )
+
+
+async def seed_hidden(engine: AsyncEngine, box: SecretBox, clock: Clock) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "channel:1", HELD, clock.now_ms)
+    await Seed(engine, clock.now_ms).source(HOST)
+
+
+def hostile_list() -> IssueList:
+    line = IssueLine(
+        id=7,
+        host_id=1,
+        kind="log",
+        status="open",
+        first_seen_ms=0,
+        last_seen_ms=0,
+        count=1,
+        untrusted=IssueText(
+            title=f"{HOST} at {ADDRESS} printed {HELD}‮", host=HOST, stream=f"{HOST}-web"
+        ),
+    )
+    return IssueList(issues=[line])
+
+
+async def call_as(
+    engine: AsyncEngine, clock: Clock, app: FastAPI, privacy: Any, tool: str = "peek"
+) -> CallToolResult:
+    async with engine.begin() as conn:
+        _, token = await create_token_grant(
+            conn,
+            name="Laptop agent",
+            scopes=frozenset({Scope.READ}),
+            privacy=privacy,
+            audience="lan",
+            expires_ms=clock.now_ms + DAY,
+            now_ms=clock.now_ms,
+        )
+    async with connect(app, token) as client:
+        return await client.call_tool(tool, {})
+
+
+def everything(result: CallToolResult) -> str:
+    return json.dumps([result.structured_content, [part.model_dump() for part in result.content]])
+
+
+def outside_untrusted(value: Any) -> str:
+    def without(item: Any) -> Any:
+        if isinstance(item, dict):
+            return {k: without(v) for k, v in item.items() if k != "untrusted"}
+        if isinstance(item, list):
+            return [without(v) for v in item]
+        return item
+
+    return json.dumps(without(value))
+
+
+async def test_the_server_presents_what_a_tool_returns_under_the_grant_s_level(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def handler(_call: ToolCall) -> Result:
+        return hostile_list()
+
+    serving(monkeypatch, replace(calls.tool("peek", Scope.READ), handler=handler))
+    await seed_hidden(engine, box, clock)
+    app = create_app(settings, engine, box=box, clock=clock)
+    async with app.state.mcp.lifespan():
+        standard = await call_as(engine, clock, app, "standard")
+        strict = await call_as(engine, clock, app, "strict")
+    held = HELD.replace("​", "")
+    for result in (standard, strict):
+        assert held not in everything(result) and HELD not in everything(result)
+        assert "‮" not in everything(result)
+        assert HOST not in outside_untrusted(result.structured_content)
+    assert HOST in json.dumps(standard.structured_content)
+    for hidden in (HOST, ADDRESS):
+        assert hidden not in everything(strict)
+
+
+async def test_a_refusal_a_tool_returns_is_an_error_within_the_error_budget(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def handler(_call: ToolCall) -> Result:
+        return Refusal(
+            code="not_found", detail="There is no issue 7.", untrusted=Echo(text="e" * 5000)
+        )
+
+    serving(monkeypatch, replace(calls.tool("peek", Scope.READ), handler=handler))
+    app = create_app(settings, engine, box=box, clock=clock)
+    async with app.state.mcp.lifespan():
+        result = await call_as(engine, clock, app, "standard")
+    assert result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["code"] == "not_found"
+    assert size_of(result.structured_content, "There is no issue 7.") <= ERROR_BYTES
+    (row,) = await audited(engine)
+    assert (row.outcome, row.error_code) == ("refused", "not_found")
+
+
+async def test_every_call_is_recorded_with_its_target_and_size(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peek = replace(
+        calls.tool("peek", Scope.READ), arguments=Peek, target=lambda args: f"issue:{args.n}"
+    )
+    serving(monkeypatch, peek, calls.tool("poke", Scope.ACT))
+    app = create_app(settings, engine, box=box, clock=clock)
+    grant, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token) as client:
+        ok = await client.call_tool("peek", {"n": 7})
+        refused = await client.call_tool("poke", {})
+        with pytest.raises(MCPError) as unknown:
+            await client.call_tool(f"zq{SENTINEL}", {})
+        with pytest.raises(MCPError) as invalid:
+            await client.call_tool("peek", {"n": SENTINEL})
+    assert unknown.value.error.code == INVALID_PARAMS
+    assert invalid.value.error.code == INVALID_PARAMS
+    assert "sentinel" not in invalid.value.message
+    rows = await audited(engine)
+    assert [(r.grant_id, r.tool, r.target, r.outcome, r.error_code) for r in rows] == [
+        (grant.id, "peek", "issue:7", "ok", None),
+        (grant.id, "poke", None, "refused", "scope"),
+        (grant.id, "unknown", None, "unknown", None),
+        (grant.id, "peek", None, "invalid", None),
+    ]
+    assert ok.structured_content is not None and refused.structured_content is not None
+    (text,) = ok.content
+    assert isinstance(text, TextContent)
+    assert rows[0].result_bytes == size_of(ok.structured_content, text.text)
+    assert rows[1].result_bytes and rows[1].result_bytes <= ERROR_BYTES
+    assert rows[0].at_ms == clock.now_ms
+    # Nothing the program sent is kept: not the name it made up, not its arguments.
+    assert "sentinel" not in json.dumps([list(r) for r in rows])
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_tool_reads_its_own_arguments_in_both_eras(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: Any,
+) -> None:
+    serving(monkeypatch, replace(calls.tool("peek", Scope.READ), arguments=Peek))
+    app = create_app(settings, engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token, mode=mode) as client:
+        for wrong in ({"n": "7"}, {"n": True}, {"other": 1}, {"n": 1.5}):
+            with pytest.raises(MCPError) as raised:
+                await client.call_tool("peek", wrong)
+            assert raised.value.error.code == INVALID_PARAMS
+    assert calls.seen == []
