@@ -285,17 +285,20 @@ const SHORT_DATE = new Intl.DateTimeFormat("en-GB", {
   month: "short",
 });
 
-function lasted(item: Item): string {
-  if (item.allDay) return "On and off all day";
+// Today is not over, so seen in every hour of it so far is since midnight,
+// which just after midnight is minutes, not the day.
+function lasted(item: Item, today: boolean): string {
+  if (item.allDay)
+    return today ? "On and off since midnight" : "On and off all day";
   return `About ${plural(item.hours, "hour")}`;
 }
 
-function cellWords(row: Row, cell: Cell, day: number): string {
+function cellWords(row: Row, cell: Cell, day: number, today: boolean): string {
   const what =
     cell.hours === 0
       ? "maintenance only"
       : allDay(cell)
-        ? `on and off all day, ${TYPE_NAMES[cell.type].toLowerCase()} at worst`
+        ? `on and off ${today ? "since midnight" : "all day"}, ${TYPE_NAMES[cell.type].toLowerCase()} at worst`
         : `${plural(cell.hours, "hour")} of trouble, ${TYPE_NAMES[cell.type].toLowerCase()} at worst`;
   const need = cell.need ? ", needs you" : "";
   return `${row.service} on ${row.host}, ${DAY_WORDS.format(day)}: ${what}${need}`;
@@ -391,6 +394,7 @@ function Day(props: {
   row: Row;
   cell: Cell;
   day: number;
+  today: boolean;
   onClose: () => void;
   onService: (name: string) => void;
 }) {
@@ -415,7 +419,7 @@ function Day(props: {
             </span>
             <b>{item.name}</b>
             <span>
-              {lasted(item)}{" "}
+              {lasted(item, props.today)}{" "}
               <Link href={`/issues/${String(item.id)}`}>Open it</Link>
             </span>
           </li>
@@ -610,7 +614,12 @@ export function WhereItHurts(props: {
                         data-cell={`${String(r)}:${String(d)}`}
                         tabIndex={stop ? 0 : -1}
                         aria-pressed={on}
-                        aria-label={cellWords(row, cell, starts[d] ?? 0)}
+                        aria-label={cellWords(
+                          row,
+                          cell,
+                          starts[d] ?? 0,
+                          d === DAYS - 1,
+                        )}
                         onClick={() => {
                           setChosen(on ? null : { key: row.key, d });
                         }}
@@ -648,6 +657,7 @@ export function WhereItHurts(props: {
           row={open}
           cell={openCell}
           day={starts[chosen.d] ?? 0}
+          today={chosen.d === DAYS - 1}
           onClose={() => {
             setChosen(null);
           }}
