@@ -32,7 +32,7 @@ import {
 import { issueName, type Range, rangeHours } from "../dashboard/timeline-model";
 import { useIssueHours } from "./hours";
 import { WhereItHurts } from "./hurts";
-import { DRAWER_ID, type Grouping, IssueTable } from "./table";
+import { DRAWER_ID, type Grouping, IssueTable, type TableGroup } from "./table";
 import { type Story, shownMembers } from "./stories";
 import { StoryPart } from "./story-part";
 import { StoryPanel } from "./story-panel";
@@ -64,6 +64,8 @@ export type Filters = {
   open: string;
   // The issue in the table's panel.
   row: string;
+  // The table's page, from 1.
+  page: number;
 };
 
 type Totals = {
@@ -88,6 +90,18 @@ type Page = {
   totals: Totals | null;
   now_ms?: number;
 };
+
+// A page of the table as the hub answers it.
+type TableBody = {
+  issues: IssueRow[];
+  total: number;
+  offset: number;
+  groups: TableGroup[];
+};
+
+type TableRead = TableBody & { key: string };
+
+const TABLE_PAGE = 50;
 
 // The totals are the same for every group, so all but a page's first read
 // go without them.
@@ -155,6 +169,7 @@ const TYPING_MS = 300;
 // The hub refuses a longer topic.
 const MAX_TOPIC = 60;
 const ID = /^[1-9]\d{0,15}$/;
+const PAGE_NUMBER = /^[1-9]\d{0,5}$/;
 
 function topicOf(value: string | null): string {
   if (value === null) return "";
@@ -177,6 +192,7 @@ export function filtersOf(query: URLSearchParams): Filters {
   const story = query.get("story") ?? "";
   const open = ID.test(story) ? `s${story}` : (query.get("open") ?? "");
   const row = query.get("row") ?? "";
+  const page = query.get("page") ?? "";
   return {
     status: status === "resolved" || status === "all" ? status : "open",
     source: ID.test(source) ? source : "",
@@ -208,6 +224,7 @@ export function filtersOf(query: URLSearchParams): Filters {
     range: query.get("range") === "168" ? 168 : 24,
     open: /^[ws]?[1-9]\d{0,15}$/.test(open) ? open : "",
     row: ID.test(row) ? row : "",
+    page: PAGE_NUMBER.test(page) ? Number(page) : 1,
   };
 }
 
@@ -228,6 +245,7 @@ export function address(filters: Filters): string {
   if (filters.group !== "none") query.set("group", filters.group);
   if (filters.open !== "") query.set("open", filters.open);
   if (filters.row !== "") query.set("row", filters.row);
+  if (filters.page > 1) query.set("page", String(filters.page));
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
 }
@@ -584,7 +602,7 @@ type Undo = { run: () => Promise<void> };
 type Asking =
   | { what: "clear"; rows: IssueRow[]; capped: boolean }
   | { what: "rules"; rows: IssueRow[]; capped: boolean }
-  | { what: "bulk-ignore" }
+  | { what: "bulk-ignore"; rows?: IssueRow[] }
   | { what: "row-ignore"; id: number };
 
 function rowsOf(): HTMLElement[] {
@@ -621,6 +639,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [asideOpen, setAsideOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [sort, setSort] = useState<Sort>({ key: "state", dir: 1 });
+  const [tableRead, setTableRead] = useState<TableRead | null>(null);
+  const [tableVersion, setTableVersion] = useState(0);
+  // Every row that matches is ticked, not only those on the page.
+  const [allMatching, setAllMatching] = useState(false);
   const [hurtsOrder, setHurtsOrder] = useState<"most" | "host">("most");
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
@@ -634,15 +656,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const keys = fine && keysOn;
 
   function choose(change: Partial<Filters>) {
-    navigate(
-      address({
-        ...filtersOf(new URLSearchParams(window.location.search)),
-        ...change,
-      }),
-      {
-        replace: true,
-      },
-    );
+    const was = filtersOf(new URLSearchParams(window.location.search));
+    const next = { ...was, ...change };
+    // Another filter or grouping is another table, read from its first page.
+    if (
+      change.page === undefined &&
+      (readKey(next) !== readKey(was) || next.group !== was.group)
+    ) {
+      next.page = 1;
+    }
+    navigate(address(next), { replace: true });
   }
 
   function depthOf(bucket: Bucket | "flat"): number {
@@ -652,17 +675,77 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // As many as each group shows, or the whole of each in the table, which
   // sorts and ticks across them all.
   function limitOf(bucket: Bucket | "flat", had?: GroupRead): number {
-    const wanted = table && bucket !== "aside" ? MAX_LIST : depthOf(bucket);
-    return Math.min(MAX_LIST, Math.max(wanted, had?.rows.length ?? 0));
+    return Math.min(MAX_LIST, Math.max(depthOf(bucket), had?.rows.length ?? 0));
+  }
+
+  function tableRequest(asked: Filters, offset: number, limit: number): string {
+    const query = filterParams(asked);
+    query.set("sort", sort.key);
+    query.set("dir", sort.dir === 1 ? "asc" : "desc");
+    query.set("group", asked.group);
+    query.set("offset", String(offset));
+    query.set("limit", String(limit));
+    return `/api/issues/table?${query.toString()}`;
+  }
+
+  // Every row of the table that matches, the first MAX_BULK at most, for an
+  // action over all of them.
+  async function everyMatch(): Promise<IssueRow[]> {
+    const asked = filtersOf(new URLSearchParams(window.location.search));
+    const rows: IssueRow[] = [];
+    for (;;) {
+      const body = await api<TableBody>(
+        "GET",
+        tableRequest(
+          asked,
+          rows.length,
+          Math.min(MAX_LIST, MAX_BULK - rows.length),
+        ),
+      );
+      rows.push(...body.issues);
+      if (
+        body.issues.length === 0 ||
+        rows.length >= body.total ||
+        rows.length >= MAX_BULK
+      ) {
+        return rows;
+      }
+    }
+  }
+
+  async function bulk(action: ListAction) {
+    try {
+      const targets = allMatching ? await everyMatch() : pickedRows;
+      await act(targets, action);
+    } catch (caught) {
+      toast(messageOf(caught));
+    }
+    setAllMatching(false);
   }
 
   async function read(signal: AbortSignal, had: Data | null): Promise<Data> {
     const asked = filtersOf(new URLSearchParams(window.location.search));
     // Beside the groups, which hold the members too; the list takes them out.
-    const reading =
-      storied(asked) && asked.view !== "where"
-        ? readStories(signal)
-        : Promise.resolve([]);
+    // The table and where it hurts read their own rows, and need only the totals.
+    if (asked.view !== "list") {
+      const page = await api<Page>(
+        "GET",
+        request(asked, 1, byGroup(asked) ? "needs" : undefined),
+        undefined,
+        signal,
+      );
+      const now = page.now_ms ?? Date.now();
+      return {
+        totals: totalsOf(page),
+        now,
+        offset: now - Date.now(),
+        groups: {},
+        flat: null,
+        stories: [],
+        whole: false,
+      };
+    }
+    const reading = storied(asked) ? readStories(signal) : Promise.resolve([]);
     if (!byGroup(asked)) {
       const page = await api<Page>(
         "GET",
@@ -678,24 +761,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         flat: { rows: page.issues, cursor: cursorOf(page) },
         stories: [],
         whole: true,
-      };
-    }
-    if (asked.view === "where") {
-      const page = await api<Page>(
-        "GET",
-        request(asked, 1, "needs"),
-        undefined,
-        signal,
-      );
-      const now = page.now_ms ?? Date.now();
-      return {
-        totals: totalsOf(page),
-        now,
-        offset: now - Date.now(),
-        groups: {},
-        flat: null,
-        stories: [],
-        whole: false,
       };
     }
     const buckets: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
@@ -757,6 +822,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     const had =
       shownNow.current.kind === "shown" ? shownNow.current.data : null;
     if (fresh) setShown({ kind: "loading" });
+    else setTableVersion((n) => n + 1);
     try {
       const data = await read(controller.signal, fresh ? null : had);
       if (controller.signal.aborted) return;
@@ -782,20 +848,35 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     };
   }, [key]);
 
-  // The table holds every row of each group, which the list read only in part.
+  // The table's page, sorted and grouped by the hub over every row that
+  // matches; read again when the page's other reads are.
+  const tableKey = table
+    ? tableRequest(filters, (filters.page - 1) * TABLE_PAGE, TABLE_PAGE)
+    : "";
   useEffect(() => {
-    if (shownNow.current.kind !== "shown" || !table) return;
-    const { groups } = shownNow.current.data;
-    if (
-      SHOWN.some(
-        (b) =>
-          (groups[b]?.cursor ?? null) !== null &&
-          (groups[b]?.rows.length ?? 0) < MAX_LIST,
-      )
-    ) {
-      void load(false);
-    }
-  }, [table]);
+    if (tableKey === "") return;
+    const controller = new AbortController();
+    api<TableBody>("GET", tableKey, undefined, controller.signal).then(
+      (body) => {
+        if (body.issues.length === 0 && body.total > 0 && body.offset > 0) {
+          choose({ page: Math.ceil(body.total / TABLE_PAGE) });
+          return;
+        }
+        setTableRead({ key: tableKey, ...body });
+      },
+      (caught: unknown) => {
+        if (!controller.signal.aborted) toast(messageOf(caught));
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [tableKey, tableVersion]);
+  // Another page, sort or grouping is other rows, so nothing stays ticked.
+  useEffect(() => {
+    setPicked(new Set());
+    setAllMatching(false);
+  }, [tableKey]);
 
   useEffect(() => {
     if (asideOpen) void load(false);
@@ -803,10 +884,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
 
   useEffect(() => {
     const latest = shownNow.current;
-    if (latest.kind === "shown" && !latest.data.whole && !where) {
+    if (
+      latest.kind === "shown" &&
+      !latest.data.whole &&
+      filters.view === "list"
+    ) {
       void load(false);
     }
-  }, [where]);
+  }, [filters.view]);
 
   // A page left open stays true: it reads again after each of the hub's
   // reads and when the tab comes back, but never under the owner's hand.
@@ -844,6 +929,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const now = data?.now ?? Date.now();
 
   function loaded(): IssueRow[] {
+    if (table) return tableRead?.issues ?? [];
     const current = shownNow.current;
     if (current.kind !== "shown") return [];
     const { groups, flat } = current.data;
@@ -858,6 +944,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // The rows the table shows: open issues outside Set aside, which the
   // sentence under it counts apart, or the whole list when not by group.
   function tableRows(): IssueRow[] {
+    if (table) return tableRead?.issues ?? [];
     if (data === null) return [];
     if (data.flat !== null) return data.flat.rows;
     return SHOWN.flatMap((b) => data.groups[b]?.rows ?? []);
@@ -1133,6 +1220,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   }
 
   function pick(ids: number[], on: boolean) {
+    if (!on) setAllMatching(false);
     setPicked((was) => {
       const next = new Set(was);
       for (const id of ids) {
@@ -1482,6 +1570,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const empty = data !== null && groups.length === 0 && asideFoot === null;
   const pickedRows = tableRows().filter((r) => picked.has(r.id));
   const ignorable = pickedRows.filter((r) => fits(r, { kind: "ignore" }));
+  const tableTotal = tableRead?.total ?? 0;
+  const pageTicked =
+    tableRows().length > 0 && tableRows().every((r) => picked.has(r.id));
+  // What an ignore asked over: every match once they were read, else the ticks.
+  const bulkRows =
+    asking?.what === "bulk-ignore" && asking.rows !== undefined
+      ? asking.rows
+      : pickedRows;
+  const ignoring = bulkRows.filter((r) => fits(r, { kind: "ignore" }));
   const drawer =
     table && filters.row !== "" ? issueOf(Number(filters.row)) : null;
   const learning = (sources ?? []).some(
@@ -1735,10 +1832,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         >
           <IssueTable
             rows={tableRows()}
+            reading={tableRead === null}
             week={tableWeek}
             now={now}
             sort={sort}
-            onSort={setSort}
+            onSort={(next) => {
+              setSort(next);
+              choose({ page: 1 });
+            }}
+            groups={tableRead?.groups ?? []}
             grouping={filters.group}
             picked={picked}
             onPick={pick}
@@ -1749,14 +1851,34 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             }}
             empty={`No ${noun} match.`}
             bulk={
-              pickedRows.length > 0 && (
+              (pickedRows.length > 0 || allMatching) && (
                 <div class="it-bulk" role="group" aria-label="Selected issues">
-                  <b aria-live="polite">{`${count(pickedRows.length)} selected`}</b>
+                  <b aria-live="polite">
+                    {allMatching
+                      ? `All ${count(tableTotal)} that match are selected`
+                      : `${count(pickedRows.length)} selected`}
+                  </b>
+                  {!allMatching &&
+                    pageTicked &&
+                    tableTotal > pickedRows.length && (
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => {
+                          setAllMatching(true);
+                        }}
+                      >
+                        {`Select all ${count(tableTotal)} that match`}
+                      </button>
+                    )}
+                  {allMatching && tableTotal > MAX_BULK && (
+                    <span>{`Only the first ${count(MAX_BULK)} are acted on.`}</span>
+                  )}
                   <button
                     type="button"
                     class="btn primary"
                     onClick={() => {
-                      void act(pickedRows, { kind: "resolve" });
+                      void bulk({ kind: "resolve" });
                     }}
                   >
                     Resolve {keys && <Kbd>E</Kbd>}
@@ -1765,7 +1887,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     type="button"
                     class="btn"
                     onClick={() => {
-                      void act(pickedRows, MUTE_DAY);
+                      void bulk(MUTE_DAY);
                     }}
                   >
                     Mute {keys && <Kbd>M</Kbd>}
@@ -1773,10 +1895,24 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                   <button
                     type="button"
                     class="btn"
-                    aria-disabled={ignorable.length === 0 ? "true" : undefined}
+                    aria-disabled={
+                      !allMatching && ignorable.length === 0
+                        ? "true"
+                        : undefined
+                    }
                     onClick={() => {
-                      if (ignorable.length > 0)
+                      if (allMatching) {
+                        void everyMatch().then(
+                          (rows) => {
+                            setAsking({ what: "bulk-ignore", rows });
+                          },
+                          (caught: unknown) => {
+                            toast(messageOf(caught));
+                          },
+                        );
+                      } else if (ignorable.length > 0) {
                         setAsking({ what: "bulk-ignore" });
+                      }
                     }}
                   >
                     Add an ignore rule
@@ -1786,61 +1922,73 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     class="btn"
                     onClick={() => {
                       setPicked(new Set());
+                      setAllMatching(false);
                     }}
                   >
                     Clear
                   </button>
                   {asking?.what === "bulk-ignore" && (
                     <Ask
-                      title={`Ignore ${plural(ignorable.length, "pattern")}?`}
+                      title={`Ignore ${plural(ignoring.length, "pattern")}?`}
                       confirm={
-                        ignorable.length === 1
+                        ignoring.length === 1
                           ? "Ignore the pattern"
                           : "Ignore the patterns"
                       }
                       onConfirm={() => {
+                        const rows = bulkRows;
                         setAsking(null);
-                        void act(pickedRows, { kind: "ignore" });
+                        setAllMatching(false);
+                        void act(rows, { kind: "ignore" });
                       }}
                       onCancel={() => {
                         setAsking(null);
                       }}
                     >
                       {`Panoptes stops raising each pattern on its stream and resolves its issue.${
-                        pickedRows.length > ignorable.length
-                          ? ` ${count(pickedRows.length - ignorable.length)} selected ${pickedRows.length - ignorable.length === 1 ? "is" : "are"} not a log pattern and will be skipped.`
+                        bulkRows.length > ignoring.length
+                          ? ` ${count(bulkRows.length - ignoring.length)} selected ${bulkRows.length - ignoring.length === 1 ? "is" : "are"} not a log pattern and will be skipped.`
                           : ""
                       } `}
-                      <RulesWhere many={ignorable.length !== 1} />
+                      <RulesWhere many={ignoring.length !== 1} />
                     </Ask>
                   )}
                 </div>
               )
             }
             foot={
-              <div class="il-more">
-                <span>
-                  {data.flat !== null
-                    ? `Showing ${count(tableRows().length)} ${noun}.`
-                    : `Showing ${count(tableRows().length)} of ${count(SHOWN.reduce((n, b) => n + (buckets?.[b] ?? 0), 0))} open issues. ${count(aside)} more are set aside.`}
-                </span>
-                {(data.flat !== null
-                  ? data.flat.cursor !== null
-                  : SHOWN.some(
-                      (b) => (data.groups[b]?.cursor ?? null) !== null,
-                    )) && (
-                  <button
-                    type="button"
-                    class="btn"
-                    onClick={() => {
-                      if (data.flat !== null) void more("flat");
-                      else for (const b of SHOWN) void more(b);
-                    }}
-                  >
-                    Load more
-                  </button>
-                )}
-              </div>
+              tableRead !== null &&
+              tableTotal > 0 && (
+                <div class="il-more">
+                  <span>
+                    {`Rows ${count(tableRead.offset + 1)} to ${count(tableRead.offset + tableRead.issues.length)} of ${count(tableTotal)}.${byGroup(filters) ? ` ${count(aside)} more are set aside.` : ""}`}
+                  </span>
+                  <span class="il-more-acts">
+                    <button
+                      type="button"
+                      class="btn"
+                      disabled={filters.page <= 1}
+                      onClick={() => {
+                        choose({ page: filters.page - 1, row: "" });
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      class="btn"
+                      disabled={
+                        tableRead.offset + tableRead.issues.length >= tableTotal
+                      }
+                      onClick={() => {
+                        choose({ page: filters.page + 1, row: "" });
+                      }}
+                    >
+                      Next
+                    </button>
+                  </span>
+                </div>
+              )
             }
           />
         </section>
