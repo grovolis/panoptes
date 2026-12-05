@@ -775,31 +775,34 @@ def test_every_token_shape_next_to_a_marker_and_inside_text() -> None:
 
 # --- Panoptes's own tokens ----------------------------------------------------------------
 
-# Where each of Panoptes's tokens must go: alone, after a scheme word, and touching another
-# credential, its own kind or not.
+# Where each of Panoptes's tokens must go. The shape is exact, a prefix and 43 characters of the
+# base64url alphabet, so a token counts wherever it starts, as `AIza` does: after a scheme word,
+# touching another credential, and glued to the end of a word or a time.
 PANOPTES_PLACES: dict[str, Callable[[str], str]] = {
     "alone": lambda t: t,
     "in a sentence": lambda t: f"retrying with {t} now",
     "quoted": lambda t: f'{{"token": "{t}"}}',
+    "after a newline": lambda t: f"token follows\n{t}",
+    "after a tab": lambda t: f"token\t{t}",
     "after Bearer": lambda t: f"Authorization: Bearer {t}",
     "after Bearer and a colon": lambda t: f"Bearer:{t}",
     "after Bearer, quoted": lambda t: f'auth="Bearer {t}"',
     "after an encoded Bearer": lambda t: f"?auth=Bearer%20{t}",
+    "after an encoded space": lambda t: f"x%20{t}",
+    "glued to a time": lambda t: f"12:00:01{t}",
+    "glued to a letter": lambda t: f"x{t}",
+    "glued to digits": lambda t: f"build 1{t} done",
+    "inside a word": lambda t: f"snapshot v2{t}.tar",
+    "after a word that holds a prefix": lambda t: f"mypna_token_{t}",
     "before another of its own": lambda t: f"{t},{PANOPTES_TOKENS[1]}",
     "glued to another of its own": lambda t: f"{t}{PANOPTES_TOKENS[3]}",
     "after a GitHub token": lambda t: f"{GITHUB_PAT_CLASSIC}{t}",
     "before a GitHub token": lambda t: f"{t} {GITHUB_PAT_CLASSIC}",
     "after a JWT": lambda t: f"{JWT}.{t}",
 }
-# Inside a word the prefix is part of the word, as `npm_` is of `pnpm_`, so nothing is taken.
-PANOPTES_INSIDE_A_WORD: tuple[Callable[[str], str], ...] = (
-    lambda t: f"x{t}",
-    lambda t: f"build 1{t} done",
-    lambda t: f"snapshot v2{t}.tar",
-)
 
 
-def test_panoptes_tokens_go_wherever_they_start_a_word() -> None:
+def test_panoptes_tokens_go_wherever_they_start() -> None:
     failures: list[tuple[str, str, str]] = []
     total = 0
     for token, (place, build) in itertools.product(PANOPTES_TOKENS, PANOPTES_PLACES.items()):
@@ -811,16 +814,10 @@ def test_panoptes_tokens_go_wherever_they_start_a_word() -> None:
     _report(failures, total)
 
 
-def test_panoptes_tokens_inside_a_word_are_left_alone() -> None:
-    failures: list[tuple[str, str, str]] = []
-    total = 0
-    for token, build in itertools.product(PANOPTES_TOKENS, PANOPTES_INSIDE_A_WORD):
-        total += 1
-        line = build(token)
-        out = REDACTOR.redact(line)
-        if out != line:
-            failures.append(("inside a word", line, out))
-    _report(failures, total)
+def test_a_panoptes_token_in_a_longer_run_takes_the_whole_run() -> None:
+    # The run goes with the token, so that a longer one is never left half-shown.
+    for token in PANOPTES_TOKENS:
+        assert REDACTOR.redact(f"seen {token}Zq9Xw-Lm done") == f"seen {REDACTED} done"
 
 
 # --- scheme words ----------------------------------------------------------------------------

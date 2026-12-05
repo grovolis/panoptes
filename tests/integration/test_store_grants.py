@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 
+import pytest
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -126,6 +127,21 @@ async def test_a_token_is_not_found_once_it_has_expired_though_its_grant_lives(
     assert grant.expires_ms > T + DAY
 
 
+async def test_a_revoked_grant_is_not_found_even_with_its_token_left(engine: AsyncEngine) -> None:
+    grant, token = await _grant(engine)
+    async with engine.begin() as conn:
+        await conn.execute(update(grants).where(grants.c.id == grant.id).values(revoked_ms=T + 1))
+    assert await _bearer(engine, token, "lan", T + 2) is None
+
+
+async def test_an_expired_grant_is_not_found_though_its_token_lives(engine: AsyncEngine) -> None:
+    grant, token = await _grant(engine, expires_ms=T + 30 * DAY)
+    async with engine.begin() as conn:
+        await conn.execute(update(grants).where(grants.c.id == grant.id).values(expires_ms=T + DAY))
+    assert await _bearer(engine, token, "lan", T + DAY - 1) is not None
+    assert await _bearer(engine, token, "lan", T + DAY) is None
+
+
 async def test_a_grant_is_not_found_once_it_has_been_idle_too_long(engine: AsyncEngine) -> None:
     grant, token = await _grant(engine)
     async with engine.begin() as conn:
@@ -225,3 +241,13 @@ async def test_a_token_is_kept_only_as_its_hash(engine: AsyncEngine, settings: S
     for token in tokens:
         body = token.removeprefix("pno_")
         assert all(body[i : i + 8] not in dump for i in range(len(body) - 7))
+
+
+async def test_a_scope_this_version_does_not_know_refuses_the_grant(engine: AsyncEngine) -> None:
+    grant, token = await _grant(engine)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(grants).where(grants.c.id == grant.id).values(scopes=["admin", "read"])
+        )
+    with pytest.raises(ValueError, match="admin"):
+        await _bearer(engine, token, "lan", T + 1)

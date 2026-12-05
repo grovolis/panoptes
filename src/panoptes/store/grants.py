@@ -53,6 +53,9 @@ def _grant(row: Any) -> Grant:
         kind=row.kind,
         client_id=row.client_id,
         name=row.name,
+        # A word this version does not know (only a hand edit can store one) raises rather than
+        # being dropped, so that every use of the grant fails instead of being judged by a set of
+        # scopes the row does not hold.
         scopes=frozenset(Scope(word) for word in row.scopes),
         privacy=row.privacy,
         audience=row.audience,
@@ -123,9 +126,9 @@ async def grant_for_bearer(
     if row is None:
         return None
     found = _grant(row)
+    # As with sessions, so that a busy program does not make every call a database write.
     if found.last_used_ms is not None and now_ms - found.last_used_ms < TOUCH_EVERY_MS:
         return found
-    # As with sessions, so that a busy program does not make every call a database write.
     await conn.execute(update(grants).where(grants.c.id == found.id).values(last_used_ms=now_ms))
     return replace(found, last_used_ms=now_ms)
 

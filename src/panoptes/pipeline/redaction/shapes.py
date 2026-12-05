@@ -57,6 +57,9 @@ _ANYWHERE = (
     r"do[opr]_v1_[a-f0-9]{64}",
     r"shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}",
     r"AGE-SECRET-KEY-1[0-9A-Z]{58}",
+    # Panoptes's own owner, access and refresh tokens and authorisation codes, whose exact length
+    # makes them unmistakable wherever they start.
+    r"pn[oarc]_[\w-]{43}",
 )
 # These prefixes also end ordinary words (`task-`, `shelf_`, `pnpm_`), so a token of these
 # shapes has to start at a boundary or touch another token.
@@ -75,8 +78,6 @@ _AT_A_BOUNDARY = (
     # extension, `.bin`, `.fw` or `.ucode`, and nothing else.
     r"fw_[A-Za-z0-9]{24}(?!(?>[A-Za-z0-9]*)\.(?i:bin|fw|ucode)(?![A-Za-z0-9_-]))",
     r"SG\.[\w-]{22}\.[\w-]{43}",
-    # Panoptes's own owner, access and refresh tokens and authorisation codes.
-    r"pn[oarc]_[\w-]{43}",
 )
 _TOKENS = tuple(
     (re.compile(shape, re.ASCII), anywhere)

@@ -76,6 +76,7 @@ def downgrade() -> None:
     # Lost: every grant with its tokens, so every program is signed out, and the record of what
     # they did. A suggestion an assistant proposed stays, as one no grant made.
     op.drop_index("ix_suggestions_grant_id", table_name="suggestions")
+    # A plain DROP COLUMN, which SQLite allows only because the key was declared inline above.
     op.drop_column("suggestions", "grant_id")
     op.drop_index("ix_mcp_audit_at_ms", table_name="mcp_audit")
     op.drop_index("ix_mcp_audit_grant_id_at_ms", table_name="mcp_audit")

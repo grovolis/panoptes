@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Redaction also hides tokens shaped like those Panoptes will issue to programs: `pno_`, `pna_`, `pnr_` or `pnc_` followed by 43 letters, digits, hyphens or underscores, wherever they appear in a line. Log lines read after the upgrade are stored and sent with such a token replaced by the redaction marker.
 - A redesigned web app. The pages sit in a sidebar, with what needs you counted beside Issues and the suggestions waiting beside Learning.
 - The overview draws what is happening on each host as a timeline of the last 24 hours or of the week from midnight six days back, in place of the hosts' lanes and the funnel: a bar for each issue that needs you, is still going on or was alerted on, the windows of maintenance, and the lines read and sent to the model in each hour. Choosing a bar shows the issue beside it. Handled today lists the windows of maintenance and the alerts whose issues have all resolved since, and says when an alert never reached you.
 - The Issues page is a list drawn on the same 24 hours or week, a table with each issue's last seven days, and Where it hurts, each service's trouble over the last 30 days a day at a time, with the maintenance that explained the rest. A row opens in place, or in a panel beside the table.
