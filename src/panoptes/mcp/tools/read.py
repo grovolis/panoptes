@@ -12,10 +12,17 @@ from datetime import date
 from typing import Annotated, Any, Literal, cast, get_args
 
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    ValidationInfo,
+    field_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.api.dashboard import scheduled_interval
 from panoptes.auth.grants import Scope
 from panoptes.digest.schedule import digest_zone
 from panoptes.doctor import Check, DoctorSnapshot
@@ -30,12 +37,15 @@ from panoptes.mcp.models import (
     DoctorCheck,
     EventType,
     HostLine,
+    HostState,
+    HubState,
     IssueDetail,
     IssueDetailText,
     IssueEvent,
     IssueLine,
     IssueList,
     IssueSample,
+    IssueStatus,
     IssueText,
     MemberText,
     Named,
@@ -51,6 +61,7 @@ from panoptes.mcp.models import (
 )
 from panoptes.mcp.present import DOCTOR_BYTES, GET_BYTES, LIST_BYTES, OVERVIEW_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.pipeline.scheduler import scheduled_interval
 from panoptes.store import digests as store_digests
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.stories import read_story, story_refs
@@ -76,7 +87,7 @@ MAX_DIGEST_ITEMS = 200
 _MAX_ID = 2**53
 _HOST_ORDER = {"unreachable": 0, "attention": 1, "not_read": 2, "healthy": 3, "off": 4}
 _CHECK_ORDER = {"fail": 0, "warn": 1, "ok": 2}
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 Id = Annotated[StrictInt, Field(ge=1, le=_MAX_ID)]
 _READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -84,6 +95,10 @@ _READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+
+def _choice(model: type[BaseModel], field: str) -> Any:
+    return model.model_fields[field].annotation
 
 
 def _not_found(what: str) -> Refusal:
@@ -104,10 +119,13 @@ class OverviewArguments(_Arguments):
     host: Id | None = None
 
 
-def _need_line(need: Need, stories: Mapping[int, Any]) -> NeedLine:
+def _need_line(need: Need, stories: Mapping[int, Any]) -> NeedLine | None:
+    reason = _known(need.reason, _choice(NeedLine, "reason"))
+    if reason is None:
+        return None
     story = None if need.issue_id is None else stories.get(need.issue_id)
     return NeedLine(
-        reason=need.reason,  # type: ignore[arg-type]
+        reason=reason,
         issue_id=need.issue_id,
         story_id=None if story is None else story.id,
         host_id=need.source.id,
@@ -144,19 +162,21 @@ async def overview(call: ToolCall) -> Result:
         told = [need.issue_id for need in found.first if need.issue_id is not None]
         stories = await story_refs(conn, told, now_ms=call.now_ms)
     hosts = sorted(found.hosts, key=lambda host: (_HOST_ORDER.get(host.state, 5), host.id))
+    top = [line for need in found.first if (line := _need_line(need, stories)) is not None]
     return Overview(
-        state=found.state,  # type: ignore[arg-type]
+        # Worked out by the hub, never stored, so always one of the contract's.
+        state=cast(HubState, found.state),
         needs=found.needs,
         open=found.open_issues,
         by_severity=_by_severity(found.by_severity),
         maintenance=found.maintenance,
-        top=[_need_line(need, stories) for need in found.first],
+        top=top,
         last_run_ms=found.last_run_ms,
         next_run_ms=found.next_run_ms,
         hosts=[
             HostLine(
                 id=host.id,
-                state=host.state,  # type: ignore[arg-type]
+                state=cast(HostState, host.state),
                 last_read_ms=host.last_read_ms,
                 open=host.open_issues,
                 untrusted=Named(name=host.name),
@@ -181,14 +201,18 @@ class ListArguments(_Arguments):
     cursor: Annotated[StrictStr, Field(pattern=r"^[1-9][0-9]{0,15}$")] | None = None
 
 
-def _issue_line(row: IssueRow) -> IssueLine:
+def _issue_line(row: IssueRow) -> IssueLine | None:
+    kind, status = _known(row.kind, _choice(IssueLine, "kind")), _known(row.status, IssueStatus)
+    # Stored by a Panoptes that knew more kinds or states than this one: left out, never sent.
+    if kind is None or status is None:
+        return None
     return IssueLine(
         id=row.id,
         host_id=row.source.id,
         stream_id=None if row.stream is None else row.stream.id,
-        kind=row.kind,  # type: ignore[arg-type]
-        severity=_known(row.severity, IssueLine.model_fields["severity"].annotation),
-        status=row.status,  # type: ignore[arg-type]
+        kind=kind,
+        severity=_known(row.severity, _choice(IssueLine, "severity")),
+        status=status,
         first_seen_ms=row.first_seen_ms,
         last_seen_ms=row.last_seen_ms,
         count=row.count,
@@ -218,11 +242,20 @@ async def issues(call: ToolCall) -> Result:
             limit=args.limit,
             before_id=before,
             with_totals=False,
+            with_detail=False,
             **filters,
         )
         matched = await count_issues(conn, before_id=before, **filters)
-    rows = [_issue_line(row) for row in page.issues]
+    rows = [line for row in page.issues if (line := _issue_line(row)) is not None]
     return IssueList(issues=rows, omitted=max(0, matched - len(rows)))
+
+
+def _list_target(args: ListArguments) -> str | None:
+    # The ids it was narrowed to; the other filters are choices, not targets.
+    parts = [
+        f"{name}:{value}" for name, value in (("host", args.host), ("stream", args.stream)) if value
+    ]
+    return "+".join(parts) or None
 
 
 # --- get ---------------------------------------------------------------------------------------
@@ -233,14 +266,16 @@ class GetArguments(_Arguments):
     # A digest is also found by `latest` or by the day it is dated, `YYYY-MM-DD`.
     id: StrictInt | StrictStr
 
-    @model_validator(mode="after")
-    def _id_fits_kind(self) -> GetArguments:
-        if isinstance(self.id, int):
-            if not 1 <= self.id <= _MAX_ID:
+    @field_validator("id")
+    @classmethod
+    def _id_fits_kind(cls, value: int | str, info: ValidationInfo) -> int | str:
+        # On the field, so that a refusal names `id` rather than the arguments as a whole.
+        if isinstance(value, int):
+            if not 1 <= value <= _MAX_ID:
                 raise ValueError("id")
-        elif self.kind != "digest" or not (self.id == "latest" or _day(self.id) is not None):
+        elif info.data.get("kind") != "digest" or not (value == "latest" or _day(value)):
             raise ValueError("id")
-        return self
+        return value
 
 
 def _day(text: str) -> date | None:
@@ -273,8 +308,8 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         id=row.id,
         host_id=row.source.id,
         stream_id=None if row.stream is None else row.stream.id,
-        issue_kind=row.kind,  # type: ignore[arg-type]
-        status=row.status,  # type: ignore[arg-type]
+        issue_kind=_known(row.kind, _choice(IssueDetail, "issue_kind")),
+        status=_known(row.status, IssueStatus),
         severity=_known(row.severity, severities),
         level=row.level,
         hard_rule=row.hard_rule,
@@ -304,17 +339,19 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
     )
 
 
-async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> Result:
+async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> tuple[Result, list[str]]:
+    """The story, and every host's name it holds, those of members past the cut too."""
     view = await read_story(conn, story_id, now_ms=call.now_ms)
     if view is None:
-        return _not_found(f"story {story_id}")
-    groups = StoryMember.model_fields["group"].annotation
+        return _not_found(f"story {story_id}"), []
+    groups = _choice(StoryMember, "group")
+    joined = _choice(StoryMember, "joined_by")
     members = [
         StoryMember(
             issue_id=member.issue_id,
             host_id=member.source["id"],
             stream_id=None if member.stream is None else member.stream["id"],
-            joined_by=member.joined_by,  # type: ignore[arg-type]
+            joined_by=joined_by,
             onset_ms=member.onset_ms,
             last_seen_ms=member.last_seen_ms,
             group=_known(member.bucket, groups),
@@ -325,8 +362,9 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> Result
             ),
         )
         for member in view.members[:MAX_MEMBERS]
+        if (joined_by := _known(member.joined_by, joined)) is not None
     ]
-    return StoryDetail(
+    detail = StoryDetail(
         id=view.id,
         began_ms=view.began_ms,
         resolved_ms=view.resolved_ms,
@@ -337,6 +375,7 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> Result
             title=view.title, cause=_text(view.cause), hosts=view.hosts[:MAX_STORY_HOSTS]
         ),
     )
+    return detail, [*view.hosts, *(m.source["name"] for m in view.members)]
 
 
 def _digest_entry(item: Mapping[str, Any]) -> DigestEntry | None:
@@ -361,7 +400,19 @@ def _digest_entry(item: Mapping[str, Any]) -> DigestEntry | None:
     )
 
 
-async def _digest(conn: AsyncConnection, wanted: int | str) -> Result:
+def _stored_names(items: Sequence[Any]) -> list[str]:
+    """Every host's and stream's name the digest's items hold, those left out or unreadable too,
+    so that Strict hides them in the text of those shown."""
+    return [
+        name
+        for item in items
+        if isinstance(item, Mapping)
+        for name in (item.get("source"), item.get("stream"))
+        if isinstance(name, str) and name
+    ]
+
+
+async def _digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list[str]]:
     if isinstance(wanted, int):
         found = await store_digests.get_digest(conn, wanted)
     elif wanted == "latest":
@@ -371,7 +422,7 @@ async def _digest(conn: AsyncConnection, wanted: int | str) -> Result:
         day = _day(wanted)
         found = None if day is None else await store_digests.digest_on(conn, day, zone)
     if found is None:
-        return _not_found("such digest" if wanted == "latest" else f"digest {wanted}")
+        return _not_found("such digest" if wanted == "latest" else f"digest {wanted}"), []
     read = [_digest_entry(item) for item in found.items[:MAX_DIGEST_ITEMS]]
     entries = [entry for entry in read if entry is not None]
     summary = found.summary or {}
@@ -380,7 +431,7 @@ async def _digest(conn: AsyncConnection, wanted: int | str) -> Result:
         period_start_ms=found.row.period_start_ms,
         period_end_ms=found.row.period_end_ms,
         created_ms=found.row.created_ms,
-        digest_kind=found.row.kind,  # type: ignore[arg-type]
+        digest_kind=_known(found.row.kind, _choice(DigestDetail, "digest_kind")),
         delivered=found.row.delivered,
         items=entries,
         omitted=len(found.items) - len(entries),
@@ -394,19 +445,23 @@ async def _digest(conn: AsyncConnection, wanted: int | str) -> Result:
             if summary
             else None
         ),
-    )
+    ), _stored_names(found.items)
 
 
 async def get(call: ToolCall) -> Result:
     args = cast(GetArguments, call.arguments)
     async with call.state.engine.connect() as conn:
         if args.kind == "digest":
-            return await _digest(conn, args.id)
+            result, names = await _digest(conn, args.id)
+            call.names.extend(names)
+            return result
         # The validator holds an issue's and a story's id to a whole number.
         wanted = cast(int, args.id)
         if args.kind == "issue":
             return await _issue(conn, call, wanted)
-        return await _story(conn, call, wanted)
+        result, names = await _story(conn, call, wanted)
+        call.names.extend(names)
+        return result
 
 
 def _get_target(args: GetArguments) -> str:
@@ -427,8 +482,11 @@ async def doctor(call: ToolCall) -> Result:
     snapshot: DoctorSnapshot = call.state.doctor
     checks, made_ms = await snapshot.checks(call.now_ms)
     ordered: Sequence[Check] = sorted(checks, key=lambda check: _CHECK_ORDER[check.status])
+    failed = sum(check.status == "fail" for check in checks)
     return Doctor(
-        ok=all(check.status != "fail" for check in checks),
+        ok=not failed,
+        failed=failed,
+        warned=sum(check.status == "warn" for check in checks),
         checked_ms=made_ms,
         checks=[_check(check) for check in ordered],
     )
@@ -446,7 +504,7 @@ READ_TOOLS = (
             "What needs attention now, in one call: open counts by severity, the first three "
             "things to look at with their ids, and each host's state. Optionally for one host."
         ),
-        input_schema={"type": "object", "properties": {"host": _ID}},
+        input_schema={"type": "object", "properties": {"host": _ID}, "additionalProperties": False},
         annotations=_READ_ONLY,
         results=(Overview,),
         budget=OVERVIEW_BYTES,
@@ -473,12 +531,14 @@ READ_TOOLS = (
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT},
                 "cursor": {"type": "string"},
             },
+            "additionalProperties": False,
         },
         annotations=_READ_ONLY,
         results=(IssueList,),
         budget=LIST_BYTES,
         handler=issues,
         arguments=ListArguments,
+        target=_list_target,
     ),
     ToolSpec(
         name="get",
@@ -494,6 +554,7 @@ READ_TOOLS = (
                 "id": {"type": ["integer", "string"]},
             },
             "required": ["kind", "id"],
+            "additionalProperties": False,
         },
         annotations=_READ_ONLY,
         results=(IssueDetail, StoryDetail, DigestDetail),
@@ -509,7 +570,7 @@ READ_TOOLS = (
             "The hub's own checks and how to fix what fails; sources and model providers are "
             "probed at most once in five minutes, otherwise the last checks are given."
         ),
-        input_schema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
         results=(Doctor,),
         budget=DOCTOR_BYTES,

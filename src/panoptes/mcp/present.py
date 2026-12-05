@@ -12,6 +12,7 @@ whole items and says how many it left out; an item alone over the budget, or a r
 list to cut, has its longest texts cut short and says so.
 """
 
+import dataclasses
 import itertools
 import json
 import math
@@ -27,8 +28,10 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from panoptes.auth.grants import Privacy
-from panoptes.mcp.aliases import Aliases
+from panoptes.mcp import models
+from panoptes.mcp.aliases import Aliases, Names
 from panoptes.mcp.models import (
+    HiddenName,
     Item,
     OpaqueText,
     Origin,
@@ -125,6 +128,8 @@ class Presentation:
     aliases: Aliases
     known_names: Collection[str]
     budget: int
+    # Hidden only as words of their own; `known_names` are hidden wherever they run into others.
+    stream_names: Collection[str] = ()
 
     @property
     def privacy(self) -> Privacy:
@@ -139,12 +144,25 @@ class Presentation:
             text = self.aliases.hide(text, self._names)
         return text
 
+    def name(self, value: str) -> str:
+        """A host's or stream's name as a program may see it: whole as the grant's alias under
+        Strict, whether or not the hub still knows the name, and as outside text otherwise."""
+        if self.privacy != "strict":
+            return self.clean(value)
+        stripped = strip_controls(value)
+        return self.aliases.name(stripped) if stripped else ""
+
     @cached_property
-    def _names(self) -> tuple[str, ...]:
+    def _names(self) -> Names:
         # Stripped as the text is, or a name holding a character the text loses (a variation
         # selector after an emoji) would never be found in it; one stripped to nothing is gone.
-        stripped = (strip_controls(name) for name in self.known_names)
-        return tuple(name for name in stripped if name)
+        # Prepared once, since a hub may hold thousands of streams and a result many texts.
+        return Names(map(strip_controls, self.known_names), map(strip_controls, self.stream_names))
+
+
+# The modules whose models a reply may be made of: the contract alone, so that a subclass made
+# elsewhere cannot add to what is sent.
+CONTRACTS = frozenset({models.__name__})
 
 
 class OverBudget(Exception):
@@ -155,7 +173,19 @@ class OverBudget(Exception):
 def present(model: Result, ctx: Presentation) -> CallToolResult:
     """The reply a program is sent for `model`, handled and within its budget: a refusal within
     the error budget and marked as an error, whatever the tool's own budget is."""
+    if type(model).__module__ not in CONTRACTS:
+        raise TypeError(f"{type(model).__name__} is not a result of the contract.")
     refused = isinstance(model, Refusal)
+    if ctx.privacy == "strict":
+        # Every name the result marks is hidden in its free text too, the names of hosts the hub
+        # no longer knows among them, and before any cut, so that a name cut from its own field
+        # is still found in a title.
+        hosts, streams = _marked_names(model)
+        ctx = dataclasses.replace(
+            ctx,
+            known_names=[*ctx.known_names, *hosts],
+            stream_names=[*ctx.stream_names, *streams],
+        )
     structured, summary = _present(model, ctx, ERROR_BYTES if refused else ctx.budget)
     return CallToolResult(
         content=[TextContent(type="text", text=summary)],
@@ -288,7 +318,9 @@ def _handled[M: BaseModel](model: M, ctx: Presentation) -> M:
         return cleaned if together == apart else REDACTED
 
     def group(value: Untrusted) -> Untrusted:
-        return _group_texts(value, ctx.clean, lambda key, _index: _key(ctx.clean(key)), pair)
+        return _group_texts(
+            value, ctx.clean, lambda key, _index: _key(ctx.clean(key)), pair, ctx.name
+        )
 
     return cast(M, _rebuild(model, group, _own_words, ctx.clean))
 
@@ -369,32 +401,86 @@ def _group_texts(
     text: Callable[[str], str],
     key: Callable[[str, int], str],
     pair: Callable[[str, str, str], str] | None = None,
+    name: Callable[[str], str] | None = None,
 ) -> Untrusted:
-    def texts(value: Any) -> Any:
+    """`group` with each text passed through `text`, or through `name` for a field marked as a
+    name, each key through `key` and each text under a key judged with it by `pair`."""
+
+    def texts(value: Any, each: Callable[[str], str]) -> Any:
         if isinstance(value, str):
-            return text(value)
+            return each(value)
         if isinstance(value, list | tuple):
-            return type(value)(texts(item) for item in value)
+            return type(value)(texts(item, each) for item in value)
         if isinstance(value, dict):
             mapped: dict[str, Any] = {}
-            for index, (name, item) in enumerate(value.items()):
-                label = key(name, index)
+            for index, (label_of, item) in enumerate(value.items()):
+                label = key(label_of, index)
                 # Two keys that read the same once handled, both redacted say, are both kept.
                 while label in mapped:
                     label = f"{label} ({index})"
-                kept = texts(item)
+                kept = texts(item, each)
                 if pair is not None:
-                    kept = _paired(name, item, kept, pair)
+                    kept = _paired(label_of, item, kept, pair)
                 mapped[label] = kept
             return mapped
         return value
 
-    fields = [name for name in type(group).model_fields if name != "origin"]
-    update = {name: texts(getattr(group, name)) for name in fields}
+    update = {}
+    for field_name, field in type(group).model_fields.items():
+        if field_name == "origin":
+            continue
+        each = name if name is not None and _name_kind(field) is not None else text
+        update[field_name] = texts(getattr(group, field_name), each)
     # Neither cleaned nor cut, so only one of the contract's own words is kept.
     if group.origin not in _ORIGINS:
         update["origin"] = None
     return group.model_copy(update=update)
+
+
+def _name_kind(field: FieldInfo) -> str | None:
+    def found(annotation: Any) -> str | None:
+        if get_origin(annotation) is Annotated:
+            for mark in annotation.__metadata__:
+                if isinstance(mark, HiddenName):
+                    return mark.kind
+        for arg in get_args(annotation):
+            if (kind := found(arg)) is not None:
+                return kind
+        return None
+
+    for mark in field.metadata:
+        if isinstance(mark, HiddenName):
+            return mark.kind
+    return found(field.annotation)
+
+
+def _marked_names(value: Any) -> tuple[list[str], list[str]]:
+    """Every host's and every stream's name `value` marks, anywhere in it."""
+    hosts: list[str] = []
+    streams: list[str] = []
+
+    def walk(item: Any) -> None:
+        if isinstance(item, Untrusted):
+            for field_name, field in type(item).model_fields.items():
+                kind = _name_kind(field)
+                if kind is None:
+                    continue
+                held = getattr(item, field_name)
+                for text in held if isinstance(held, list | tuple) else [held]:
+                    if isinstance(text, str):
+                        (hosts if kind == "host" else streams).append(text)
+        elif isinstance(item, BaseModel):
+            for field_name in type(item).model_fields:
+                walk(getattr(item, field_name))
+        elif isinstance(item, list | tuple):
+            for part in item:
+                walk(part)
+        elif isinstance(item, dict):
+            for part in item.values():
+                walk(part)
+
+    walk(value)
+    return hosts, streams
 
 
 def _paired(key: str, raw: Any, kept: Any, pair: Callable[[str, str, str], str]) -> Any:

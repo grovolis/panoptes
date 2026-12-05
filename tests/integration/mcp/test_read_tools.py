@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 from mcp.client import Client
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS, CallToolResult, TextContent
+from mcp.types import CallToolResult, TextContent
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
@@ -106,6 +106,16 @@ async def answer(
     structured, summary = parts(result)
     assert size_of(structured, summary) <= (ERROR_BYTES if result.is_error else BUDGETS[tool])
     assert len(summary) < 300
+    return structured, summary
+
+
+async def refused(
+    client: Reader, tool: str, arguments: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    result = await client.call_tool(tool, arguments)
+    assert result.is_error
+    structured, summary = parts(result)
+    assert size_of(structured, summary) <= ERROR_BYTES
     return structured, summary
 
 
@@ -251,10 +261,19 @@ async def test_list_issues_gives_ten_by_default_and_twenty_five_at_most(
     assert "30 more" in summary
     structured, _ = await answer(reader, "list_issues", limit=25)
     assert len(structured["issues"]) == 25
-    for wrong in ({"limit": 26}, {"limit": 0}, {"cursor": "abc"}, {"cursor": "-1"}, {"host": "1"}):
-        with pytest.raises(MCPError) as raised:
-            await reader.call_tool("list_issues", wrong)
-        assert raised.value.error.code == INVALID_PARAMS
+    for wrong, named in (
+        ({"limit": 26}, "limit"),
+        ({"limit": 0}, "limit"),
+        ({"cursor": "abc"}, "cursor"),
+        ({"cursor": "-1"}, "cursor"),
+        ({"host": "1"}, "host"),
+    ):
+        structured, summary = await refused(reader, "list_issues", wrong)
+        assert structured["code"] == "invalid"
+        assert (
+            summary
+            == f"For list_issues, {named} is not valid. Its input schema says what it takes."
+        )
 
 
 async def test_list_issues_pages_across_a_budget_cut_without_skipping_a_row(
@@ -410,17 +429,24 @@ async def test_get_refuses_what_is_not_there_and_ids_that_do_not_fit(reader: Rea
         result = await reader.call_tool("get", {"kind": kind, "id": wanted})
         assert result.is_error
         assert parts(result)[0]["code"] == "not_found"
-    for wrong in (
-        {"kind": "issue", "id": "latest"},
-        {"kind": "issue", "id": 0},
-        {"kind": "digest", "id": "2027-02-30"},
-        {"kind": "digest", "id": "yesterday"},
-        {"kind": "host", "id": 1},
-        {"kind": "issue"},
+    for wrong, named in (
+        ({"kind": "issue", "id": "latest"}, "id"),
+        ({"kind": "issue", "id": 0}, "id"),
+        ({"kind": "digest", "id": "2027-02-30"}, "id"),
+        ({"kind": "digest", "id": "yesterday"}, "id"),
+        # Digits of another script are not a date, though Python reads them as digits.
+        ({"kind": "digest", "id": "\u0662\u0660\u0662\u0667-\u0660\u0661-\u0661\u0665"}, "id"),
+        ({"kind": "host", "id": 1}, "kind"),
+        ({"kind": "host", "id": "latest"}, "id, kind"),
+        ({"kind": "issue"}, "id"),
     ):
-        with pytest.raises(MCPError) as raised:
-            await reader.call_tool("get", wrong)
-        assert raised.value.error.code == INVALID_PARAMS
+        structured, summary = await refused(reader, "get", wrong)
+        assert structured["code"] == "invalid"
+        verb = "are" if "," in named else "is"
+        assert summary == f"For get, {named} {verb} not valid. Its input schema says what it takes."
+    # A day at the edge of the calendar is a day no digest ends on.
+    far = await reader.call_tool("get", {"kind": "digest", "id": "9999-12-31"})
+    assert parts(far)[0]["code"] == "not_found"
 
 
 async def a_story(seed: Seed, members: list[int], **values: Any) -> int:
@@ -555,7 +581,8 @@ async def test_doctor_probes_once_for_callers_at_once_and_then_every_five_minute
         assert structured["checked_ms"] == clock.now_ms
         # Failures first.
         assert [check["status"] for check in structured["checks"]] == ["fail", "ok"]
-        assert summary == "1 failed, 0 warn: 2 checks."
+        assert summary == "1 failed and 0 warned of 2 checks."
+        assert (structured["failed"], structured["warned"]) == (1, 0)
         clock.now_ms += PROBE_EVERY_MS - 1
         await one.call_tool("doctor", {})
         assert probe.runs == 1
@@ -565,12 +592,16 @@ async def test_doctor_probes_once_for_callers_at_once_and_then_every_five_minute
 
 
 async def test_doctor_cuts_many_checks_within_its_budget(mcp_app: FastAPI, reader: Reader) -> None:
-    checks = [Check(f"source {n}", "ok", "s" * 200, "f" * 100) for n in range(40)]
+    checks = [
+        Check(f"source {n}", "ok" if n % 2 else "fail", "s" * 200, "f" * 100) for n in range(40)
+    ]
     mcp_app.state.doctor = DoctorSnapshot(Probe([*checks, Check("database", "fail", "broken")]))
     structured, summary = await answer(reader, "doctor")
     assert structured["checks"][0]["status"] == "fail"
     assert structured["omitted"] > 0
-    assert summary.endswith("41 checks.")
+    # Counted over every check, those cut included.
+    assert (structured["failed"], structured["warned"]) == (21, 0)
+    assert summary == "21 failed and 0 warned of 41 checks."
 
 
 async def test_doctor_runs_the_hub_s_own_checks(reader: Reader) -> None:
@@ -712,3 +743,152 @@ async def test_no_sentinel_leaves_untrusted_and_strict_hides_every_name(
     else:
         for name in NAMES:
             assert name not in whole
+
+
+# --- after review ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("level", ["strict-grant", "strict-hub"])
+async def test_a_digest_s_stored_names_are_hidden_though_no_source_holds_them(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, level: str
+) -> None:
+    gone, old, unread, past = "goneboxzq", "oldstreamzq", "unparsedzq", "pastthecutzq"
+    told = f"{gone}/{old} broke; {unread} and {past} too"
+    item = {
+        "issue_id": 1,
+        "title": told,
+        "source": gone,
+        "stream": old,
+        "category": "new",
+        "count": 1,
+        "summary": told,
+    }
+    filler = [{**item, "source": "filler", "stream": None}] * 200
+    await Seed(engine, clock.now_ms).insert(
+        schema.digests,
+        period_start_ms=clock.now_ms - DAY,
+        period_end_ms=clock.now_ms,
+        created_ms=clock.now_ms,
+        kind="summary",
+        summary={"broke": told, "still_broken": "", "can_wait": ""},
+        items=[item, {"source": unread}, *filler, {**item, "source": past}],
+        counts={},
+    )
+    if level == "strict-hub":
+        async with engine.begin() as conn:
+            await set_model_settings(conn, {"privacy": "strict"}, box=box)
+    privacy: Privacy = "strict" if level == "strict-grant" else "standard"
+    async with connect(mcp_app, await token_for(engine, clock, privacy=privacy)) as client:
+        structured, summary = await answer(client, "get", kind="digest", id="latest")
+    whole = json.dumps(structured) + summary
+    for name in (gone, old, unread, past):
+        assert name not in whole
+    entry = structured["items"][0]["untrusted"]
+    # One alias for each name, in its own field and in the text alike.
+    assert entry["title"].startswith(f"{entry['host']}/{entry['stream']} broke")
+    assert structured["untrusted"]["broke"] == entry["title"]
+
+
+async def test_every_stream_s_name_is_hidden_however_many_the_hub_has(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    template = await seed.stream(nas, "aaa-first")
+    async with engine.connect() as conn:
+        row = dict(
+            (await conn.execute(sa.select(schema.streams).where(schema.streams.c.id == template)))
+            .mappings()
+            .one()
+        )
+    row.pop("id")
+    names = [f"svc{n:04d}" for n in range(1_001)] + ["zzlastzq"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.streams), [{**row, "key": f"name:{n}", "name": n} for n in names]
+        )
+    await seed.issue(nas, None, "zzlastzq stopped after svc0007 did")
+    token = await token_for(engine, clock, privacy="strict")
+    async with connect(mcp_app, token) as client:
+        structured, _ = await answer(client, "list_issues")
+    title = structured["issues"][0]["untrusted"]["title"]
+    assert "zzlastzq" not in title and "svc0007" not in title
+    assert title.endswith(" did")
+
+
+async def test_a_doctor_probe_that_fails_is_told_and_kept_for_its_while(
+    mcp_app: FastAPI, reader: Reader, clock: Clock
+) -> None:
+    runs = []
+
+    async def failing(_now_ms: int) -> list[Check]:
+        runs.append(1)
+        raise RuntimeError("zq could not list")
+
+    mcp_app.state.doctor = DoctorSnapshot(failing)
+    structured, _ = await answer(reader, "doctor")
+    assert structured["ok"] is False
+    assert [c["untrusted"]["name"] for c in structured["checks"]] == ["doctor"]
+    assert "zq" not in json.dumps(structured)
+    clock.now_ms += PROBE_EVERY_MS - 1
+    await answer(reader, "doctor")
+    assert len(runs) == 1
+
+
+async def test_a_caller_that_goes_away_leaves_the_checks_to_finish_for_the_next() -> None:
+    probe = Probe([Check("database", "ok", "Fine.")])
+    snapshot = DoctorSnapshot(probe)
+    first = asyncio.create_task(snapshot.checks(1_000))
+    await asyncio.sleep(0.01)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    checks, made_ms = await snapshot.checks(2_000)
+    assert probe.runs == 1
+    assert made_ms == 1_000
+    assert [check.name for check in checks] == ["database"]
+
+
+async def test_overview_words_one_need_and_a_host_switched_off(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    off = await seed.source("off", enabled=False)
+    await seed.issue(nas, None, "one", status="new", severity="alert")
+    await seed.run(clock.now_ms - MIN)
+    _, summary = await answer(reader, "overview")
+    assert summary.startswith("1 thing needs attention; 1 issue open.")
+    _, summary = await answer(reader, "overview", host=off)
+    assert summary == "The host is switched off, so nothing on it is watched."
+
+
+async def test_a_row_stored_with_a_state_this_version_does_not_know_is_left_out(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    known = await seed.issue(nas, None, "known")
+    await seed.issue(nas, None, "from the future", status="snoozed")
+    structured, _ = await answer(reader, "list_issues", status="all")
+    assert [row["id"] for row in structured["issues"]] == [known]
+    assert structured["omitted"] == 1
+
+
+async def test_a_filtered_list_is_recorded_with_what_it_was_narrowed_to(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    await reader.call_tool("list_issues", {"host": nas, "stream": web, "status": "all"})
+    await reader.call_tool("list_issues", {"stream": web})
+    async with engine.connect() as conn:
+        targets = list(
+            (
+                await conn.execute(
+                    sa.select(schema.mcp_audit.c.target).order_by(schema.mcp_audit.c.id)
+                )
+            ).scalars()
+        )
+    assert targets == [f"host:{nas}+stream:{web}", f"stream:{web}"]

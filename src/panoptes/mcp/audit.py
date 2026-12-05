@@ -12,13 +12,17 @@ from panoptes.mcp.present import size_of
 from panoptes.store.audit import Entry, record
 from panoptes.store.grants import Grant
 
-__all__ = ["UNKNOWN_TOOL", "Outcome", "audit"]
+__all__ = ["AT_THE_GATE", "UNKNOWN_TOOL", "Outcome", "audit"]
 
 # `invalid` for arguments a tool's own model refused, `unknown` for a tool that does not exist,
 # `failed` for a tool that raised: none of them has a refusal's code.
 Outcome = Literal["ok", "refused", "invalid", "unknown", "failed"]
 # In place of the name a program asked for, which is its own text.
 UNKNOWN_TOOL = "unknown"
+# In place of a tool for a request the gate refused before its body, and so its tool, was read.
+AT_THE_GATE = "mcp"
+# Their calls say least of what a program did, so the record lets them go first when full.
+READS = frozenset({"overview", "list_issues", "get", "doctor"})
 _CODES = frozenset(get_args(ErrorCode))
 
 
@@ -31,7 +35,9 @@ async def audit(
     now_ms: int,
     target: str | None = None,
     result: CallToolResult | None = None,
+    code: ErrorCode | None = None,
 ) -> None:
+    """`code` is a refusal's when there is no result to read it from, as for the gate's."""
     async with engine.begin() as conn:
         await record(
             conn,
@@ -41,9 +47,10 @@ async def audit(
                 target=_target(target),
                 result_bytes=None if result is None else _size(result),
                 outcome=outcome,
-                error_code=None if result is None else _code(result),
+                error_code=code if result is None else _code(result),
                 at_ms=now_ms,
             ),
+            reads=READS,
         )
 
 

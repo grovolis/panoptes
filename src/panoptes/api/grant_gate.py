@@ -29,6 +29,7 @@ from panoptes.api.guard import (
 from panoptes.auth.grants import Audience
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import SESSION_COOKIE
+from panoptes.mcp.audit import AT_THE_GATE, audit
 from panoptes.store.grants import Grant, grant_for_bearer
 
 __all__ = ["CALLS_PER_MINUTE", "MAX_BODY_BYTES", "GrantGate", "GrantRates", "capped"]
@@ -184,6 +185,15 @@ class GrantGate:
         if wait_ms:
             # Rounded up, so that a program waiting as told is admitted.
             headers = {"retry-after": str(-(-wait_ms // 1000))}
+            # Recorded, since the grant is known: the gate's other refusals come before one is.
+            await audit(
+                scope["app"].state.engine,
+                grant=grant,
+                tool=AT_THE_GATE,
+                outcome="refused",
+                now_ms=now_ms,
+                code="busy",
+            )
             await refuse(429, TOO_MANY, headers=headers)(scope, receive, send)
             return
         scope.setdefault("state", {})["grant"] = grant

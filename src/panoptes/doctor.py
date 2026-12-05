@@ -121,25 +121,48 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
 PROBE_EVERY_MS = 300_000
 
 
+# In place of the checks when making them failed, so that the next callers wait the same while.
+PROBE_FAILED = Check(
+    "doctor", "fail", "The checks could not be made.", "Look in the hub's log for why."
+)
+
+
 class DoctorSnapshot:
-    """The doctor's checks for the hub's own use, made by one caller at a time and kept for
-    `PROBE_EVERY_MS`: callers that arrive while the checks are being made wait for them rather
-    than make their own."""
+    """The doctor's checks for the hub's own use, made at most once in `PROBE_EVERY_MS`: callers
+    that arrive while the checks are being made wait for them rather than make their own, and a
+    caller that goes away leaves them to finish for the next."""
 
     def __init__(self, probe: Callable[[int], Awaitable[list[Check]]]) -> None:
         self._probe = probe
         self._lock = asyncio.Lock()
         self._checks: list[Check] = []
         self._made_ms: int | None = None
+        self._making: asyncio.Task[tuple[list[Check], int]] | None = None
 
     async def checks(self, now_ms: int) -> tuple[list[Check], int]:
         """The checks and when they were made."""
         async with self._lock:
             made = self._made_ms
-            if made is None or not 0 <= now_ms - made < PROBE_EVERY_MS:
-                self._checks = await self._probe(now_ms)
-                self._made_ms = made = now_ms
-            return list(self._checks), made
+            if made is not None and 0 <= now_ms - made < PROBE_EVERY_MS:
+                return list(self._checks), made
+            if self._making is None:
+                self._making = asyncio.create_task(self._make(now_ms))
+            making = self._making
+        # Shielded, so that a caller cancelled while waiting does not cancel the checks.
+        checks, made_ms = await asyncio.shield(making)
+        return list(checks), made_ms
+
+    async def _make(self, now_ms: int) -> tuple[list[Check], int]:
+        try:
+            checks = await self._probe(now_ms)
+        except Exception:
+            logger.exception("The doctor's checks could not be made.")
+            checks = [PROBE_FAILED]
+        finally:
+            self._making = None
+        # Kept even when they failed, so that a probe that fails does not run for every caller.
+        self._checks, self._made_ms = checks, now_ms
+        return checks, now_ms
 
 
 def render(checks: Sequence[Check]) -> str:

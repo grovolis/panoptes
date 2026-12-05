@@ -2,15 +2,19 @@
 target, result size and outcome, never with free text, so that the record itself carries nothing
 a program sent or a log said."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import case, delete, func, insert, select
+from sqlalchemy import and_, case, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import mcp_audit
 
 KEEP_MS = 90 * 86_400_000
 MAX_ROWS = 10_000
+# The newest refusals are kept whatever else comes, so that a program refused over and over is
+# still on the record however many calls follow.
+KEEP_REFUSALS = 1_000
 
 
 @dataclass(frozen=True)
@@ -24,10 +28,10 @@ class Entry:
     at_ms: int
 
 
-async def record(conn: AsyncConnection, entry: Entry) -> None:
-    """Keeps `entry`, then holds the record to its age and its ceiling: past the ceiling the
-    oldest refusals go first, since a program refused over and over is how the record would
-    otherwise push out the calls that did something."""
+async def record(conn: AsyncConnection, entry: Entry, *, reads: Collection[str] = ()) -> None:
+    """Keeps `entry`, then holds the record to its age and its ceiling. Past the ceiling the
+    oldest calls of the tools in `reads` go first, which say least, then the oldest other calls,
+    then the oldest refusals beyond the newest `KEEP_REFUSALS`; never the row just kept."""
     a = mcp_audit.c
     added = (
         await conn.execute(
@@ -48,11 +52,15 @@ async def record(conn: AsyncConnection, entry: Entry) -> None:
     over = (await conn.execute(select(func.count()).select_from(mcp_audit))).scalar_one() - MAX_ROWS
     if over <= 0:
         return
-    # Never the row just kept: it is the newest, and a full record of calls must still show it.
+    newest_refusals = (
+        select(a.id).where(a.outcome != "ok").order_by(a.id.desc()).limit(KEEP_REFUSALS)
+    )
+    called = a.outcome == "ok"
+    order = case((and_(called, a.tool.in_(list(reads))), 0), (called, 1), else_=2)
     oldest = (
         select(a.id)
-        .where(a.id != added)
-        .order_by(case((a.outcome == "ok", 1), else_=0), a.id)
+        .where(a.id != added, a.id.not_in(newest_refusals))
+        .order_by(order, a.id)
         .limit(over)
     )
     await conn.execute(delete(mcp_audit).where(a.id.in_(oldest)))

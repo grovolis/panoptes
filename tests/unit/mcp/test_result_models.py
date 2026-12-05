@@ -32,6 +32,8 @@ from pydantic import (
 
 from panoptes.mcp import models
 from panoptes.mcp.models import (
+    HiddenName,
+    HostName,
     Item,
     Opaque,
     OpaqueText,
@@ -58,7 +60,7 @@ def _own(annotation: Any) -> bool:
 def _known(mark: object) -> bool:
     """Metadata the walk knows: the two marks and the check that holds an opaque value. Anything
     else (a serialiser above all) could change what reaches the JSON."""
-    if isinstance(mark, _MARKS):
+    if isinstance(mark, (*_MARKS, HiddenName)):
         return True
     return isinstance(mark, AfterValidator) and mark.func is check_opaque
 
@@ -74,10 +76,14 @@ def _unknown_metadata(annotation: Any, where: str) -> list[str]:
 
 
 def _text_only(annotation: Any) -> bool:
-    """Whether a field of a group holds only text: str, or lists and mappings of it."""
+    """Whether a field of a group holds only text: str, a name marked to be hidden, or lists and
+    mappings of them."""
     if annotation is str or annotation is type(None):
         return True
     origin = get_origin(annotation)
+    if origin is Annotated:
+        marks = annotation.__metadata__
+        return get_args(annotation)[0] is str and all(isinstance(m, HiddenName) for m in marks)
     if origin is dict:
         key, value = get_args(annotation)
         return key is str and _text_only(value)
@@ -112,7 +118,7 @@ def violations(model: type[BaseModel], seen: set[type[BaseModel]] | None = None)
         if not all(map(_known, field.metadata)):
             found.append(f"{where} carries metadata the walk does not know")
         found.extend(_unknown_metadata(annotation, where))
-        if any(isinstance(mark, _MARKS) for mark in field.metadata):
+        if any(isinstance(mark, (*_MARKS, HiddenName)) for mark in field.metadata):
             annotation = Annotated[annotation, *field.metadata]
         if issubclass(model, Untrusted):
             if name == "origin":
@@ -242,6 +248,23 @@ class _NotItems(Result):
 
 class _PlainText(Result):
     title: str
+
+
+class _NameOutside(Result):
+    host: HostName
+
+
+class _NamedGroup(Untrusted):
+    host: HostName
+    hosts: list[HostName]
+    stream: HostName | None = None
+
+
+class _GoodNames(Result):
+    untrusted: _NamedGroup
+
+    def summary(self) -> str:
+        return ""
 
 
 class _OptionalText(Result):
@@ -418,12 +441,14 @@ class _OwnOrigin(Untrusted):
 def test_the_walk_passes_what_it_knows() -> None:
     assert violations(_Good) == []
     assert violations(_GoodList) == []
+    assert violations(_GoodNames) == []
 
 
 @pytest.mark.parametrize(
     "model",
     [
         _PlainText,
+        _NameOutside,
         _OptionalText,
         _TextList,
         _TextKeys,

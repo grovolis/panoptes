@@ -7,7 +7,7 @@ since the SDK leaves them unchecked for clients of the initialize handshake.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mcp.types import ToolAnnotations
@@ -27,12 +27,14 @@ class NoArguments(BaseModel):
 @dataclass(frozen=True)
 class ToolCall:
     """One call of a tool: whose it is, what it was given once its model read it, the hub it runs
-    in and the hub's time when it was made."""
+    in and the hub's time when it was made. A tool adds to `names` the hosts' and streams' names
+    it read that its result does not mark, so that Strict hides them in its text too."""
 
     grant: Grant
     arguments: Any
     state: State
     now_ms: int
+    names: list[str] = field(default_factory=list)
 
 
 Handler = Callable[[ToolCall], Awaitable[Result]]

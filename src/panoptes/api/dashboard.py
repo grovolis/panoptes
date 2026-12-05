@@ -7,16 +7,15 @@ import dataclasses
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
-from starlette.datastructures import State
 
 from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
+from panoptes.pipeline.scheduler import scheduled_interval
 from panoptes.store.activity import HOURS
 from panoptes.store.history import MAX_WEEK_HOURS, sent_by_hour, volume_by_source
 from panoptes.store.notify import get_notification_settings
-from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import read_dashboard, read_timeline
 
 DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
@@ -29,15 +28,6 @@ router = APIRouter()
 
 async def current_interval(request: Request, conn: AsyncConnection) -> int:
     return await scheduled_interval(request.app.state, conn)
-
-
-async def scheduled_interval(state: State, conn: AsyncConnection) -> int:
-    """The interval the schedule is sleeping for, which may be the one before a change that it
-    has not read yet; the setting when no schedule runs."""
-    scheduler = getattr(state, "scheduler", None)
-    if scheduler is None:
-        return (await get_pipeline_settings(conn)).interval_seconds
-    return int(scheduler.interval_seconds)
 
 
 @router.get("/api/dashboard")

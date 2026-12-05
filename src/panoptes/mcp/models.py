@@ -17,7 +17,7 @@ from typing import Annotated, Any, ClassVar, Literal, Self
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Origin = Literal["log", "source", "model", "owner", "client", "assistant"]
-ErrorCode = Literal["stale", "over_cap", "budget_spent", "scope", "not_found", "busy"]
+ErrorCode = Literal["stale", "over_cap", "budget_spent", "scope", "not_found", "busy", "invalid"]
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,14 @@ class OpaqueText:
 class OwnSentence:
     """Marks a sentence Panoptes wrote, which may name a host or quote an id: cleaned and hidden
     under Strict as the summary is."""
+
+
+@dataclass(frozen=True)
+class HiddenName:
+    """Marks a host's (`host`) or a stream's (`stream`) name inside an untrusted group: under
+    Strict it is replaced whole by the grant's alias, whether or not the hub still knows it."""
+
+    kind: Literal["host", "stream"]
 
 
 _OPAQUE = re.compile(r"[A-Za-z0-9._:+=/~-]{0,256}")
@@ -46,6 +54,8 @@ def check_opaque(value: str) -> str:
 
 Opaque = Annotated[str, OpaqueText(), AfterValidator(check_opaque)]
 Sentence = Annotated[str, OwnSentence()]
+HostName = Annotated[str, HiddenName("host")]
+StreamName = Annotated[str, HiddenName("stream")]
 
 
 def _unset(value: object) -> bool:
@@ -166,7 +176,7 @@ def _plural(count: int, word: str) -> str:
 
 
 class Named(Untrusted):
-    name: str
+    name: HostName
 
 
 class HostLine(Item):
@@ -179,8 +189,8 @@ class HostLine(Item):
 
 class NeedText(Untrusted):
     title: str
-    host: str
-    stream: str | None = Field(default=None, exclude_if=_unset)
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
 
 class NeedLine(Part):
@@ -224,8 +234,11 @@ class Overview(Result):
 
     def summary(self) -> str:
         if self.state == "empty":
+            if self.hosts and all(host.state == "off" for host in self.hosts):
+                return "The host is switched off, so nothing on it is watched."
             return "No host is watched yet."
-        said = f"{_plural(self.needs, 'thing')} need attention; {self.open} issues open."
+        needs = "1 thing needs" if self.needs == 1 else f"{self.needs} things need"
+        said = f"{needs} attention; {_plural(self.open, 'issue')} open."
         if self.top:
             first = self.top[0]
             pointer = (
@@ -241,8 +254,8 @@ class Overview(Result):
 
 class IssueText(Untrusted):
     title: str
-    host: str
-    stream: str | None = Field(default=None, exclude_if=_unset)
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
 
 class IssueLine(Item):
@@ -288,8 +301,8 @@ class IssueDetailText(Untrusted):
     summary: str | None = Field(default=None, exclude_if=_unset)
     cause: str | None = Field(default=None, exclude_if=_unset)
     action_reason: str | None = Field(default=None, exclude_if=_unset)
-    host: str
-    stream: str | None = Field(default=None, exclude_if=_unset)
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
 
 class IssueEvent(Part):
@@ -311,8 +324,9 @@ class IssueDetail(Result):
     id: int
     host_id: int
     stream_id: int | None = Field(default=None, exclude_if=_unset)
-    issue_kind: IssueKind
-    status: IssueStatus
+    # Absent only when the stored value is one this version does not know.
+    issue_kind: IssueKind | None = Field(default=None, exclude_if=_unset)
+    status: IssueStatus | None = Field(default=None, exclude_if=_unset)
     severity: Severity | None = Field(default=None, exclude_if=_unset)
     level: int | None = Field(default=None, exclude_if=_unset)
     hard_rule: bool = Field(default=False, exclude_if=_unset)
@@ -333,10 +347,13 @@ class IssueDetail(Result):
     untrusted: IssueDetailText
 
     def summary(self) -> str:
-        said = f"Issue {self.id}: {self.status}"
+        said = f"Issue {self.id}"
+        if self.status is not None:
+            said += f": {self.status}"
         if self.severity is not None:
             said += f", {self.severity}"
-        said += f", seen {self.count} times, {_plural(len(self.events), 'event')}."
+        seen = "once" if self.count == 1 else f"{self.count} times"
+        said += f", seen {seen}, {_plural(len(self.events), 'event')}."
         if self.story_id is not None:
             said += f" Part of story {self.story_id}."
         return said
@@ -345,13 +362,13 @@ class IssueDetail(Result):
 class StoryText(Untrusted):
     title: str
     cause: str | None = Field(default=None, exclude_if=_unset)
-    hosts: list[str]
+    hosts: list[HostName]
 
 
 class MemberText(Untrusted):
     title: str
-    host: str
-    stream: str | None = Field(default=None, exclude_if=_unset)
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
 
 class StoryMember(Item):
@@ -392,8 +409,8 @@ class DigestText(Untrusted):
 
 class DigestEntryText(Untrusted):
     title: str
-    host: str
-    stream: str | None = Field(default=None, exclude_if=_unset)
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
     summary: str | None = Field(default=None, exclude_if=_unset)
 
 
@@ -413,7 +430,9 @@ class DigestDetail(Result):
     period_start_ms: int
     period_end_ms: int
     created_ms: int
-    digest_kind: Literal["summary", "list", "all_clear"]
+    digest_kind: Literal["summary", "list", "all_clear"] | None = Field(
+        default=None, exclude_if=_unset
+    )
     delivered: Literal["sent", "failed", "pending", "logged", "none"]
     items: list[DigestEntry]
     omitted: int = 0
@@ -421,7 +440,8 @@ class DigestDetail(Result):
 
     def summary(self) -> str:
         count = len(self.items) + self.omitted
-        return f"Digest {self.id} ({self.digest_kind}, {self.delivered}): {_plural(count, 'item')}."
+        kind = f"{self.digest_kind}, " if self.digest_kind is not None else ""
+        return f"Digest {self.id} ({kind}{self.delivered}): {_plural(count, 'item')}."
 
 
 class CheckText(Untrusted):
@@ -439,6 +459,9 @@ class Doctor(Result):
     cut_at: ClassVar[str | None] = "checks"
 
     ok: bool
+    # Of every check, those a cut left out included.
+    failed: int
+    warned: int
     # When the checks were made: they are made at most once in five minutes across the hub.
     checked_ms: int
     # Failures first, then warnings, so that a cut leaves out what is fine.
@@ -446,8 +469,7 @@ class Doctor(Result):
     omitted: int = 0
 
     def summary(self) -> str:
-        failed = sum(check.status == "fail" for check in self.checks)
-        warned = sum(check.status == "warn" for check in self.checks)
         count = len(self.checks) + self.omitted
-        verdict = "All is well" if self.ok and not warned else f"{failed} failed, {warned} warn"
-        return f"{verdict}: {_plural(count, 'check')}."
+        if not self.failed and not self.warned:
+            return f"All is well: {_plural(count, 'check')}."
+        return f"{self.failed} failed and {self.warned} warned of {_plural(count, 'check')}."

@@ -5,12 +5,13 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from starlette.datastructures import State
 
 from panoptes.display import shown
 from panoptes.pipeline.runner import RunSummary
 from panoptes.sources.base import Source
-from panoptes.store.settings import PipelineSettings, pipeline_bounds
+from panoptes.store.settings import PipelineSettings, get_pipeline_settings, pipeline_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -139,3 +140,12 @@ def _report(summary: RunSummary) -> None:
     for error in summary.errors:
         # They may name a container, or the Docker host as Docker calls itself.
         logger.warning("%s", shown(error))
+
+
+async def scheduled_interval(state: State, conn: AsyncConnection) -> int:
+    """The interval the hub's schedule is sleeping for, which may be the one before a change that
+    it has not read yet; the setting when no schedule runs."""
+    scheduler = getattr(state, "scheduler", None)
+    if scheduler is None:
+        return (await get_pipeline_settings(conn)).interval_seconds
+    return int(scheduler.interval_seconds)

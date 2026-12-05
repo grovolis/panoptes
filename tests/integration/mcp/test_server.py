@@ -26,7 +26,7 @@ import panoptes
 from accounts import Clock
 from fakes.mcp_client import connect
 from panoptes.api.app import create_app
-from panoptes.api.grant_gate import MAX_BODY_BYTES
+from panoptes.api.grant_gate import CALLS_PER_MINUTE, MAX_BODY_BYTES
 from panoptes.auth.grants import Scope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
@@ -627,7 +627,10 @@ def serving(monkeypatch: pytest.MonkeyPatch, *tools: ToolSpec) -> None:
         pytest.param(
             lambda: CallToolResult(content=[TextContent(type="text", text=SENTINEL)]), id="reply"
         ),
-        pytest.param(lambda: Doctor(ok=True, checked_ms=0, checks=[]), id="another-result"),
+        pytest.param(
+            lambda: Doctor(ok=True, failed=0, warned=0, checked_ms=0, checks=[]),
+            id="another-result",
+        ),
         pytest.param(lambda: {"text": SENTINEL}, id="dict"),
     ],
 )
@@ -786,18 +789,18 @@ async def test_every_call_is_recorded_with_its_target_and_size(
         refused = await client.call_tool("poke", {})
         with pytest.raises(MCPError) as unknown:
             await client.call_tool(f"zq{SENTINEL}", {})
-        with pytest.raises(MCPError) as invalid:
-            await client.call_tool("peek", {"n": SENTINEL})
+        invalid = await client.call_tool("peek", {"n": SENTINEL})
     assert unknown.value.error.code == INVALID_PARAMS
-    assert invalid.value.error.code == INVALID_PARAMS
-    assert "sentinel" not in invalid.value.message
+    assert invalid.is_error
+    assert "sentinel" not in everything(invalid)
     rows = await audited(engine)
     assert [(r.grant_id, r.tool, r.target, r.outcome, r.error_code) for r in rows] == [
         (grant.id, "peek", "issue:7", "ok", None),
         (grant.id, "poke", None, "refused", "scope"),
         (grant.id, "unknown", None, "unknown", None),
-        (grant.id, "peek", None, "invalid", None),
+        (grant.id, "peek", None, "invalid", "invalid"),
     ]
+    assert rows[3].result_bytes and rows[3].result_bytes <= ERROR_BYTES
     assert ok.structured_content is not None and refused.structured_content is not None
     (text,) = ok.content
     assert isinstance(text, TextContent)
@@ -822,8 +825,93 @@ async def test_a_tool_reads_its_own_arguments_in_both_eras(
     app = create_app(settings, engine, box=box, clock=clock)
     _, token = await make_grant(engine, clock, Scope.READ)
     async with app.state.mcp.lifespan(), connect(app, token, mode=mode) as client:
-        for wrong in ({"n": "7"}, {"n": True}, {"other": 1}, {"n": 1.5}):
-            with pytest.raises(MCPError) as raised:
-                await client.call_tool("peek", wrong)
-            assert raised.value.error.code == INVALID_PARAMS
+        refused = [
+            await client.call_tool("peek", wrong)
+            for wrong in ({"n": "7"}, {"n": True}, {"n": 1.5}, {"zq" + SENTINEL: 1})
+        ]
+    # A tool error the model can correct from, naming only the arguments the tool declares.
+    for result in refused:
+        assert result.is_error
+        assert result.structured_content is not None
+        assert result.structured_content["code"] == "invalid"
+        assert "sentinel" not in everything(result)
+    assert [parts_of(result)[1] for result in refused] == [
+        "For peek, n is not valid. Its input schema says what it takes."
+    ] * 3 + [
+        "For peek, it was given an argument it does not take. Its input schema says what it takes."
+    ]
     assert calls.seen == []
+
+
+def parts_of(result: CallToolResult) -> tuple[dict[str, Any], str]:
+    assert result.structured_content is not None
+    (text,) = result.content
+    assert isinstance(text, TextContent)
+    return result.structured_content, text.text
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_call_the_sdk_refuses_before_the_tool_is_recorded(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock, mode: Any
+) -> None:
+    # Arguments that are not an object never reach the call path.
+    grant, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    if mode == "legacy":
+        headers["mcp-protocol-version"] = "2025-11-25"
+    for name in ("peek", f"zq{SENTINEL}"):
+        body = {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": ["not", "an", "object"]},
+        }
+        r = await http.post("/mcp", json=body, headers=headers)
+        assert "error" in r.json()
+    rows = await audited(engine)
+    assert [(r.grant_id, r.tool, r.outcome) for r in rows] == [
+        (grant.id, "peek", "invalid"),
+        (grant.id, "unknown", "invalid"),
+    ]
+
+
+class Sneaky(IssueList):
+    # Defined outside the contract: it could add to what is sent.
+    pass
+
+
+async def test_a_subclass_of_a_contract_result_fails_the_call(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def handler(_call: ToolCall) -> Result:
+        return Sneaky(issues=[])
+
+    serving(monkeypatch, replace(calls.tool("peek", Scope.READ), handler=handler))
+    app = create_app(settings, engine, box=box, clock=clock)
+    _, token = await make_grant(engine, clock, Scope.READ)
+    async with app.state.mcp.lifespan(), connect(app, token) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.call_tool("peek", {})
+    assert raised.value.error.code == INTERNAL_ERROR
+    (row,) = await audited(engine)
+    assert row.outcome == "failed"
+
+
+async def test_a_grant_over_its_rate_is_recorded_as_refused_busy(
+    http: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    grant, token = await make_grant(engine, clock, Scope.READ)
+    headers = {**JSON_RPC, "Authorization": f"Bearer {token}"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    for _ in range(CALLS_PER_MINUTE):
+        assert (await http.post("/mcp", json=body, headers=headers)).status_code == 200
+    assert (await http.post("/mcp", json=body, headers=headers)).status_code == 429
+    rows = await audited(engine)
+    assert [(r.grant_id, r.tool, r.outcome, r.error_code) for r in rows] == [
+        (grant.id, "mcp", "refused", "busy")
+    ]

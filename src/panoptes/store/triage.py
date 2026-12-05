@@ -25,7 +25,6 @@ from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
 from panoptes.store.buckets import source_wide
 from panoptes.store.maintenance import mark_alert_held
-from panoptes.store.read import MAX_STREAMS
 from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample, TidyTopic
 from panoptes.triage.severity import Severity
@@ -270,10 +269,9 @@ async def source_names(conn: AsyncConnection) -> list[str]:
 
 
 async def stream_names(conn: AsyncConnection) -> list[str]:
-    """Every stream's name, once each, at most as many as the hub reads."""
-    rows = await conn.execute(
-        select(streams.c.name).distinct().order_by(streams.c.name).limit(MAX_STREAMS)
-    )
+    """Every stream's name, once each, gone streams' too, since an old issue may still name one:
+    any left out would be shown under Strict."""
+    rows = await conn.execute(select(streams.c.name).distinct().order_by(streams.c.name))
     return [name for name in rows.scalars() if name]
 
 

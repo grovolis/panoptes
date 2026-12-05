@@ -9,7 +9,7 @@ program is kept between its calls but its grant.
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Collection, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -41,7 +41,7 @@ from panoptes.mcp import registry
 from panoptes.mcp.aliases import Aliases
 from panoptes.mcp.audit import UNKNOWN_TOOL as UNKNOWN_IN_AUDIT
 from panoptes.mcp.audit import Outcome, audit
-from panoptes.mcp.models import Refusal
+from panoptes.mcp.models import Refusal, Result
 from panoptes.mcp.present import ERROR_BYTES, Presentation, present, strip_controls
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.pipeline.redact import Redactor
@@ -55,7 +55,7 @@ __all__ = ["McpMount", "build_mcp"]
 NOT_RUNNING = "The hub is starting or stopping. Try again shortly."
 OUT_OF_SCOPE = "This grant does not allow {name}. The owner can make one that does."
 UNKNOWN_TOOL = "There is no such tool."
-BAD_ARGUMENTS = "The arguments are not what {name} takes; its input schema says what it does."
+BAD_ARGUMENTS = "For {name}, {problems}. Its input schema says what it takes."
 FAILED = "The hub could not answer. The owner can find why in its log."
 # A request's id comes back in its answer, so a long one would be echoed whole; a number past
 # 2**53 is one no JSON reader in a browser or in JavaScript holds exactly.
@@ -83,8 +83,12 @@ logger = logging.getLogger(__name__)
 class McpMount:
     """The server as the hub serves it: `asgi` at /mcp, and `lifespan()` entered in the hub's."""
 
-    def __init__(self, server: Server[Any]) -> None:
+    def __init__(
+        self, server: Server[Any], state: State | None = None, tools: Collection[str] = ()
+    ) -> None:
         self._server = server
+        self._state = state
+        self._tools = frozenset(tools)
         self._manager: StreamableHTTPSessionManager | None = None
         self.asgi = _Endpoint(self)
 
@@ -157,7 +161,27 @@ class McpMount:
         async def replay() -> Message:
             return given.pop() if given else await receive()
 
-        await manager.handle_request(scope, replay, _BoundedErrors(send))
+        called = _called_tool(body)
+        state = scope.setdefault("state", {})
+        state[_RECORDED] = False
+        bounded = _BoundedErrors(send)
+        await manager.handle_request(scope, replay, bounded)
+        grant = state.get("grant")
+        # A call the SDK refused before the tool was reached (arguments that are not an object,
+        # say) never met the call path, which records every call it sees.
+        if called is not None and bounded.refused and not state[_RECORDED] and grant is not None:
+            await self._record_refused(grant, called)
+
+    async def _record_refused(self, grant: Grant, called: str) -> None:
+        if self._state is None:
+            return
+        await audit(
+            self._state.engine,
+            grant=grant,
+            tool=called if called in self._tools else UNKNOWN_IN_AUDIT,
+            outcome="invalid",
+            now_ms=self._state.clock(),
+        )
 
 
 class _TooLarge(Exception):
@@ -181,6 +205,23 @@ async def _whole_body(receive: Receive, limit: int) -> bytes | None:
         chunks.append(chunk)
         if not message.get("more_body", False):
             return b"".join(chunks)
+
+
+_RECORDED = "mcp_recorded"
+
+
+def _called_tool(body: bytes) -> str | None:
+    """The name of the tool a `tools/call` asks for, as text the audit checks against the tools
+    it knows, or "" for one that names none; None for any other request."""
+    try:
+        message = pydantic_core.from_json(body)
+    except ValueError:
+        return None
+    if not isinstance(message, dict) or message.get("method") != "tools/call":
+        return None
+    params = message.get("params")
+    name = params.get("name") if isinstance(params, dict) else None
+    return name if isinstance(name, str) else ""
 
 
 def _unbounded_id(body: bytes) -> bool:
@@ -241,6 +282,14 @@ def _bounded_reply(body: bytes) -> bytes:
     return _compact(reply)
 
 
+def _is_error(body: bytes) -> bool:
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(reply, dict) and "error" in reply
+
+
 def _stripped(value: Any) -> Any:
     if isinstance(value, str):
         return strip_controls(value)
@@ -259,6 +308,8 @@ class _BoundedErrors:
         self._send = send
         self._start: Message | None = None
         self._body: list[bytes] = []
+        # Whether the answer was a JSON-RPC error.
+        self.refused = False
 
     async def __call__(self, message: Message) -> None:
         if message["type"] == "http.response.start":
@@ -270,7 +321,9 @@ class _BoundedErrors:
             self._body.append(message.get("body", b""))
             if message.get("more_body", False):
                 return
-            body = _bounded_reply(b"".join(self._body))
+            whole = b"".join(self._body)
+            self.refused = _is_error(whole)
+            body = _bounded_reply(whole)
             headers = MutableHeaders(raw=list(self._start.get("headers", [])))
             headers["content-length"] = str(len(body))
             await self._send({**self._start, "headers": headers.raw})
@@ -321,13 +374,17 @@ def _checked(tools: Sequence[ToolSpec]) -> dict[str, ToolSpec]:
     return by_name
 
 
-async def presentation(state: State, grant: Grant, budget: int) -> Presentation:
+async def presentation(
+    state: State, grant: Grant, budget: int, names: Sequence[str] = ()
+) -> Presentation:
     """What a reply to `grant` is presented under, read afresh for each call, so that a secret
-    the owner adds, a source renamed or a change of the hub's level holds from the next call."""
+    the owner adds, a source renamed or a change of the hub's level holds from the next call.
+    `names` are the hosts' and streams' names a tool read besides those the hub holds now."""
     async with state.engine.connect() as conn:
         held = await held_secrets(conn, state.box)
         hub_privacy = (await get_model_settings(conn)).privacy
-        names = [*await source_names(conn), *await stream_names(conn)]
+        hosts = [*await source_names(conn), *names]
+        streams = await stream_names(conn)
     return Presentation(
         grant=grant,
         hub_privacy=hub_privacy,
@@ -337,9 +394,35 @@ async def presentation(state: State, grant: Grant, budget: int) -> Presentation:
             literals=_stripped_all(held.whole), token_literals=_stripped_all(held.parts)
         ),
         aliases=Aliases(state.box, grant.id, grant.created_ms),
-        known_names=names,
+        known_names=hosts,
         budget=budget,
+        stream_names=streams,
     )
+
+
+async def _presented(model: Result, ctx: Presentation) -> CallToolResult:
+    # In a thread: hiding a long text among thousands of names can take a while, and the event
+    # loop serves every other request meanwhile.
+    return await asyncio.to_thread(present, model, ctx)
+
+
+def _bad_arguments(tool: ToolSpec, error: ValidationError) -> str:
+    declared = tool.arguments.model_fields
+    named = sorted(
+        {
+            str(problem["loc"][0])
+            for problem in error.errors(include_input=False, include_url=False)
+            if problem["loc"] and problem["loc"][0] in declared
+        }
+    )
+    undeclared = any(
+        not problem["loc"] or problem["loc"][0] not in declared
+        for problem in error.errors(include_input=False, include_url=False)
+    )
+    said = [f"{', '.join(named)} {'is' if len(named) == 1 else 'are'} not valid"] if named else []
+    if undeclared:
+        said.append("it was given an argument it does not take")
+    return BAD_ARGUMENTS.format(name=tool.name, problems="; ".join(said))
 
 
 def _stripped_all(values: Sequence[str]) -> list[str]:
@@ -388,6 +471,8 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
             target: str | None = None,
             result: CallToolResult | None = None,
         ) -> None:
+            if ctx.request is not None:
+                ctx.request.scope["state"][_RECORDED] = True
             await audit(
                 state.engine,
                 grant=grant,
@@ -405,22 +490,28 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         # Checked again here, since a program may call a tool it was never shown.
         if not tool.scope <= grant.scopes:
             refused = Refusal(code="scope", detail=OUT_OF_SCOPE.format(name=tool.name))
-            result = present(refused, await presentation(state, grant, ERROR_BYTES))
+            result = await _presented(refused, await presentation(state, grant, ERROR_BYTES))
             await record(tool.name, "refused", result=result)
             return result
         try:
             arguments = tool.arguments.model_validate(params.arguments or {})
-        except ValidationError:
-            # Never pydantic's message, which quotes what the program sent.
-            await record(tool.name, "invalid")
-            raise MCPError(INVALID_PARAMS, BAD_ARGUMENTS.format(name=tool.name)) from None
+        except ValidationError as error:
+            # A tool error the model can correct from, naming only arguments the tool declares:
+            # never pydantic's message, which quotes what the program sent.
+            invalid = Refusal(code="invalid", detail=_bad_arguments(tool, error))
+            result = await _presented(invalid, await presentation(state, grant, ERROR_BYTES))
+            await record(tool.name, "invalid", result=result)
+            return result
         target = None
         try:
             target = tool.target(arguments)
-            answer = await tool.handler(ToolCall(grant, arguments, state, now_ms))
-            if not isinstance(answer, (*tool.results, Refusal)):
+            call = ToolCall(grant, arguments, state, now_ms)
+            answer = await tool.handler(call)
+            # Exactly these types: a subclass made elsewhere could add to what is sent.
+            if type(answer) not in (*tool.results, Refusal):
                 raise TypeError(f"The tool {tool.name} answered with {type(answer).__name__}.")
-            result = present(answer, await presentation(state, grant, tool.budget))
+            under = await presentation(state, grant, tool.budget, call.names)
+            result = await _presented(answer, under)
         except Exception:
             # Even a protocol error: a tool refuses by returning a refusal, which is presented,
             # and anything it raises would carry its own text outside every budget and label.
@@ -436,4 +527,4 @@ def build_mcp(state: State, tools: Sequence[ToolSpec] | None = None) -> McpMount
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )
-    return McpMount(server)
+    return McpMount(server, state, by_name)

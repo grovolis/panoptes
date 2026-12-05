@@ -13,8 +13,18 @@ from panoptes.auth.grants import Privacy, Scope
 from panoptes.crypto import SecretBox
 from panoptes.mcp import aliases as aliases_module
 from panoptes.mcp import present as present_module
-from panoptes.mcp.aliases import Aliases
-from panoptes.mcp.models import Echo, Item, Opaque, Refusal, Result, Sentence, Untrusted
+from panoptes.mcp.aliases import Aliases, Names
+from panoptes.mcp.models import (
+    Echo,
+    HostName,
+    Item,
+    Opaque,
+    Refusal,
+    Result,
+    Sentence,
+    StreamName,
+    Untrusted,
+)
 from panoptes.mcp.present import (
     ERROR_BYTES,
     KEY_BYTES,
@@ -36,6 +46,12 @@ SENTINEL = "zq-sentinel-7f3a"
 HOSTILE = "\x1b\u202e\u2066\x00\x7f\x85\u2028\u200f"
 SECRET = "password=hunter2-synthetic"  # noqa: S105  (made up for the tests)
 SOURCE = "atlas"
+
+
+@pytest.fixture(autouse=True)
+def _models_here_count_as_the_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The models below stand for the contract's, which present refuses anything but.
+    monkeypatch.setattr(present_module, "CONTRACTS", present_module.CONTRACTS | {__name__})
 
 
 class LineText(Untrusted):
@@ -688,3 +704,72 @@ def test_a_page_with_nothing_left_out_has_no_cursor() -> None:
     structured, _ = present(Paged(rows=rows), context())
     assert structured["cursor"] is None
     assert structured["omitted"] == 0
+
+
+def test_a_model_from_outside_the_contract_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(present_module, "CONTRACTS", frozenset({"panoptes.mcp.models"}))
+    with pytest.raises(TypeError):
+        reply(Detail(id=1, untrusted=LineText(title="t")), context())
+
+    class Subclassed(Refusal):
+        pass
+
+    with pytest.raises(TypeError):
+        reply(Subclassed(code="busy", detail="Busy."), context())
+    assert reply(Refusal(code="busy", detail="Busy."), context()).is_error
+
+
+class Place(Untrusted):
+    host: HostName
+    stream: StreamName | None = None
+    hosts: list[HostName] = Field(default_factory=list)
+    title: str = ""
+
+
+class Placed(Result):
+    untrusted: Place
+
+    def summary(self) -> str:
+        return "Placed."
+
+
+def test_a_marked_name_is_aliased_whole_under_strict_and_hidden_in_free_text_too() -> None:
+    # Names the hub no longer knows: nothing but the marks says they are names.
+    model = Placed(
+        untrusted=Place(
+            host="Oldbox",
+            stream="db",
+            hosts=["oldbox", "farhost"],
+            title="oldbox lost db and farhost; dbase and adobe are words",
+        )
+    )
+    ctx = context(hub="strict", names=())
+    structured, _ = present(model, ctx)
+    place = structured["untrusted"]
+    alias = ctx.aliases.name("oldbox")
+    assert place["host"] == alias and place["hosts"] == [alias, ctx.aliases.name("farhost")]
+    assert place["stream"] == ctx.aliases.name("db")
+    title = place["title"]
+    assert "oldbox" not in title.lower() and "farhost" not in title
+    # A stream's name is hidden as a word of its own only.
+    assert f"lost {ctx.aliases.name('db')} and" in title
+    assert "dbase" in title and "adobe" in title
+    standard, _ = present(model, context(names=()))
+    assert standard["untrusted"]["host"] == "Oldbox"
+    # Whole by its mark, as a name, even where it reads as something else to find.
+    named_by_address = Placed(untrusted=Place(host="192.0.2.9 (old)"))
+    hidden, _ = present(named_by_address, ctx)
+    assert hidden["untrusted"]["host"] == ctx.aliases.name("192.0.2.9 (old)")
+
+
+def test_the_names_a_text_is_checked_against_are_only_those_in_it() -> None:
+    names = Names([f"svc-{n:04d}-worker" for n in range(5000)], [f"stream{n}" for n in range(5000)])
+    text = ("error reading from upstream while svc-0042-worker waited on stream7 " * 200)[:16000]
+    assert names.candidates(text) == ["svc-0042-worker", "stream7"]
+    # Text outside ASCII is matched without case beyond what lower gives, so it keeps every name.
+    assert len(names.candidates("\u212a" + text)) == 10_000
+    aliases = Aliases(SecretBox(K), 1, 0)
+    started = time.perf_counter()
+    hidden = aliases.hide(text, names)
+    assert time.perf_counter() - started < 1
+    assert "svc-0042-worker" not in hidden and "stream7 " not in hidden

@@ -2408,6 +2408,7 @@ async def list_issues(
     maintenance: int | None = None,
     seen_since: int | None = None,
     with_totals: bool = True,
+    with_detail: bool = True,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
@@ -2415,7 +2416,8 @@ async def list_issues(
     `since`, the totals also say what changed since then; with `seen_since`, only the issues
     seen at or after it are listed and counted. With `maintenance`, the issues that
     window linked, open and resolved, whatever `status` and `bucket` ask for. Without
-    `with_totals`, no totals, which are the same for every group of one page."""
+    `with_totals`, no totals, which are the same for every group of one page. Without
+    `with_detail`, the rows alone: no folds, no hours and no stories."""
     c = issues.c
     if maintenance is not None:
         status, bucket, after, suggested = "all", None, None, False
@@ -2451,12 +2453,12 @@ async def list_issues(
         query = query.where(c.id < before_id)
     rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
+    next_id = page[-1].id if len(rows) > limit else None
+    if not with_detail:
+        return IssuePage(page, next_id, [], totals)
     folds = await _folds(conn, filters, now_ms)
     return IssuePage(
-        _in_listed_folds(await _with_activity(conn, page, now_ms), folds),
-        page[-1].id if len(rows) > limit else None,
-        folds,
-        totals,
+        _in_listed_folds(await _with_activity(conn, page, now_ms), folds), next_id, folds, totals
     )
 
 
