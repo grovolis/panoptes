@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -625,6 +625,7 @@ def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
             ("streams", "stream_id", "id", "CASCADE"),
             ("issues", "issue_id", "id", "CASCADE"),
             ("ignore_rules", "rule_id", "id", "SET NULL"),
+            ("grants", "grant_id", "id", "SET NULL"),
         }
         open_key = [
             row[2] for row in conn.execute("PRAGMA index_info(ux_suggestions_open_kind_key)")
@@ -824,7 +825,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -880,7 +881,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -924,7 +925,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1139,7 +1140,7 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert "outages" not in tables
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
 
 
 def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
@@ -1220,7 +1221,7 @@ def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
             "SELECT key FROM settings WHERE key = 'stories:first_pass'"
         ).fetchall()
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
 
 
 def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
@@ -1322,4 +1323,78 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
         pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
         assert "routines" not in pending
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0027"
+    assert current_revision(db) == "0028"
+
+
+def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_removes_them(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0027")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, status,"
+            " created_ms) VALUES ('fact', 'stream:1', 't', 'w', '{}', '{}', 'open', 1)"
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(grants)")]
+        assert columns == [
+            "id",
+            "kind",
+            "client_id",
+            "name",
+            "scopes",
+            "privacy",
+            "audience",
+            "created_ms",
+            "last_used_ms",
+            "last_address",
+            "expires_ms",
+            "idle_expires_ms",
+            "revoked_ms",
+        ]
+        tokens = {row[1]: row for row in conn.execute("PRAGMA table_info(grant_tokens)")}
+        assert list(tokens) == ["hash", "grant_id", "type", "family", "expires_ms", "spent_ms"]
+        assert tokens["hash"][5] == 1
+        audit = [row[1] for row in conn.execute("PRAGMA table_info(mcp_audit)")]
+        assert audit == [
+            "id",
+            "grant_id",
+            "tool",
+            "target",
+            "result_bytes",
+            "outcome",
+            "error_code",
+            "at_ms",
+        ]
+        # A suggestion made before the upgrade was made by no grant.
+        assert conn.execute("SELECT grant_id FROM suggestions").fetchall() == [(None,)]
+        conn.execute(
+            "INSERT INTO grants (kind, name, scopes, privacy, audience, created_ms, expires_ms)"
+            " VALUES ('token', 'Agent', '[\"read\"]', 'standard', 'lan', 1, 2)"
+        )
+        conn.execute(
+            "INSERT INTO grant_tokens (hash, grant_id, type, expires_ms)"
+            " VALUES ('h', 1, 'owner', 2)"
+        )
+        conn.execute(
+            "INSERT INTO mcp_audit (grant_id, tool, target, result_bytes, outcome, at_ms)"
+            " VALUES (1, 'get', 'issue:1', 10, 'ok', 1)"
+        )
+        conn.execute("UPDATE suggestions SET grant_id = 1")
+        # A grant going takes its tokens and leaves what it did, without its name.
+        conn.execute("DELETE FROM grants WHERE id = 1")
+        assert conn.execute("SELECT count(*) FROM grant_tokens").fetchone() == (0,)
+        assert conn.execute("SELECT grant_id FROM mcp_audit").fetchall() == [(None,)]
+        assert conn.execute("SELECT grant_id FROM suggestions").fetchall() == [(None,)]
+    command.downgrade(_config(db, KEY), "0027")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"grants", "grant_tokens", "mcp_audit"} & tables
+        kept = {row[1] for row in conn.execute("PRAGMA table_info(suggestions)")}
+        assert "grant_id" not in kept
+        assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("fact",)]
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0028"

@@ -11,9 +11,10 @@ its source reads, since each kind of source keeps its place in its own way. Dele
 removes everything that hangs off it.
 
 The owner's account is one row, and the database refuses a second. A session's id is the hash of
-its token, so that a copy of the database cannot be used to sign in. The authenticator's secret and
-every value in `secrets` are sealed under the hub's key (see crypto.py), so that a copy of the
-database alone gives neither away.
+its token, and a grant's tokens are kept as hashes too, so that a copy of the database cannot be
+used to sign in or to call the hub. The authenticator's secret and every value in `secrets` are
+sealed under the hub's key (see crypto.py), so that a copy of the database alone gives neither
+away.
 """
 
 from typing import Any
@@ -701,6 +702,8 @@ suggestions = Table(
     # it, keeping the acceptance and what undoing it needs, and one whose rule was deleted by hand
     # is left for its applier to refuse.
     Column("rule_id", Integer, ForeignKey("ignore_rules.id", ondelete="SET NULL")),
+    # The grant whose assistant proposed it, if one did; kept when the grant goes, without it.
+    Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),
     Index("ix_suggestions_status_created_ms", "status", "created_ms"),
     Index(
         "ux_suggestions_open_kind_key",
@@ -713,6 +716,7 @@ suggestions = Table(
     Index("ix_suggestions_stream_id", "stream_id"),
     Index("ix_suggestions_issue_id", "issue_id"),
     Index("ix_suggestions_rule_id", "rule_id"),
+    Index("ix_suggestions_grant_id", "grant_id"),
     sqlite_autoincrement=True,
 )
 
@@ -866,4 +870,62 @@ routine_runs = Table(
     Column("start_ms", BigInteger),
     Column("end_ms", BigInteger),
     Column("state", Text, nullable=False),
+)
+
+# What a program may do through `/mcp`: an owner-made token (`kind` `token`) or, later, a client the
+# owner allowed by OAuth (`oauth`, with its `client_id`). `scopes` is a sorted list of the words in
+# `auth.grants.Scope`, `privacy` is `standard` or `strict`, and `audience` the listener the grant
+# was made for, `lan` or `public`. A revoked grant keeps its row, so that its name still says who
+# noted or proposed something; `idle_expires_ms` is null for a grant that does not lapse unused.
+grants = Table(
+    "grants",
+    metadata,
+    _id(),
+    Column("kind", Text, nullable=False),
+    Column("client_id", Text),
+    Column("name", Text, nullable=False),
+    Column("scopes", JSON, nullable=False),
+    Column("privacy", Text, nullable=False),
+    Column("audience", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("last_used_ms", BigInteger),
+    Column("last_address", Text),
+    Column("expires_ms", BigInteger, nullable=False),
+    Column("idle_expires_ms", BigInteger),
+    Column("revoked_ms", BigInteger),
+    sqlite_autoincrement=True,
+)
+
+# A grant's tokens, by the hash of each, as a session's id is: `type` is `owner`, `access` or
+# `refresh`; refresh tokens of one line of rotation share a `family`, and a spent one is kept with
+# `spent_ms` until its family ends, so that presenting it again is recognised.
+grant_tokens = Table(
+    "grant_tokens",
+    metadata,
+    Column("hash", Text, primary_key=True),
+    Column("grant_id", Integer, _fk("grants.id"), nullable=False),
+    Column("type", Text, nullable=False),
+    Column("family", Text),
+    Column("expires_ms", BigInteger, nullable=False),
+    Column("spent_ms", BigInteger),
+    Index("ix_grant_tokens_grant_id", "grant_id"),
+)
+
+# What programs did through `/mcp` and what they were refused, for the Access page. Never free
+# text: `tool` and `target` (such as `issue:42`) name things, `outcome` is `ok` or `refused`, and
+# `error_code` one of the stable codes a refusal carries. A row outlives its grant, without it.
+mcp_audit = Table(
+    "mcp_audit",
+    metadata,
+    _id(),
+    Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),
+    Column("tool", Text, nullable=False),
+    Column("target", Text),
+    Column("result_bytes", Integer),
+    Column("outcome", Text, nullable=False),
+    Column("error_code", Text),
+    Column("at_ms", BigInteger, nullable=False),
+    Index("ix_mcp_audit_grant_id_at_ms", "grant_id", "at_ms"),
+    Index("ix_mcp_audit_at_ms", "at_ms"),
+    sqlite_autoincrement=True,
 )

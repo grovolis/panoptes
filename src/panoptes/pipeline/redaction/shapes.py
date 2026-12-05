@@ -75,6 +75,8 @@ _AT_A_BOUNDARY = (
     # extension, `.bin`, `.fw` or `.ucode`, and nothing else.
     r"fw_[A-Za-z0-9]{24}(?!(?>[A-Za-z0-9]*)\.(?i:bin|fw|ucode)(?![A-Za-z0-9_-]))",
     r"SG\.[\w-]{22}\.[\w-]{43}",
+    # Panoptes's own owner, access and refresh tokens and authorisation codes.
+    r"pn[oarc]_[\w-]{43}",
 )
 _TOKENS = tuple(
     (re.compile(shape, re.ASCII), anywhere)

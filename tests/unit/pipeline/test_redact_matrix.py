@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 import pytest
 
 from corpus import secrets as corpus
-from corpus.secrets import CURL, SHAPED_TOKENS
+from corpus.secrets import CURL, GITHUB_PAT_CLASSIC, JWT, PANOPTES_TOKENS, SHAPED_TOKENS
 from leaks import survives
 from panoptes.pipeline.normalise import to_events
 from panoptes.pipeline.redact import REDACTED, Redactor
@@ -770,6 +770,56 @@ def test_every_token_shape_next_to_a_marker_and_inside_text() -> None:
         out = REDACTOR.redact(line)
         if survives(_token_secret(token), out) or REDACTOR.redact(out) != out:
             failures.append(("token and marker", line, out))
+    _report(failures, total)
+
+
+# --- Panoptes's own tokens ----------------------------------------------------------------
+
+# Where each of Panoptes's tokens must go: alone, after a scheme word, and touching another
+# credential, its own kind or not.
+PANOPTES_PLACES: dict[str, Callable[[str], str]] = {
+    "alone": lambda t: t,
+    "in a sentence": lambda t: f"retrying with {t} now",
+    "quoted": lambda t: f'{{"token": "{t}"}}',
+    "after Bearer": lambda t: f"Authorization: Bearer {t}",
+    "after Bearer and a colon": lambda t: f"Bearer:{t}",
+    "after Bearer, quoted": lambda t: f'auth="Bearer {t}"',
+    "after an encoded Bearer": lambda t: f"?auth=Bearer%20{t}",
+    "before another of its own": lambda t: f"{t},{PANOPTES_TOKENS[1]}",
+    "glued to another of its own": lambda t: f"{t}{PANOPTES_TOKENS[3]}",
+    "after a GitHub token": lambda t: f"{GITHUB_PAT_CLASSIC}{t}",
+    "before a GitHub token": lambda t: f"{t} {GITHUB_PAT_CLASSIC}",
+    "after a JWT": lambda t: f"{JWT}.{t}",
+}
+# Inside a word the prefix is part of the word, as `npm_` is of `pnpm_`, so nothing is taken.
+PANOPTES_INSIDE_A_WORD: tuple[Callable[[str], str], ...] = (
+    lambda t: f"x{t}",
+    lambda t: f"build 1{t} done",
+    lambda t: f"snapshot v2{t}.tar",
+)
+
+
+def test_panoptes_tokens_go_wherever_they_start_a_word() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for token, (place, build) in itertools.product(PANOPTES_TOKENS, PANOPTES_PLACES.items()):
+        total += 1
+        line = build(token)
+        out = REDACTOR.redact(line)
+        if survives(token[4:], out) or REDACTOR.redact(out) != out:
+            failures.append((place, line, out))
+    _report(failures, total)
+
+
+def test_panoptes_tokens_inside_a_word_are_left_alone() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for token, build in itertools.product(PANOPTES_TOKENS, PANOPTES_INSIDE_A_WORD):
+        total += 1
+        line = build(token)
+        out = REDACTOR.redact(line)
+        if out != line:
+            failures.append(("inside a word", line, out))
     _report(failures, total)
 
 
