@@ -1,0 +1,189 @@
+"""What a program's request to /mcp passes, once the guard has found its row.
+
+A program holds a bearer token for one grant, made for one listener. Nothing a browser carries
+counts here: a session cookie is refused rather than ignored, so that a page cannot borrow the
+owner's session to call tools, and a proxy's word on who is signed in is refused too, so that a
+proxy which vouches for every request cannot stand in for a token.
+"""
+
+import logging
+from collections import OrderedDict, deque
+
+from fastapi import Request
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from panoptes.api.guard import (
+    CROSS_SITE,
+    FROM_ANOTHER_SITE,
+    LISTENER_KEY,
+    MAX_BODY_BYTES,
+    TOO_LARGE,
+    _declared_too_large,
+    _foreign_origin,
+    _named,
+    _no_store,
+    _refuse,
+    _user_values,
+    client_address,
+)
+from panoptes.auth.grants import Audience
+from panoptes.auth.proxy import ProxySettings
+from panoptes.auth.sessions import SESSION_COOKIE
+from panoptes.store.grants import Grant, grant_for_bearer
+
+__all__ = ["CALLS_PER_MINUTE", "MAX_BODY_BYTES", "GrantGate", "GrantRates"]
+
+CALLS_PER_MINUTE = 120
+RATE_WINDOW_MS = 60_000
+
+USE_BEARER = "Programs reach the hub here with a bearer token, not a browser's session."
+PROXY_IDENTITY = "Programs are not signed in by a proxy. Leave {header} off requests to /mcp."
+TOKEN_NEEDED = "A bearer token is needed."  # noqa: S105  (a sentence)
+TOKEN_REFUSED = "The token is not valid, or has expired or been revoked."  # noqa: S105  (a sentence)
+TOO_MANY = "Too many calls. Wait a moment and try again."
+UNCHECKED = "The hub could not check the token. Try again shortly."
+
+logger = logging.getLogger(__name__)
+
+
+class GrantRates:
+    """Calls by grant over the last minute, in memory, so that one program cannot take the hub's
+    whole attention."""
+
+    def __init__(
+        self, *, limit: int = CALLS_PER_MINUTE, window_ms: int = RATE_WINDOW_MS, most: int = 1_000
+    ) -> None:
+        self._limit = limit
+        self._window_ms = window_ms
+        self._most = most
+        self._calls: OrderedDict[int, deque[int]] = OrderedDict()
+
+    def admit(self, grant_id: int, now_ms: int) -> int:
+        """Count one call and return 0, or return how long until the grant may call again."""
+        calls = self._calls.pop(grant_id, None) or deque(maxlen=self._limit)
+        while calls and calls[0] + self._window_ms <= now_ms:
+            calls.popleft()
+        # Newest last, so that the grants seen least lately go first when there are too many.
+        self._calls[grant_id] = calls
+        while len(self._calls) > self._most:
+            self._calls.popitem(last=False)
+        if len(calls) >= self._limit:
+            return calls[0] + self._window_ms - now_ms
+        calls.append(now_ms)
+        return 0
+
+
+def _token(scope: Scope) -> str | None:
+    """The token of the request's one Bearer header, or None."""
+    values: list[bytes] = [v for k, v in scope["headers"] if k == b"authorization"]
+    if len(values) != 1:
+        return None
+    scheme, _, token = values[0].decode("latin-1").partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token:
+        return None
+    return token
+
+
+def _capped(scope: Scope, receive: Receive, send: Send, limit: int) -> tuple[Receive, Send]:
+    """A body counted as it arrives, answered with 413 once it passes the limit.
+
+    The refusal is sent here rather than raised, so that it does not depend on how the program
+    behind the gate handles an error while reading; whatever it sends afterwards is dropped.
+    """
+    received = 0
+    started = False
+    refused = False
+
+    async def wrapped_send(message: Message) -> None:
+        nonlocal started
+        if refused:
+            return
+        if message["type"] == "http.response.start":
+            started = True
+        await send(message)
+
+    async def wrapped_receive() -> Message:
+        nonlocal received, refused
+        if refused:
+            return {"type": "http.disconnect"}
+        message = await receive()
+        if message["type"] == "http.request":
+            received += len(message.get("body", b""))
+            if received > limit:
+                if not started:
+                    await _refuse(413, TOO_LARGE)(scope, receive, send)
+                refused = True
+                return {"type": "http.disconnect"}
+        return message
+
+    return wrapped_receive, wrapped_send
+
+
+class GrantGate:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        # Each explanation is logged once, so that a program retrying cannot flood the log.
+        self._explained: set[str] = set()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        send = _no_store(send)
+        request = Request(scope)
+        state = request.app.state
+        proxy: ProxySettings | None = state.proxy
+        if proxy is not None and _named(_user_values(scope, proxy.header)):
+            detail = PROXY_IDENTITY.format(header=proxy.header)
+            await _refuse(400, detail, code="proxy_identity")(scope, receive, send)
+            return
+        if SESSION_COOKIE in request.cookies:
+            await _refuse(401, USE_BEARER, code="use_bearer")(scope, receive, send)
+            return
+        foreign = _foreign_origin(request)
+        if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
+            foreign = FROM_ANOTHER_SITE
+        if foreign is not None:
+            if foreign not in self._explained:
+                self._explained.add(foreign)
+                logger.warning(foreign)
+            await _refuse(403, CROSS_SITE)(scope, receive, send)
+            return
+        # Before the token is looked up, so that an oversized request costs no database read.
+        if _declared_too_large(request):
+            await _refuse(413, TOO_LARGE)(scope, receive, send)
+            return
+        token = _token(scope)
+        if token is None:
+            refusal = _refuse(401, TOKEN_NEEDED, headers={"www-authenticate": "Bearer"})
+            await refusal(scope, receive, send)
+            return
+        listener: Audience = scope[LISTENER_KEY]
+        now_ms: int = state.clock()
+        try:
+            async with state.engine.begin() as conn:
+                grant = await grant_for_bearer(
+                    conn, token, listener, now_ms, address=client_address(request)
+                )
+        except SQLAlchemyError as error:
+            logger.warning("A token could not be checked (%s).", error.__class__.__name__)
+            await _refuse(503, UNCHECKED)(scope, receive, send)
+            return
+        if grant is None:
+            headers = {"www-authenticate": 'Bearer error="invalid_token"'}
+            await _refuse(401, TOKEN_REFUSED, headers=headers)(scope, receive, send)
+            return
+        await self._admitted(grant, now_ms, scope, receive, send)
+
+    async def _admitted(
+        self, grant: Grant, now_ms: int, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        rates: GrantRates = scope["app"].state.grant_rates
+        wait_ms = rates.admit(grant.id, now_ms)
+        if wait_ms:
+            # Rounded up, so that a program waiting as told is admitted.
+            headers = {"retry-after": str(-(-wait_ms // 1000))}
+            await _refuse(429, TOO_MANY, headers=headers)(scope, receive, send)
+            return
+        scope.setdefault("state", {})["grant"] = grant
+        receive, send = _capped(scope, receive, send, MAX_BODY_BYTES)
+        await self.app(scope, receive, send)

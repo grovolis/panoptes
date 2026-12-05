@@ -42,6 +42,7 @@ from panoptes.api import (
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
 from panoptes.api.forwarded import Forwarded
+from panoptes.api.grant_gate import GrantRates
 from panoptes.api.guard import Guard
 from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
 from panoptes.api.setup import PendingSetups, announce_setup
@@ -250,6 +251,7 @@ def create_app(
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
+    app.state.grant_rates = GrantRates()
     app.state.confirm_failures = SessionFailures()
     # Its own, so that sign-in failures from anyone cannot use up the confirmations of a
     # signed-in owner, and only signed-in sessions can use up this one.

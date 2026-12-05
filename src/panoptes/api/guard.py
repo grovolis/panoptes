@@ -1,11 +1,15 @@
-"""What every request under /api/ passes before it reaches a route.
+"""What every request passes before it reaches a route.
 
 The guard is middleware rather than a dependency on each route, so that a route is protected by
-being registered at all: one added without a thought for sign-in still needs a session.
+being registered at all: one added without a thought for sign-in still needs a session. Every path
+finds its gate in `ROUTES`, or none, which refuses it: the web app's session under /api/, a
+program's bearer token at /mcp, and the web app's own files everywhere else.
 """
 
 import hmac
 import logging
+from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -16,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from panoptes.api.forwarded import PEER_KEY, PROXIED_KEY
+from panoptes.auth.grants import Audience
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import (
     CSRF_COOKIE,
@@ -37,6 +42,57 @@ from panoptes.store.auth import (
     touch_session,
 )
 
+Match = Literal["exact", "prefix"]
+Gate = Literal["session", "grant", "web"]
+
+
+@dataclass(frozen=True)
+class RouteRow:
+    match: Match
+    path: str
+    # None for any method, which the routes behind the row then decide.
+    methods: frozenset[str] | None
+    gate: Gate
+    listeners: frozenset[Audience]
+
+
+_LISTENERS: frozenset[Audience] = frozenset({"lan", "public"})
+_LAN: frozenset[Audience] = frozenset({"lan"})
+
+# Exact rows first, then prefixes from the longest. The public listener serves only what is
+# listed for it; the sign-in and consent pages join it with OAuth.
+ROUTES: tuple[RouteRow, ...] = (
+    RouteRow("exact", "/mcp", frozenset({"POST", "GET", "DELETE"}), "grant", _LISTENERS),
+    RouteRow("prefix", "/api/", None, "session", _LAN),
+    RouteRow("prefix", "/", None, "web", _LAN),
+)
+
+# First path segments, in any case, that only an exact row may serve: a near miss such as
+# `/mcp/`, `/MCP` or a path under `/oauth/` with no row of its own is refused, never redirected
+# or handed to the web app's fallback page.
+RESERVED_ROOTS = frozenset({"mcp", "oauth", ".well-known"})
+
+# Which listener accepted the request, stamped into the scope for everything after the guard.
+LISTENER_KEY = "panoptes.listener"
+
+
+def reserved(path: str) -> bool:
+    return path.split("/", 2)[1].lower() in RESERVED_ROOTS if path.startswith("/") else False
+
+
+def route_for(path: str) -> RouteRow | None:
+    """The row whose gate a path passes, or None when it is not served at all."""
+    for row in ROUTES:
+        if row.match == "exact" and path == row.path:
+            return row
+    if reserved(path):
+        return None
+    for row in ROUTES:
+        if row.match == "prefix" and path.startswith(row.path):
+            return row
+    return None
+
+
 PUBLIC: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/health"),
@@ -55,6 +111,8 @@ CROSS_SITE = "Cross-site request refused. The hub's log says why."
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 SIGN_IN_FIRST = "Sign in first."
 TOO_LARGE = "The request is too large."
+NOT_FOUND = "Not Found"
+USE_SESSION = "The web app's interface takes a browser's session, not a bearer token."
 PROXY_IGNORED = (
     "A request carried {header} without the proxy's secret, or from an address that is not a "
     "trusted proxy, so it was treated as any other."
@@ -253,15 +311,35 @@ def _with_cookies(send: Send, cookies: list[tuple[bytes, bytes]]) -> Send:
     return wrapped
 
 
+def _bearer(scope: Scope) -> bool:
+    return any(
+        key == b"authorization" and value.split(b" ", 1)[0].lower() == b"bearer"
+        for key, value in scope["headers"]
+    )
+
+
 class Guard:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, listener: Audience = "lan") -> None:
+        # Here rather than at the top, since the grant gate is built from this module's pieces.
+        from panoptes.api.grant_gate import GrantGate
+
         self.app = app
+        self._listener: Audience = listener
+        self._grant_gate = GrantGate(app)
         # Each explanation is logged once, so that a page retrying cannot flood the log.
         self._explained: set[str] = set()
         self._ignored_ms: int | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in {"http", "websocket"} or not scope["path"].startswith("/api/"):
+        if scope["type"] not in {"http", "websocket"}:
+            await self.app(scope, receive, send)
+            return
+        scope[LISTENER_KEY] = self._listener
+        row = route_for(scope["path"])
+        if row is None or self._listener not in row.listeners:
+            await _not_served(scope, receive, send)
+            return
+        if row.gate == "web":
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":
@@ -269,7 +347,21 @@ class Guard:
             # closed before it is accepted, the handshake is answered with 403.
             await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
             return
+        if row.methods is not None and scope["method"] not in row.methods:
+            allow = ", ".join(sorted(row.methods))
+            await _refuse(405, "Method Not Allowed", headers={"allow": allow})(scope, receive, send)
+            return
+        if row.gate == "grant":
+            await self._grant_gate(scope, receive, send)
+            return
+        await self._session_gate(scope, receive, send)
+
+    async def _session_gate(self, scope: Scope, receive: Receive, send: Send) -> None:
         send = _no_store(send)
+        if _bearer(scope):
+            # A program's token is for /mcp alone, so that a leaked one never reaches settings.
+            await _refuse(401, USE_SESSION, code="use_session")(scope, receive, send)
+            return
         request = Request(scope)
         # Before the session is read, so that an oversized request costs nothing at all.
         if _declared_too_large(request):
@@ -397,5 +489,16 @@ async def _end(request: Request, session: StoredSession) -> None:
         logger.warning("A session could not be ended (%s).", error.__class__.__name__)
 
 
-def _refuse(status: int, detail: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"detail": detail})
+async def _not_served(scope: Scope, receive: Receive, send: Send) -> None:
+    if scope["type"] == "websocket":
+        await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
+        return
+    await _refuse(404, NOT_FOUND)(scope, receive, send)
+
+
+def _refuse(
+    status: int, detail: str, *, code: str | None = None, headers: dict[str, str] | None = None
+) -> JSONResponse:
+    # A code only where a program must tell one refusal from another to know what to do next.
+    content = {"detail": detail} if code is None else {"detail": detail, "code": code}
+    return JSONResponse(status_code=status, content=content, headers=headers)

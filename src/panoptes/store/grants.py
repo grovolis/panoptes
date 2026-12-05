@@ -104,9 +104,17 @@ async def create_token_grant(
 
 
 async def grant_for_bearer(
-    conn: AsyncConnection, token: str, audience: Audience, now_ms: int
+    conn: AsyncConnection,
+    token: str,
+    audience: Audience,
+    now_ms: int,
+    *,
+    address: str | None = None,
 ) -> Grant | None:
-    """The live grant a bearer token belongs to, if it was made for this listener."""
+    """The live grant a bearer token belongs to, if it was made for this listener.
+
+    The address the call came from is kept with its last use, and written only when that is.
+    """
     row = (
         await conn.execute(
             select(*_COLUMNS)
@@ -129,8 +137,15 @@ async def grant_for_bearer(
     # As with sessions, so that a busy program does not make every call a database write.
     if found.last_used_ms is not None and now_ms - found.last_used_ms < TOUCH_EVERY_MS:
         return found
-    await conn.execute(update(grants).where(grants.c.id == found.id).values(last_used_ms=now_ms))
-    return replace(found, last_used_ms=now_ms)
+    values: dict[str, object] = {"last_used_ms": now_ms}
+    if address is not None:
+        values["last_address"] = address
+    await conn.execute(update(grants).where(grants.c.id == found.id).values(**values))
+    return replace(
+        found,
+        last_used_ms=now_ms,
+        last_address=address if address is not None else found.last_address,
+    )
 
 
 async def list_grants(conn: AsyncConnection) -> list[Grant]:

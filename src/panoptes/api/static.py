@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
+from panoptes.api.guard import reserved
 from panoptes.preflight import check_web_dir
 
 
@@ -14,8 +15,9 @@ def mount_web(app: FastAPI, web_dir: Path) -> None:
     # Registered last, so every real route wins over the fallback.
     @app.get("/{path:path}", include_in_schema=False)
     async def serve(path: str) -> FileResponse:
-        # A mistyped API path must fail as an API would, not return the page.
-        if path == "api" or path.startswith("api/"):
+        # A mistyped API path must fail as an API would, not return the page, and a path kept for
+        # programs is never the page either, even before anything is served there.
+        if path == "api" or path.startswith("api/") or reserved(f"/{path}"):
             raise HTTPException(status_code=404)
         try:
             candidate = (root / path).resolve()

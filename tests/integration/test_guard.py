@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Owner, csrf_headers, sign_in
-from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, Guard
+from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, ROUTES, Guard, RouteRow, route_for
 from panoptes.auth import passwords
 from panoptes.store.auth import get_failures
 
@@ -444,3 +444,57 @@ async def test_settings_patch_keeps_its_own_smaller_limit(signed_in_client: Asyn
         headers=await csrf_headers(signed_in_client),
     )
     assert r.status_code == 413 and r.json() == {"detail": "The request is too large."}
+
+
+def test_every_path_has_the_gate_intended() -> None:
+    assert (
+        RouteRow(
+            "exact",
+            "/mcp",
+            frozenset({"POST", "GET", "DELETE"}),
+            "grant",
+            frozenset({"lan", "public"}),
+        ),
+        RouteRow("prefix", "/api/", None, "session", frozenset({"lan"})),
+        RouteRow("prefix", "/", None, "web", frozenset({"lan"})),
+    ) == ROUTES
+
+
+@pytest.mark.parametrize(
+    ("path", "gate"),
+    [
+        ("/mcp", "grant"),
+        ("/api/", "session"),
+        ("/api/health", "session"),
+        ("/api/nope/deeper", "session"),
+        ("/", "web"),
+        ("/api", "web"),
+        ("/issues/42", "web"),
+        ("/mcpx", "web"),
+        ("/oauthx/y", "web"),
+        ("/assets/app.js", "web"),
+    ],
+)
+def test_each_path_finds_its_row(path: str, gate: str) -> None:
+    row = route_for(path)
+    assert row is not None and row.gate == gate, path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/mcp/",
+        "/MCP",
+        "/mcp/x",
+        "/oauth",
+        "/oauth/",
+        "/oauth/token",
+        "/OAUTH/token",
+        "/.well-known",
+        "/.well-known/oauth-protected-resource",
+        "/.Well-Known/x",
+    ],
+)
+def test_a_reserved_path_without_a_row_has_none(path: str) -> None:
+    # No gate is the decision: such a path is refused before anything reads it.
+    assert route_for(path) is None

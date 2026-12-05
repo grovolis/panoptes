@@ -189,6 +189,25 @@ async def test_last_use_is_written_at_most_once_a_minute(engine: AsyncEngine) ->
     assert grant.last_used_ms is None
 
 
+async def test_the_last_address_is_written_with_the_last_use(engine: AsyncEngine) -> None:
+    _, token = await _grant(engine)
+    first, later, latest = "192.0.2.10", "192.0.2.11", "2001:db8::12"
+    async with engine.begin() as conn:
+        found = await grant_for_bearer(conn, token, "lan", T + 10, address=first)
+    assert found is not None and found.last_address == first
+    async with engine.begin() as conn:
+        found = await grant_for_bearer(conn, token, "lan", T + 20, address=later)
+    # Within the minute nothing is written, the address included.
+    assert found is not None and found.last_address == first
+    async with engine.begin() as conn:
+        found = await grant_for_bearer(conn, token, "lan", T + 10 + 60_000, address=latest)
+    assert found is not None and found.last_address == latest
+    assert (await list_grants_now(engine))[0].last_address == latest
+    # A lookup that names no address leaves the last one alone.
+    found = await _bearer(engine, token, "lan", T + 10 + 120_000)
+    assert found is not None and found.last_address == latest
+
+
 async def test_a_revoked_grant_is_not_found_and_its_tokens_are_gone(engine: AsyncEngine) -> None:
     grant, token = await _grant(engine)
     other, other_token = await _grant(engine, "Desktop agent")
