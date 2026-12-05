@@ -1828,3 +1828,41 @@ async def test_a_source_wide_observation_does_not_share_a_topic(seed: Seed) -> N
         folds = {row.id: row.fold for row in page.issues}
         assert (folds[a], folds[b]) == (key, key)
         assert Fold(key, PATTERN, 2, 2) in page.folds
+
+
+async def test_a_groups_folds_are_the_same_on_one_page_by_pages_or_the_long_way(
+    seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hosts_open(seed, PATTERN, "db-1", "store-2")
+    await hosts_open(seed, PATTERN, "web-3", muted_until_ms=seed.now_ms + H)
+    db = await seed.source("db-4")
+    store = await seed.source("store-5")
+    for source, title in ((db, "ERROR a"), (store, "ERROR b")):
+        await seed.issue(
+            source, await seed.stream(source, "job"), title, status="open", topic="Backups"
+        )
+    stopped = await seed.stream(db, "old")
+    await seed.issue(
+        db, stopped, "ERROR c", status="open", topic="Backups", last_seen_ms=seed.now_ms - 2 * DAY
+    )
+    whole = await page_of(seed, bucket="live")
+    assert sorted(f.key for f in whole.folds) == ["hosts:" + PATTERN, "topic:backups"]
+    first = await page_of(seed, bucket="live", limit=1)
+    later = await page_of(seed, bucket="live", limit=1, after=first.cursor)
+    monkeypatch.setattr(views, "_ID_LIST_MAX", 0)
+    long_way = await page_of(seed, bucket="live")
+    assert whole.folds == first.folds == later.folds == long_way.folds
+    assert [f.count for f in (await page_of(seed, bucket="stopped")).folds] == []
+
+
+async def test_an_empty_group_asks_for_no_folds(
+    seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hosts_open(seed, PATTERN, "db-1", "store-2")
+
+    async def refuse(*args: Any, **kwargs: Any) -> list[Fold]:
+        raise AssertionError("an empty group has no folds to count")
+
+    monkeypatch.setattr(views, "_folds", refuse)
+    page = await page_of(seed, bucket="needs")
+    assert (page.issues, page.folds) == ([], [])

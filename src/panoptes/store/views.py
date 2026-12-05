@@ -1972,7 +1972,11 @@ def _list_filters(
     return found
 
 
-async def _folds(conn: AsyncConnection, filters: list[Any], now_ms: int) -> list[Fold]:
+async def _folds(
+    conn: AsyncConnection, filters: list[Any], now_ms: int, active: list[int] | None = None
+) -> list[Fold]:
+    """The folds under `filters`; with `active`, the ids of those still happening, can wait or
+    have stopped, when the caller already knows them."""
     c = issues.c
     rows = await conn.execute(
         select(c.source_id, c.stream_id, c.kind, c.key, c.status)
@@ -2003,11 +2007,51 @@ async def _folds(conn: AsyncConnection, filters: list[Any], now_ms: int) -> list
     joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
         streams, streams.c.id == c.stream_id
     )
-    active = [
-        *filters,
-        c.id.in_(select(c.id).select_from(joined).where(bucket_case(now_ms).in_(ACTIVITY))),
-    ]
-    return folds + await _topic_folds(conn, active) + await _hosts_folds(conn, active)
+    in_activity = (
+        c.id.in_(select(c.id).select_from(joined).where(bucket_case(now_ms).in_(ACTIVITY)))
+        if active is None
+        else c.id.in_(active)
+    )
+    among = [*filters, in_activity]
+    return folds + await _topic_folds(conn, among) + await _hosts_folds(conn, among)
+
+
+# The most ids of one group a statement names to count its folds, well under SQLite's limit on a
+# statement's terms. A larger group is counted by placing every issue again, as before.
+_ID_LIST_MAX = 2_000
+
+
+async def _group_folds(
+    conn: AsyncConnection,
+    filters: list[Any],
+    now_ms: int,
+    placed: Any,
+    bucket: str,
+    whole: list[Any] | None,
+) -> list[Fold]:
+    """The folds of one group, counted among its members: the rows read when they are the whole
+    group (`whole`), else its ids read once. Each fold query placed every open issue again to
+    find them, which was most of what a group's read cost, and an empty group has no folds."""
+    c = issues.c
+    if whole is not None:
+        members = [(row.id, row.own_bucket) for row in whole]
+    else:
+        members = [
+            (row.id, row.bucket)
+            for row in await conn.execute(
+                select(placed.c.id, placed.c.bucket)
+                .where(placed.c.placed == bucket)
+                .limit(_ID_LIST_MAX + 1)
+            )
+        ]
+    if not members:
+        return []
+    if len(members) > _ID_LIST_MAX:
+        in_bucket = c.id.in_(select(placed.c.id).where(placed.c.placed == bucket))
+        return await _folds(conn, [*filters, in_bucket], now_ms)
+    ids = [issue_id for issue_id, _ in members]
+    active = [issue_id for issue_id, own in members if own in ACTIVITY]
+    return await _folds(conn, [*filters, c.id.in_(ids)], now_ms, active=active)
 
 
 async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
@@ -2357,8 +2401,9 @@ async def _bucket_page(
     rows = list(await conn.execute(query.order_by(*key).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
     last = rows[limit - 1] if len(rows) > limit else None
-    in_bucket = c.id.in_(select(placed.c.id).where(placed.c.placed == bucket))
-    folds = await _folds(conn, [*filters, in_bucket], now_ms)
+    # The rows are the whole group only on its first page, with nothing past it, and unnarrowed.
+    whole = rows if after is None and last is None and not suggested else None
+    folds = await _group_folds(conn, filters, now_ms, placed, bucket, whole)
     return IssuePage(
         _in_listed_folds(await _with_activity(conn, page, now_ms), folds),
         None,
