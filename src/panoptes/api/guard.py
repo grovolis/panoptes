@@ -3,8 +3,8 @@
 The guard is middleware rather than a dependency on each route, so that a route is protected by
 being registered at all: one added without a thought for sign-in still needs a session. Every path
 finds its gate in `ROUTES`, or none, which refuses it: the web app's session under /api/, a
-program's bearer token at /mcp, nothing at all for the discovery documents, and the web app's own
-files everywhere else.
+program's bearer token at /mcp, nothing at all (`open`) for the discovery documents, and the web
+app's own files everywhere else.
 
 The same guard stands in front of both listeners. The public one, which a reverse proxy publishes
 for connectors, serves only the rows that name it: the documents and `/mcp` a connector needs, and
@@ -13,6 +13,7 @@ the sign-in and consent pages its owner passes on the way.
 
 import hmac
 import logging
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -48,7 +49,7 @@ from panoptes.store.auth import (
 )
 
 Match = Literal["exact", "prefix"]
-Gate = Literal["session", "grant", "public", "web"]
+Gate = Literal["session", "grant", "open", "web"]
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ SERVER_DOCUMENT = "/.well-known/oauth-authorization-server"
 
 # What the sign-in and consent pages load from the built web app: its scripts and styles, its
 # fonts, and the icons and manifest `index.html` names.
-_WEB_FILES = (
+WEB_FILES = (
     "/favicon.ico",
     "/favicon.svg",
     "/favicon-attention.ico",
@@ -94,9 +95,9 @@ ROUTES: tuple[RouteRow, ...] = (
     RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", _LISTENERS),
     # The resource's document at the path RFC 9728 derives from `/mcp`, and at the root, where
     # clients that do not derive it look.
-    RouteRow("exact", f"{RESOURCE_DOCUMENT}/mcp", _GET, "public", _LISTENERS),
-    RouteRow("exact", RESOURCE_DOCUMENT, _GET, "public", _LISTENERS),
-    RouteRow("exact", SERVER_DOCUMENT, _GET, "public", _LISTENERS),
+    RouteRow("exact", f"{RESOURCE_DOCUMENT}/mcp", _GET, "open", _LISTENERS),
+    RouteRow("exact", RESOURCE_DOCUMENT, _GET, "open", _LISTENERS),
+    RouteRow("exact", SERVER_DOCUMENT, _GET, "open", _LISTENERS),
     # Signing in, as the consent page needs on the public listener, and the consent itself. Any
     # method, as under /api/, so that the hub's port answers exactly as before.
     RouteRow("exact", "/api/auth/state", None, "session", _LISTENERS),
@@ -106,7 +107,7 @@ ROUTES: tuple[RouteRow, ...] = (
     RouteRow("exact", "/api/auth/sign-out", None, "session", _LISTENERS),
     RouteRow("exact", "/api/oauth/consent", None, "session", _LISTENERS),
     RouteRow("exact", "/connect", None, "web", _LISTENERS),
-    *(RouteRow("exact", path, None, "web", _LISTENERS) for path in _WEB_FILES),
+    *(RouteRow("exact", path, None, "web", _LISTENERS) for path in WEB_FILES),
     RouteRow("prefix", "/assets/", None, "web", _LISTENERS),
     RouteRow("prefix", "/fonts/", None, "web", _LISTENERS),
     RouteRow("prefix", "/api/", None, "session", _LAN),
@@ -133,8 +134,15 @@ def served_on(path: str, listener: Audience) -> bool:
     return row is not None and listener in row.listeners
 
 
+# Uvicorn decodes a path, so `%0A` arrives as a newline; Starlette's routes match one before a
+# final newline (`$`), so `/mcp\n` would reach the MCP server while no exact row matched it.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def route_for(path: str) -> RouteRow | None:
     """The row whose gate a path passes, or None when it is not served at all."""
+    if _CONTROL.search(path):
+        return None
     for row in ROUTES:
         if row.match == "exact" and path == row.path:
             return row
@@ -409,11 +417,20 @@ class Guard:
             await self.app(scope, receive, send)
             return
         scope[LISTENER_KEY] = self._listener
-        if self._listener == "public" and _vouched(scope):
-            # The proxy's word never signs anyone in on the public listener, whatever the path:
-            # it is reached from outside, and what a proxy in front of it vouches for is not ours.
-            await self._refuse_vouched(scope, receive, no_store(send))
-            return
+        if self._listener == "public":
+            if _vouched(scope):
+                # The proxy's word never signs anyone in on the public listener, whatever the
+                # path: it is reached from outside, and what a proxy in front vouches for is not
+                # ours.
+                await self._refuse_vouched(scope, receive, no_store(send))
+                return
+            if _unplain(scope):
+                await _not_served(scope, receive, no_store(send))
+                return
+            if scope["type"] == "http" and _published_over_https(scope):
+                # The browser is on https, whether or not the proxy publishing this port says so
+                # in a header the hub trusts, so its cookies are Secure and named as for https.
+                scope["scheme"] = "https"
         row = route_for(scope["path"])
         if row is not None and row.gate == "web" and self._listener in row.listeners:
             await self.app(scope, receive, send)
@@ -435,7 +452,7 @@ class Guard:
         if row.gate == "grant":
             await self._grant_gate(scope, receive, send)
             return
-        if row.gate == "public":
+        if row.gate == "open":
             # Fixed documents anyone may read; nothing a request carries changes them.
             await self.app(scope, receive, send)
             return
@@ -539,6 +556,22 @@ class Guard:
         self._ignored_ms = now_ms
         # The header's name as configured, never its value.
         logger.warning(PROXY_IGNORED.format(header=header))
+
+
+def _unplain(scope: Scope) -> bool:
+    """Whether a path on the public listener steps out of where it begins once decoded, or
+    spells a slash another way, so that what it reaches could differ from what its row allows."""
+    path: str = scope["path"]
+    if "\\" in path or any(segment in {".", ".."} for segment in path.split("/")):
+        return True
+    raw = bytes(scope.get("raw_path") or b"").lower()
+    return b"%2f" in raw or b"%5c" in raw
+
+
+def _published_over_https(scope: Scope) -> bool:
+    origins: dict[Audience, str | None] = scope["app"].state.origins
+    published = origins.get("public")
+    return published is not None and published.startswith("https://")
 
 
 def _vouched(scope: Scope) -> bool:

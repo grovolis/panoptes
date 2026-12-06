@@ -263,15 +263,21 @@ async def test_still_half_set_up_fails(world: World, given: dict[str, object]) -
             "No public listener; OAuth is offered on the hub's own port, at PANOPTES_LAN_URL.",
         ),
         (
-            {"public_port": 7268, "public_url": "https://panoptes.example.test"},
+            {
+                "public_port": 7268,
+                "public_url": "https://panoptes.example.test",
+                "trusted_proxies": "172.18.0.2",
+            },
             "ok",
-            "The public listener is open on port 7268, offering OAuth at PANOPTES_PUBLIC_URL.",
+            "The public listener is set to open on port 7268, offering OAuth at "
+            "PANOPTES_PUBLIC_URL.",
         ),
         (
-            {"public_port": 7268},
+            {"public_port": 7268, "public_url": "https://panoptes.example.test"},
             "warn",
-            "The public listener is open on port 7268, but PANOPTES_PUBLIC_URL is not set, so "
-            "connectors cannot sign in through it.",
+            "The public listener is set to open on port 7268, but PANOPTES_TRUSTED_PROXIES is "
+            "empty, so every connector seems to come from the proxy's address and shares one "
+            "lockout.",
         ),
         (
             {"public_url": "https://panoptes.example.test"},
@@ -298,10 +304,12 @@ def test_the_addresses_check_says_what_is_open_and_what_is_missing(
 
 
 def test_the_addresses_fix_names_the_access_page(settings: Settings) -> None:
-    check = doctor._addresses(settings.model_copy(update={"public_port": 7268}))
+    given = {"public_port": 7268, "public_url": "https://panoptes.example.test"}
+    check = doctor._addresses(settings.model_copy(update=given))
     assert check.fix == (
-        "Set PANOPTES_PUBLIC_URL to the https:// address your reverse proxy publishes port 7268 "
-        "at, then restart the hub; connectors are then allowed in Settings, Access."
+        "Set PANOPTES_TRUSTED_PROXIES to your reverse proxy's address and restart the hub, so "
+        "that each connector's own address is seen; connectors are then allowed in Settings, "
+        "Access."
     )
 
 

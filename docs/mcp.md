@@ -126,8 +126,9 @@ A cloud connector, such as claude.ai's, reaches the hub from the internet, so it
 
 | Setting | What it is |
 | --- | --- |
-| `PANOPTES_PUBLIC_PORT` | The second port, such as `7268`. Unset, there is no public port. It must differ from `PANOPTES_PORT`. |
+| `PANOPTES_PUBLIC_PORT` | The second port, such as `7268`. Unset, there is no public port. It must differ from `PANOPTES_PORT`, and the hub refuses to start with it set and `PANOPTES_PUBLIC_URL` not. |
 | `PANOPTES_PUBLIC_URL` | The `https://` address your proxy publishes the public port at, such as `https://panoptes.example.test`, with no path. |
+| `PANOPTES_TRUSTED_PROXIES` | Your proxy's address, as for the web app (see [docs/sign-in.md](sign-in.md#serving-the-hub-over-https)), so that the hub sees each connector's own address; without it every connector shares the proxy's address, and one lockout. |
 | `PANOPTES_LAN_URL` | The `https://` address you reach the hub's own port at, such as `https://hub.example.test`, or an `http://` address of this machine (`localhost`, `127.0.0.1` or `[::1]`). |
 
 The public port serves, and answers everything else with 404:
@@ -136,7 +137,7 @@ The public port serves, and answers everything else with 404:
 - `/connect`, the page where you will sign in and allow a connector, with the scripts, styles, fonts and icons it loads, and the sign-in requests it makes under `/api/auth/`;
 - the discovery documents below.
 
-None of the rest of the web app is served there: not the dashboard, the settings, setup or the rest of its interface. The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
+None of the rest of the web app is served there: not the dashboard, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
 
 A credential belongs to the port it was made for, whatever name a request gives in its `Host` header: a token from the Access page is refused on the public port, and one made for the public port would be refused on the hub's own. Nothing can make a credential for the public port yet, so for now it answers every call to `/mcp` with 401.
 
@@ -153,7 +154,7 @@ An OAuth client first reads two documents from the address it was given: the res
 
 Both are the same for everyone, carry nothing about your hub beyond where to sign in, and are sent with `Cache-Control: no-store`. A 401 from `/mcp` on a port with its address set names the resource's document in its `WWW-Authenticate` header, which is how a client that has no token yet finds it. `/mcp` answers only POST, so a client starts from the 401 to its first POST, as MCP's clients do.
 
-`panoptes doctor` warns when the public port is open without `PANOPTES_PUBLIC_URL`, or the address is set without the port, and when `PANOPTES_LAN_URL` names a host that `PANOPTES_ALLOWED_HOSTS` leaves out.
+`panoptes doctor` warns when the public port is set without `PANOPTES_TRUSTED_PROXIES`, when `PANOPTES_PUBLIC_URL` is set without the port, and when `PANOPTES_LAN_URL` names a host that `PANOPTES_ALLOWED_HOSTS` leaves out.
 
 ## pan, from a terminal
 

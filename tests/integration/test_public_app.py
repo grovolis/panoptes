@@ -32,6 +32,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db.schema import sessions
 from panoptes.store.auth import VIA_PROXY, create_session
 from panoptes.store.grants import Grant, create_token_grant
+from raw_asgi import raw_get
 
 DAY = 86_400_000
 LAN = "https://hub.example.test"
@@ -141,7 +142,7 @@ async def lan(hub: FastAPI) -> AsyncIterator[AsyncClient]:
 @pytest.fixture
 async def outside(public: FastAPI) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=public)
-    async with AsyncClient(transport=transport, base_url=f"http://{PUBLIC_HOST}") as client:
+    async with AsyncClient(transport=transport, base_url=PUBLIC) as client:
         yield client
 
 
@@ -192,6 +193,77 @@ async def test_the_owner_can_sign_in_there_and_reach_nothing_else(
         assert (await outside.get(path)).status_code == 404, path
     signed_out = await outside.post("/api/auth/sign-out", headers=await csrf_headers(outside))
     assert signed_out.status_code == 204
+
+
+# Paths that step out of a listed directory once decoded, or spell a slash another way; the
+# public listener refuses them before routing, whatever they would resolve to.
+STEPPING_OUT = (
+    "/assets/%2e%2e/secret.txt",
+    "/assets/%2E%2E/secret.txt",
+    "/assets/..%2fsecret.txt",
+    "/assets/.%2e/secret.txt",
+    "/assets/%2e/app.js",
+    "/assets/./app.js",
+    "/assets/../favicon.svg",
+    "/fonts/%2e%2e/index.html",
+    "/assets%2fapp.js",
+    "/assets%2Fapp.js",
+    "/assets%5capp.js",
+    "/assets\\app.js",
+    "/connect/..",
+    "/.well-known/oauth-protected-resource/%2e%2e/mcp",
+    "/api/auth/%2e%2e/dashboard",
+)
+
+
+async def test_a_path_stepping_out_of_a_listed_one_is_not_found_there(public: FastAPI) -> None:
+    for raw in STEPPING_OUT:
+        status, body = await raw_get(public, raw, host=PUBLIC_HOST)
+        assert status == 404, raw
+        assert b"not for the public listener" not in body and b"<title>" not in body, raw
+    assert await raw_get(public, "/assets/app.js", host=PUBLIC_HOST) == (
+        200,
+        b"console.log('panoptes');",
+    )
+
+
+async def test_a_path_holding_a_control_character_is_not_found_on_either_port(
+    lan: AsyncClient, outside: AsyncClient
+) -> None:
+    for client in (lan, outside):
+        for path in (
+            "/mcp%0A",
+            "/mcp%00",
+            "/mcp%09",
+            "/mcp%7F",
+            "/connect%0A",
+            "/api/auth/state%0A",
+        ):
+            for method in ("GET", "POST"):
+                r = await client.request(method, path, json={})
+                assert r.status_code == 404, (method, path)
+
+
+async def test_cookies_there_are_secure_without_a_trusted_proxy(
+    public: FastAPI, account: Owner
+) -> None:
+    # Published by a proxy that serves HTTPS, which the hub was not told of: the browser is on
+    # https all the same, and a cookie without Secure would also go over plain HTTP.
+    transport = ASGITransport(app=public)
+    async with AsyncClient(transport=transport, base_url=f"http://{PUBLIC_HOST}") as plain:
+        state = await plain.get("/api/auth/state")
+        assert "secure" in state.headers["set-cookie"].lower()
+        # A client on plain HTTP keeps a Secure cookie back, as a browser would; sent by hand.
+        given = {
+            "X-CSRF-Token": state.json()["csrf"],
+            "Cookie": "; ".join(f"{name}={value}" for name, value in state.cookies.items()),
+            "Origin": PUBLIC,
+        }
+        body = {"username": account.username, "password": account.password, "code": account.code()}
+        r = await plain.post("/api/auth/sign-in", json=body, headers=given)
+        assert r.status_code == 200, r.text
+        cookies = r.headers.get_list("set-cookie")
+        assert cookies and all("secure" in cookie.lower() for cookie in cookies)
 
 
 async def test_its_routes_are_only_the_public_matrix(public: FastAPI) -> None:
@@ -313,15 +385,14 @@ async def test_origin_is_compared_with_the_listeners_configured_address(
 ) -> None:
     _, token = await make_grant(engine, clock, "public")
     _, lan_token = await make_grant(engine, clock, "lan")
-    for client, own, other, held in (
-        (outside, PUBLIC, LAN, token),
-        (lan, LAN, PUBLIC, lan_token),
+    for client, own, other, request_own, held in (
+        (outside, PUBLIC, LAN, f"http://{PUBLIC_HOST}", token),
+        (lan, LAN, PUBLIC, "http://test", lan_token),
     ):
         # The request's own scheme and Host would say http://...; the configured address wins.
         assert (
             await client.post("/mcp", headers={"Origin": other, **bearer(held)})
         ).status_code == 403
-        request_own = str(client.base_url).rstrip("/")
         seen = await client.post("/mcp", headers={"Origin": request_own, **bearer(held)})
         assert seen.status_code == 403
         assert (await client.post("/mcp", headers={"Origin": own})).status_code == 401

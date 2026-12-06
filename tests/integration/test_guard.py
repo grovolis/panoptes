@@ -1,5 +1,6 @@
 import logging
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 
 import pytest
 from fastapi import APIRouter, FastAPI, WebSocket
@@ -9,7 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Owner, csrf_headers, sign_in
-from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, ROUTES, Guard, RouteRow, route_for
+from panoptes.api.guard import (
+    MAX_BODY_BYTES,
+    PUBLIC,
+    ROUTES,
+    WEB_FILES,
+    Guard,
+    RouteRow,
+    route_for,
+)
 from panoptes.auth import passwords
 from panoptes.auth.grants import Audience
 from panoptes.store.auth import get_failures
@@ -465,13 +474,13 @@ def test_every_path_has_the_gate_intended() -> None:
         RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", both),
         RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", both),
         RouteRow(
-            "exact", "/.well-known/oauth-protected-resource/mcp", frozenset({"GET"}), "public", both
+            "exact", "/.well-known/oauth-protected-resource/mcp", frozenset({"GET"}), "open", both
         ),
         RouteRow(
-            "exact", "/.well-known/oauth-protected-resource", frozenset({"GET"}), "public", both
+            "exact", "/.well-known/oauth-protected-resource", frozenset({"GET"}), "open", both
         ),
         RouteRow(
-            "exact", "/.well-known/oauth-authorization-server", frozenset({"GET"}), "public", both
+            "exact", "/.well-known/oauth-authorization-server", frozenset({"GET"}), "open", both
         ),
         RouteRow("exact", "/api/auth/state", None, "session", both),
         RouteRow("exact", "/api/auth/sign-in", None, "session", both),
@@ -509,8 +518,8 @@ def test_every_path_has_the_gate_intended() -> None:
         ("/fonts/geist.woff2", "web"),
         ("/api/auth/state", "session"),
         ("/api/oauth/consent", "session"),
-        ("/.well-known/oauth-protected-resource/mcp", "public"),
-        ("/.well-known/oauth-authorization-server", "public"),
+        ("/.well-known/oauth-protected-resource/mcp", "open"),
+        ("/.well-known/oauth-authorization-server", "open"),
     ],
 )
 def test_each_path_finds_its_row(path: str, gate: str) -> None:
@@ -536,8 +545,28 @@ def test_each_path_finds_its_row(path: str, gate: str) -> None:
         "//mcp",
         "///mcp/",
         "//oauth/token",
+        "/mcp\n",
+        "/mcp\x00",
+        "/mcp\t",
+        "/mcp\x7f",
+        "/mcp/revoke\n",
+        "/api/health\n",
+        "/\n",
+        "/issues/\x1f",
+        "/.well-known/oauth-authorization-server\n",
     ],
 )
 def test_a_reserved_path_without_a_row_has_none(path: str) -> None:
     # No gate is the decision: such a path is refused before anything reads it.
     assert route_for(path) is None
+
+
+def test_the_public_listener_serves_every_file_the_web_app_ships_beside_its_page() -> None:
+    # The sign-in page on the public listener loads these; one added to `web/public` must be
+    # listed too, or it is not found there.
+    public = Path(__file__).parents[2] / "web" / "public"
+    files = {f"/{entry.name}" for entry in public.iterdir() if entry.is_file()}
+    folders = {f"/{entry.name}/" for entry in public.iterdir() if entry.is_dir()}
+    assert files == set(WEB_FILES)
+    prefixes = {row.path for row in ROUTES if row.match == "prefix" and "public" in row.listeners}
+    assert folders | {"/assets/"} == prefixes

@@ -198,6 +198,67 @@ async def test_a_hub_that_cannot_start_never_opens_the_public_port(
     assert not public_server.started and held.fileno() == -1
 
 
+async def test_a_public_listener_that_fails_stops_the_hub_in_order(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    events: list[str] = []
+    hub_port, public_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+
+    class Broken(Listener):
+        async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+            raise RuntimeError("the public listener broke")
+
+    hub_server = listener(small_app(events, "hub"), hub_port)
+    public_server = Broken(listener(Starlette(), public_port, lifespan="off").config)
+    with pytest.raises(SystemExit) as stopped:
+        await serve_both(hub_server, public_server, bind_port("127.0.0.1", public_port, "X"))
+    assert stopped.value.code == 1
+    assert events == ["hub started", "hub stopped"]
+    assert refused(hub_port)
+
+
+async def test_a_signal_while_the_hub_starts_stops_it_and_never_opens_the_public_port(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    events: list[str] = []
+    starting = asyncio.Event()
+    hub_port, public_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    hub_server = listener(small_app(events, "hub", starting=starting), hub_port)
+    public_server = listener(small_app(events, "public"), public_port, lifespan="off")
+
+    async def drive() -> None:
+        await until(lambda: events == ["hub started"])
+        signal.raise_signal(signal.SIGTERM)
+        await until(lambda: hub_server.should_exit)
+        starting.set()
+
+    driver = asyncio.create_task(drive())
+    held = bind_port("127.0.0.1", public_port, "X")
+    await serve_both(hub_server, public_server, held)
+    await driver
+    assert events == ["hub started", "hub stopped"]
+    assert not public_server.started and held.fileno() == -1
+
+
+async def test_a_second_ctrl_c_forces_both(unused_tcp_port_factory: Callable[[], int]) -> None:
+    hub_port, public_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    hub_server = listener(small_app([], "hub"), hub_port)
+    public_server = listener(small_app([], "public"), public_port, lifespan="off")
+    forced: list[bool] = []
+
+    async def drive() -> None:
+        await until(lambda: hub_server.started and public_server.started)
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+        await until(lambda: hub_server.force_exit)
+        forced.extend([hub_server.force_exit, public_server.force_exit])
+
+    driver = asyncio.create_task(drive())
+    await serve_both(hub_server, public_server, bind_port("127.0.0.1", public_port, "X"))
+    await driver
+    assert forced == [True, True]
+
+
 def test_a_taken_public_port_is_refused_naming_its_setting(
     unused_tcp_port: int,
 ) -> None:
@@ -220,6 +281,7 @@ def hub_env(
     monkeypatch.setenv("PANOPTES_HOST", "127.0.0.1")
     monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port_factory()))
     monkeypatch.setenv("PANOPTES_PUBLIC_PORT", str(public_port))
+    monkeypatch.setenv("PANOPTES_PUBLIC_URL", PUBLIC)
     monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
     return tmp_path, public_port
 
@@ -282,3 +344,15 @@ def test_run_both_serves_through_uvicorn_with_the_lifespan_on_the_hub_alone(
     )
     for config in configs:
         assert config.proxy_headers is False
+    # A connection the public listener cannot finish never holds the hub's own shutdown for long.
+    assert public_config.timeout_graceful_shutdown == 10
+    assert hub_config.timeout_graceful_shutdown is None
+
+
+def test_the_public_port_binds_as_the_hubs_own_does(unused_tcp_port: int) -> None:
+    with bind_port("127.0.0.1", unused_tcp_port, "X") as held:
+        assert held.family == socket.AF_INET
+        assert held.getsockname() == ("127.0.0.1", unused_tcp_port)
+    with bind_port("::1", unused_tcp_port, "X") as held:
+        assert held.family == socket.AF_INET6
+        assert held.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 1

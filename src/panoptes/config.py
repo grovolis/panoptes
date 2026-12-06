@@ -113,7 +113,8 @@ _LAN_ORIGIN_RULE = (
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 # A host name or address as a browser writes it in an origin, without anything a URL parser
 # might read another way.
-_HOST = re.compile(r"[a-z0-9.-]+|\[[0-9a-f:.]+\]")
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_HOST = re.compile(rf"(?:{_LABEL}\.)*{_LABEL}|\[[0-9a-f:.]*[0-9a-f][0-9a-f:.]*\]")
 
 
 def _origin(value: str, *, http_on_loopback: bool) -> str:
@@ -121,7 +122,11 @@ def _origin(value: str, *, http_on_loopback: bool) -> str:
     scheme's own, in lower case. OAuth's issuer and the resource are these, and a request's
     Origin is compared with them, so anything a browser would not put in an origin is refused
     rather than dropped."""
-    if any(mark in value for mark in "?#@\\ ") or not value.isascii():
+    if (
+        any(mark in value for mark in "?#@\\ ")
+        or not value.isascii()
+        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+    ):
         raise ValueError(value)
     parts = urlsplit(value.lower())
     host = parts.netloc.rsplit(":", 1)[0] if not parts.netloc.endswith("]") else parts.netloc
@@ -254,6 +259,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             raise StartupError(f"{_PREFIX}{name.upper()} must be {_UNREPEATED[name]}.") from None
         rule = _RULES.get(name, problem["msg"].removeprefix("Input should be "))
         raise invalid_setting(_PREFIX + name.upper(), rule, problem["input"]) from None
+    if settings.public_port is not None and settings.public_url is None:
+        raise StartupError(
+            f"{_PREFIX}PUBLIC_PORT needs {_PREFIX}PUBLIC_URL, the https:// address your reverse "
+            "proxy publishes it at: without it, connectors could not find how to sign in."
+        )
     if settings.public_port == settings.port:
         raise StartupError(
             f"{_PREFIX}PUBLIC_PORT must differ from {_PREFIX}PORT ({settings.port}): the public "

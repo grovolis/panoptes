@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import uvicorn
 
+from panoptes.errors import log_unexpected
+
 if TYPE_CHECKING:
     from panoptes.config import Settings
 
@@ -39,11 +41,16 @@ class Listener(uvicorn.Server):
 
 async def _serving(server: Listener, sockets: list[socket.socket] | None = None) -> int:
     """Serve until stopped, and the exit status Uvicorn would give: 0, or what it exits with when
-    it cannot start, which is returned here so that the other server can still stop in order."""
+    it cannot start or 1 when it fails, returned here so that the other server can still stop in
+    order."""
     try:
         await server.serve(sockets=sockets)
     except SystemExit as stopped:
         return stopped.code if isinstance(stopped.code, int) else 1
+    except Exception as error:
+        # Caught so that the other server still stops in order, closing the database last.
+        log_unexpected(logger, f"the server on port {server.config.port}", error)
+        return 1
     return 0
 
 

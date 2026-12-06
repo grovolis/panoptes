@@ -27,8 +27,8 @@ from panoptes.oauth import metadata
 
 
 def public_hosts(settings: Settings) -> frozenset[str]:
-    """The host names the public listener answers to: the one it is published at, or, until that
-    is set, the hub's own list. Empty answers to any, as on the hub's port."""
+    """The host names the public listener answers to: the one it is published at, which the hub
+    needs before it opens the port; an app built without it answers the hub's own list."""
     if settings.public_url is not None:
         return frozenset({host_name(settings.public_url.split("://", 1)[1])})
     return allowed_hosts(settings.allowed_hosts)

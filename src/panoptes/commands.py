@@ -104,8 +104,8 @@ def hub(arguments: argparse.Namespace) -> int:
         _refuse_half_restored(settings)
         check_port_free(settings.host, settings.port)
         if settings.public_port is not None:
-            # Bound now, so that a taken port stops the hub before it migrates anything, and
-            # held until the hub has started, so that no one else can take it meanwhile.
+            # Bound now, so that a taken port stops the hub before it migrates anything; it is not
+            # listened on until the hub has started, so nothing connects before then.
             public_socket = bind_port(settings.host, settings.public_port, "PANOPTES_PUBLIC_PORT")
         box = _open_database(settings)
         _configure_logging(settings.log_level)
@@ -177,7 +177,14 @@ def server_options(settings: Settings) -> dict[str, Any]:
 def public_server_options(settings: Settings) -> dict[str, Any]:
     """What the public listener passes to Uvicorn besides the app: the hub's own, on its port,
     without a lifespan, since the hub's runs everything once for both."""
-    return {**server_options(settings), "port": settings.public_port, "lifespan": "off"}
+    return {
+        **server_options(settings),
+        "port": settings.public_port,
+        "lifespan": "off",
+        # The hub's own shutdown waits for this one's, so a connection that never finishes is
+        # cut after a while rather than holding the database open.
+        "timeout_graceful_shutdown": 10,
+    }
 
 
 def run_once_command(arguments: argparse.Namespace) -> int:

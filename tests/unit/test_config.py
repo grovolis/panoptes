@@ -236,20 +236,33 @@ def test_the_public_listener_and_both_addresses_are_off_by_default() -> None:
     assert (s.public_port, s.public_url, s.lan_url) == (None, None, None)
 
 
+PUBLIC_URL = {"PANOPTES_PUBLIC_URL": "https://panoptes.example.test"}
+
+
 def test_the_public_port_is_read_as_a_port() -> None:
-    assert load_settings({"PANOPTES_PUBLIC_PORT": "7268"}).public_port == 7268
+    assert load_settings({"PANOPTES_PUBLIC_PORT": "7268", **PUBLIC_URL}).public_port == 7268
     with pytest.raises(StartupError) as error:
-        load_settings({"PANOPTES_PUBLIC_PORT": "70000"})
+        load_settings({"PANOPTES_PUBLIC_PORT": "70000", **PUBLIC_URL})
     assert "PANOPTES_PUBLIC_PORT must be a whole number from 1 to 65535" in str(error.value)
 
 
 def test_the_public_port_cannot_be_the_hubs_own() -> None:
     with pytest.raises(StartupError) as error:
-        load_settings({"PANOPTES_PUBLIC_PORT": "7266"})
+        load_settings({"PANOPTES_PUBLIC_PORT": "7266", **PUBLIC_URL})
     assert "PANOPTES_PUBLIC_PORT must differ from PANOPTES_PORT" in str(error.value)
     with pytest.raises(StartupError):
-        load_settings({"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "8000"})
-    assert load_settings({"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "7266"}).port == 8000
+        load_settings({"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "8000", **PUBLIC_URL})
+    given = {"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "7266", **PUBLIC_URL}
+    assert load_settings(given).port == 8000
+
+
+def test_the_public_port_needs_the_address_it_is_published_at() -> None:
+    with pytest.raises(StartupError) as error:
+        load_settings({"PANOPTES_PUBLIC_PORT": "7268"})
+    assert str(error.value) == (
+        "PANOPTES_PUBLIC_PORT needs PANOPTES_PUBLIC_URL, the https:// address your reverse proxy "
+        "publishes it at: without it, connectors could not find how to sign in."
+    )
 
 
 @pytest.mark.parametrize(
@@ -283,6 +296,15 @@ def test_an_address_is_kept_as_its_origin(value: str, kept: str) -> None:
         "ftp://panoptes.example.test",
         "https://panoptes.example.test\\@192.0.2.1",
         "https://pano ptes.example.test",
+        "https://panoptes\t.example.test",
+        "https://panoptes\x00.example.test",
+        "https://panoptes\x7f.example.test",
+        "https://...",
+        "https://-",
+        "https://.panoptes.example.test",
+        "https://panoptes..example.test",
+        "https://-panoptes.example.test",
+        "https://[]",
     ],
 )
 def test_an_address_other_than_an_https_origin_is_refused(value: str) -> None:

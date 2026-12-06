@@ -29,6 +29,8 @@ fi
 # Unique per run, so two runs on one Docker host cannot remove each other's containers.
 run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
 hub="${run_id}-hub"
+public_hub="${run_id}-public"
+public_volume="${run_id}-public-data"
 readonly_data="${run_id}-ro"
 empty_setting="${run_id}-empty"
 as_root="${run_id}-root"
@@ -40,8 +42,8 @@ agent_dir=
 failures=0
 
 cleanup() {
-    docker rm -f -v "$hub" "$readonly_data" "$empty_setting" "$as_root" >/dev/null 2>&1 || true
-    docker volume rm -f "$volume" "$root_volume" >/dev/null 2>&1 || true
+    docker rm -f -v "$hub" "$public_hub" "$readonly_data" "$empty_setting" "$as_root" >/dev/null 2>&1 || true
+    docker volume rm -f "$volume" "$root_volume" "$public_volume" >/dev/null 2>&1 || true
     if [ -n "$agent_dir" ]; then
         docker compose -p "$agent_project" -f "$agent_dir/compose.yaml" -f "$agent_dir/local.yaml" \
             down -v --timeout 5 >/dev/null 2>&1 || true
@@ -70,13 +72,10 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
     exit 1
 fi
 
-# 1. Starts under the documented restrictions and becomes healthy, with the public listener open
-# beside the hub's own port, as for a reverse proxy that publishes it.
-public_url=https://panoptes.example.test
+# 1. Starts under the documented restrictions and becomes healthy.
 docker volume create "$volume" >/dev/null
 docker run -d --name "$hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
-    -e PANOPTES_PUBLIC_PORT=7268 -e "PANOPTES_PUBLIC_URL=$public_url" \
-    -v "$volume:/data" -p 127.0.0.1::7266 -p 127.0.0.1::7268 "$image" >/dev/null
+    -v "$volume:/data" -p 127.0.0.1::7266 "$image" >/dev/null
 
 status=starting
 for _ in $(seq 1 "$health_wait"); do
@@ -99,8 +98,6 @@ fi
 
 port=$(docker port "$hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
 base="http://127.0.0.1:${port}"
-public_port=$(docker port "$hub" 7268/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
-public_base="http://127.0.0.1:${public_port}"
 
 # 2. Health endpoint.
 body=$(curl -s --max-time "$request_timeout" "$base/api/health" || true)
@@ -146,8 +143,32 @@ else
     fail "/mcp should be a JSON 401 with WWW-Authenticate: Bearer without a token, got: $headers"
 fi
 
-# 6b. The public listener serves the resource's document, naming its configured address, and the
-# 401 from its /mcp points at it; the web app and its interface are not found there.
+# 6b. A second hub, with the public listener open beside its own port as for a reverse proxy that
+# publishes it, becomes healthy; the public listener serves the resource's document, naming its
+# configured address, and the 401 from its /mcp points at it; the web app and its interface are
+# not found there.
+public_url=https://panoptes.example.test
+docker volume create "$public_volume" >/dev/null
+docker run -d --name "$public_hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    -e PANOPTES_PUBLIC_PORT=7268 -e "PANOPTES_PUBLIC_URL=$public_url" \
+    -v "$public_volume:/data" -p 127.0.0.1::7266 -p 127.0.0.1::7268 "$image" >/dev/null || true
+status=starting
+for _ in $(seq 1 "$health_wait"); do
+    status=$(docker inspect -f '{{.State.Health.Status}}' "$public_hub" 2>/dev/null || echo gone)
+    if [ "$status" = healthy ] || [ "$(docker inspect -f '{{.State.Running}}' "$public_hub" 2>/dev/null || echo false)" != true ]; then
+        break
+    fi
+    sleep 1
+done
+if [ "$status" = healthy ]; then
+    pass "with the public listener open, the hub became healthy"
+else
+    fail "with the public listener open, the hub is '$status', not healthy"
+    docker logs --tail 40 "$public_hub" >&2 || true
+fi
+port_of_public_hub=$(docker port "$public_hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
+public_port=$(docker port "$public_hub" 7268/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
+public_base="http://127.0.0.1:${public_port}"
 document=$(curl -s --max-time "$request_timeout" "$public_base/.well-known/oauth-protected-resource/mcp" || true)
 if echo "$document" | grep -q "\"resource\":\"$public_url/mcp\""; then
     pass "the public listener serves the resource's document for $public_url/mcp"
@@ -171,7 +192,7 @@ if [ "$codes" = " 404 404 404 404" ]; then
 else
     fail "/, /settings, /api/health and /api/dashboard on the public listener should be 404, got:$codes"
 fi
-reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code}' "$base/.well-known/oauth-protected-resource/mcp" || true)
+reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port_of_public_hub}/.well-known/oauth-protected-resource/mcp" || true)
 if [ "$reply" = 404 ]; then
     pass "the hub's own port offers no OAuth without PANOPTES_LAN_URL"
 else
@@ -196,14 +217,14 @@ fi
 
 # 8b. Stopped as Docker stops it, with both listeners open, the hub closes them in turn and exits
 # 0 without a traceback.
-docker stop -t "$exit_wait" "$hub" >/dev/null 2>&1 || true
-code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$hub" 2>/dev/null || echo unknown)
-logs=$(docker logs "$hub" 2>&1 || true)
+docker stop -t "$exit_wait" "$public_hub" >/dev/null 2>&1 || true
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$public_hub" 2>/dev/null || echo unknown)
+logs=$(docker logs "$public_hub" 2>&1 || true)
 if [ "$code" = 0 ] && ! echo "$logs" | grep -q Traceback; then
     pass "stopped with the public listener open, the hub exits 0"
 else
     fail "stopped with the public listener open, the hub should exit 0 without a traceback, got exit code $code"
-    docker logs --tail 40 "$hub" >&2 || true
+    docker logs --tail 40 "$public_hub" >&2 || true
 fi
 
 # 9. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs

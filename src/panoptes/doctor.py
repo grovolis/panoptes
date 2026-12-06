@@ -329,14 +329,16 @@ def _addresses(settings: Settings) -> Check:
     are never repeated, since a program's `doctor` reads this too."""
     name = "addresses"
     port = settings.public_port
-    if port is not None and settings.public_url is None:
+    if port is not None and not settings.trusted_proxies:
         return Check(
             name,
             "warn",
-            f"The public listener is open on port {port}, but PANOPTES_PUBLIC_URL is not set, so "
-            "connectors cannot sign in through it.",
-            f"Set PANOPTES_PUBLIC_URL to the https:// address your reverse proxy publishes port "
-            f"{port} at, then restart the hub; connectors are then allowed in Settings, Access.",
+            f"The public listener is set to open on port {port}, but PANOPTES_TRUSTED_PROXIES is "
+            "empty, so every connector seems to come from the proxy's address and shares one "
+            "lockout.",
+            "Set PANOPTES_TRUSTED_PROXIES to your reverse proxy's address and restart the hub, so "
+            "that each connector's own address is seen; connectors are then allowed in Settings, "
+            "Access.",
         )
     if port is None and settings.public_url is not None:
         return Check(
@@ -362,7 +364,8 @@ def _addresses(settings: Settings) -> Check:
         )
     if port is not None:
         summary = (
-            f"The public listener is open on port {port}, offering OAuth at PANOPTES_PUBLIC_URL"
+            f"The public listener is set to open on port {port}, offering OAuth at "
+            "PANOPTES_PUBLIC_URL"
         )
         if settings.lan_url is not None:
             summary += ", and on the hub's own port at PANOPTES_LAN_URL"

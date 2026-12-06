@@ -83,21 +83,19 @@ def check_port_free(host: str, port: int) -> None:
 
 def bind_port(host: str, port: int, variable: str) -> socket.socket:
     """A socket bound to the port and not yet listening, so that nothing connects until a server
-    takes it, and no other process can take the port in the meantime."""
+    takes it. Made as Uvicorn makes the hub's own: one address family, chosen by the host, and an
+    IPv6 socket for IPv6 alone, as asyncio's listeners are."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    bound = socket.socket(family, socket.SOCK_STREAM)
     try:
-        family, kind, proto, _, address = socket.getaddrinfo(
-            host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
-        )[0]
-        bound = socket.socket(family, kind, proto)
-        try:
-            # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
-            # running process.
-            bound.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            bound.bind(address)
-        except OSError:
-            bound.close()
-            raise
+        # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
+        # running process.
+        bound.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6:
+            bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        bound.bind((host, port))
     except OSError as error:
+        bound.close()
         if error.errno == errno.EADDRINUSE:
             raise StartupError(
                 f"Port {port} is already in use. Set {variable} to a free port."
