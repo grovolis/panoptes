@@ -497,14 +497,14 @@ An assistant pays for Panoptes twice: for the bytes that cross the network, and 
 
 ### Measured on the wire
 
-Measured on 6 December 2026, with Panoptes 0.1.0 and the changes listed under Unreleased in the changelog, and the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokenizer is available offline, so the figures are bytes only; the estimate below turns them into tokens.
+Measured on 6 December 2026, on Panoptes as it stood that day, after release 0.1.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
 
 Opening the conversation, and the tool list for each set of scopes:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
-| `server/discover`, as current clients open | 245 | 711 |
-| `initialize`, as clients written before 2026 open | 152 | 616 |
+| `server/discover`, as clients on revision 2026-07-28 of the protocol open | 245 | 711 |
+| `initialize`, as clients on earlier revisions open | 152 | 616 |
 | `notifications/initialized`, which follows it | 54 | 0 |
 | `tools/list` for `read` | 240 | 1,996 |
 | `tools/list` for `read` and `logs` | 240 | 2,616 |
@@ -534,31 +534,36 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 
 A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,373 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has no facts, so `panoptes://facts` is close to empty here.
 
-What each result comes to as its budget counts it, the structured result and the summary together, and the summary alone:
+What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
 | Result | Counted | Budget | Summary alone |
 | --- | ---: | ---: | ---: |
 | The tool list for every scope, as compact JSON | 5,125 | 6,144 | |
-| `overview` | 971 | 6,144 | 69 |
-| `list_issues` | 2,728 | 8,192 | 55 |
-| `get` an issue | 1,123 | 8,192 | 63 |
-| `get` a story | 984 | 8,192 | 48 |
-| `get` the latest digest | 7,969 | 8,192 | 32 |
-| `read_logs` | 1,262 | 16,384 | 46 |
-| `panoptes://digest/latest` | 7,937 | 8,192 | |
-| `panoptes://facts` | 24 | 8,192 | |
-| `panoptes://rules` | 501 | 8,192 | |
-| `what-needs-attention` | 348 | 1,024 | |
+| `overview` | 973 | 6,144 | 69 |
+| `list_issues` | 2,730 | 8,192 | 55 |
+| `get` an issue | 1,125 | 8,192 | 63 |
+| `get` a story | 986 | 8,192 | 48 |
+| `get` the latest digest | 7,971 | 8,192 | 32 |
+| `read_logs` | 1,264 | 16,384 | 46 |
+
+The resources and the prompt are given as sent, the resource's text or the prompt's message. Their budget also counts a summary the server keeps to itself, so what it counts is a little larger:
+
+| Result | As sent | Budget |
+| --- | ---: | ---: |
+| `panoptes://digest/latest` | 7,937 | 8,192 |
+| `panoptes://facts` | 24 | 8,192 |
+| `panoptes://rules` | 501 | 8,192 |
+| `what-needs-attention` | 348 | 1,024 |
 
 A message on the wire is larger than its result: it carries the JSON-RPC envelope, and a resource's JSON travels inside a string, with its quotes escaped.
 
 ### Tried with real clients
 
-On 6 December 2026 a hub on this machine, with no hosts and no account, was reached with an owner token holding every scope by three clients, each asked to call `overview` and say what it found:
+On 6 December 2026 a throwaway hub on a development machine, with no hosts and no account (it logged that it was not set up yet), was reached with an owner token holding every scope by three clients, each asked to call `overview` and say what it found:
 
-- **Claude Code** over HTTP, from a configuration naming the hub's `/mcp` address with the token in an `Authorization: Bearer` header. It called `overview` and summed up the empty hub correctly.
+- **Claude Code** 2.1.337 over HTTP, from a configuration naming the hub's `/mcp` address with the token in an `Authorization: Bearer` header. It called `overview` and summed up the empty hub correctly.
 - **Claude Code** through `pan mcp`, started as a subprocess with `PAN_URL` and `PAN_TOKEN` in its environment. It called `overview` and read `panoptes://facts`; pan wrote no profile.
-- **Codex** over HTTP, with the address and `bearer_token_env_var` set for the session. It called `overview` and summed it up correctly.
+- **Codex** 0.174.0 over HTTP, with the address and `bearer_token_env_var` set for the session. It called `overview` and summed it up correctly.
 
 The hub's record held exactly those four calls, each answered `ok`: three `overview`, of 226 bytes each, and one read of the facts, of 57 bytes. Signing in through OAuth and registering a client were not tried with a real client, since both wait on a person allowing them in a browser; the tests and the end-to-end run through a proxy cover them.
 
@@ -566,12 +571,12 @@ The hub's record held exactly those four calls, each answered `ok`: three `overv
 
 **This is an estimate, not a measurement.** No client's trace of what it sends its own model has been read; the trial above shows the clients' calls, not their prompts.
 
-What a client sends its model depends on the client. This estimate assumes the common pattern: the server's instruction and every tool's name, description and input schema before the model on every turn. For a tool's result, a client that reads structured results may send the structured result, the summary or both, and may lay the JSON out again, with spaces or indentation, which makes it larger. A token of English or JSON is taken here as 2.5 to 4 bytes, a rule of thumb rather than a count by any model's tokenizer.
+What a client sends its model depends on the client. This estimate assumes the common pattern: the server's instruction and every tool's name, description and input schema before the model on every turn. For a tool's result, a client that reads structured results may send the structured result, the summary or both, and may lay the JSON out again, with spaces or indentation, which makes it larger. A token of English or JSON is taken here as 2.5 to 4 bytes, a rule of thumb rather than a count by any model's tokeniser.
 
 | What | Bytes | Estimated tokens |
 | --- | ---: | ---: |
 | The instruction and the tool list for every scope, on every turn | 5,475 | 1,400 to 2,200 |
-| The six tool results of the session, structured result and summary | 15,037 | 3,800 to 6,000 |
+| The six tool results of the session, structured result and summary | 15,049 | 3,800 to 6,000 |
 | The six summaries alone | 313 | 80 to 130 |
 
 A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is about a third of the one for every scope.

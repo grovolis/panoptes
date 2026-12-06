@@ -8,10 +8,16 @@ prompt. It reports the bytes of every JSON-RPC body each way, per message and fo
 The hub's clock is fixed, so every run gives the same figures.
 
 Headers are left out: they depend on the client and the proxy, not on Panoptes. A model's tokens
-are not counted, since no tokenizer is available offline here; `docs/mcp.md` estimates them.
+are not counted, since no tokeniser is installed here; `docs/mcp.md` estimates them.
 
-`--self-test` runs the session on two fresh hubs and checks that the figures agree, that each
-result is within its budget and that the tool list is within 6 KiB for every set of scopes.
+A tool's result is also given as its budget counts it (`present.size_of`: the structured result
+and the summary, both as compact JSON). A resource or the prompt is given as sent: the server
+counts a summary of its own against their budget, which it does not send, so that is a little
+larger.
+
+`--self-test` runs the session on two fresh hubs and checks that the figures agree, that the
+session is the fixed one, that each result is within its budget and that the tool list is within
+6 KiB for every set of scopes.
 """
 
 import argparse
@@ -36,15 +42,15 @@ from panoptes.auth.grants import Scope
 from panoptes.db import schema
 from panoptes.digest.content import digest_input
 from panoptes.mcp import registry
-from panoptes.mcp.present import PROMPT_BYTES, RESOURCE_BYTES
+from panoptes.mcp.present import PROMPT_BYTES, RESOURCE_BYTES, size_of
 from panoptes.store.digests import insert_digest
 from panoptes.store.grants import create_token_grant
-from scene_hub import NOW_MS, hub
+from scene_hub import NOW, NOW_MS, hub
 
 BASE = "http://hub.example.test"
 DAY_MS = 24 * 3600 * 1000
-# 08:00 that morning in London (UTC in December), when the scene's hub made its digest.
-DIGEST_MS = NOW_MS - (22 * 60 + 47 - 8 * 60) * 60 * 1000
+# 08:00 that morning in London, which keeps UTC in December, when the scene's hub made its digest.
+DIGEST_MS = int(NOW.replace(hour=8, minute=0, second=0, microsecond=0).timestamp() * 1000)
 TOOL_LIST_BYTES = 6 * 1024
 RESOURCES = ("panoptes://digest/latest", "panoptes://facts", "panoptes://rules")
 PROMPT = "what-needs-attention"
@@ -87,8 +93,10 @@ class Measured:
     handshakes: dict[str, list[Message]] = field(default_factory=dict)
     tool_lists: dict[str, Message] = field(default_factory=dict)
     session: list[Message] = field(default_factory=list)
-    # A tool's, resource's or prompt's result as its budget counts it, against that budget.
+    # The tool list and each tool's result as its budget counts it, against that budget.
     budgets: list[tuple[str, int, int]] = field(default_factory=list)
+    # Each resource's text and the prompt's message as sent, against their budget.
+    sent_as: list[tuple[str, int, int]] = field(default_factory=list)
     # Of each tool's result, the text summary alone: all that a client forwarding only the text
     # content would give its model.
     summaries: list[tuple[str, int]] = field(default_factory=list)
@@ -103,6 +111,7 @@ class Measured:
             "session": rows(self.session),
             "session_total": total(self.session),
             "budgets": [list(b) for b in self.budgets],
+            "sent_as": [list(s) for s in self.sent_as],
             "summaries": [list(s) for s in self.summaries],
         }
 
@@ -181,13 +190,13 @@ def compact(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
-def summary_bytes(result: CallToolResult) -> int:
-    return len("".join(c.text for c in result.content if c.type == "text").encode())
+def summary_of(result: CallToolResult) -> str:
+    return "".join(c.text for c in result.content if c.type == "text")
 
 
 def counted(result: CallToolResult) -> int:
-    """A result as its budget counts it: the structured result and the summary together."""
-    return compact(result.structured_content) + summary_bytes(result)
+    """A result as its budget counts it, as the server and its record count it."""
+    return size_of(result.structured_content or {}, summary_of(result))
 
 
 async def first_story(app: FastAPI) -> int:
@@ -235,12 +244,11 @@ async def converse(app: FastAPI) -> Measured:
         async with connected(app, every, mode) as (client, seen):
             # A call after it, so that the handshake's last notification has gone too.
             await client.list_tools()
-            measured.handshakes[mode] = seen.messages[:-1]
+            measured.handshakes[mode] = [m for m in seen.messages if m.label != "tools/list"]
     for scopes in SCOPE_SETS:
         async with connected(app, await token_for(app, scopes)) as (client, seen):
-            start = len(seen.messages)
             listed = await client.list_tools()
-            (message,) = seen.messages[start:]
+            (message,) = (m for m in seen.messages if m.label == "tools/list")
             name = "+".join(scopes)
             measured.tool_lists[name] = message
             tools = [
@@ -250,6 +258,9 @@ async def converse(app: FastAPI) -> Measured:
 
     # One conversation as an assistant might hold it: what is wrong, then the detail.
     budgets = {spec.name: spec.budget for spec in registry.tools()}
+    missing = {"overview", "list_issues", "get", "read_logs"} - budgets.keys()
+    if missing:
+        raise SystemExit(f"The hub has no tool {', '.join(sorted(missing))}.")
     async with connected(app, every) as (client, seen):
 
         async def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -258,7 +269,7 @@ async def converse(app: FastAPI) -> Measured:
                 raise SystemExit(f"{name} was refused: {result.content}")
             said = label_of(name, arguments)
             measured.budgets.append((said, counted(result), budgets[name]))
-            measured.summaries.append((said, summary_bytes(result)))
+            measured.summaries.append((said, len(summary_of(result).encode())))
             structured: dict[str, Any] = result.structured_content
             return structured
 
@@ -266,7 +277,9 @@ async def converse(app: FastAPI) -> Measured:
         overview = await call("overview", {})
         await call("list_issues", {})
         # The first thing the overview says needs the owner, and the stream it is on.
-        need = next(line for line in overview["top"] if "issue_id" in line)
+        need = next((line for line in overview["top"] if "issue_id" in line), None)
+        if need is None:
+            raise SystemExit("The made-up hub's overview names no issue to get.")
         await call("get", {"kind": "issue", "id": need["issue_id"]})
         await call("get", {"kind": "story", "id": await first_story(app)})
         await call("get", {"kind": "digest", "id": "latest"})
@@ -276,11 +289,11 @@ async def converse(app: FastAPI) -> Measured:
         for uri in RESOURCES:
             read = await client.read_resource(uri)
             text = "".join(c.text for c in read.contents if isinstance(c, TextResourceContents))
-            measured.budgets.append((uri, len(text.encode()), RESOURCE_BYTES))
+            measured.sent_as.append((uri, len(text.encode()), RESOURCE_BYTES))
         await client.list_prompts()
         prompt = await client.get_prompt(PROMPT)
         said = "".join(m.content.text for m in prompt.messages if m.content.type == "text")
-        measured.budgets.append((PROMPT, len(said.encode()), PROMPT_BYTES))
+        measured.sent_as.append((PROMPT, len(said.encode()), PROMPT_BYTES))
         measured.session = list(seen.messages)
     return measured
 
@@ -303,6 +316,8 @@ def report(measured: Measured) -> str:
     lines.append(f"| **Session** | **{sums['sent']:,}** | **{sums['received']:,}** |")
     lines += ["", "| Result, as its budget counts it | Bytes | Budget |", "| --- | ---: | ---: |"]
     lines += [f"| {name} | {size:,} | {budget:,} |" for name, size, budget in measured.budgets]
+    lines += ["", "| Resource or prompt, as sent | Bytes | Budget |", "| --- | ---: | ---: |"]
+    lines += [f"| {name} | {size:,} | {budget:,} |" for name, size, budget in measured.sent_as]
     lines += ["", "| Tool result's summary alone | Bytes |", "| --- | ---: |"]
     lines += [f"| {name} | {size:,} |" for name, size in measured.summaries]
     return "\n".join(lines)
@@ -323,7 +338,7 @@ async def self_test() -> None:
     labels = tuple(message.label for message in first.session)
     if labels != SESSION:
         problems.append(f"the session asked {labels}, not the fixed session")
-    for name, size, budget in first.budgets:
+    for name, size, budget in [*first.budgets, *first.sent_as]:
         if size > budget:
             problems.append(f"{name} came to {size} bytes, over its {budget}")
     if problems:

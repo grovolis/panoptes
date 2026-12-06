@@ -33,6 +33,16 @@ async def test_the_session_is_measured_message_by_message(tmp_path: Path) -> Non
     tools = [label.removeprefix("tools/call ") for label in SESSION if "tools/call" in label]
     assert [name for name, _ in measured.summaries] == tools
     assert all(0 < size < 300 for _, size in measured.summaries)
+    # A message carries its result and more: the envelope, and the result's JSON once again.
+    calls = [m for m in measured.session if m.label.startswith("tools/call ")]
+    for message, (name, counted, _) in zip(calls, measured.budgets[4:], strict=True):
+        assert message.label == f"tools/call {name}" and message.received >= counted
+    lists = list(measured.tool_lists.values())
+    assert all(
+        m.received >= size for m, (_, size, _) in zip(lists, measured.budgets[:4], strict=True)
+    )
+    # The figures docs/mcp.md reports; a change to them is a change to that page.
+    assert mcp_costs.total(measured.session) == {"sent": 4025, "received": 34693, "both": 38718}
     report = mcp_costs.report(measured)
     total = mcp_costs.total(measured.session)
     assert f"| **Session** | **{total['sent']:,}** | **{total['received']:,}** |" in report

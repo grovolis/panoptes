@@ -169,7 +169,9 @@ scripts/audit.sh        checks the locked dependencies against known vulnerabili
 scripts/screenshots.py  takes the pictures in docs/images/ from a made-up hub (make screenshots)
 scripts/compare.py      sets the redesign's reference pages beside the app's, with the pixels that
                         differ marked (make compare)
-scripts/scene_hub.py    the made-up hub both photograph
+scripts/mcp_costs.py    measures what an MCP session costs on the wire over the made-up hub, as
+                        docs/mcp.md reports it
+scripts/scene_hub.py    the made-up hub the screenshots, the comparison and the measurement share
 audit-exceptions.toml   the advisories the audit accepts, each with a reason and a review date
 docs/specs/             the design for the first release
 docs/agents.md          watching another machine's Docker through an agent
