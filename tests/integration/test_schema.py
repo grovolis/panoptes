@@ -63,6 +63,7 @@ TABLES = [
     "grants",
     "grant_tokens",
     "mcp_audit",
+    "proposal_submissions",
 ]
 
 
@@ -855,6 +856,7 @@ SEEDED = [
         "grants",
         "grant_tokens",
         "mcp_audit",
+        "proposal_submissions",
     )
 ]
 
@@ -1023,6 +1025,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "deliveries",
         "grants",
         "mcp_audit",
+        "proposal_submissions",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name
@@ -1055,6 +1058,7 @@ async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> No
         expires_ms=2,
     )
     await _insert(engine, schema.mcp_audit, tool="overview", outcome="ok", at_ms=1)
+    await _insert(engine, schema.proposal_submissions, kind="mcp_fact", at_ms=1)
     async with engine.begin() as conn:
         row = (await conn.execute(sa.select(table).order_by(table.c.id.desc()))).first()
         assert row is not None

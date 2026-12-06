@@ -8,7 +8,8 @@ from sqlalchemy import Row, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import sources, streams, suggestions
+from panoptes.db.schema import proposal_submissions, sources, streams, suggestions
+from panoptes.store.grants import lock_live
 
 DAY_MS = 86_400_000
 
@@ -27,11 +28,23 @@ CAP_WINDOW_MS = 20 * 3_600_000
 # The most the page lists in each of its two parts; the rest of the open ones are counted.
 SHOWN = 20
 RECENT_MS = 7 * DAY_MS
+# The kinds an assistant proposes through `/mcp` begin so. Each is frozen: what the owner reviews is
+# what Accept applies, so an open one is never refreshed, and an Undo closes it rather than
+# opening it again, since an assistant's proposal stands only once, on the day it was made.
+ASSISTANT_PREFIX = "mcp_"
+# The caps on assistants' proposals: those still open for one grant, and those made in a day
+# across every grant, counted in `proposal_submissions` so that deciding one frees no room.
+OPEN_PER_GRANT = 10
+SUBMISSIONS_PER_DAY = 20
+SUBMISSIONS_KEPT_MS = 7 * DAY_MS
 
 WRONG_STATE_ACCEPT = "This suggestion has already been decided."
 WRONG_STATE_UNDO = "There is no decision on this suggestion to undo."
 NO_APPLIER = "Panoptes no longer knows how to apply this suggestion."
 UNDO_GONE = "This can no longer be undone."
+NOT_REOPENED = (
+    "An assistant's proposal is not opened again once decided; ask the assistant for it again."
+)
 
 
 class Status(StrEnum):
@@ -43,6 +56,8 @@ class Status(StrEnum):
     # offered again at once, it is remembered like a dismissal and never shown as a decision.
     LAPSED = "lapsed"
     SUPERSEDED = "superseded"
+    # An assistant's proposal whose acceptance the owner took back: closed, never open again.
+    UNDONE = "undone"
 
 
 @dataclass(frozen=True)
@@ -77,6 +92,12 @@ class Suggestion:
     stream_id: int | None
     issue_id: int | None
     rule_id: int | None
+    # The grant whose assistant proposed it, while that grant is kept.
+    grant_id: int | None = None
+
+
+def by_assistant(kind: str) -> bool:
+    return kind.startswith(ASSISTANT_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -146,6 +167,7 @@ def _suggestion(row: Row[Any]) -> Suggestion:
         stream_id=row.stream_id,
         issue_id=row.issue_id,
         rule_id=row.rule_id,
+        grant_id=row.grant_id,
     )
 
 
@@ -185,6 +207,9 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
 async def offer_counted(
     conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int
 ) -> Offered:
+    if by_assistant(kind):
+        # This path refreshes an open row's words, which a frozen proposal must never have.
+        raise ValueError("An assistant's proposal is offered with offer_frozen.")
     best: dict[str, Proposed] = {}
     for candidate in proposed:
         held = best.get(candidate.dedupe_key)
@@ -277,6 +302,83 @@ async def retire(conn: AsyncConnection, kind: str, holding: Collection[str], now
     return result.rowcount
 
 
+class Submitted(Enum):
+    TAKEN = "taken"
+    # The grant has the same proposal open already, which is answered and not counted again.
+    AGAIN = "again"
+    # The grant was revoked or ran out between its call being let in and now.
+    ENDED = "ended"
+    OPEN_FULL = "open_full"
+    DAY_FULL = "day_full"
+
+
+@dataclass(frozen=True)
+class Submission:
+    outcome: Submitted
+    suggestion_id: int | None = None
+
+
+async def offer_frozen(
+    conn: AsyncConnection, kind: str, proposed: Proposed, *, grant_id: int, now_ms: int
+) -> Submission:
+    """Store an assistant's proposal for the owner, within the caps, or say why not.
+
+    The grant's row is written first, so that this transaction holds the write lock before it
+    counts: two calls at once, or a revocation beside one, are taken one after the other, and the
+    counts read are still the counts when the row goes in.
+    """
+    if not by_assistant(kind):
+        raise ValueError(f"{kind} is not an assistant's kind.")
+    if not await lock_live(conn, grant_id, now_ms):
+        return Submission(Submitted.ENDED)
+    s = suggestions.c
+    held = await conn.scalar(
+        select(s.id).where(
+            s.kind == kind, s.dedupe_key == proposed.dedupe_key, s.status == Status.OPEN
+        )
+    )
+    if held is not None:
+        return Submission(Submitted.AGAIN, int(held))
+    still_open = await conn.scalar(
+        select(func.count())
+        .select_from(suggestions)
+        .where(s.grant_id == grant_id, s.status == Status.OPEN)
+    )
+    if (still_open or 0) >= OPEN_PER_GRANT:
+        return Submission(Submitted.OPEN_FULL)
+    today = await conn.scalar(
+        select(func.count())
+        .select_from(proposal_submissions)
+        .where(proposal_submissions.c.at_ms > now_ms - DAY_MS)
+    )
+    if (today or 0) >= SUBMISSIONS_PER_DAY:
+        return Submission(Submitted.DAY_FULL)
+    made = await conn.execute(
+        insert(suggestions)
+        .values(
+            kind=kind,
+            dedupe_key=proposed.dedupe_key,
+            title=proposed.title,
+            why=proposed.why,
+            proposal=_plain(proposed.proposal),
+            evidence=_plain(proposed.evidence),
+            status=Status.OPEN,
+            created_ms=now_ms,
+            source_id=proposed.source_id,
+            stream_id=proposed.stream_id,
+            issue_id=proposed.issue_id,
+            rule_id=proposed.rule_id,
+            grant_id=grant_id,
+        )
+        .returning(s.id)
+    )
+    suggestion_id = int(made.scalar_one())
+    await conn.execute(
+        insert(proposal_submissions).values(grant_id=grant_id, kind=kind, at_ms=now_ms)
+    )
+    return Submission(Submitted.TAKEN, suggestion_id)
+
+
 async def tidy(conn: AsyncConnection, now_ms: int) -> None:
     await conn.execute(
         update(suggestions)
@@ -288,6 +390,11 @@ async def tidy(conn: AsyncConnection, now_ms: int) -> None:
     )
     await conn.execute(
         delete(suggestions).where(suggestions.c.decided_ms < now_ms - DISMISS_MEMORY_MS)
+    )
+    await conn.execute(
+        delete(proposal_submissions).where(
+            proposal_submissions.c.at_ms < now_ms - SUBMISSIONS_KEPT_MS
+        )
     )
 
 
@@ -315,7 +422,9 @@ async def listing(conn: AsyncConnection, now_ms: int) -> Listing:
     recent = await conn.execute(
         select(suggestions)
         .where(
-            suggestions.c.status.in_((Status.ACCEPTED, Status.DISMISSED, Status.EXPIRED)),
+            suggestions.c.status.in_(
+                (Status.ACCEPTED, Status.DISMISSED, Status.EXPIRED, Status.UNDONE)
+            ),
             suggestions.c.decided_ms > now_ms - RECENT_MS,
         )
         .order_by(suggestions.c.decided_ms.desc(), suggestions.c.id.desc())
@@ -455,6 +564,8 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, revision: int, now_ms
         return Decided(Outcome.NO_SUCH)
     if found.status not in (Status.ACCEPTED, Status.DISMISSED) or found.revision != revision:
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    if by_assistant(found.kind):
+        return await _undo_proposal(conn, found, now_ms)
     reoffered = await conn.scalar(
         select(suggestions.c.id).where(
             suggestions.c.kind == found.kind,
@@ -477,6 +588,32 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, revision: int, now_ms
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     # Read after the applier, whose own writes may have changed the row.
     return Decided(Outcome.DONE, suggestion=await get(conn, suggestion_id))
+
+
+def undoable(suggestion: Suggestion) -> bool:
+    """Whether Undo is offered: for an acceptance, or for a dismissal of anything but an
+    assistant's proposal, which is never opened again."""
+    if suggestion.status is Status.ACCEPTED:
+        return True
+    return suggestion.status is Status.DISMISSED and not by_assistant(suggestion.kind)
+
+
+async def _undo_proposal(conn: AsyncConnection, found: Suggestion, now_ms: int) -> Decided:
+    """Take back what accepting an assistant's proposal did, and close it for good. Opening it
+    again would let a proposal outlive the grant that made it, and stand again outside the caps
+    that counted it once."""
+    if found.status is not Status.ACCEPTED:
+        return Decided(Outcome.WRONG_STATE, NOT_REOPENED)
+    applier = APPLIERS.get(found.kind)
+    if applier is None or found.applied is None:
+        return Decided(Outcome.NOT_APPLICABLE, UNDO_GONE)
+    # Claimed first, as an Undo of any acceptance is, so that only the decision read is undone.
+    if not await _move(
+        conn, found.id, Status.ACCEPTED, found.revision, status=Status.UNDONE, decided_ms=now_ms
+    ):
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    await applier.undo(conn, found, found.applied, now_ms)
+    return Decided(Outcome.DONE, suggestion=await get(conn, found.id))
 
 
 async def names(

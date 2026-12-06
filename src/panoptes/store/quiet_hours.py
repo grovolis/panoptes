@@ -89,6 +89,33 @@ def occurrence_at(hours: QuietHours, now_ms: int, zone: tzinfo) -> int | None:
     return None
 
 
+NOT_ONE_SCOPE = "Quiet hours are for a source or for one stream, not both or neither."
+NO_WEEKDAY = "Quiet hours need at least one weekday."
+START_OUTSIDE_DAY = "Quiet hours start within a day."
+LENGTH = f"Quiet hours last from {MIN_MINUTES} minutes to a day."
+
+
+def check_quiet_hours(
+    *,
+    source_id: int | None,
+    stream_id: int | None,
+    weekdays: int,
+    start_minute: int,
+    minutes: int,
+) -> str | None:
+    """What is wrong with quiet hours as given, as a fixed sentence, or None. Every way hours are
+    made goes through it: a suggestion accepted and an assistant's proposal alike."""
+    if (source_id is None) == (stream_id is None):
+        return NOT_ONE_SCOPE
+    if not 1 <= weekdays <= ALL_DAYS:
+        return NO_WEEKDAY
+    if not 0 <= start_minute < DAY_MINUTES:
+        return START_OUTSIDE_DAY
+    if not MIN_MINUTES <= minutes <= DAY_MINUTES:
+        return LENGTH
+    return None
+
+
 async def add(
     conn: AsyncConnection,
     *,
@@ -100,14 +127,15 @@ async def add(
     now_ms: int,
     origin: str,
 ) -> int:
-    if (source_id is None) == (stream_id is None):
-        raise ValueError("Quiet hours are for a source or for one stream, not both or neither.")
-    if not 1 <= weekdays <= ALL_DAYS:
-        raise ValueError("Quiet hours need at least one weekday.")
-    if not 0 <= start_minute < DAY_MINUTES:
-        raise ValueError("Quiet hours start within a day.")
-    if not MIN_MINUTES <= minutes <= DAY_MINUTES:
-        raise ValueError(f"Quiet hours last from {MIN_MINUTES} minutes to a day.")
+    problem = check_quiet_hours(
+        source_id=source_id,
+        stream_id=stream_id,
+        weekdays=weekdays,
+        start_minute=start_minute,
+        minutes=minutes,
+    )
+    if problem is not None:
+        raise ValueError(problem)
     created = await conn.execute(
         insert(quiet_hours)
         .values(

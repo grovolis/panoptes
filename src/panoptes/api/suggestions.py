@@ -33,6 +33,19 @@ def _ref(ref_id: int | None, held: dict[int, str]) -> dict[str, Any] | None:
     return {"id": ref_id, "name": held[ref_id]}
 
 
+def _proposed_by(s: Suggestion) -> dict[str, Any] | None:
+    """Who proposed an assistant's proposal and why, as stored with it: the grant's name as it was,
+    since a restore deletes grants, and the assistant's reason, which is its own text and is
+    shown only as text."""
+    if not suggestions.by_assistant(s.kind):
+        return None
+    name, reason = s.evidence.get("name"), s.evidence.get("reason")
+    return {
+        "name": name if isinstance(name, str) else None,
+        "reason": reason if isinstance(reason, str) else None,
+    }
+
+
 async def _views(conn: AsyncConnection, shown: list[Suggestion]) -> list[dict[str, Any]]:
     source_names, stream_names = await suggestions.names(conn, shown)
     # `applied` and the dedupe key are the store's own bookkeeping and stay out of the page.
@@ -48,6 +61,8 @@ async def _views(conn: AsyncConnection, shown: list[Suggestion]) -> list[dict[st
             "created_ms": s.created_ms,
             "decided_ms": s.decided_ms,
             "revision": s.revision,
+            "undoable": suggestions.undoable(s),
+            "proposed_by": _proposed_by(s),
             "source": _ref(s.source_id, source_names),
             "stream": _ref(s.stream_id, stream_names),
         }

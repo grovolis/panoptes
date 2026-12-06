@@ -609,6 +609,28 @@ class AssessmentPreview(Result):
         )
 
 
+ProposalKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours"]
+
+
+class ProposalKept(Result):
+    """That a proposal waits for the owner as suggestion `suggestion_id`. Nothing has changed: the
+    owner accepts or dismisses it on the Learning page."""
+
+    suggestion_id: int
+    kind: ProposalKind
+    # The grant had proposed exactly this already, and it is still waiting.
+    again: bool = Field(default=False, exclude_if=_unset)
+
+    def summary(self) -> str:
+        waiting = f"Proposal {self.suggestion_id} ({self.kind})"
+        if self.again:
+            return f"{waiting} was already waiting; nothing changed until the owner decides it."
+        return (
+            f"{waiting} is waiting for the owner, who decides it on the Learning page; nothing "
+            "has changed."
+        )
+
+
 # --- the resources and the prompt --------------------------------------------------------------
 
 

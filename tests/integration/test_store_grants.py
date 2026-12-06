@@ -8,12 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes.auth.grants import Audience, Scope, new_code, new_refresh_token
 from panoptes.auth.sessions import token_hash
 from panoptes.config import Settings
-from panoptes.db.schema import grant_tokens, grants
+from panoptes.db.schema import grant_tokens, grants, suggestions
 from panoptes.store.grants import (
     Grant,
     create_token_grant,
     grant_for_bearer,
     list_grants,
+    lock_live,
     revoke,
     revoke_all,
     revoking,
@@ -284,3 +285,65 @@ async def test_a_scope_this_version_does_not_know_refuses_the_grant(engine: Asyn
         )
     with pytest.raises(ValueError, match="admin"):
         await _bearer(engine, token, "lan", T + 1)
+
+
+async def _proposal(engine: AsyncEngine, grant_id: int, key: str, status: str = "open") -> int:
+    async with engine.begin() as conn:
+        made = await conn.execute(
+            insert(suggestions)
+            .values(
+                kind="mcp_settle",
+                dedupe_key=key,
+                title="t",
+                why="w",
+                proposal={},
+                evidence={},
+                status=status,
+                created_ms=T,
+                grant_id=grant_id,
+            )
+            .returning(suggestions.c.id)
+        )
+        return int(made.scalar_one())
+
+
+async def _statuses(engine: AsyncEngine) -> dict[int, tuple[str, int | None, int]]:
+    s = suggestions.c
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(s.id, s.status, s.decided_ms, s.revision))
+        return {row.id: (row.status, row.decided_ms, row.revision) for row in rows}
+
+
+async def test_revoking_expires_only_the_open_proposals_of_the_grants_it_ends(
+    engine: AsyncEngine, settings: Settings
+) -> None:
+    first, _ = await _grant(engine)
+    second, _ = await _grant(engine, "Desktop agent")
+    mine = await _proposal(engine, first.id, "a")
+    decided = await _proposal(engine, first.id, "b", status="accepted")
+    theirs = await _proposal(engine, second.id, "c")
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        assert await revoke(conn, first.id, T + 1, rotation=rotation)
+    assert await _statuses(engine) == {
+        mine: ("expired", T + 1, 1),
+        decided: ("accepted", None, 0),
+        theirs: ("open", None, 0),
+    }
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        await revoke_all(conn, T + 2, rotation=rotation)
+    assert (await _statuses(engine))[theirs] == ("expired", T + 2, 1)
+
+
+async def test_lock_live_is_true_only_for_a_live_grant(
+    engine: AsyncEngine, settings: Settings
+) -> None:
+    live, _ = await _grant(engine)
+    ended, _ = await _grant(engine, "Ended", expires_ms=T + 1)
+    async with engine.begin() as conn:
+        assert await lock_live(conn, live.id, T + 2) is True
+        assert await lock_live(conn, ended.id, T + 2) is False
+        assert await lock_live(conn, 999, T + 2) is False
+    async with revoking(engine, settings.data_dir) as (conn, rotation):
+        await revoke(conn, live.id, T + 3, rotation=rotation)
+    async with engine.begin() as conn:
+        assert await lock_live(conn, live.id, T + 4) is False

@@ -254,7 +254,12 @@ test("an accepted suggestion reads the list again, and so does undoing it", asyn
     source: { id: 1, name: "nas" },
     stream: { id: 11, name: "backup" },
   };
-  const accepted = { ...suggestion, status: "accepted", revision: 1 };
+  const accepted = {
+    ...suggestion,
+    status: "accepted",
+    revision: 1,
+    undoable: true,
+  };
   const fetched = open({
     "GET /api/suggestions": [
       { body: { open: [suggestion], open_total: 1, recent: [], notes: [] } },
@@ -295,7 +300,12 @@ const OFFERED = {
   source: { id: 1, name: "nas" },
   stream: { id: 12, name: "sync" },
 };
-const ACCEPTED = { ...OFFERED, status: "accepted", revision: 1 };
+const ACCEPTED = {
+  ...OFFERED,
+  status: "accepted",
+  revision: 1,
+  undoable: true,
+};
 const SUGGESTIONS = {
   "GET /api/suggestions": [
     { body: { open: [OFFERED], open_total: 1, recent: [], notes: [] } },

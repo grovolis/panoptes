@@ -13,7 +13,6 @@ from panoptes.api.params import MAX_ID, choice, path_id, whole_number
 from panoptes.db.schema import issues as issues_table
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
-from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
 from panoptes.pipeline.types import Level
 from panoptes.store import actions
 from panoptes.store.buckets import BUCKETS
@@ -39,12 +38,12 @@ from panoptes.triage.assess import ALREADY_ASSESSING, assess_issue
 NO_SUCH_ISSUE = "No such issue."
 NO_SUCH_RULE = "No such rule."
 NO_SUCH_STREAM = "No such stream."
-CHOOSE_STREAM = "Choose the stream to ignore."
+CHOOSE_STREAM = actions.CHOOSE_STREAM
 MUTE_RANGE = "Mute for 1 minute to 365 days, or until you unmute it."
 NOT_A_LOG_PATTERN = "Only a log pattern can be ignored. Mute this issue instead."
-MAX_MUTE_MINUTES = 525_600
-MAX_NOTE_CHARS = 200
-NOTE_TOO_LONG = f"Keep the note to {MAX_NOTE_CHARS} characters."
+MAX_MUTE_MINUTES = actions.MAX_MUTE_MINUTES
+MAX_NOTE_CHARS = actions.MAX_RULE_NOTE_CHARS
+NOTE_TOO_LONG = actions.RULE_NOTE_TOO_LONG
 DEFAULT_LIMIT = 50
 MAX_LEVEL = 50
 MAX_SEARCH_CHARS = 100
@@ -472,7 +471,7 @@ def _found(done: bool) -> None:
 async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     minutes = body.for_minutes
-    if minutes is not None and not 1 <= minutes <= MAX_MUTE_MINUTES:
+    if minutes is not None and not actions.mute_minutes_ok(minutes):
         raise HTTPException(status_code=422, detail=MUTE_RANGE)
     now_ms: int = request.app.state.clock()
     until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
@@ -570,17 +569,12 @@ async def ignore_rules(request: Request) -> JSONResponse:
 
 @router.post("/api/ignore-rules")
 async def add_ignore_rule(request: Request, body: NewRule) -> JSONResponse:
-    value = ""
-    if body.kind == "stream" and body.stream_id is None:
-        raise HTTPException(status_code=422, detail=CHOOSE_STREAM)
-    if body.kind == "regex":
-        value = body.value or ""
-        try:
-            compile_user_pattern(value)
-        except PatternProblem as problem:
-            raise HTTPException(status_code=422, detail=str(problem)) from None
-    if body.note is not None and len(body.note) > MAX_NOTE_CHARS:
-        raise HTTPException(status_code=422, detail=NOTE_TOO_LONG)
+    value = (body.value or "") if body.kind == "regex" else ""
+    problem = actions.rule_problem(
+        kind=body.kind, stream_id=body.stream_id, value=value, note=body.note
+    )
+    if problem is not None:
+        raise HTTPException(status_code=422, detail=problem)
     async with request.app.state.engine.begin() as conn:
         if body.stream_id is not None and not (
             1 <= body.stream_id <= MAX_ID and await actions.stream_exists(conn, body.stream_id)

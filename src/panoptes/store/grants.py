@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth.grants import Audience, Privacy, Scope, new_owner_token
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
-from panoptes.db.schema import grant_tokens, grants, mcp_audit, settings
+from panoptes.db.schema import grant_tokens, grants, mcp_audit, settings, suggestions
 from panoptes.pipeline.redact import Redactor
 
 logger = logging.getLogger(__name__)
@@ -211,6 +211,16 @@ async def ended_grants(conn: AsyncConnection, now_ms: int) -> list[Grant]:
     return [_grant(row) for row in rows]
 
 
+async def lock_live(conn: AsyncConnection, grant_id: int, now_ms: int) -> bool:
+    """Take the write lock on a grant's row with a write that changes nothing, so that what the
+    transaction then reads and writes for the grant is serialised with its revocation; whether the
+    grant is still live."""
+    locked = await conn.execute(
+        update(grants).where(grants.c.id == grant_id, _live(now_ms)).values(id=grants.c.id)
+    )
+    return locked.rowcount > 0
+
+
 async def grant_exists(conn: AsyncConnection, grant_id: int) -> bool:
     """Whether a grant was ever made under this id, live or not."""
     found = await conn.execute(select(grants.c.id).where(grants.c.id == grant_id))
@@ -385,6 +395,13 @@ async def _end(
     )
     if ended:
         await conn.execute(delete(grant_tokens).where(grant_tokens.c.grant_id.in_(ended)))
+        # A proposal stands only while the grant that made it does. Statuses as
+        # `store/suggestions.py` names them, which imports this module.
+        await conn.execute(
+            update(suggestions)
+            .where(suggestions.c.grant_id.in_(ended), suggestions.c.status == "open")
+            .values(status="expired", decided_ms=now_ms, revision=suggestions.c.revision + 1)
+        )
         # One that ends nothing leaves the epoch alone: there is nothing a copy could bring back.
         await rotation.rotate(conn)
     return list(ended)

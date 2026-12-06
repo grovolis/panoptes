@@ -60,6 +60,10 @@ from panoptes.digest.make import DigestState, make_digest
 from panoptes.doctor import DoctorSnapshot, run_checks
 from panoptes.learning import registry
 from panoptes.learning.task import Learning
+
+# Imported for what it registers: the appliers of assistants' proposals, which the owner can
+# accept whether or not the MCP server is ever called.
+from panoptes.mcp import proposals  # noqa: F401
 from panoptes.mcp.server import McpMount, build_mcp
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due

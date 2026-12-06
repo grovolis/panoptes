@@ -686,7 +686,8 @@ suggestions = Table(
     # What accepting it would do, and the facts it rests on, both as the producer wrote them.
     Column("proposal", JSON, nullable=False),
     Column("evidence", JSON, nullable=False),
-    # `open`, `accepted`, `dismissed`, `expired`, `superseded` or `lapsed`.
+    # `open`, `accepted`, `dismissed`, `expired`, `superseded`, `lapsed` or, for an assistant's
+    # proposal whose acceptance the owner took back, `undone`.
     Column("status", Text, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("decided_ms", BigInteger),
@@ -927,5 +928,20 @@ mcp_audit = Table(
     Column("at_ms", BigInteger, nullable=False),
     Index("ix_mcp_audit_grant_id_at_ms", "grant_id", "at_ms"),
     Index("ix_mcp_audit_at_ms", "at_ms"),
+    sqlite_autoincrement=True,
+)
+
+# Each proposal an assistant made through `/mcp`, kept apart from the suggestion it made: the caps
+# on proposals count these, so that a proposal decided, undone or forgotten still counts for the
+# day it was made. Rows are only added, and pruned once far older than any cap counts back.
+proposal_submissions = Table(
+    "proposal_submissions",
+    metadata,
+    _id(),
+    Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),
+    Column("kind", Text, nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    Index("ix_proposal_submissions_at_ms", "at_ms"),
+    Index("ix_proposal_submissions_grant_id", "grant_id"),
     sqlite_autoincrement=True,
 )

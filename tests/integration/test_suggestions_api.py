@@ -1,13 +1,23 @@
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
+from panoptes.auth.grants import Scope
+from panoptes.db import schema
 from panoptes.learning.producers import NOTES
+from panoptes.store.grants import create_token_grant
 from panoptes.store.settings import set_setting
-from panoptes.store.suggestions import NO_APPLIER, WRONG_STATE_ACCEPT, WRONG_STATE_UNDO
+from panoptes.store.suggestions import (
+    APPLIERS,
+    NO_APPLIER,
+    NOT_REOPENED,
+    WRONG_STATE_ACCEPT,
+    WRONG_STATE_UNDO,
+)
 from seed import DAY, Seed
 from suggestions_fake import FakeApplier, register, written
 
@@ -89,6 +99,8 @@ async def test_view_names_source_and_stream_and_hides_applied(
         "created_ms": seed.now_ms,
         "decided_ms": None,
         "revision": 0,
+        "undoable": False,
+        "proposed_by": None,
         "source": {"id": nas, "name": "nas"},
         "stream": {"id": app, "name": "app"},
     }
@@ -230,3 +242,52 @@ async def test_actions_need_the_csrf_token(
         assert r.status_code == 403, verb
     assert fake.applied == 0
     assert (await signed_in.get("/api/suggestions")).json()["open_total"] == 1
+
+
+async def test_an_assistant_s_proposal_names_its_grant_and_reason_and_closes_on_undo(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeApplier()
+    monkeypatch.setitem(APPLIERS, "mcp_test", fake)
+    async with engine.begin() as conn:
+        grant, _ = await create_token_grant(
+            conn,
+            name="<b>Laptop</b> agent",
+            scopes=frozenset({Scope.READ, Scope.ACT}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=seed.now_ms + DAY,
+            now_ms=seed.now_ms,
+        )
+    proposed = await seed.suggestion(
+        kind="mcp_test",
+        key="p",
+        grant_id=grant.id,
+        evidence={"by": "assistant", "grant": grant.id, "name": grant.name, "reason": "<i>Why</i>"},
+    )
+    [view] = (await signed_in.get("/api/suggestions")).json()["open"]
+    assert view["proposed_by"] == {"name": "<b>Laptop</b> agent", "reason": "<i>Why</i>"}
+    assert view["undoable"] is False
+    r = await act(signed_in, proposed, "accept")
+    assert (r.json()["status"], r.json()["undoable"]) == ("accepted", True)
+    # The grant gone, as a restore deletes it: the card still says who proposed it.
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.grants))
+    r = await act(signed_in, proposed, "undo", r.json()["revision"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["undoable"]) == ("undone", False)
+    assert r.json()["proposed_by"]["name"] == "<b>Laptop</b> agent"
+    [recent] = (await signed_in.get("/api/suggestions")).json()["recent"]
+    assert recent["status"] == "undone"
+    r = await act(signed_in, proposed, "undo", r.json()["revision"])
+    assert r.status_code == 409
+
+
+async def test_an_assistant_s_dismissal_is_not_offered_an_undo(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    proposed = await seed.suggestion(kind="mcp_test", key="p")
+    r = await act(signed_in, proposed, "dismiss")
+    assert (r.json()["status"], r.json()["undoable"]) == ("dismissed", False)
+    r = await act(signed_in, proposed, "undo", r.json()["revision"])
+    assert (r.status_code, r.json()["detail"]) == (409, NOT_REOPENED)

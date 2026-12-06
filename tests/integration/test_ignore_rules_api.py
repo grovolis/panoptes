@@ -182,7 +182,11 @@ async def test_a_stream_rule_resolves_the_streams_open_log_issues(
 
     for issue in (first, second):
         status, events = await state(seed.engine, issue)
-        assert (status, events[-1]) == ("resolved", ("ignored", {"by": "owner"}))
+        # The rule and the status it ended are kept, so that taking it back can reopen it.
+        assert (status, events[-1]) == (
+            "resolved",
+            ("ignored", {"by": "owner", "rule": r.json()["id"], "from": "untriaged"}),
+        )
     assert (await state(seed.engine, done))[1] == []
     assert (await state(seed.engine, down))[0] != "resolved"
     assert (await state(seed.engine, elsewhere))[0] != "resolved"
@@ -219,7 +223,10 @@ async def test_a_pattern_rule_resolves_matching_issues_only(
     assert (r.status_code, r.json()["resolved"]) == (201, 2)
 
     assert (await state(seed.engine, by_sample))[0] == "resolved"
-    assert (await state(seed.engine, by_title))[1][-1] == ("ignored", {"by": "owner"})
+    assert (await state(seed.engine, by_title))[1][-1] == (
+        "ignored",
+        {"by": "owner", "rule": r.json()["id"], "from": "untriaged"},
+    )
     assert (await state(seed.engine, neither))[0] != "resolved"
     assert (await state(seed.engine, observation))[0] != "resolved"
 
@@ -308,9 +315,9 @@ async def test_a_stream_rule_stops_at_its_deadline(
     ticks = Ticks()
     real = actions._ignored
 
-    async def slow(conn: Any, issue_id: int, now_ms: int) -> int:
+    async def slow(conn: Any, issue_id: int, now_ms: int, *rest: Any) -> int:
         ticks.now += 0.4
-        return int(await real(conn, issue_id, now_ms))
+        return int(await real(conn, issue_id, now_ms, *rest))
 
     monkeypatch.setattr(actions, "_monotonic", ticks)
     monkeypatch.setattr(actions, "_ignored", slow)

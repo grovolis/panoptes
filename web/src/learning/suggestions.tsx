@@ -8,7 +8,11 @@ import { Button, ErrorAlert, messageOf, Panel } from "../ui";
 
 type Ref = { id: number; name: string };
 
-type Status = "open" | "accepted" | "dismissed" | "expired";
+type Status = "open" | "accepted" | "dismissed" | "expired" | "undone";
+
+// An assistant's proposal: the name its grant had and the reason it gave,
+// both its own text, shown only as text.
+type ProposedBy = { name: string | null; reason: string | null };
 
 type View = {
   id: number;
@@ -21,6 +25,10 @@ type View = {
   // Sent back with each decision, so that one made on a page that has
   // missed a later decision is refused rather than acting on that one.
   revision: number;
+  // Whether Undo is offered: an assistant's proposal, once dismissed or
+  // undone, is never opened again.
+  undoable: boolean;
+  proposed_by?: ProposedBy | null;
   proposal?: { action?: unknown; text?: unknown; reason?: unknown };
   source: Ref | null;
   stream: Ref | null;
@@ -49,6 +57,7 @@ const DECIDED: Record<Exclude<Status, "open">, string> = {
   accepted: "Accepted",
   dismissed: "Dismissed",
   expired: "Expired",
+  undone: "Undone",
 };
 
 const NOTHING_YET =
@@ -165,9 +174,14 @@ export function Suggestions(props: {
       if (decided !== null) {
         // The decision as the hub committed it: the view from before it
         // names a revision that Undo would be refused for.
-        toast(DONE[decision], () => {
-          undo(decided);
-        });
+        toast(
+          DONE[decision],
+          decided.undoable
+            ? () => {
+                undo(decided);
+              }
+            : undefined,
+        );
       }
       settle(done);
     });
@@ -213,6 +227,7 @@ export function Suggestions(props: {
                 <h3>{view.title}</h3>
                 {quoted(view) !== null && <p>“{quoted(view)}”</p>}
                 <p>{view.why}</p>
+                <ProposedLine by={view.proposed_by ?? null} />
                 {view.kind === "reflection" &&
                   typeof view.proposal?.reason === "string" && (
                     <p>The model’s reason: “{view.proposal.reason}”</p>
@@ -282,10 +297,26 @@ export function Suggestions(props: {
   );
 }
 
+function ProposedLine(props: { by: ProposedBy | null; short?: boolean }) {
+  const by = props.by;
+  if (by === null) return null;
+  const name = by.name ?? "an assistant";
+  if (props.short === true) return <p class="muted">Proposed by {name}</p>;
+  return (
+    <>
+      <p>Proposed by {name}</p>
+      {by.reason !== null && <p>Its reason: “{by.reason}”</p>}
+    </>
+  );
+}
+
 function quoted(view: View): string | null {
   const text = view.proposal?.text;
   if (typeof text !== "string") return null;
   if (view.kind === "fact" || view.kind === "upgrade") return text;
+  // What an assistant's proposal is about, in the words it will apply: a
+  // fact, a pattern, or the title of the issue it would settle or mute.
+  if (view.kind.startsWith("mcp_") && text !== "") return text;
   const action = view.proposal?.action;
   if (view.kind === "reflection" && (action === "add" || action === "remove"))
     return text;
@@ -309,7 +340,8 @@ function Recent(props: {
               {view.status === "open" ? "" : DECIDED[view.status]}
               {view.decided_ms !== null && ` ${ago(view.decided_ms, now)}`}
             </p>
-            {(view.status === "accepted" || view.status === "dismissed") && (
+            <ProposedLine by={view.proposed_by ?? null} short />
+            {view.undoable && (
               <div class="actions">
                 <button
                   type="button"

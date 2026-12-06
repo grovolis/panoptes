@@ -30,6 +30,13 @@ from panoptes.store.triage import refresh_severity
 from panoptes.store.views import ASSISTANT_EVENTS, Ref
 
 MAX_LISTED_RULES = 500
+# The longest mute short of one until unmuted, a year, for every way a mute is set.
+MAX_MUTE_MINUTES = 525_600
+MAX_RULE_NOTE_CHARS = 200
+CHOOSE_STREAM = "Choose the stream to ignore."
+RULE_NOTE_TOO_LONG = f"Keep the note to {MAX_RULE_NOTE_CHARS} characters."
+# The events that change an issue's status, which tell whether a resolution is still the one made.
+_STATUS_EVENTS = ("created", "escalated", "resolved", "returned", "reopened", "ignored")
 BY_OWNER = {"by": "owner"}
 BY_ASSISTANT = "assistant"
 # A grant's notes on one issue in one episode, so that no assistant can grow an issue's history
@@ -95,6 +102,15 @@ def _why(reason: str | None) -> dict[str, Any]:
     return {} if reason is None else {"reason": reason}
 
 
+def _from(proposal: int | None) -> dict[str, Any]:
+    # The accepted suggestion an action came from, so that its Undo can tell its own work.
+    return {} if proposal is None else {"proposal": proposal}
+
+
+def mute_minutes_ok(minutes: int) -> bool:
+    return 1 <= minutes <= MAX_MUTE_MINUTES
+
+
 async def set_mute(
     conn: AsyncConnection,
     issue_id: int,
@@ -102,6 +118,7 @@ async def set_mute(
     *,
     now_ms: int,
     reason: str | None = None,
+    proposal: int | None = None,
 ) -> bool:
     if not await _lock(conn, issue_id):
         return False
@@ -115,7 +132,11 @@ async def set_mute(
     )
     if until_ms is not None:
         await _event(
-            conn, issue_id, now_ms, "muted", BY_OWNER | {"until_ms": until_ms} | _why(reason)
+            conn,
+            issue_id,
+            now_ms,
+            "muted",
+            BY_OWNER | {"until_ms": until_ms} | _why(reason) | _from(proposal),
         )
     elif current is not None and current > now_ms:
         # A mute that had run out was holding nothing back, so there is nothing to record.
@@ -199,7 +220,12 @@ async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
 
 
 async def resolve(
-    conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
+    conn: AsyncConnection,
+    issue_id: int,
+    now_ms: int,
+    reason: str | None = None,
+    *,
+    proposal: int | None = None,
 ) -> bool:
     if not await _lock(conn, issue_id):
         return False
@@ -208,7 +234,11 @@ async def resolve(
     if await _resolve(conn, issue_id, now_ms):
         # The status it had is kept, so that a reopen can put it back.
         await _event(
-            conn, issue_id, now_ms, "resolved", BY_OWNER | {"from": str(before)} | _why(reason)
+            conn,
+            issue_id,
+            now_ms,
+            "resolved",
+            BY_OWNER | {"from": str(before)} | _why(reason) | _from(proposal),
         )
     return True
 
@@ -363,16 +393,63 @@ async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | No
             .limit(1)
         )
     ).scalar()
-    raw = detail.get("from") if isinstance(detail, dict) else None
+    before = _before(detail.get("from") if isinstance(detail, dict) else None)
+    await store.update_issue(conn, issue_id, reopen_by_owner(stored.state, before))
+    await _event(conn, issue_id, now_ms, "reopened", BY_OWNER)
+    return True
+
+
+def _before(raw: object) -> Status:
     try:
         before = Status(raw) if isinstance(raw, str) else Status.OPEN
     except ValueError:
         before = Status.OPEN
-    if before is Status.RESOLVED:
-        before = Status.OPEN
+    return Status.OPEN if before is Status.RESOLVED else before
+
+
+async def reopen_if_latest(
+    conn: AsyncConnection, issue_id: int, now_ms: int, *, type_: str, key: str, value: int
+) -> bool:
+    """Reopen an issue as the owner's reopen does, but only while the resolution it holds is still
+    the one a `type_` event whose detail has `key` set to `value` made: not once it has returned,
+    been reopened, or been resolved again some other way since. Whether it was reopened."""
+    if not await _lock(conn, issue_id):
+        return False
+    stored = await store.get_issue(conn, issue_id)
+    if stored is None or stored.state.status is not Status.RESOLVED:
+        return False
+    e = issue_events.c
+    latest = (
+        await conn.execute(
+            select(e.type, e.detail)
+            .where(e.issue_id == issue_id, e.type.in_(_STATUS_EVENTS))
+            .order_by(e.at_ms.desc(), e.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if (
+        latest is None
+        or latest.type != type_
+        or not isinstance(latest.detail, dict)
+        or latest.detail.get(key) != value
+    ):
+        return False
+    before = _before(latest.detail.get("from"))
     await store.update_issue(conn, issue_id, reopen_by_owner(stored.state, before))
     await _event(conn, issue_id, now_ms, "reopened", BY_OWNER)
     return True
+
+
+async def issues_by_proposal(conn: AsyncConnection, type_: str, proposal: int) -> list[int]:
+    """The issues an accepted suggestion wrote `type_` events on, by the events themselves."""
+    e = issue_events.c
+    rows = await conn.execute(
+        select(e.issue_id)
+        .where(e.type == type_, func.json_extract(e.detail, "$.proposal") == proposal)
+        .distinct()
+        .order_by(e.issue_id)
+    )
+    return list(rows.scalars())
 
 
 async def ignore(
@@ -423,6 +500,21 @@ async def stream_exists(conn: AsyncConnection, stream_id: int) -> bool:
     return found.first() is not None
 
 
+def rule_problem(*, kind: str, stream_id: int | None, value: str, note: str | None) -> str | None:
+    """What is wrong with a rule as given, short of its stream, which only the database can be
+    asked about: a fixed sentence, or the pattern's own problem, which never repeats it."""
+    if kind == "stream" and stream_id is None:
+        return CHOOSE_STREAM
+    if kind == "regex":
+        try:
+            patterns.compile_user_pattern(value)
+        except patterns.PatternProblem as problem:
+            return str(problem)
+    if note is not None and len(note) > MAX_RULE_NOTE_CHARS:
+        return RULE_NOTE_TOO_LONG
+    return None
+
+
 async def add_rule(
     conn: AsyncConnection,
     *,
@@ -431,6 +523,7 @@ async def add_rule(
     value: str,
     note: str | None,
     now_ms: int,
+    proposal: int | None = None,
 ) -> tuple[RuleView, int]:
     """Add a rule and resolve the open log issues it ignores, in one transaction; the rule and
     how many issues it resolved.
@@ -447,15 +540,20 @@ async def add_rule(
     # A stream rule without a stream is refused by the route; read here as every stream, it
     # would resolve every open log issue.
     if kind == "stream" and stream_id is not None:
-        resolved = await _resolve_matching(conn, stream_id, None, now_ms)
+        resolved = await _resolve_matching(conn, stream_id, None, now_ms, rule_id, proposal)
     elif kind == "regex":
-        resolved = await _resolve_matching(conn, stream_id, value, now_ms)
+        resolved = await _resolve_matching(conn, stream_id, value, now_ms, rule_id, proposal)
     view = _view((await conn.execute(_rules_query().where(ignore_rules.c.id == rule_id))).one())
     return view, resolved
 
 
 async def _resolve_matching(
-    conn: AsyncConnection, stream_id: int | None, pattern: str | None, now_ms: int
+    conn: AsyncConnection,
+    stream_id: int | None,
+    pattern: str | None,
+    now_ms: int,
+    rule_id: int,
+    proposal: int | None,
 ) -> int:
     """Resolve the open log issues of a stream, or those a pattern finds in their title or any
     stored sample (on the stream, or on any when `stream_id` is None); how many.
@@ -479,7 +577,7 @@ async def _resolve_matching(
         for issue_id in list(rows.scalars()):
             if _monotonic() > deadline:
                 break
-            resolved += await _ignored(conn, issue_id, now_ms)
+            resolved += await _ignored(conn, issue_id, now_ms, rule_id, proposal)
         return resolved
     try:
         compiled = patterns.compile_user_pattern(pattern)
@@ -520,14 +618,21 @@ async def _resolve_matching(
                 if found:
                     break
             if found:
-                resolved += await _ignored(conn, issue_id, now_ms)
+                resolved += await _ignored(conn, issue_id, now_ms, rule_id, proposal)
     return resolved
 
 
-async def _ignored(conn: AsyncConnection, issue_id: int, now_ms: int) -> int:
+async def _ignored(
+    conn: AsyncConnection, issue_id: int, now_ms: int, rule_id: int, proposal: int | None
+) -> int:
+    stored = await store.get_issue(conn, issue_id)
+    before = None if stored is None else stored.state.status
     if not await _resolve(conn, issue_id, now_ms):
         return 0
-    await _event(conn, issue_id, now_ms, "ignored", BY_OWNER)
+    # The rule and the status it had are kept, so that taking the rule back can reopen what it
+    # resolved, as it was.
+    detail = BY_OWNER | {"rule": rule_id, "from": str(before)} | _from(proposal)
+    await _event(conn, issue_id, now_ms, "ignored", detail)
     return 1
 
 

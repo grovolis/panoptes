@@ -5,8 +5,10 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.auth.grants import Scope
 from panoptes.db import schema
 from panoptes.store import suggestions as store
+from panoptes.store.grants import create_token_grant
 from panoptes.store.suggestions import Decided, NotApplicable, Outcome, Proposed, Status
 from seed import DAY, Seed
 from suggestions_fake import FakeApplier, register, written
@@ -812,3 +814,158 @@ async def test_an_undo_that_wins_the_race_after_reading_a_stale_row_still_loses(
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 1
     assert await written(engine)
+
+
+# --- assistants' proposals ---------------------------------------------------------------------
+
+MCP_KIND = "mcp_test"
+
+
+async def _grant(engine: AsyncEngine, name: str = "Agent", expires_ms: int = NOW + 30 * DAY) -> int:
+    async with engine.begin() as conn:
+        grant, _ = await create_token_grant(
+            conn,
+            name=name,
+            scopes=frozenset({Scope.READ, Scope.ACT}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=expires_ms,
+            now_ms=NOW,
+        )
+    return grant.id
+
+
+async def _frozen(
+    engine: AsyncEngine, grant_id: int, key: str, now_ms: int = NOW
+) -> store.Submission:
+    async with engine.begin() as conn:
+        return await store.offer_frozen(
+            conn, MCP_KIND, _proposed(key), grant_id=grant_id, now_ms=now_ms
+        )
+
+
+async def _submissions(engine: AsyncEngine) -> int:
+    async with engine.connect() as conn:
+        found = await conn.scalar(
+            sa.select(sa.func.count()).select_from(schema.proposal_submissions)
+        )
+    return int(found or 0)
+
+
+async def test_offer_frozen_keeps_the_grant_and_counts_the_submission(engine: AsyncEngine) -> None:
+    grant_id = await _grant(engine)
+    kept = await _frozen(engine, grant_id, "a")
+    assert kept.outcome is store.Submitted.TAKEN and kept.suggestion_id is not None
+    found = await _found(engine, kept.suggestion_id)
+    assert (found.kind, found.grant_id, found.status, found.revision) == (
+        MCP_KIND,
+        grant_id,
+        Status.OPEN,
+        0,
+    )
+    again = await _frozen(engine, grant_id, "a", NOW + 1)
+    assert again == store.Submission(store.Submitted.AGAIN, kept.suggestion_id)
+    # Not refreshed: the row is as it was made.
+    assert await _found(engine, kept.suggestion_id) == found
+    assert await _submissions(engine) == 1
+
+
+async def test_offer_frozen_refuses_for_an_ended_grant(engine: AsyncEngine) -> None:
+    expired = await _grant(engine, expires_ms=NOW)
+    assert (await _frozen(engine, expired, "a")).outcome is store.Submitted.ENDED
+    assert (await _frozen(engine, 999, "a")).outcome is store.Submitted.ENDED
+    assert await _submissions(engine) == 0
+
+
+async def test_offer_frozen_holds_each_grant_to_ten_open(engine: AsyncEngine) -> None:
+    first, second = await _grant(engine), await _grant(engine, "Other")
+    for n in range(store.OPEN_PER_GRANT):
+        assert (await _frozen(engine, first, f"k{n}")).outcome is store.Submitted.TAKEN
+    assert (await _frozen(engine, first, "one more")).outcome is store.Submitted.OPEN_FULL
+    assert (await _frozen(engine, second, "theirs")).outcome is store.Submitted.TAKEN
+
+
+async def test_offer_frozen_holds_every_grant_to_twenty_a_day(engine: AsyncEngine) -> None:
+    grants = [await _grant(engine, f"Agent {n}") for n in range(3)]
+    for n in range(store.SUBMISSIONS_PER_DAY):
+        kept = await _frozen(engine, grants[n % 3], f"k{n}", NOW + n)
+        assert kept.outcome is store.Submitted.TAKEN
+        # Deciding it frees room among the open, never in the day.
+        assert kept.suggestion_id is not None
+        await _dismiss(engine, kept.suggestion_id, 0, NOW + n)
+    assert (await _frozen(engine, grants[0], "late", NOW + 100)).outcome is (
+        store.Submitted.DAY_FULL
+    )
+    later = await _frozen(engine, grants[0], "late", NOW + DAY + 1)
+    assert later.outcome is store.Submitted.TAKEN
+
+
+async def test_offer_frozen_is_only_for_assistants_kinds(engine: AsyncEngine) -> None:
+    grant_id = await _grant(engine)
+    async with engine.begin() as conn:
+        with pytest.raises(ValueError):
+            await store.offer_frozen(conn, "test", _proposed("a"), grant_id=grant_id, now_ms=NOW)
+        with pytest.raises(ValueError):
+            await store.offer(conn, MCP_KIND, [_proposed("a")], NOW)
+
+
+async def test_undo_of_an_assistant_s_acceptance_closes_it(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeApplier()
+    monkeypatch.setitem(store.APPLIERS, MCP_KIND, fake)
+    grant_id = await _grant(engine)
+    kept = await _frozen(engine, grant_id, "a")
+    assert kept.suggestion_id is not None
+    accepted = _done(await store.accept(engine, kept.suggestion_id, 0, NOW))
+    undone = _done(await store.undo(engine, kept.suggestion_id, accepted.revision, NOW + 1))
+    assert (undone.status, undone.decided_ms, fake.undone) == (Status.UNDONE, NOW + 1, 1)
+    assert not await written(engine)
+    assert not store.undoable(undone)
+    # Neither a second Undo nor an Accept opens it again.
+    refused = await store.undo(engine, kept.suggestion_id, undone.revision, NOW + 2)
+    assert refused.outcome is Outcome.WRONG_STATE
+    assert (await store.accept(engine, kept.suggestion_id, undone.revision, NOW + 2)).outcome is (
+        Outcome.WRONG_STATE
+    )
+    async with engine.connect() as conn:
+        listed = await store.listing(conn, NOW + 3)
+    assert [s.status for s in listed.recent] == [Status.UNDONE]
+
+
+async def test_an_assistant_s_dismissal_cannot_be_undone(engine: AsyncEngine) -> None:
+    grant_id = await _grant(engine)
+    kept = await _frozen(engine, grant_id, "a")
+    assert kept.suggestion_id is not None
+    dismissed = _done(await _dismiss(engine, kept.suggestion_id, 0, NOW))
+    refused = await store.undo(engine, kept.suggestion_id, dismissed.revision, NOW + 1)
+    assert (refused.outcome, refused.sentence) == (Outcome.WRONG_STATE, store.NOT_REOPENED)
+    assert (await _found(engine, kept.suggestion_id)).status is Status.DISMISSED
+
+
+async def test_an_undo_whose_revert_fails_keeps_the_acceptance(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeApplier()
+    fake.fail_undo = NotApplicable("No.")
+    monkeypatch.setitem(store.APPLIERS, MCP_KIND, fake)
+    grant_id = await _grant(engine)
+    kept = await _frozen(engine, grant_id, "a")
+    assert kept.suggestion_id is not None
+    accepted = _done(await store.accept(engine, kept.suggestion_id, 0, NOW))
+    refused = await store.undo(engine, kept.suggestion_id, accepted.revision, NOW + 1)
+    assert refused.outcome is Outcome.NOT_APPLICABLE
+    assert (await _found(engine, kept.suggestion_id)).status is Status.ACCEPTED
+
+
+async def test_tidy_forgets_submissions_only_long_after_the_caps_count_them(
+    engine: AsyncEngine,
+) -> None:
+    grant_id = await _grant(engine)
+    await _frozen(engine, grant_id, "a")
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW + store.SUBMISSIONS_KEPT_MS)
+    assert await _submissions(engine) == 1
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW + store.SUBMISSIONS_KEPT_MS + 1)
+    assert await _submissions(engine) == 0
