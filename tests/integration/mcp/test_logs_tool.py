@@ -228,10 +228,14 @@ class Gated:
 
 
 async def until(condition: Any) -> None:
-    for _ in range(1_000):
+    # Bounded by time, not by turns of the loop: a read reaches the source through threads, which
+    # a slower runner schedules many turns later.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 10
+    while loop.time() < deadline:
         if condition():
             return
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.001)
     raise AssertionError("The condition never held.")
 
 
@@ -247,14 +251,16 @@ async def test_two_reads_by_assistants_never_refuse_the_owner_s_logs_page(
     async with AsyncClient(transport=transport, base_url="http://test") as web:
         assert (await sign_in(web, account)).status_code == 200
         held = [asyncio.create_task(hub.call(token)) for _ in range(2)]
-        await until(lambda: gated.waiting == 2)
-        # A third assistant is refused at once; the owner's page still reads.
-        structured, summary = await hub.read(token)
-        assert structured["code"] == "busy"
-        assert summary == "Too many log reads at once. Try again in a moment."
-        page = asyncio.create_task(web.get(f"/api/streams/{hub.stream_id}/logs"))
-        await until(lambda: gated.waiting == 3)
-        gated.gate.set()
+        try:
+            await until(lambda: gated.waiting == 2)
+            # A third assistant is refused at once; the owner's page still reads.
+            structured, summary = await hub.read(token)
+            assert structured["code"] == "busy"
+            assert summary == "Too many log reads at once. Try again in a moment."
+            page = asyncio.create_task(web.get(f"/api/streams/{hub.stream_id}/logs"))
+            await until(lambda: gated.waiting == 3)
+        finally:
+            gated.gate.set()
         assert (await page).status_code == 200
         assert [result.is_error for result in await asyncio.gather(*held)] == [False, False]
 
@@ -275,12 +281,14 @@ async def test_the_owner_s_two_reads_refuse_a_third_on_the_page_and_no_assistant
             return (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code
 
         held = [asyncio.create_task(web_read()) for _ in range(2)]
-        await until(lambda: gated.waiting == 2)
-        assert hub.app.state.log_reads.locked()
-        assert (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code == 503
-        assistant = asyncio.create_task(hub.call(token))
-        await until(lambda: gated.waiting == 3)
-        gated.gate.set()
+        try:
+            await until(lambda: gated.waiting == 2)
+            assert hub.app.state.log_reads.locked()
+            assert (await web.get(f"/api/streams/{hub.stream_id}/logs")).status_code == 503
+            assistant = asyncio.create_task(hub.call(token))
+            await until(lambda: gated.waiting == 3)
+        finally:
+            gated.gate.set()
         assert not (await assistant).is_error
         assert await asyncio.gather(*held) == [200, 200]
 

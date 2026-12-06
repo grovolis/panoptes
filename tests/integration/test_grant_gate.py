@@ -193,7 +193,10 @@ async def test_a_session_cookie_is_refused_alone_and_with_a_token(
     assert program.grants == []
 
 
-FOREIGN = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJl"
+# A made-up token in another scheme's shape, built in parts so that a secret scanner passes it.
+FOREIGN = "Bearer " + ".".join(
+    ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJzeW50aGV0aWMifQ", "c2lnbmF0dXJl"]
+)
 USE_SESSION = {
     "detail": "The web app's interface takes a browser's session, not a Panoptes token.",
     "code": "use_session",

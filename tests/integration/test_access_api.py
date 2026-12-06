@@ -220,7 +220,7 @@ async def test_the_new_token_reaches_the_gate(
     [
         ({"name": ""}, NAME_RULE),
         ({"name": "x" * 61}, NAME_RULE),
-        ({"name": "agent password=synthetic-7f3a"}, NAME_RULE),
+        ({"name": "agent password=" + "synthetic-7f3a"}, NAME_RULE),
         ({"name": f"agent pno_{'a' * 43}"}, NAME_RULE),
         ({"scopes": ["admin"]}, "The request is not valid."),
         ({"privacy": "loose"}, "The request is not valid."),

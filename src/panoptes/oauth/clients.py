@@ -157,12 +157,23 @@ async def admit_client(
     return client
 
 
-_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 # Segments of RFC 3986 characters, none empty but the last, none `.` or `..`, and `%` only as an
 # escape: a client sends its callback as written, so one a browser would rewrite is never sent.
 _SEGMENT = r"(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})"
 _PATH = re.compile(rf"(?:/(?!\.\.?(?:/|$)){_SEGMENT}+)*/?")
 _PORT = re.compile(r"[1-9][0-9]{0,4}")
+
+
+def _dns_name(host: str) -> bool:
+    # Label by label rather than one pattern over the name, whose nested repetition a crafted
+    # callback could make backtrack for as long as the address allows.
+    labels = host.split(".")
+    return (
+        len(labels) > 1
+        and all(_LABEL.fullmatch(label) for label in labels)
+        and labels[-1][0].isalpha()
+    )
 
 
 def _escaped_dots(path: str) -> bool:
@@ -192,7 +203,7 @@ def connector_callback(given: str) -> str | None:
         return None
     host = (parts.hostname or "").lower()
     netloc = parts.netloc.lower()
-    if parts.scheme.lower() != "https" or not _HOST.fullmatch(host):
+    if parts.scheme.lower() != "https" or not _dns_name(host):
         return None
     # Names under `localhost` are this machine's, as RFC 6761 reserves them.
     if host.endswith(".localhost"):
