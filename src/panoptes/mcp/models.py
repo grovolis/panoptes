@@ -570,6 +570,19 @@ class Acknowledged(Result):
         return f"{issue} acknowledged; its status, severity and alerts are unchanged."
 
 
+class PassAsked(Result):
+    """That a pass asked for was admitted at `at_ms`; it runs on its own, so this says nothing of
+    what it finds."""
+
+    at_ms: int
+
+    def summary(self) -> str:
+        return (
+            "A pass was admitted and runs in the background; overview shows what it found once "
+            "it ends."
+        )
+
+
 # --- the resources and the prompt --------------------------------------------------------------
 
 

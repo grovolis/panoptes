@@ -1057,6 +1057,19 @@ async def insert_run(conn: AsyncConnection, counts: RunCounts) -> int:
     return int(result.scalar_one())
 
 
+async def last_pass_ended_ms(conn: AsyncConnection) -> int | None:
+    """When the latest recorded pass ended, whichever process ran it, or began if its end was not
+    recorded."""
+    row = (
+        await conn.execute(
+            select(func.coalesce(runs.c.finished_ms, runs.c.started_ms))
+            .order_by(runs.c.id.desc())
+            .limit(1)
+        )
+    ).first()
+    return None if row is None else int(row[0])
+
+
 # --- the run lease -----------------------------------------------------------------------------
 
 LEASE_KEY = "lease.run"
@@ -1095,6 +1108,14 @@ async def take_lease(
             set_={"value": statement.excluded.value},
             where=or_(expiry <= now_ms, expiry > 2 * expires_ms - now_ms),
         ).returning(settings.c.key)
+    )
+    return result.first() is not None
+
+
+async def lease_held(conn: AsyncConnection, now_ms: int) -> bool:
+    """Whether a pass holds the run lease now, in this process or another."""
+    result = await conn.execute(
+        select(settings.c.key).where(settings.c.key == LEASE_KEY, _lease_expiry() > now_ms)
     )
     return result.first() is not None
 

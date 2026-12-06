@@ -218,8 +218,9 @@ function MakeToken(props: {
             Act
           </label>
           <p id={`${hint}-act`} class="hint">
-            Notes and acknowledgements in an issue's history, which cannot keep
-            an alert from being sent. Nothing it does reaches a watched system.
+            Notes and acknowledgements in an issue's history, and a pass asked
+            for now, none of which can keep an alert from being sent. Nothing it
+            does reaches a watched system beyond what a pass reads.
           </p>
         </fieldset>
         <SelectField

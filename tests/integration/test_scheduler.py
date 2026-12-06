@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import BOX
+from accounts import BOX, Clock
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from fakes.notify import FakeWebhook
 from panoptes import process
@@ -25,12 +25,12 @@ from panoptes.notify.notifier import Notifier
 from panoptes.pipeline import scheduler as scheduler_module
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary
-from panoptes.pipeline.scheduler import Scheduler
+from panoptes.pipeline.scheduler import MANUAL_GAP_MS, MANUAL_PER_HOUR, Admission, Scheduler
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.local import LocalRuns
 from panoptes.store.notify import Assignment, add_channel, create_notification
-from panoptes.store.pipeline import ensure_local_source
+from panoptes.store.pipeline import RunCounts, ensure_local_source, insert_run
 from panoptes.store.settings import set_setting
 
 
@@ -368,6 +368,267 @@ async def test_stop_waits_for_the_run_in_progress(engine: AsyncEngine) -> None:
 
 async def test_stop_before_start_does_nothing(engine: AsyncEngine) -> None:
     await scheduler(engine, lambda e, s: asyncio.sleep(0, summary()), FakeClock()).stop()
+
+
+# --- a pass on request -------------------------------------------------------------------------
+
+START_MS = 1_800_000_000_000
+
+
+def asking(engine: AsyncEngine, run: RunFn, clock: FakeClock, wall: Clock) -> Scheduler:
+    return Scheduler(engine, {}, interval=every(60), run=run, sleep=clock.sleep, clock=wall)
+
+
+def counting() -> tuple[list[int], RunFn]:
+    runs: list[int] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        runs.append(len(runs))
+        return summary()
+
+    return runs, run
+
+
+async def test_a_request_wakes_the_schedule_and_leaves_its_next_pass_where_it_was(
+    engine: AsyncEngine,
+) -> None:
+    runs, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(MANUAL_GAP_MS)
+    admission = await s.request()
+    assert admission == Admission("admitted", START_MS + MANUAL_GAP_MS)
+    await settle()
+    # The pass ran inside the sleep the schedule was already in, which no new one replaced.
+    assert len(runs) == 2 and clock.slept == [60]
+    await clock.advance()
+    await s.stop()
+    assert len(runs) == 3 and clock.slept == [60, 60]
+
+
+async def test_a_request_within_a_minute_of_the_end_of_any_pass_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    runs, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(MANUAL_GAP_MS - 1)
+    assert (await s.request()).outcome == "recent"
+    wall.advance(1)
+    assert (await s.request()).outcome == "admitted"
+    await settle()
+    wall.advance(30_000)
+    assert (await s.request()).outcome == "recent"
+    # A scheduled pass counts as much as an asked one.
+    wall.advance(10 * 60_000)
+    await clock.advance()
+    wall.advance(30_000)
+    assert (await s.request()).outcome == "recent"
+    await s.stop()
+    assert len(runs) == 3
+
+
+async def test_a_pass_another_process_recorded_counts_as_the_last(engine: AsyncEngine) -> None:
+    _, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(10 * 60_000)
+    # As `panoptes run-once` records its pass.
+    async with engine.begin() as conn:
+        await insert_run(
+            conn,
+            RunCounts(
+                started_ms=wall.now_ms - 50_000,
+                finished_ms=wall.now_ms - 30_000,
+                events_read=0,
+                candidates=0,
+                patterns=0,
+                known_or_ignored=0,
+                new_issues=0,
+                truncated_streams=0,
+                error=None,
+            ),
+        )
+    assert (await s.request()).outcome == "recent"
+    wall.advance(30_000)
+    assert (await s.request()).outcome == "admitted"
+    await s.stop()
+
+
+async def test_a_request_while_another_process_holds_the_lease_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    runs, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(10 * 60_000)
+    lease = {"holder": "run-once", "expires_ms": wall.now_ms + 60_000}
+    async with engine.begin() as conn:
+        await set_setting(conn, "lease.run", lease)
+    assert (await s.request()).outcome == "running"
+    # A lease run out is held by no one.
+    wall.advance(60_000)
+    assert (await s.request()).outcome == "admitted"
+    await settle()
+    await s.stop()
+    assert len(runs) == 2
+
+
+async def test_a_request_while_a_pass_runs_is_refused_not_queued(engine: AsyncEngine) -> None:
+    release = asyncio.Event()
+    running = most = runs = 0
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        nonlocal running, most, runs
+        runs += 1
+        running += 1
+        most = max(most, running)
+        if runs == 1:
+            await release.wait()
+        running -= 1
+        return summary()
+
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(10 * 60_000)
+    assert (await s.request()).outcome == "running"
+    release.set()
+    await settle()
+    await s.stop()
+    assert (runs, most) == (1, 1)
+
+
+async def test_of_requests_at_once_one_is_admitted(engine: AsyncEngine) -> None:
+    release = asyncio.Event()
+    runs = 0
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        nonlocal runs
+        runs += 1
+        # The pass asked for goes on while the others are decided, so none can be refused for
+        # its end, only for its being about to run or running.
+        if runs == 2:
+            await release.wait()
+        return summary()
+
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(10 * 60_000)
+    outcomes = [a.outcome for a in await asyncio.gather(*(s.request() for _ in range(5)))]
+    assert sorted(outcomes) == ["admitted", *["running"] * 4]
+    release.set()
+    await settle()
+    await s.stop()
+    assert runs == 2
+
+
+async def test_at_most_ten_passes_are_admitted_in_an_hour_and_scheduled_ones_do_not_count(
+    engine: AsyncEngine,
+) -> None:
+    runs, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    first = wall.now_ms + MANUAL_GAP_MS
+    for _ in range(MANUAL_PER_HOUR):
+        wall.advance(MANUAL_GAP_MS)
+        assert (await s.request()).outcome == "admitted"
+        await settle()
+        # A scheduled pass between each, which is no admission.
+        wall.advance(MANUAL_GAP_MS)
+        await clock.advance()
+    wall.advance(MANUAL_GAP_MS)
+    assert (await s.request()).outcome == "hourly"
+    # An hour after the first admission, it no longer counts.
+    wall.now_ms = first + 3_600_000
+    assert (await s.request()).outcome == "admitted"
+    await settle()
+    await s.stop()
+    assert len(runs) == 1 + 2 * MANUAL_PER_HOUR + 1
+
+
+async def test_a_refused_request_is_no_admission(engine: AsyncEngine) -> None:
+    _, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    for _ in range(MANUAL_PER_HOUR * 2):
+        assert (await s.request()).outcome == "recent"
+    for _ in range(MANUAL_PER_HOUR):
+        wall.advance(MANUAL_GAP_MS)
+        assert (await s.request()).outcome == "admitted"
+        await settle()
+    await s.stop()
+
+
+async def test_a_clock_put_back_does_not_hold_admissions_for_long(engine: AsyncEngine) -> None:
+    _, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    for _ in range(MANUAL_PER_HOUR):
+        wall.advance(MANUAL_GAP_MS)
+        assert (await s.request()).outcome == "admitted"
+        await settle()
+    # A day back: admissions in what is now the future no longer count, and neither does the
+    # last pass's end.
+    wall.advance(-86_400_000)
+    assert (await s.request()).outcome == "admitted"
+    await settle()
+    await s.stop()
+
+
+async def test_a_scheduler_not_running_admits_nothing(engine: AsyncEngine) -> None:
+    runs, run = counting()
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    assert (await s.request()).outcome == "stopped"
+    await s.start()
+    await settle()
+    await s.stop()
+    wall.advance(10 * 60_000)
+    assert (await s.request()).outcome == "stopped"
+    assert len(runs) == 1
+
+
+async def test_a_pass_asked_for_that_fails_leaves_the_schedule_running(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[int] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("password=hunter2")
+        return summary()
+
+    clock, wall = FakeClock(), Clock(START_MS)
+    s = asking(engine, run, clock, wall)
+    await s.start()
+    await settle()
+    wall.advance(MANUAL_GAP_MS)
+    assert (await s.request()).outcome == "admitted"
+    await settle()
+    # Its end counts, though it failed.
+    assert (await s.request()).outcome == "recent"
+    await clock.advance()
+    await s.stop()
+    assert len(calls) == 3 and "hunter2" not in caplog.text
 
 
 # --- the hub -----------------------------------------------------------------------------------

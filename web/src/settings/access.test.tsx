@@ -203,7 +203,9 @@ test("each scope's box is described by what it allows", async () => {
   ).toHaveAccessibleDescription(/Recent log lines/);
   expect(
     screen.getByRole("checkbox", { name: /Act/ }),
-  ).toHaveAccessibleDescription(/cannot keep an alert from being sent/);
+  ).toHaveAccessibleDescription(
+    /a pass asked for now, none of which can keep an alert from being sent/,
+  );
 });
 
 test("revoking every token takes a token still shown away too", async () => {

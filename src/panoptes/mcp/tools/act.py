@@ -1,11 +1,14 @@
 """The acts under `act`: what an assistant may add to an issue, a note (`note_issue`) or that it
-has seen it (`acknowledge_issue`).
+has seen it (`acknowledge_issue`), and a pass asked for now (`run_pass`).
 
 Each is an event of the assistant's own in the issue's history, named by its grant. Neither
 changes the issue's status, severity, mute or pin, its place in the alert queue or anything a pass
 reads, and neither is ever read as the owner's: the owner's reason skips them and learning never
 sees them (`store/actions.py`). Each is kept once however often it is sent, so that a program
 retrying after a lost answer adds nothing.
+
+A pass asked for is one the scheduler admits or refuses as busy (`pipeline/scheduler.py`): it runs
+as a scheduled pass does, under the same lease, reading only what a scheduled pass reads.
 """
 
 import hashlib
@@ -18,10 +21,11 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr
 
 from panoptes.auth.grants import Scope
 from panoptes.mcp.aliases import Aliases
-from panoptes.mcp.models import Acknowledged, NoteKept, Refusal, Result
+from panoptes.mcp.models import Acknowledged, NoteKept, PassAsked, Refusal, Result
 from panoptes.mcp.present import ACT_BYTES, Presentation, strip_controls
-from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.registry import NoArguments, ToolCall, ToolSpec
 from panoptes.mcp.tools.read import Id
+from panoptes.pipeline.scheduler import Admission
 from panoptes.store import actions
 
 __all__ = ["ACT_TOOLS"]
@@ -38,6 +42,18 @@ _NAME_ALIAS = re.compile(r"(?<![A-Za-z0-9])host-[0-9a-f]{8}(?![A-Za-z0-9])")
 _ACTS = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
+# Each admitted call is a pass of its own, which reads every source.
+_PASS = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
+# Retrying will not help a hub that is not watching, as in a hub stopping or one run without its
+# watcher, so it is no `busy`.
+_NOT_WATCHING = "This hub is not watching now, so it cannot run a pass."
+_BUSY: dict[str, str] = {
+    "running": "A pass is running now; overview shows what it found once it ends.",
+    "recent": "The last pass ended less than a minute ago; ask again once it has been one.",
+    "hourly": "Ten passes were asked for in the last hour, the most allowed; ask again later.",
+}
 
 
 def _has_words(text: str) -> str:
@@ -123,6 +139,18 @@ async def acknowledge_issue(call: ToolCall) -> Result:
     )
 
 
+async def run_pass(call: ToolCall) -> Result:
+    scheduler = getattr(call.state, "scheduler", None)
+    if scheduler is None:
+        return Refusal(code="not_found", detail=_NOT_WATCHING)
+    admission: Admission = await scheduler.request()
+    if admission.outcome == "admitted":
+        return PassAsked(at_ms=admission.at_ms)
+    if admission.outcome == "stopped":
+        return Refusal(code="not_found", detail=_NOT_WATCHING)
+    return Refusal(code="busy", detail=_BUSY[admission.outcome])
+
+
 _ID = {"type": "integer", "minimum": 1}
 
 ACT_TOOLS = (
@@ -169,5 +197,19 @@ ACT_TOOLS = (
         handler=acknowledge_issue,
         arguments=IssueArguments,
         target=lambda args: f"issue:{args.id}",
+    ),
+    ToolSpec(
+        name="run_pass",
+        scope=frozenset({Scope.READ, Scope.ACT}),
+        description=(
+            "Ask for a pass now; it runs in the background and overview shows what it found. "
+            "Refused as busy within a minute of the last pass and past ten in an hour."
+        ),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=_PASS,
+        results=(PassAsked,),
+        budget=ACT_BYTES,
+        handler=run_pass,
+        arguments=NoArguments,
     ),
 )

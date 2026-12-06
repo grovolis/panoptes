@@ -1,9 +1,14 @@
-"""Runs the pipeline at start and then on an interval, one pass at a time."""
+"""Runs the pipeline at start and then on an interval, one pass at a time, and a pass between when
+one is asked for and admitted."""
 
 import asyncio
 import contextlib
 import logging
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.datastructures import State
@@ -11,6 +16,7 @@ from starlette.datastructures import State
 from panoptes.display import shown
 from panoptes.pipeline.runner import RunSummary
 from panoptes.sources.base import Source
+from panoptes.store.pipeline import last_pass_ended_ms, lease_held
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings, pipeline_bounds
 
 logger = logging.getLogger(__name__)
@@ -18,11 +24,32 @@ logger = logging.getLogger(__name__)
 # How long stop gives a pass in progress before cancelling it: well inside the ten seconds Docker
 # waits after asking a container to stop.
 STOP_GRACE_SECONDS = 5.0
+# A pass asked for is refused this soon after the end of the last pass of any kind, since sooner
+# it would find little new and only cost a source's reads and the model's calls.
+MANUAL_GAP_MS = 60_000
+# And beyond this many admitted in an hour; the schedule's own passes are not counted.
+MANUAL_PER_HOUR = 10
+_HOUR_MS = 3_600_000
 
 RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 SleepFunction = Callable[[float], Awaitable[None]]
 IntervalFunction = Callable[[], Awaitable[int]]
 AfterPass = Callable[[RunSummary], Awaitable[None]]
+ClockFunction = Callable[[], int]
+
+
+def _wall_clock_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+@dataclass(frozen=True)
+class Admission:
+    """What became of a pass asked for at `at_ms`: `admitted`, or refused because a pass is
+    `running` or about to, the last ended too `recent`ly, the `hourly` allowance is spent or the
+    schedule is `stopped`."""
+
+    outcome: Literal["admitted", "running", "recent", "hourly", "stopped"]
+    at_ms: int
 
 
 class Scheduler:
@@ -35,6 +62,7 @@ class Scheduler:
         run: RunFunction,
         sleep: SleepFunction = asyncio.sleep,
         after_pass: AfterPass | None = None,
+        clock: ClockFunction = _wall_clock_ms,
     ) -> None:
         self._engine = engine
         self._sources = sources
@@ -46,6 +74,16 @@ class Scheduler:
         self._after_pass = after_pass
         self._ticker: asyncio.Task[None] | None = None
         self._current: asyncio.Task[None] | None = None
+        self._clock = clock
+        # Admission is decided whole under it, so that requests at once admit one pass.
+        self._admitting = asyncio.Lock()
+        # Set by an admission, until the schedule's loop starts the pass.
+        self._asked = asyncio.Event()
+        # When each pass asked for in the last hour was admitted; in memory, so a restart forgets
+        # them, which costs at most one more hour's allowance.
+        self._admitted: deque[int] = deque()
+        # When the last pass this scheduler started ended, recorded or not.
+        self._ended_ms: int | None = None
 
     @property
     def interval_seconds(self) -> int:
@@ -78,15 +116,64 @@ class Scheduler:
         # Waits for the cancellation to finish without taking it on as the caller's own.
         await asyncio.wait({current})
 
+    async def request(self) -> Admission:
+        """Ask for a pass now. One admitted runs as soon as the schedule's loop wakes, in the
+        background, and the schedule's next pass stays when it was due. The run lease still
+        decides, so that even a pass admitted here never runs beside another."""
+        async with self._admitting:
+            now_ms = self._clock()
+            if self._ticker is None or self._ticker.done():
+                return Admission("stopped", now_ms)
+            if self._asked.is_set() or (self._current is not None and not self._current.done()):
+                return Admission("running", now_ms)
+            async with self._engine.connect() as conn:
+                if await lease_held(conn, now_ms):
+                    return Admission("running", now_ms)
+                ended = [await last_pass_ended_ms(conn), self._ended_ms]
+            # A time ahead of now is one from before the clock was put back, and holds nothing.
+            if any(e is not None and 0 <= now_ms - e < MANUAL_GAP_MS for e in ended):
+                return Admission("recent", now_ms)
+            while self._admitted and not 0 <= now_ms - self._admitted[0] < _HOUR_MS:
+                self._admitted.popleft()
+            while self._admitted and self._admitted[-1] > now_ms:
+                self._admitted.pop()
+            if len(self._admitted) >= MANUAL_PER_HOUR:
+                return Admission("hourly", now_ms)
+            self._admitted.append(now_ms)
+            self._asked.set()
+            return Admission("admitted", now_ms)
+
     async def _tick(self) -> None:
         while True:
-            await self._sleep(self._interval)
+            sleeping = asyncio.ensure_future(self._sleep(self._interval))
+            try:
+                await self._until_due(sleeping)
+            finally:
+                sleeping.cancel()
             await self._due()
 
+    async def _until_due(self, sleeping: asyncio.Future[Any]) -> None:
+        """Wait out the schedule's sleep, starting each pass asked for meanwhile, so that one
+        asked for neither moves the next scheduled pass nor waits for it."""
+        while not sleeping.done():
+            asked: asyncio.Future[Any] = asyncio.ensure_future(self._asked.wait())
+            try:
+                await asyncio.wait({sleeping, asked}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                asked.cancel()
+            if self._asked.is_set():
+                self._asked.clear()
+                if not self._start():
+                    logger.info("A pass asked for was skipped because the last one is going.")
+
+    def _start(self) -> bool:
+        if self._current is not None and not self._current.done():
+            return False
+        self._current = asyncio.create_task(self._run_one())
+        return True
+
     async def _due(self) -> None:
-        if self._current is None or self._current.done():
-            self._current = asyncio.create_task(self._run_one())
-        else:
+        if not self._start():
             logger.info("A run was due, and was skipped because the last one is still going.")
         # Read after the pass has started, so that it never waits on the database, and before the
         # sleep, so that a change applies to the very next one and not to one in progress.
@@ -115,6 +202,9 @@ class Scheduler:
                 "A run failed with %s; the next one starts on schedule.", type(exc).__name__
             )
             return
+        finally:
+            # Whether it was recorded or not, so that a pass that could not be still counts.
+            self._ended_ms = self._clock()
         _report(summary)
         if self._after_pass is None:
             return

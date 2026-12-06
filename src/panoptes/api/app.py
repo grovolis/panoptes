@@ -210,6 +210,7 @@ def create_app(
                 interval=interval,
                 run=live.runs(LocalRuns(box, dry_run_log)),
                 after_pass=beat.after_pass,
+                clock=started.state.clock,
             )
             # What the dashboard counts the next run from.
             started.state.scheduler = scheduler
