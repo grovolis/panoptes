@@ -3,7 +3,6 @@ document, and connector clients the owner makes; every other client is refused f
 looked up by fetching anything."""
 
 import asyncio
-import json
 import re
 import socket
 from collections.abc import AsyncIterator, Iterator
@@ -21,7 +20,7 @@ from panoptes.auth.sessions import token_hash
 from panoptes.config import Settings
 from panoptes.db.schema import grant_tokens, grants, oauth_clients, oauth_codes
 from panoptes.oauth.clients import (
-    CLAUDE_CALLBACK,
+    CLAUDE_CALLBACKS,
     KNOWN_DOCUMENT_CLIENTS,
     Client,
     Refused,
@@ -33,6 +32,9 @@ from panoptes.store.grants import grant_for_bearer, grant_name, read_epoch
 from panoptes.store.oauth_clients import create_connector
 
 CLAUDE_CODE = "https://claude.ai/oauth/claude-code-client-metadata"
+CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+# Where Anthropic says the callback may move to, asking servers that list callbacks to add both.
+CLAUDE_COM_CALLBACK = "https://claude.com/api/mcp/auth_callback"
 CODEX = "https://chatgpt.com/oauth/codex/client.json"
 PAN = "https://grovolis.github.io/panoptes/clients/pan.json"
 DAY = 86_400_000
@@ -277,13 +279,13 @@ async def test_resolving_a_client_fetches_nothing(
 ) -> None:
     async with engine.begin() as conn:
         made = await create_connector(
-            conn, name="Claude", redirect_uris=(CLAUDE_CALLBACK,), now_ms=clock.now_ms
+            conn, name="Claude", redirect_uris=CLAUDE_CALLBACKS, now_ms=clock.now_ms
         )
     # The patched ways out do refuse, so a resolution that used one would fail here.
     with pytest.raises(Dialled):
-        await asyncio.get_running_loop().getaddrinfo("claude.ai", 443)
+        await asyncio.get_running_loop().getaddrinfo("hub.example.test", 443)
     with pytest.raises(Dialled):
-        socket.create_connection(("claude.ai", 443))
+        socket.create_connection(("hub.example.test", 443))
     no_network.clear()
     for client_id in (
         CLAUDE_CODE,
@@ -310,6 +312,9 @@ async def test_resolving_a_client_fetches_nothing(
         ("https://assistant.example.test:8443/cb", "https://assistant.example.test:8443/cb"),
         ("https://assistant.example.test/", "https://assistant.example.test/"),
         (CLAUDE_CALLBACK, CLAUDE_CALLBACK),
+        ("https://assistant.example.test/oauth/", "https://assistant.example.test/oauth/"),
+        ("https://assistant.example.test/a%20b/cb", "https://assistant.example.test/a%20b/cb"),
+        ("https://assistant.example.test/v1.0/cb", "https://assistant.example.test/v1.0/cb"),
     ],
 )
 def test_an_owner_entered_callback_is_kept_as_its_client_will_send_it(
@@ -345,6 +350,18 @@ def test_an_owner_entered_callback_is_kept_as_its_client_will_send_it(
         "https://assistant.example.test\\@evil.example.test/callback",
         f"https://assistant.example.test/{'pno_' + 'a' * 43}",
         "https://assistant.example.test/" + "a" * 600,
+        "https://assistant.example.test/oauth/../callback",
+        "https://assistant.example.test/oauth/./callback",
+        "https://assistant.example.test/..",
+        "https://assistant.example.test/.",
+        "https://assistant.example.test//callback",
+        "https://assistant.example.test/oauth//callback",
+        "https://assistant.example.test/%2e%2e/callback",
+        "https://assistant.example.test/call%zzback",
+        "https://assistant.example.test/callback%",
+        "https://assistant.example.test/callback%4",
+        "https://assistant.localhost/callback",
+        "https://a.b.LOCALHOST/callback",
         "javascript:alert(1)",
         "",
     ],
@@ -358,18 +375,21 @@ async def test_a_connector_client_is_sent_back_only_to_its_callbacks(
 ) -> None:
     async with engine.begin() as conn:
         made = await create_connector(
-            conn, name="Claude", redirect_uris=(CLAUDE_CALLBACK,), now_ms=clock.now_ms
+            conn, name="Claude", redirect_uris=CLAUDE_CALLBACKS, now_ms=clock.now_ms
         )
     assert re.fullmatch(r"connector-[0-9a-f]{32}", made.client_id)
     client = await resolved(engine, made.client_id)
     assert client is not None
     assert (client.kind, client.name) == ("connector", "Claude")
+    assert CLAUDE_CALLBACKS == (CLAUDE_CALLBACK, CLAUDE_COM_CALLBACK)
     assert client.accepts(CLAUDE_CALLBACK)
+    assert client.accepts(CLAUDE_COM_CALLBACK)
     for redirect in (
         "https://claude.ai:443/api/mcp/auth_callback",
         "https://claude.ai/api/mcp/auth_callback/",
         "https://claude.ai/api/mcp/auth_callback?x=1",
-        "https://claude.com/api/mcp/auth_callback",
+        "https://claude.com/api/mcp/auth_callback/",
+        "https://www.claude.com/api/mcp/auth_callback",
         "https://CLAUDE.AI/api/mcp/auth_callback",
         "http://claude.ai/api/mcp/auth_callback",
         "http://127.0.0.1:3118/callback",
@@ -388,7 +408,7 @@ async def test_the_owner_makes_a_connector_client_for_claude_and_sees_its_id(
     assert made == {
         "client_id": made["client_id"],
         "name": "Claude",
-        "redirect_uris": [CLAUDE_CALLBACK],
+        "redirect_uris": [CLAUDE_CALLBACK, CLAUDE_COM_CALLBACK],
         "created_ms": clock.now_ms,
         "last_used_ms": None,
     }
@@ -499,10 +519,61 @@ async def test_only_a_connector_client_the_owner_made_can_be_removed(
     assert r.json() == {"detail": "There is no such connector."}
 
 
-async def test_removing_needs_a_session(hub: AsyncClient, account: Owner) -> None:
+async def test_removing_needs_a_session(
+    hub: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
     assert (await sign_in(hub, account)).status_code == 200
     made = await make(hub, account)
-    await hub.post("/api/auth/sign-out", headers=await csrf_headers(hub))
-    r = await hub.delete(f"/api/access/clients/{made['client_id']}")
-    assert r.status_code in (401, 403)
-    assert json.loads(r.text)["detail"]
+    headers = await csrf_headers(hub)
+    assert (await hub.post("/api/auth/sign-out", headers=headers)).status_code == 204
+    # With the CSRF header a signed-out page holds, so that only the missing session refuses it.
+    r = await hub.delete(
+        f"/api/access/clients/{made['client_id']}", headers=await csrf_headers(hub)
+    )
+    assert r.status_code == 401
+    assert await resolved(engine, made["client_id"]) is not None
+
+
+async def test_removing_a_connector_client_with_no_grants_turns_no_epoch(
+    owner_hub: AsyncClient, account: Owner, clock: Clock, engine: AsyncEngine
+) -> None:
+    made = await make(owner_hub, account)
+    async with engine.begin() as conn:
+        await outstanding_code(conn, made["client_id"], clock.now_ms)
+        epoch = await read_epoch(conn)
+    r = await delete(owner_hub, f"/api/access/clients/{made['client_id']}")
+    assert r.status_code == 204
+    assert await codes_of(engine, made["client_id"]) == 0
+    async with engine.connect() as conn:
+        # Nothing a copy could bring back was ended, as for a revocation that ends nothing.
+        assert await read_epoch(conn) == epoch
+
+
+class Untouchable:
+    """A connection any use of which fails the test: a client refused before any work never
+    reaches the database."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise AssertionError(f"the connection was used: {name}")
+
+
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        "https://evil.example.test/client.json",
+        f"{CLAUDE_CODE}/",
+        "connector-" + "A" * 32,
+        "connector-" + "0" * 31,
+        "x" * 10_000,
+        "",
+    ],
+)
+async def test_a_client_of_no_known_shape_is_refused_without_touching_the_database(
+    client_id: str,
+) -> None:
+    conn: Any = Untouchable()
+    assert await admit_client(conn, client_id, CLAUDE_CALLBACK) is Refused.UNKNOWN_CLIENT
+    assert await admit_client(conn, None, CLAUDE_CALLBACK) is Refused.UNKNOWN_CLIENT
+    # A client known by its document is found without the database too.
+    known = await admit_client(conn, CLAUDE_CODE, "http://127.0.0.1:3118/callback")
+    assert isinstance(known, Client)

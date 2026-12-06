@@ -48,7 +48,13 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Lost: the connector clients and every code. The version before checks no client, so a grant
     # made through one would go on letting its program in with nothing left to say whose it is:
-    # each is ended, and its tokens deleted, as a revocation would.
+    # each is ended, its tokens deleted and its waiting proposals expired, as a revocation would.
+    op.execute(
+        "UPDATE suggestions SET status = 'expired', revision = revision + 1,"
+        " decided_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000"
+        " WHERE status = 'open' AND grant_id IN"
+        " (SELECT id FROM grants WHERE client_id IS NOT NULL AND revoked_ms IS NULL)"
+    )
     op.execute(
         "UPDATE grants SET revoked_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000"
         " WHERE client_id IS NOT NULL AND revoked_ms IS NULL"

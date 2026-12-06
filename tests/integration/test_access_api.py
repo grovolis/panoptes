@@ -129,6 +129,12 @@ async def test_a_new_hub_lists_no_grants_and_offers_its_own_privacy(
         "grants": [],
         "ended": [],
         "clients": [],
+        "callbacks": {
+            "claude": [
+                "https://claude.ai/api/mcp/auth_callback",
+                "https://claude.com/api/mcp/auth_callback",
+            ]
+        },
         "privacy": "standard",
         "expiries": [30, 90, 365],
     }
@@ -537,3 +543,14 @@ async def test_a_proxy_session_revokes_every_token_with_a_code_never_a_password(
     r = await post(through_proxy, "/api/access/revoke-all", {"code": account.code()})
     assert r.status_code == 200
     assert r.json() == {"ended": 1}
+
+
+async def test_a_proxy_session_adds_a_connector_with_a_code_never_a_password(
+    through_proxy: AsyncClient, account: Owner
+) -> None:
+    body = {"name": "Claude", "callback": "claude"}
+    r = await post(through_proxy, "/api/access/clients", body | {"password": account.password})
+    assert r.status_code == 422
+    r = await post(through_proxy, "/api/access/clients", body | {"code": account.code()})
+    assert r.status_code == 200, r.text
+    assert r.json()["client"]["client_id"].startswith("connector-")

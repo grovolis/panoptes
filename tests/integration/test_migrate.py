@@ -1510,6 +1510,13 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             "INSERT INTO grant_tokens (hash, grant_id, type, expires_ms) VALUES ('h2', 3, 'access',"
             " 99)"
         )
+        for grant_id, key in ((3, "through-client"), (2, "by-token")):
+            conn.execute(
+                "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence,"
+                " status, created_ms, grant_id) VALUES ('mcp_fact', ?, 't', 'w', '{}', '{}',"
+                " 'open', 7, ?)",
+                (key, grant_id),
+            )
     command.downgrade(_config(db, KEY), "0029")
     with closing(sqlite3.connect(db)) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
@@ -1519,5 +1526,10 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             "SELECT id, revoked_ms IS NOT NULL FROM grants ORDER BY id"
         ).fetchall() == [(2, 0), (3, 1)]
         assert conn.execute("SELECT hash FROM grant_tokens").fetchall() == [("h-owner",)]
+        # As a revocation does, the ended grant's waiting proposals expire with it.
+        assert conn.execute(
+            "SELECT dedupe_key, status, revision, decided_ms IS NOT NULL FROM suggestions"
+            " ORDER BY id"
+        ).fetchall() == [("through-client", "expired", 1, 1), ("by-token", "open", 0, 0)]
     upgrade_to_head(db, KEY)
     assert current_revision(db) == "0030"

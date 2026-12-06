@@ -47,6 +47,8 @@ type Listed = {
   grants: Grant[];
   ended: Ended[];
   clients: Connector[];
+  // Where each kind of connector is sent back to, as the hub keeps them.
+  callbacks: { claude: string[] };
   privacy: Privacy;
   expiries: number[];
 };
@@ -70,8 +72,6 @@ type Connector = {
 };
 
 type Session = { via: Via; passkey: boolean };
-
-const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 
 const PRIVACY_WORDS: Record<Privacy, string> = {
   standard: "Standard",
@@ -488,6 +488,7 @@ function EndedRow(props: { grant: Ended }) {
 
 function MakeConnector(props: {
   session: Session;
+  claudeCallbacks: string[];
   onMade: (client: Connector) => void;
   onCancel: () => void;
 }) {
@@ -539,7 +540,7 @@ function MakeConnector(props: {
           }}
           hint={
             callback === "claude"
-              ? `Claude sends you back to ${CLAUDE_CALLBACK}, and Panoptes to nowhere else.`
+              ? `Panoptes sends the browser back only to ${props.claudeCallbacks.join(" or ")}.`
               : "The https:// address the client's own documentation gives for its callback."
           }
         />
@@ -645,6 +646,7 @@ function ConnectorRow(props: {
 function Connectors(props: {
   session: Session;
   clients: Connector[];
+  claudeCallbacks: string[];
   onMade: (client: Connector) => void;
   onRemoved: () => Promise<void>;
   listPlace: RefObject<HTMLElement | null>;
@@ -701,6 +703,7 @@ function Connectors(props: {
         {making && (
           <MakeConnector
             session={props.session}
+            claudeCallbacks={props.claudeCallbacks}
             onMade={(client) => {
               props.onMade(client);
               setMaking(false);
@@ -972,6 +975,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
         <Connectors
           session={session}
           clients={listed.clients}
+          claudeCallbacks={listed.callbacks.claude}
           listPlace={connectorPlace}
           onMade={(client) => {
             setListed((was) =>

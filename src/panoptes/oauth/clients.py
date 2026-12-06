@@ -20,8 +20,12 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.store.oauth_clients import ClientKind, find_connector
 
 # Where claude.ai, Claude Desktop and Claude's other hosted apps send the browser back to, as
-# Anthropic documents for a client registered by hand. No other form of it is documented.
-CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+# Anthropic documents for a client registered by hand, and the address Anthropic says it may move
+# to, asking servers that list callbacks to list both.
+CLAUDE_CALLBACKS = (
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+)
 
 # Beyond any client id or redirect a real client sends, and short enough to look at cheaply.
 MAX_CLIENT_ID = 256
@@ -121,8 +125,16 @@ async def admit_client(
 
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
-_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*")
+# Segments of RFC 3986 characters, none empty but the last, none `.` or `..`, and `%` only as an
+# escape: a client sends its callback as written, so one a browser would rewrite is never sent.
+_SEGMENT = r"(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})"
+_PATH = re.compile(rf"(?:/(?!\.\.?(?:/|$)){_SEGMENT}+)*/?")
 _PORT = re.compile(r"[1-9][0-9]{0,4}")
+
+
+def _escaped_dots(path: str) -> bool:
+    # A `.` or `..` segment spelled with escapes, which a server may decode before it routes.
+    return any(segment.lower().replace("%2e", ".") in {".", ".."} for segment in path.split("/"))
 
 
 def _port(text: str) -> bool:
@@ -149,9 +161,12 @@ def connector_callback(given: str) -> str | None:
     netloc = parts.netloc.lower()
     if parts.scheme.lower() != "https" or not _HOST.fullmatch(host):
         return None
+    # Names under `localhost` are this machine's, as RFC 6761 reserves them.
+    if host.endswith(".localhost"):
+        return None
     if netloc != host and not _port(netloc.removeprefix(f"{host}:")):
         return None
-    if not _PATH.fullmatch(parts.path):
+    if not parts.path or not _PATH.fullmatch(parts.path) or _escaped_dots(parts.path):
         return None
     kept = f"https://{netloc}{parts.path}"
     # Shown on the Access page and the consent page; a token pasted into it is refused.

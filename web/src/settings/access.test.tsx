@@ -59,6 +59,7 @@ type Connector = {
 
 const CLIENT_ID = `connector-${"0123456789abcdef".repeat(2)}`;
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+const CLAUDE_COM_CALLBACK = "https://claude.com/api/mcp/auth_callback";
 
 function connector(overrides: Partial<Connector> = {}): Connector {
   return {
@@ -77,7 +78,16 @@ function listed(
   ended: Ended[] = [],
   clients: Connector[] = [],
 ) {
-  return { body: { grants, ended, clients, privacy, expiries: [30, 90, 365] } };
+  return {
+    body: {
+      grants,
+      ended,
+      clients,
+      callbacks: { claude: [CLAUDE_CALLBACK, CLAUDE_COM_CALLBACK] },
+      privacy,
+      expiries: [30, 90, 365],
+    },
+  };
 }
 
 // Dates read with the year only outside the current one, so the clock is held.
@@ -505,13 +515,18 @@ test("with no connector clients the panel says what one is for", async () => {
 });
 
 test("a connector client for Claude is made with the password, its callback fixed", async () => {
+  const page = listed([]);
+  // Read from the hub, which keeps the list of Claude's callbacks.
+  page.body.callbacks = { claude: ["https://one.example.test/cb"] };
   const api = await openPage({
-    "GET /api/access": listed([]),
+    "GET /api/access": page,
     "POST /api/access/clients": { body: { client: connector() } },
   });
   press("Add a connector");
   expect(screen.queryByLabelText("Callback")).toBeNull();
-  within(connectors()).getByText(CLAUDE_CALLBACK, { exact: false });
+  expect(screen.getByLabelText("Signs in from")).toHaveAccessibleDescription(
+    "Panoptes sends the browser back only to https://one.example.test/cb.",
+  );
   fill("Name", "Claude");
   const password =
     within(connectors()).getByLabelText<HTMLInputElement>("Password");
@@ -603,4 +618,12 @@ test("removing a connector client asks first, and Cancel keeps it", async () => 
   await vi.waitFor(() => {
     expect(empty).toHaveFocus();
   });
+});
+
+test("the hint names each of Claude's callbacks", async () => {
+  await openPage({ "GET /api/access": listed([]) });
+  press("Add a connector");
+  expect(screen.getByLabelText("Signs in from")).toHaveAccessibleDescription(
+    `Panoptes sends the browser back only to ${CLAUDE_CALLBACK} or ${CLAUDE_COM_CALLBACK}.`,
+  );
 });

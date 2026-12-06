@@ -178,8 +178,8 @@ Panoptes knows two kinds of client.
 
 In Settings, Access, under **Connectors**, choose **Add a connector**, give it a name, and choose where it signs in from:
 
-- **Claude: claude.ai and Claude Desktop.** Claude sends the browser back to `https://claude.ai/api/mcp/auth_callback`, and Panoptes to nowhere else. claude.ai, Claude Desktop and Claude's other apps share this one address, so one connector client serves them all.
-- **Another client, by its callback.** For another cloud assistant whose documentation gives a fixed address to send the browser back to, enter that address. It must be `https://`, with a host name and a path, and no query, user or fragment; an address by number, such as one on this machine, is refused, since only an assistant on your machine listens there, and those are known by their documents.
+- **Claude: claude.ai and Claude Desktop.** Panoptes sends the browser back only to `https://claude.ai/api/mcp/auth_callback`, Claude's address for this, or `https://claude.com/api/mcp/auth_callback`, where Anthropic says it may move. claude.ai, Claude Desktop and Claude's other apps share them, so one connector client serves them all.
+- **Another client, by its callback.** For another cloud assistant whose documentation gives a fixed address to send the browser back to, enter that address. It must be `https://`, with a host name and a path written as the client sends it, and no query, user or fragment; an address by number or a name under `localhost`, such as one on this machine, is refused, since only an assistant on your machine listens there, and those are known by their documents.
 
 The name is shown when you allow the connector and with each grant made through it: 1 to 60 characters, holding no token or password. Adding a connector asks for your password, or on a session your proxy opened a code or a passkey. Its client ID, such as `connector-` followed by 32 hexadecimal digits, is public: it is listed with the connector, with a button to copy it, and there is no secret to keep.
 

@@ -12,7 +12,7 @@ from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confi
 from panoptes.api.params import path_id
 from panoptes.auth.grants import Scope
 from panoptes.mcp.audit import READS
-from panoptes.oauth.clients import CLAUDE_CALLBACK, connector_callback
+from panoptes.oauth.clients import CLAUDE_CALLBACKS, connector_callback
 from panoptes.store.audit import Entry, recent, record
 from panoptes.store.grants import (
     MAX_NAME,
@@ -50,7 +50,7 @@ CALLBACK_RULE = (
 )
 NO_SUCH_CONNECTOR = "There is no such connector."
 # Where each kind of connector sends the browser back to; another client's is the owner's to enter.
-FIXED_CALLBACKS = {"claude": (CLAUDE_CALLBACK,)}
+FIXED_CALLBACKS = {"claude": CLAUDE_CALLBACKS}
 
 
 class NewToken(BaseModel):
@@ -138,6 +138,8 @@ async def read_access(request: Request) -> JSONResponse:
             "grants": [_shown(g) for g in found],
             "ended": shown_ended,
             "clients": [_shown_client(c) for c in clients],
+            # For the form to say where each kind of connector is sent back to.
+            "callbacks": {kind: list(uris) for kind, uris in FIXED_CALLBACKS.items()},
             "privacy": privacy,
             "expiries": list(EXPIRIES),
         }
