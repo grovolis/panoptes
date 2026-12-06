@@ -219,8 +219,9 @@ function MakeToken(props: {
           </label>
           <p id={`${hint}-act`} class="hint">
             Notes and acknowledgements in an issue's history, and a pass asked
-            for now, none of which can keep an alert from being sent. Nothing it
-            does reaches a watched system beyond what a pass reads.
+            for now, none of which can keep an alert from being sent. A pass
+            asked for never counts a check as clear, and reads only what a pass
+            reads.
           </p>
         </fieldset>
         <SelectField

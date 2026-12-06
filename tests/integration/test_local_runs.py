@@ -12,6 +12,7 @@ from fakes.docker import FakeContainer, FakeDocker, client_for
 from fakes.home_assistant import TOKEN as HA_TOKEN
 from panoptes.db import schema
 from panoptes.pipeline.runner import SOURCE_REMOVED
+from panoptes.sources import local
 from panoptes.sources.agent_client import revoke
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
@@ -136,7 +137,9 @@ async def test_a_change_waits_for_the_pass_that_is_running(
     started, release = asyncio.Event(), asyncio.Event()
     seen: list[object] = []
 
-    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+    async def run(
+        _engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+    ) -> Any:
         started.set()
         await release.wait()
         # What the pass reads stays as it was until it ends.
@@ -209,7 +212,9 @@ async def test_a_change_that_fails_is_tried_again_by_the_next_pass(
     assert HA_TOKEN not in caplog.text
     monkeypatch.undo()
 
-    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+    async def run(
+        _engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+    ) -> Any:
         return None
 
     await live.runs(run)(engine, live.opened)
@@ -234,7 +239,9 @@ async def test_close_waits_for_the_pass_that_is_running(engine: AsyncEngine) -> 
     source_id = await _home_assistant(engine)
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+    async def run(
+        _engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+    ) -> Any:
         started.set()
         await release.wait()
         return None
@@ -486,3 +493,23 @@ async def test_a_host_is_opened_once_paired_and_never_while_pending(
     await live.changed(source_id)
     opened = live.opened[source_id]
     assert isinstance(opened, DockerSource) and opened.remote
+
+
+async def test_a_pass_asked_for_is_told_so_through_to_run_once(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[bool] = []
+
+    async def run_once(*args: Any, requested: bool = False, **kwargs: Any) -> Any:
+        told.append(requested)
+
+    monkeypatch.setattr(local, "run_once", run_once)
+    live = LiveSources(engine, BOX, None)
+    await live.start()
+    try:
+        passes = live.runs(LocalRuns(BOX))
+        await passes(engine, live.opened)
+        await passes(engine, live.opened, requested=True)
+    finally:
+        await live.close()
+    assert told == [False, True]

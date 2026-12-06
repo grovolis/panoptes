@@ -22,6 +22,7 @@ from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import MANUAL_GAP_MS, Scheduler
 from panoptes.sources.base import Source
 from panoptes.sources.local import LocalRuns
+from panoptes.store.pipeline import RunCounts, insert_run
 from panoptes.store.settings import set_setting
 
 NOT_WATCHING = "This hub is not watching now, so it cannot run a pass."
@@ -38,24 +39,47 @@ async def asleep(_seconds: float) -> None:
 
 
 class Passes:
-    def __init__(self) -> None:
-        self.count = 0
+    """Passes that only record themselves, at the test's clock, as a pass records its row."""
 
-    async def __call__(self, engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+    def __init__(self, clock: Clock) -> None:
+        self.count = 0
+        self.ended = 0
+        self._ending = asyncio.Condition()
+        self.requested: list[bool] = []
+        self._clock = clock
+
+    async def __call__(
+        self, engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+    ) -> RunSummary:
         self.count += 1
-        return RunSummary(None, 0, 0, 0, 0, 0, 0, 0, 0, ())
+        self.requested.append(requested)
+        now_ms = self._clock.now_ms
+        async with engine.begin() as conn:
+            run_id = await insert_run(conn, RunCounts(now_ms, now_ms, 0, 0, 0, 0, 0, 0, None))
+        async with self._ending:
+            self.ended += 1
+            self._ending.notify_all()
+        return RunSummary(run_id, now_ms, now_ms, 0, 0, 0, 0, 0, 0, ())
+
+    async def until(self, count: int) -> None:
+        """Until `count` passes have ended. Each writes its row through the database's thread,
+        which yielding to the loop alone does not wait for."""
+        async with asyncio.timeout(5), self._ending:
+            await self._ending.wait_for(lambda: self.ended >= count)
+        # And the scheduler has seen the last one end.
+        await settle()
 
 
 @pytest.fixture
 async def passes(mcp_app: FastAPI, engine: AsyncEngine, clock: Clock) -> AsyncIterator[Passes]:
     """The hub's scheduler, running passes that do nothing but count."""
-    counted = Passes()
+    counted = Passes(clock)
     scheduler = Scheduler(
         engine, {}, interval=lambda: asyncio.sleep(0, 300), run=counted, sleep=asleep, clock=clock
     )
     mcp_app.state.scheduler = scheduler
     await scheduler.start()
-    await settle()
+    await counted.until(1)
     try:
         yield counted
     finally:
@@ -96,8 +120,22 @@ async def test_an_admitted_pass_runs_and_the_answer_says_where_to_see_it(
     structured, summary = parts(result)
     assert structured == {"at_ms": clock.now_ms}
     assert "overview" in summary and "background" in summary
-    await settle()
-    assert passes.count == 2
+    await passes.until(2)
+    assert passes.count == 2 and passes.requested == [False, True]
+
+
+async def test_after_a_pass_asked_for_overview_gives_the_schedule_s_next_pass(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, passes: Passes
+) -> None:
+    # The schedule's sleep began with its first pass, so its next pass is one interval on.
+    due = clock.now_ms + 300_000
+    clock.advance(MANUAL_GAP_MS)
+    token = await token_for(engine, clock, Scope.ACT)
+    assert not (await call(mcp_app, token, "run_pass")).is_error
+    await passes.until(2)
+    structured = (await call(mcp_app, token, "overview")).structured_content
+    assert structured is not None and structured["next_run_ms"] == due
+    assert structured["last_run_ms"] == clock.now_ms
 
 
 async def test_a_second_request_within_a_minute_is_busy(
@@ -107,10 +145,10 @@ async def test_a_second_request_within_a_minute_is_busy(
     result = await call(mcp_app, token, "run_pass")
     structured, summary = parts(result)
     assert result.is_error and structured["code"] == "busy"
-    assert summary == "The last pass ended less than a minute ago; ask again once it has been one."
+    assert summary == "The last pass ended less than a minute ago; overview shows what it found."
     clock.advance(MANUAL_GAP_MS)
     assert not (await call(mcp_app, token, "run_pass")).is_error
-    await settle()
+    await passes.until(2)
     assert await refusal(mcp_app, token, "run_pass") == "busy"
     assert passes.count == 2
 
@@ -136,10 +174,10 @@ async def test_past_ten_in_an_hour_it_is_busy(
     mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, passes: Passes
 ) -> None:
     token = await token_for(engine, clock, Scope.ACT)
-    for _ in range(10):
+    for done in range(2, 12):
         clock.advance(MANUAL_GAP_MS)
         assert not (await call(mcp_app, token, "run_pass")).is_error
-        await settle()
+        await passes.until(done)
     clock.advance(MANUAL_GAP_MS)
     result = await call(mcp_app, token, "run_pass")
     structured, summary = parts(result)
@@ -159,7 +197,7 @@ async def test_without_a_running_scheduler_it_refuses_with_a_fixed_sentence(
     assert result.is_error and structured["code"] == "not_found" and summary == NOT_WATCHING
     # Made, but stopped, as while the hub shuts down.
     mcp_app.state.scheduler = Scheduler(
-        engine, {}, interval=lambda: asyncio.sleep(0, 300), run=Passes(), sleep=asleep
+        engine, {}, interval=lambda: asyncio.sleep(0, 300), run=Passes(Clock(0)), sleep=asleep
     )
     result = await call(mcp_app, token, "run_pass")
     assert parts(result) == ({"code": "not_found", "detail": NOT_WATCHING}, NOT_WATCHING)
@@ -202,12 +240,19 @@ async def test_a_pass_asked_for_is_a_real_pass_under_the_runner_s_lease(
             count = sa.select(sa.func.count()).select_from(schema.runs)
             return int((await conn.execute(count)).scalar_one())
 
+    async def released() -> bool:
+        async with engine.connect() as conn:
+            lease = schema.settings.c.key == "lease.run"
+            return (await conn.execute(sa.select(schema.settings).where(lease))).first() is None
+
     async def until(count: int) -> None:
+        # A pass records its row before it gives up its lease, so both are waited for. The
+        # real runner reads the wall clock, not the test's, and its own threads, so this polls.
         for _ in range(500):
-            if await recorded() == count:
+            if await recorded() == count and await released():
                 return
             await asyncio.sleep(0.01)
-        raise AssertionError(f"{count} passes were not recorded")
+        raise AssertionError(f"{count} passes were not recorded, or the lease was kept")
 
     try:
         await until(1)
@@ -215,8 +260,5 @@ async def test_a_pass_asked_for_is_a_real_pass_under_the_runner_s_lease(
         token = await token_for(engine, clock, Scope.ACT)
         assert not (await call(mcp_app, token, "run_pass")).is_error
         await until(2)
-        async with engine.connect() as conn:
-            lease = schema.settings.c.key == "lease.run"
-            assert (await conn.execute(sa.select(schema.settings).where(lease))).first() is None
     finally:
         await scheduler.stop()

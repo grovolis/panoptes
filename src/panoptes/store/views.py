@@ -1125,6 +1125,16 @@ async def _open_issues(conn: AsyncConnection) -> int:
     )
 
 
+def _next_run(
+    last_run: tuple[int, int] | None, interval_seconds: int, next_pass_ms: int | None
+) -> int | None:
+    """The schedule's own time for its next pass, `next_pass_ms`, while it runs, since a pass asked
+    for between leaves it; otherwise an interval after the last pass began."""
+    if next_pass_ms is not None:
+        return next_pass_ms
+    return None if last_run is None else last_run[0] + interval_seconds * 1000
+
+
 async def _last_run(conn: AsyncConnection) -> tuple[int, int] | None:
     row = (
         await conn.execute(
@@ -1447,13 +1457,15 @@ class Attention:
     suggestions: int
 
 
-async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds: int) -> Attention:
+async def read_attention(
+    conn: AsyncConnection, *, now_ms: int, interval_seconds: int, next_pass_ms: int | None = None
+) -> Attention:
     needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
     last_run = await _last_run(conn)
     return Attention(
         needs=needs,
         last_run_ms=None if last_run is None else last_run[1],
-        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         interval_seconds=interval_seconds,
         suggestions=await open_count(conn),
     )
@@ -1508,6 +1520,7 @@ async def read_hub_summary(
     interval_seconds: int,
     limit: int,
     only: int | None = None,
+    next_pass_ms: int | None = None,
 ) -> HubSummary:
     """Counted as the dashboard counts, over every open issue, and with `only`, over that host's;
     at most `limit` needs listed, in the dashboard's order."""
@@ -1551,7 +1564,7 @@ async def read_hub_summary(
             for s in found
         ],
         last_run_ms=None if last_run is None else last_run[1],
-        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         maintenance=int(maintenance),
     )
 
@@ -1578,7 +1591,12 @@ async def can_wait_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
 
 
 async def read_dashboard(
-    conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
+    conn: AsyncConnection,
+    *,
+    now_ms: int,
+    day_start_ms: int,
+    interval_seconds: int,
+    next_pass_ms: int | None = None,
 ) -> Dashboard:
     found = await _sources(conn)
     all_needs = await _all_needs(conn, found, now_ms)
@@ -1599,7 +1617,7 @@ async def read_dashboard(
         streams=kpis.streams_watched,
         sources=sum(1 for s in found if s.enabled),
         last_run_ms=None if last_run is None else last_run[1],
-        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         learning=learning,
     )
     return Dashboard(

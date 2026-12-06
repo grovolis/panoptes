@@ -61,7 +61,7 @@ from panoptes.mcp.models import (
 )
 from panoptes.mcp.present import DOCTOR_BYTES, GET_BYTES, LIST_BYTES, OVERVIEW_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
-from panoptes.pipeline.scheduler import scheduled_interval
+from panoptes.pipeline.scheduler import scheduled_interval, scheduled_next_ms
 from panoptes.store import digests as store_digests
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.stories import read_story, story_refs
@@ -158,6 +158,7 @@ async def overview(call: ToolCall) -> Result:
             interval_seconds=await scheduled_interval(call.state, conn),
             limit=TOP,
             only=args.host,
+            next_pass_ms=scheduled_next_ms(call.state),
         )
         if args.host is not None and not found.hosts:
             return _not_found(f"host {args.host}")

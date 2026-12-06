@@ -5,13 +5,13 @@ import asyncio
 import logging
 import socket
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.pipeline.observations import Observation
-from panoptes.pipeline.runner import RunSummary, run_once
+from panoptes.pipeline.runner import PassFunction, RunSummary, run_once
 from panoptes.sources.agent_client import connect_agent
 from panoptes.sources.base import LogBatch, LogRead, Source, SourceUnreachable, StreamInfo
 from panoptes.sources.docker import DockerSource
@@ -167,7 +167,9 @@ class LocalRuns:
         self._dry_run_sink = dry_run_sink
         self._dry_run = dry_run
 
-    async def __call__(self, engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+    async def __call__(
+        self, engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+    ) -> RunSummary:
         async def name(source_id: int, source: Source) -> None:
             if source_id in self._named or not isinstance(source, DockerSource) or source.remote:
                 return
@@ -183,15 +185,13 @@ class LocalRuns:
             on_listed=name,
             dry_run_sink=self._dry_run_sink,
             dry_run=self._dry_run,
+            requested=requested,
         )
 
 
 async def close_sources(sources: Mapping[int, Source]) -> None:
     for source in sources.values():
         await source.aclose()
-
-
-RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 
 
 class LiveSources:
@@ -225,15 +225,17 @@ class LiveSources:
             await close_sources(self.opened)
             self.opened.clear()
 
-    def runs(self, run: RunFunction) -> RunFunction:
+    def runs(self, run: PassFunction) -> PassFunction:
         """`run`, made to hold back changes to the sources until the pass has ended."""
 
-        async def guarded(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        async def guarded(
+            engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+        ) -> RunSummary:
             async with self._lock:
                 # Changes a failure left for a later pass are tried again first.
                 await self._apply()
                 try:
-                    return await run(engine, sources)
+                    return await run(engine, sources, requested=requested)
                 finally:
                     await self._apply()
 

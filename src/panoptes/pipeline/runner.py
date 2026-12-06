@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from itertools import chain
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -164,6 +164,15 @@ class RunSummary:
     completed: bool = False
 
 
+class PassFunction(Protocol):
+    """What runs one pass for the schedule: `run_once` with what the hub adds to it. `requested`
+    is true for a pass asked for between the schedule's, and must reach `run_once`."""
+
+    def __call__(
+        self, engine: AsyncEngine, sources: Mapping[int, Source], /, *, requested: bool = False
+    ) -> Awaitable[RunSummary]: ...
+
+
 @dataclass
 class _Tally:
     events_read: int = 0
@@ -226,6 +235,8 @@ class _Run:
     now_ms: int
     lease: _Lease
     on_listed: ListedHook | None = None
+    # A pass asked for between the schedule's, which may not count a check clear.
+    requested: bool = False
     # The quiet hours open at the pass's start, read once rather than for each issue, and again
     # when a stream's first listing brings restored ones.
     quiet_open: list[quiet_hours.Open] = field(default_factory=list, compare=False)
@@ -310,11 +321,14 @@ async def run_once(
     on_listed: ListedHook | None = None,
     dry_run_sink: DryRunSink | None = None,
     dry_run: bool = False,
+    requested: bool = False,
 ) -> RunSummary:
     """One pass. `on_listed` runs for each source whose streams it listed, inside the pass's
     guard: whatever it raises is one of the pass's errors. `box` opens the provider's key,
     `dry_run_sink` is handed each request a dry run would have sent, and `dry_run` makes this pass
-    one whatever the stored setting says."""
+    one whatever the stored setting says. `requested` marks a pass asked for between the
+    schedule's, which opens, worsens and escalates issues as any pass does but never counts a
+    check clear, so that it cannot resolve one, and drop the alert held for it, early."""
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
     lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
@@ -334,7 +348,7 @@ async def run_once(
     try:
         run = None
         try:
-            run = await _run_sources(engine, sources, lease, tally, on_listed, box)
+            run = await _run_sources(engine, sources, lease, tally, on_listed, box, requested)
         except _TakenOver:
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
@@ -516,6 +530,7 @@ async def _run_sources(
     tally: _Tally,
     on_listed: ListedHook | None,
     box: SecretBox,
+    requested: bool = False,
 ) -> _Run:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
@@ -536,6 +551,7 @@ async def _run_sources(
         lease.started_ms,
         lease,
         on_listed,
+        requested,
         quiet_open=quiet_open,
         zone=zone,
     )
@@ -1574,6 +1590,7 @@ async def _quiet(
         is_observation=observation,
         policy=run.policy,
         wait_ms=wait_ms,
+        counts_clear=not run.requested,
     )
     detail = None
     if early_by is not None and not observation and not transitions:

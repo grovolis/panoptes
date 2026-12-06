@@ -204,7 +204,7 @@ test("each scope's box is described by what it allows", async () => {
   expect(
     screen.getByRole("checkbox", { name: /Act/ }),
   ).toHaveAccessibleDescription(
-    /a pass asked for now, none of which can keep an alert from being sent/,
+    /a pass asked for now, none of which can keep an alert from being sent\. A pass asked for never counts a check as clear/,
   );
 });
 

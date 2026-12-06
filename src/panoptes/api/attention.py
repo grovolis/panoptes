@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.dashboard import current_interval
+from panoptes.pipeline.scheduler import scheduled_next_ms
 from panoptes.store.views import read_attention
 
 router = APIRouter()
@@ -19,5 +20,6 @@ async def attention(request: Request) -> JSONResponse:
             conn,
             now_ms=request.app.state.clock(),
             interval_seconds=await current_interval(request, conn),
+            next_pass_ms=scheduled_next_ms(request.app.state),
         )
     return JSONResponse(dataclasses.asdict(found))

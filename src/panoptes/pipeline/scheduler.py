@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.datastructures import State
 
 from panoptes.display import shown
-from panoptes.pipeline.runner import RunSummary
+from panoptes.pipeline.runner import PassFunction, RunSummary
 from panoptes.sources.base import Source
 from panoptes.store.pipeline import last_pass_ended_ms, lease_held
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings, pipeline_bounds
@@ -31,7 +31,6 @@ MANUAL_GAP_MS = 60_000
 MANUAL_PER_HOUR = 10
 _HOUR_MS = 3_600_000
 
-RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 SleepFunction = Callable[[float], Awaitable[None]]
 IntervalFunction = Callable[[], Awaitable[int]]
 AfterPass = Callable[[RunSummary], Awaitable[None]]
@@ -59,7 +58,7 @@ class Scheduler:
         sources: Mapping[int, Source],
         *,
         interval: IntervalFunction,
-        run: RunFunction,
+        run: PassFunction,
         sleep: SleepFunction = asyncio.sleep,
         after_pass: AfterPass | None = None,
         clock: ClockFunction = _wall_clock_ms,
@@ -84,6 +83,15 @@ class Scheduler:
         self._admitted: deque[int] = deque()
         # When the last pass this scheduler started ended, recorded or not.
         self._ended_ms: int | None = None
+        # When the sleep the schedule is in ends, by the clock, which a pass asked for leaves.
+        self._next_ms: int | None = None
+
+    @property
+    def next_pass_ms(self) -> int | None:
+        """When the schedule's next pass is due, while the schedule runs; None otherwise."""
+        if self._ticker is None or self._ticker.done():
+            return None
+        return self._next_ms
 
     @property
     def interval_seconds(self) -> int:
@@ -127,9 +135,15 @@ class Scheduler:
             if self._asked.is_set() or (self._current is not None and not self._current.done()):
                 return Admission("running", now_ms)
             async with self._engine.connect() as conn:
-                if await lease_held(conn, now_ms):
-                    return Admission("running", now_ms)
-                ended = [await last_pass_ended_ms(conn), self._ended_ms]
+                held = await lease_held(conn, now_ms)
+                last_ended = await last_pass_ended_ms(conn)
+            # Asked again after the read, which let the loop run: the schedule may have stopped or
+            # started its own pass meanwhile.
+            if self._ticker.done():
+                return Admission("stopped", now_ms)
+            if held or (self._current is not None and not self._current.done()):
+                return Admission("running", now_ms)
+            ended = [last_ended, self._ended_ms]
             # A time ahead of now is one from before the clock was put back, and holds nothing.
             if any(e is not None and 0 <= now_ms - e < MANUAL_GAP_MS for e in ended):
                 return Admission("recent", now_ms)
@@ -145,6 +159,7 @@ class Scheduler:
 
     async def _tick(self) -> None:
         while True:
+            self._next_ms = self._clock() + self._interval * 1000
             sleeping = asyncio.ensure_future(self._sleep(self._interval))
             try:
                 await self._until_due(sleeping)
@@ -163,13 +178,16 @@ class Scheduler:
                 asked.cancel()
             if self._asked.is_set():
                 self._asked.clear()
-                if not self._start():
-                    logger.info("A pass asked for was skipped because the last one is going.")
+                # Admission refuses while a pass runs, and only this loop starts one, so none can
+                # be running here; were one, the run lease would refuse the second anyway.
+                self._start(requested=True)
+        # A sleep that failed says so here rather than as an exception never retrieved.
+        sleeping.result()
 
-    def _start(self) -> bool:
+    def _start(self, *, requested: bool = False) -> bool:
         if self._current is not None and not self._current.done():
             return False
-        self._current = asyncio.create_task(self._run_one())
+        self._current = asyncio.create_task(self._run_one(requested))
         return True
 
     async def _due(self) -> None:
@@ -193,9 +211,9 @@ class Scheduler:
         else:
             self._read_failing = False
 
-    async def _run_one(self) -> None:
+    async def _run_one(self, requested: bool) -> None:
         try:
-            summary = await self._run(self._engine, self._sources)
+            summary = await self._run(self._engine, self._sources, requested=requested)
         except Exception as exc:
             # The message is left out: it might quote a log line.
             logger.error(
@@ -230,6 +248,13 @@ def _report(summary: RunSummary) -> None:
     for error in summary.errors:
         # They may name a container, or the Docker host as Docker calls itself.
         logger.warning("%s", shown(error))
+
+
+def scheduled_next_ms(state: State) -> int | None:
+    """When the hub's schedule will next run a pass, while it runs; None when no schedule does,
+    and the last pass's start and the interval must stand in."""
+    scheduler = getattr(state, "scheduler", None)
+    return None if scheduler is None else scheduler.next_pass_ms
 
 
 async def scheduled_interval(state: State, conn: AsyncConnection) -> int:

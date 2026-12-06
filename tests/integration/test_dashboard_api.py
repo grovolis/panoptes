@@ -262,9 +262,24 @@ async def test_an_assistant_s_note_and_acknowledgement_are_not_the_hub_s_activit
 
 
 class Stand:
-    """What the dashboard reads the schedule's interval from."""
+    """What the dashboard reads the schedule's interval and next pass from; this one has not
+    begun to sleep."""
 
     interval_seconds = 600
+    next_pass_ms: int | None = None
+
+
+async def test_the_next_pass_is_the_schedule_s_own_while_it_runs(
+    signed_in: AsyncClient, app: FastAPI, seed: Seed
+) -> None:
+    await seed.source()
+    # A pass asked for a minute ago, after which the schedule kept its time.
+    await seed.run(seed.now_ms - MIN)
+    sleeping = Stand()
+    sleeping.next_pass_ms = seed.now_ms + 4 * MIN
+    app.state.scheduler = sleeping
+    assert (await get(signed_in))["verdict"]["next_run_ms"] == seed.now_ms + 4 * MIN
+    assert (await signed_in.get("/api/attention")).json()["next_run_ms"] == seed.now_ms + 4 * MIN
 
 
 async def test_the_interval_is_the_one_the_schedule_runs(

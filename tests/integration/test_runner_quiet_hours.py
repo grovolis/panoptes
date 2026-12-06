@@ -54,8 +54,10 @@ class World:
     def add(self, name: str) -> FakeContainer:
         return self.docker.add(FakeContainer(id=f"{next(_ids):012x}" + "0" * 52, name=name))
 
-    async def run(self, now_ms: int, *, clean: bool = True) -> RunSummary:
-        summary = await run_once(self.engine, self.sources, now_ms=now_ms, box=self.box)
+    async def run(self, now_ms: int, *, clean: bool = True, requested: bool = False) -> RunSummary:
+        summary = await run_once(
+            self.engine, self.sources, now_ms=now_ms, box=self.box, requested=requested
+        )
         if clean:
             assert summary.errors == ()
         return summary
@@ -398,3 +400,40 @@ async def test_observations_are_held_and_resolve_on_their_own(world: World) -> N
     [event] = await world.resolved(exited.id)
     assert event.detail == {}
     assert await world.alerts() == []
+
+
+async def test_passes_asked_for_never_count_a_check_clear(world: World) -> None:
+    app = world.add("app")
+    await world.run(at(1))
+    await world.quiet_on(stream="app")
+    app.status, app.exit_code = "exited", 1
+    app.finished_at = docker_ts(at(2, 9) * 1_000_000)
+    await world.run(at(2, 10))
+    exited = await world.issue("obs:exited")
+    assert await world.queued() == {exited.id}
+
+    app.status, app.exit_code = "running", 0
+    # Two clear passes asked for a minute apart, which would otherwise resolve the check and drop
+    # the alert its quiet hours hold.
+    await world.run(at(2, 11), requested=True)
+    await world.run(at(2, 12), requested=True)
+    still = await world.issue("obs:exited")
+    assert still.status != "resolved" and still.clear_runs == 0
+    assert await world.queued() == {exited.id}
+
+    # The schedule's next pass is the first clear run, not the second.
+    await world.run(at(2, 50))
+    after = await world.issue("obs:exited")
+    assert after.status != "resolved" and after.clear_runs == 1
+    assert await world.queued() == {exited.id}
+    await world.run(at(3, 1))
+    assert (await world.issue("obs:exited")).status == "resolved"
+
+
+async def test_a_pass_asked_for_still_opens_a_check_that_fails(world: World) -> None:
+    app = world.add("app")
+    await world.run(at(1))
+    app.status, app.exit_code = "exited", 1
+    app.finished_at = docker_ts(at(1, 9) * 1_000_000)
+    await world.run(at(1, 10), requested=True)
+    assert (await world.issue("obs:exited")).status != "resolved"

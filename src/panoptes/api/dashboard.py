@@ -12,7 +12,7 @@ from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
-from panoptes.pipeline.scheduler import scheduled_interval
+from panoptes.pipeline.scheduler import scheduled_interval, scheduled_next_ms
 from panoptes.store.activity import HOURS
 from panoptes.store.history import MAX_WEEK_HOURS, sent_by_hour, volume_by_source
 from panoptes.store.notify import get_notification_settings
@@ -44,7 +44,11 @@ async def dashboard(request: Request) -> JSONResponse:
         # before a change that it has not read yet.
         interval = await current_interval(request, conn)
         found = await read_dashboard(
-            conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
+            conn,
+            now_ms=now_ms,
+            day_start_ms=day_start_ms,
+            interval_seconds=interval,
+            next_pass_ms=scheduled_next_ms(request.app.state),
         )
         status = await model_status(conn, request.app.state.box, now_ms)
         digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))

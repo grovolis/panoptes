@@ -104,8 +104,12 @@ class Passes:
         self._sleepers: asyncio.Queue[asyncio.Future[None]] = asyncio.Queue()
         self._started = False
 
-        async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
-            return await run_once(engine, sources, now_ms=clock.now_ms, box=BOX)
+        async def run(
+            engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
+        ) -> RunSummary:
+            return await run_once(
+                engine, sources, now_ms=clock.now_ms, box=BOX, requested=requested
+            )
 
         async def interval() -> int:
             async with engine.connect() as conn:

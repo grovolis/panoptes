@@ -1,14 +1,16 @@
-"""The acts under `act`: what an assistant may add to an issue, a note (`note_issue`) or that it
-has seen it (`acknowledge_issue`), and a pass asked for now (`run_pass`).
+"""The acts under `act`: a note on an issue (`note_issue`), a record that an assistant has seen one
+(`acknowledge_issue`), and a pass asked for now (`run_pass`).
 
-Each is an event of the assistant's own in the issue's history, named by its grant. Neither
-changes the issue's status, severity, mute or pin, its place in the alert queue or anything a pass
-reads, and neither is ever read as the owner's: the owner's reason skips them and learning never
-sees them (`store/actions.py`). Each is kept once however often it is sent, so that a program
-retrying after a lost answer adds nothing.
+A note and an acknowledgement are each an event of the assistant's own in the issue's history,
+named by its grant. Neither changes the issue's status, severity, mute or pin, its place in the
+alert queue or anything a pass reads, and neither is ever read as the owner's: the owner's reason
+skips them and learning never sees them (`store/actions.py`). Each is kept once however often it
+is sent, so that a program retrying after a lost answer adds nothing.
 
-A pass asked for is one the scheduler admits or refuses as busy (`pipeline/scheduler.py`): it runs
-as a scheduled pass does, under the same lease, reading only what a scheduled pass reads.
+A pass asked for is one the scheduler admits or refuses as busy (`pipeline/scheduler.py`). It runs
+as a scheduled pass does, under the run lease every pass shares, reading only what a scheduled
+pass reads, except that it never counts a check clear (`pipeline/lifecycle.py`'s `quiet`), so that
+it cannot resolve one, and drop an alert held for it, sooner than the schedule would.
 """
 
 import hashlib
@@ -51,7 +53,7 @@ _PASS = ToolAnnotations(
 _NOT_WATCHING = "This hub is not watching now, so it cannot run a pass."
 _BUSY: dict[str, str] = {
     "running": "A pass is running now; overview shows what it found once it ends.",
-    "recent": "The last pass ended less than a minute ago; ask again once it has been one.",
+    "recent": "The last pass ended less than a minute ago; overview shows what it found.",
     "hourly": "Ten passes were asked for in the last hour, the most allowed; ask again later.",
 }
 
