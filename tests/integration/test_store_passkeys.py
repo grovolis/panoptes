@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -145,7 +146,7 @@ async def test_delete_passkeys_says_how_many(engine: AsyncEngine) -> None:
 def test_the_stored_columns_are_what_the_migration_made(
     engine: AsyncEngine, settings: Settings
 ) -> None:
-    with sqlite3.connect(settings.database_path) as conn:
+    with closing(sqlite3.connect(settings.database_path)) as conn:
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(passkeys)")}
     assert list(columns) == [
         "id",

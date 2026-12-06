@@ -440,14 +440,14 @@ def test_a_journal_left_by_a_killed_write_is_rolled_back_and_the_upgrade_goes_on
 def test_issues_carry_a_topic_with_an_index_by_source(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to(db, "0015")
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(issues)")}
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(issues)")}
     assert "topic" in columns
     assert columns["topic"][3] == 0  # nullable: a verdict made without the model has none
     # On the topic in lower case, which is how every query compares it.
     assert "ix_issues_source_id_lower_topic" in indexes
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         [sql] = conn.execute(
             "SELECT sql FROM sqlite_master WHERE name = 'ix_issues_source_id_lower_topic'"
         ).fetchone()
