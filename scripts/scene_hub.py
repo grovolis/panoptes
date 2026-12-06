@@ -2,7 +2,8 @@
 
 Built in a throwaway data directory from `tests/scene.py` and served with the built web app and
 no lifespan, so that nothing is read, resolved or sent while it is photographed. The Logs page
-reads each host's made-up logs from `tests/scene_logs.py`, written when asked.
+reads each host's made-up logs from `tests/scene_logs.py`, written when asked. `mcp_costs.py`
+asks the same hub over MCP, without the web app or Playwright.
 """
 
 import asyncio
@@ -10,11 +11,15 @@ import socket
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pyotp
 import uvicorn
 from fastapi import FastAPI
-from playwright.async_api import Browser, Page, StorageState
+
+if TYPE_CHECKING:
+    # Only the browser's helpers need Playwright, which `mcp_costs.py` runs without.
+    from playwright.async_api import Browser, Page, StorageState
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
@@ -59,15 +64,15 @@ async def serve(app: FastAPI, port: int) -> uvicorn.Server:
     return server
 
 
-async def hub(data: Path, *, scene: bool) -> tuple[FastAPI, Scene | None]:
-    settings = load_settings(
-        {
-            "PANOPTES_DATA_DIR": str(data),
-            "PANOPTES_DOCKER_HOST": "none",
-            "PANOPTES_SECRET_KEY": SECRET_KEY,
-            "PANOPTES_WEB_DIR": str(ROOT / "web" / "dist"),
-        }
-    )
+async def hub(data: Path, *, scene: bool, web: bool = True) -> tuple[FastAPI, Scene | None]:
+    env = {
+        "PANOPTES_DATA_DIR": str(data),
+        "PANOPTES_DOCKER_HOST": "none",
+        "PANOPTES_SECRET_KEY": SECRET_KEY,
+    }
+    if web:
+        env["PANOPTES_WEB_DIR"] = str(ROOT / "web" / "dist")
+    settings = load_settings(env)
     key = derive_key(SECRET_KEY)
     upgrade_to_head(settings.database_path, key)
     engine = create_engine(settings.database_path)

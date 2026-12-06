@@ -23,7 +23,7 @@ Every few minutes it reads the new log lines and the state of everything it watc
 
 A quiet day sends nothing, and the same problem is not reported twice unless it gets worse or comes back. Panoptes never writes to the systems it watches and never stores raw logs.
 
-It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what is happening on each host and since when, the issues that began together told as one story, each issue with the model's assessment and a suggestion of what to do, every host with its services, what changed there and the jobs it runs on a schedule, the logs, redacted and never stored, with what Panoptes made of each line, and the settings.
+It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what is happening on each host and since when, the issues that began together told as one story, each issue with the model's assessment and a suggestion of what to do, every host with its services, what changed there and the jobs it runs on a schedule, the logs, redacted and never stored, with what Panoptes made of each line, and the settings. An assistant or a script can ask it the same through its MCP server or `pan`, its command-line client: reading what it knows, noting what it sees and proposing changes that wait for you, never able to keep an alert from being sent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
@@ -119,7 +119,7 @@ Plain HTTP on your own network is fine for trying it out. For everyday use, put 
 | Serve it over HTTPS, sign in with a passkey or through an authenticating proxy | [docs/sign-in.md](docs/sign-in.md) |
 | Watch another Docker host through an agent | [docs/agents.md](docs/agents.md) |
 | Watch Home Assistant, with a dedicated user and token | [docs/home-assistant.md](docs/home-assistant.md) |
-| Ask an assistant such as Claude Code what is wrong, with a token you make | [docs/mcp.md](docs/mcp.md) |
+| Ask an assistant such as Claude Code, Codex or a claude.ai connector what is wrong, with a token you make or a sign-in you allow, and see what a session costs | [docs/mcp.md](docs/mcp.md) |
 | Ask from a terminal or a script with `pan`, the command-line client attached to each release, or give a local assistant the hub through `pan mcp` | [docs/mcp.md](docs/mcp.md#pan-from-a-terminal) |
 | Choose a model provider, and see what a pass costs | [docs/providers.md](docs/providers.md) |
 | See exactly what is sent to the model, and what Strict hides | [docs/privacy.md](docs/privacy.md) |

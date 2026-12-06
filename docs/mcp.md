@@ -1,6 +1,6 @@
 # Assistants and programs
 
-Panoptes has an MCP server at `/mcp`, so that an assistant such as Claude Code, or a script of your own, can ask it what is wrong without opening the web app. This page is for the owner who connects one: what an assistant can read and what it can never do, how to make a token for it on the Access page and give it to the assistant, the public port that cloud connectors reach and how they sign in there, how to use `pan`, the command-line client, and `pan mcp`, what each tool answers, what is recorded of each call, and why text from your logs can still steer an assistant that has other tools.
+Panoptes has an MCP server at `/mcp`, so that an assistant such as Claude Code, or a script of your own, can ask it what is wrong without opening the web app. This page is for the owner who connects one: what an assistant can read and what it can never do, how to make a token for it on the Access page and give it to the assistant, the public port that cloud connectors reach and how they sign in there, how to use `pan`, the command-line client, and `pan mcp`, what each tool answers, what a session costs, what is recorded of each call, and why text from your logs can still steer an assistant that has other tools.
 
 The tools are the one interface Panoptes offers programs, and they are versioned with Panoptes itself. The web app's own interface under `/api/` is not: it changes with the pages, and it refuses a program's token.
 
@@ -44,7 +44,7 @@ Choose **Revoke** beside it and confirm. An assistant using it is refused from i
 
 A program can also end its own token: a `POST` to `/mcp/revoke` with the token as its bearer revokes it as **Revoke** does, and is recorded as `revoke`. It passes the same gate as `/mcp` and ends that token alone. `pan logout` signs out this way.
 
-**Revoke all**, below the list, ends every token at once and asks for your password first, or on a session your proxy opened a code or a passkey. Use it when you are not sure which token went where, and after restoring a copy of the whole data volume (see [docs/backups.md](backups.md)).
+**Revoke all**, below the list, ends every token and every grant a connector or `pan` signed in for at once, with every code a client has not yet exchanged, and asks for your password first, or on a session your proxy opened a code or a passkey. Use it when you are not sure which token went where, and after restoring a copy of the whole data volume (see [docs/backups.md](backups.md)).
 
 Every token also ends:
 
@@ -490,6 +490,81 @@ Every call is recorded, and when the record is full it is among the last calls t
 - **Revoking a token expires its waiting proposals**, in the same step, and the nightly step expires those of a token that ran out, as do **Revoke all**, the password and two-step resets, and the check at start that ends every token (see [docs/backups.md](backups.md)); `panoptes restore` deletes them. One you accepted stays accepted, and its Undo still works.
 
 Every call is recorded, with the issue, host or stream it is about.
+
+## What a session costs
+
+An assistant pays for Panoptes twice: for the bytes that cross the network, and for what its client puts before its model, where the tool list is paid for on every turn and each result for as long as it stays in the conversation. The tools are built for one call in the common case, with every result held to its budget.
+
+### Measured on the wire
+
+Measured on 6 December 2026, with Panoptes 0.1.0 and the changes listed under Unreleased in the changelog, and the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokenizer is available offline, so the figures are bytes only; the estimate below turns them into tokens.
+
+Opening the conversation, and the tool list for each set of scopes:
+
+| Message | Sent | Received |
+| --- | ---: | ---: |
+| `server/discover`, as current clients open | 245 | 711 |
+| `initialize`, as clients written before 2026 open | 152 | 616 |
+| `notifications/initialized`, which follows it | 54 | 0 |
+| `tools/list` for `read` | 240 | 1,996 |
+| `tools/list` for `read` and `logs` | 240 | 2,616 |
+| `tools/list` for `read` and `act` | 240 | 4,275 |
+| `tools/list` for every scope | 240 | 5,311 |
+
+A session as an assistant might hold it, asking what is wrong, then for the detail, then reading the resources and the prompt as a client that offers them would:
+
+| Message | Sent | Received |
+| --- | ---: | ---: |
+| `server/discover` | 245 | 711 |
+| `tools/list` | 240 | 5,311 |
+| `overview` | 273 | 1,190 |
+| `list_issues` | 276 | 2,947 |
+| `get` an issue, the first `overview` names | 289 | 1,342 |
+| `get` a story | 289 | 1,203 |
+| `get` the latest digest | 297 | 8,188 |
+| `read_logs` of that issue's stream | 284 | 1,481 |
+| `resources/list` | 244 | 682 |
+| `resources/templates/list` | 255 | 380 |
+| `resources/read` of `panoptes://digest/latest` | 278 | 9,187 |
+| `resources/read` of `panoptes://facts` | 270 | 286 |
+| `resources/read` of `panoptes://rules` | 270 | 837 |
+| `prompts/list` | 243 | 306 |
+| `prompts/get` of `what-needs-attention` | 272 | 642 |
+| **The session** | **4,025** | **34,693** |
+
+A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,373 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has no facts, so `panoptes://facts` is close to empty here.
+
+What each result comes to as its budget counts it, the structured result and the summary together, and the summary alone:
+
+| Result | Counted | Budget | Summary alone |
+| --- | ---: | ---: | ---: |
+| The tool list for every scope, as compact JSON | 5,125 | 6,144 | |
+| `overview` | 971 | 6,144 | 69 |
+| `list_issues` | 2,728 | 8,192 | 55 |
+| `get` an issue | 1,123 | 8,192 | 63 |
+| `get` a story | 984 | 8,192 | 48 |
+| `get` the latest digest | 7,969 | 8,192 | 32 |
+| `read_logs` | 1,262 | 16,384 | 46 |
+| `panoptes://digest/latest` | 7,937 | 8,192 | |
+| `panoptes://facts` | 24 | 8,192 | |
+| `panoptes://rules` | 501 | 8,192 | |
+| `what-needs-attention` | 348 | 1,024 | |
+
+A message on the wire is larger than its result: it carries the JSON-RPC envelope, and a resource's JSON travels inside a string, with its quotes escaped.
+
+### What a client forwards to its model: an estimate
+
+**This is an estimate, not a measurement.** No client's trace has been read yet; a trial with real clients is still to come, and its figures will replace these.
+
+What a client sends its model depends on the client. This estimate assumes the common pattern: the server's instruction and every tool's name, description and input schema before the model on every turn. For a tool's result, a client that reads structured results may send the structured result, the summary or both, and may lay the JSON out again, with spaces or indentation, which makes it larger. A token of English or JSON is taken here as 2.5 to 4 bytes, a rule of thumb rather than a count by any model's tokenizer.
+
+| What | Bytes | Estimated tokens |
+| --- | ---: | ---: |
+| The instruction and the tool list for every scope, on every turn | 5,475 | 1,400 to 2,200 |
+| The six tool results of the session, structured result and summary | 15,037 | 3,800 to 6,000 |
+| The six summaries alone | 313 | 80 to 130 |
+
+A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is about a third of the one for every scope.
 
 ## Privacy
 
