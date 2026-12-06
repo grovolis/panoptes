@@ -14,7 +14,14 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS, Implementation, TextContent, Tool
+from mcp.types import (
+    INVALID_PARAMS,
+    Implementation,
+    JSONRPCError,
+    TextContent,
+    Tool,
+    jsonrpc_message_adapter,
+)
 from pydantic import BaseModel, ValidationError
 
 from pan.errors import (
@@ -29,7 +36,9 @@ from pan.errors import (
 from pan.models import Refusal
 from pan.render import clean
 
-TIMEOUT = httpx2.Timeout(30.0)
+# Reading waits longer than the hub's slowest call, an assessment preview that may take the
+# model's whole time-out (300 s at most); connecting, writing and waiting for a connection do not.
+TIMEOUT = httpx2.Timeout(30.0, read=320.0)
 _VERSION = re.compile(r"(\d+)\.(\d+)")
 # A hub's version is printed in a sentence, cleaned and cut to this, since it is the server's text.
 _VERSION_SHOWN = 32
@@ -156,6 +165,11 @@ class Session:
         for leaf in leaves:
             if isinstance(leaf, PanError):
                 return leaf
+        answered = self.statuses.last is not None and self.statuses.last < 400
+        if answered and any(isinstance(leaf, MCPError) for leaf in leaves):
+            # A protocol error after an answer that carried none is the client's account of an
+            # answer it could not read.
+            return PanError(UNREADABLE.format(url=self._url), REFUSED)
         meant = _meaning(self._url, leaves, self.statuses, connected=True)
         if meant is not None:
             return meant
@@ -219,20 +233,25 @@ class _Statuses:
     of its own making."""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self.last: int | None = None
         self.rpc_error = False
 
     async def __call__(self, response: httpx2.Response) -> None:
+        self.reset()
         self.last = response.status_code
-        self.rpc_error = False
         # Read here only for a JSON answer, which the client reads whole anyway; never a stream.
         # A hub's error in a successful answer is its own too, which `pan mcp` passes on as given.
+        # It is judged as the client judges it, so that an error the client made up in its place
+        # is never taken for the hub's.
         if response.headers.get("content-type", "").lower().startswith("application/json"):
             try:
-                body = json.loads(await response.aread())
-            except ValueError:
+                body = jsonrpc_message_adapter.validate_json(await response.aread(), by_name=False)
+            except ValidationError, httpx2.StreamError:
                 return
-            self.rpc_error = isinstance(body, dict) and "jsonrpc" in body and "error" in body
+            self.rpc_error = isinstance(body, JSONRPCError)
 
 
 @contextlib.asynccontextmanager

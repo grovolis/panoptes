@@ -21,12 +21,14 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.memory import create_client_server_memory_streams
 from mcp.types import INTERNAL_ERROR
 
-from pan.hub import SIGN_IN_AGAIN, Session, connect
+from pan import hub as pan_hub
+from pan.hub import SIGN_IN_AGAIN, UNREADABLE, Session, connect
 from panoptes.auth.grants import Scope
 from panoptes.db.schema import grants, mcp_audit
+from panoptes.store.model import MAX_TIMEOUT
 
 from .conftest import URL, Hub, Pan, Ran
-from .test_failures import ESC, Hostile, rpc, when_called
+from .test_failures import ESC, INIT, Hostile, rpc, when_called
 from .test_hub_answers import StandIn, pan_for, standing_in
 
 EVERY = (Scope.READ, Scope.LOGS, Scope.ACT)
@@ -236,20 +238,34 @@ def hostile_tools(id_: object) -> httpx2.Response:
     return httpx2.Response(200, content=b"hello", headers={"content-type": "text/plain" + ESC})
 
 
+UNREADABLE_HERE = UNREADABLE.format(url=URL)
+
+
 @pytest.mark.parametrize(
-    "answer",
+    ("answer", "said"),
     [
-        hostile_tools,
-        lambda id_: httpx2.Response(
-            200, content=(ESC + "{").encode(), headers={"content-type": "application/json"}
+        (hostile_tools, UNREADABLE_HERE),
+        (
+            lambda id_: httpx2.Response(
+                200, content=(ESC + "{").encode(), headers={"content-type": "application/json"}
+            ),
+            UNREADABLE_HERE,
         ),
-        lambda id_: httpx2.Response(502, content=ESC.encode()),
-        lambda id_: rpc(id_, {"tools": [{"name": ESC}]}),
+        (
+            lambda id_: httpx2.Response(502, content=ESC.encode()),
+            f"The hub at {URL} could not answer (HTTP 502).",
+        ),
+        (lambda id_: rpc(id_, {"tools": [{"name": ESC}]}), UNREADABLE_HERE),
+        # Not a JSON-RPC error, though it names one: the client answers for it, so pan does too.
+        (
+            lambda id_: httpx2.Response(400, json={"jsonrpc": "2.0", "id": id_, "error": ESC}),
+            f"The hub at {URL} refused the request (HTTP 400).",
+        ),
     ],
-    ids=["content-type", "bad-json", "502", "bad-shape"],
+    ids=["content-type", "bad-json", "502", "bad-shape", "error-of-no-shape"],
 )
 async def test_what_pan_cannot_read_is_said_in_its_own_words(
-    tmp_path: Path, answer: Callable[[object], httpx2.Response]
+    tmp_path: Path, answer: Callable[[object], httpx2.Response], said: str
 ) -> None:
     pan = pan_for(tmp_path, when_called("tools/list", answer))
     async with through_pan(pan) as local:
@@ -259,7 +275,7 @@ async def test_what_pan_cannot_read_is_said_in_its_own_words(
     assert failed.value.error.code == INTERNAL_ERROR
     assert "OWNED" not in message and "\x1b" not in message
     assert failed.value.error.data is None
-    assert message.startswith(("The hub at", "The server at"))
+    assert message == said
 
 
 @pytest.mark.parametrize("status", [400, 200])
@@ -322,6 +338,108 @@ async def test_a_hub_that_goes_away_ends_pan_mcp_as_unreachable(hub: Hub, pan: P
     assert ran[0].code == 4
     assert ran[0].err == f"pan could not reach the hub at {URL}.\n"
     assert ran[0].out == ""
+
+
+class _Pipelined(httpx2.AsyncBaseTransport):
+    """A hub that takes its time over every call, counting how many it holds at once, and answers
+    each by its name: in its own words, unreadably, or after a long wait."""
+
+    def __init__(self) -> None:
+        self.holding = 0
+        self.most = 0
+        self.cancelled: list[str] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        message = json.loads(await request.aread() or b"{}")
+        method, id_ = message.get("method"), message.get("id")
+        if id_ is None:
+            return httpx2.Response(202)
+        if method == "server/discover":
+            return rpc(id_, error={"code": -32601, "message": "Method not found"})
+        if method == "initialize":
+            return rpc(id_, INIT)
+        if method == "tools/list":
+            listed = [{"name": name, "inputSchema": {"type": "object"}} for name in TOOLS]
+            return rpc(id_, {"tools": listed})
+        name = message["params"]["name"]
+        self.holding += 1
+        self.most = max(self.most, self.holding)
+        try:
+            await asyncio.sleep(5 if name == "slow" else 0.05)
+        except asyncio.CancelledError:
+            self.cancelled.append(name)
+            raise
+        finally:
+            self.holding -= 1
+        if name == "bad":
+            return httpx2.Response(200, content=b"{", headers={"content-type": "application/json"})
+        if name == "refused":
+            return httpx2.Response(400, json={"jsonrpc": "2.0", "id": id_, "error": REFUSED})
+        return rpc(id_, {"content": [{"type": "text", "text": name}], "isError": False})
+
+
+TOOLS = ("slow", "bad", "refused", "ok")
+REFUSED = {"code": -32602, "message": "The hub's own refusal.", "data": {"code": "not_found"}}
+
+
+async def test_requests_reach_the_hub_one_at_a_time_and_each_is_judged_by_its_own_answer(
+    tmp_path: Path,
+) -> None:
+    hub_side = _Pipelined()
+    answers: dict[int, object] = {}
+    async with through_pan(pan_for(tmp_path, hub_side)) as local:
+
+        async def ask(n: int, name: str) -> None:
+            try:
+                answers[n] = (await local.call_tool(name, {})).content
+            except MCPError as error:
+                answers[n] = error.error
+
+        async with anyio.create_task_group() as calls:
+            for n, name in enumerate(("refused", "bad", "ok", "refused", "bad")):
+                calls.start_soon(ask, n, name)
+        pipelined = hub_side.most
+        # A call the client gives up on lets the next one through.
+        with anyio.move_on_after(0.3):
+            await local.call_tool("slow", {})
+        assert (await local.call_tool("ok", {})).content[0].text == "ok"  # type: ignore[union-attr]
+    assert pipelined == 1
+    assert answers[0] == answers[3]
+    assert answers[0].model_dump(exclude_none=True) == REFUSED  # type: ignore[attr-defined]
+    for n in (1, 4):
+        assert answers[n].message == UNREADABLE_HERE  # type: ignore[attr-defined]
+
+
+def test_pan_waits_for_the_hubs_slowest_call_but_not_for_a_hub_that_never_answers() -> None:
+    # An assessment may take the model's whole time-out, at most MAX_TIMEOUT seconds.
+    assert pan_hub.TIMEOUT.read is not None and pan_hub.TIMEOUT.read > MAX_TIMEOUT
+    assert pan_hub.TIMEOUT.connect == 30.0
+
+
+class _Late(StandIn):
+    async def call_tool(self, ctx: Any, params: Any) -> Any:
+        await asyncio.sleep(0.5)
+        return await super().call_tool(ctx, params)
+
+
+async def test_an_answer_that_comes_late_is_still_passed_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Scaled down: connecting and writing stay short, reading is longer than the call takes.
+    monkeypatch.setattr(pan_hub, "TIMEOUT", httpx2.Timeout(0.2, read=2.0))
+    stand_in = _Late("0.1.0", {"answered": True})
+    async with (
+        standing_in(stand_in) as transport,
+        through_pan(pan_for(tmp_path, transport)) as local,
+    ):
+        late = await local.call_tool("overview", {})
+    assert late.structured_content == {"answered": True}
+
+
+async def test_json_means_nothing_to_pan_mcp(pan: Pan) -> None:
+    for argv in (("mcp", "--json"), ("--json", "mcp")):
+        ran = await pan(*argv)
+        assert ran.code == 2 and ran.out == "", argv
 
 
 # --- the real thing: pan started as a subprocess, against the hub served on a socket ---------

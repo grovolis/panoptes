@@ -41,6 +41,8 @@ class _Forwarder:
 
     async def _forwarded[T](self, ask: Callable[[], Awaitable[T]]) -> T:
         async with self._one_at_a_time:
+            # Nothing from the last request may speak for this one, which may get no answer.
+            self._session.statuses.reset()
             try:
                 return await ask()
             except MCPError as error:

@@ -68,8 +68,9 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser() -> _Parser:
     # On every command as well, so that they can go before or after its name.
-    common = _Parser(add_help=False)
-    common.add_argument("--profile", default=argparse.SUPPRESS, help="the hub's profile")
+    profile = _Parser(add_help=False)
+    profile.add_argument("--profile", default=argparse.SUPPRESS, help="the hub's profile")
+    common = _Parser(add_help=False, parents=[profile])
     common.add_argument(
         "--json", action="store_true", default=argparse.SUPPRESS, help="print the result as JSON"
     )
@@ -93,7 +94,7 @@ def _parser() -> _Parser:
     )
     commands.add_parser(
         "mcp",
-        parents=[common],
+        parents=[profile],
         help="serve a local MCP client on standard input and output",
         description=(
             "Serve a local MCP client on standard input and output, forwarding to the profile's "
@@ -193,6 +194,8 @@ async def _command(args: argparse.Namespace, io: Io) -> int:
         return await _login(args, io, profiles, profile)
     if args.command == "logout":
         return await _logout(io, profiles, profile)
+    if args.command == "mcp" and getattr(args, "json", False):
+        raise PanError("pan mcp answers in MCP's own JSON; --json does not apply.", USAGE)
     url, token = _hub_for(io, profiles, profile)
     if args.command == "mcp":
         async with connect(url, token, transport=io.transport) as session:

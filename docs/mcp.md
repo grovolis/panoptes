@@ -133,6 +133,8 @@ uv tool install https://github.com/grovolis/panoptes/releases/download/v<version
 pan --version
 ```
 
+Both `<version>`s are the release's, such as `0.2.0`. A release candidate's tag and wheel spell it differently: `v0.2.0-rc.1` in the address's path and `0.2.0rc1` in the wheel's name. The Release page lists the wheel's SHA-256, and `gh attestation verify panoptes_cli-<version>-py3-none-any.whl --repo grovolis/panoptes` checks that this repository's release workflow built it.
+
 To keep the token in your system's keychain rather than a file, install it with `keyring`:
 
 ```sh
@@ -195,11 +197,11 @@ A failure is one sentence on standard error, in `pan`'s own words: it never repe
 
 ### Requests and the limit
 
-Each command makes two or three requests to `/mcp`: one to open the conversation, one for the tool or resource, and, after a tool answers, one more in which the MCP client reads the tool list to check the answer. A token may make 120 a minute (see [What the gate refuses](#what-the-gate-refuses)), so a script can run about 40 commands a minute with one token. `pan logout` makes one request of its own, to `/mcp/revoke`. Through `pan mcp`, the conversation is opened once, when it starts, and then each request an assistant makes is one, and each tool call one more, for the same check.
+Each command makes two or three requests to `/mcp`: one to open the conversation, one for the tool or resource, and, after a tool answers, one more in which the MCP client reads the tool list to check the answer against the tool's schema, which it does only for a tool it has not yet listed. A token may make 120 a minute (see [What the gate refuses](#what-the-gate-refuses)), so a script can run about 40 commands a minute with one token. `pan logout` makes one request of its own, to `/mcp/revoke`. Through `pan mcp`, the conversation is opened once, when it starts, and then each request an assistant makes is one. `pan` lists the hub's tools for the same check only for a tool it has not seen listed yet, so once an assistant has listed them, a call is one request.
 
 ### pan mcp, for a local assistant
 
-`pan mcp` is an MCP server on standard input and output, for an assistant that starts its servers as programs on your machine. It forwards every request to the profile's hub with the profile's token, or with `PAN_TOKEN` and `PAN_URL` when they are set, one request at a time, and answers with what the hub answered: the same server name and version, the same instruction, tools, resources and prompt, and the hub's refusals and errors as the hub gave them. Where the hub gave no answer of its own, such as a token it no longer takes or an answer `pan` cannot read, the error is a sentence of `pan`'s. It reads nothing but its profile, writes nothing, and writes nothing to standard output but the protocol. It checks the hub's version when it starts, and ends, with exit code 4 and a sentence on standard error, if the hub stops answering; the assistant then starts it again.
+`pan mcp` is an MCP server on standard input and output, for an assistant that starts its servers as programs on your machine. It forwards every request to the profile's hub with the profile's token, or with `PAN_TOKEN` and `PAN_URL` when they are set, one request at a time, and answers with what the hub answered: the same server name and version, the same instruction, tools, resources and prompt, and the hub's refusals and errors as the hub gave them. Where the hub gave no answer of its own, such as a token it no longer takes or an answer `pan` cannot read, the error is a sentence of `pan`'s. It reads nothing but its profile, writes nothing, and writes nothing to standard output but the protocol. It checks the hub's version when it starts, and only then: after you upgrade the hub, restart `pan mcp`, or the assistant, so that it checks again. If the hub stops answering, `pan mcp` ends, with exit code 4 and a sentence on standard error, and the assistant shows the server as failed; once the hub is back, reconnect it from the assistant (in Claude Code, `/mcp`), or restart the assistant.
 
 Use it where an assistant cannot send a header, or so that the token stays in your keychain rather than in the assistant's settings. For Claude Code:
 
