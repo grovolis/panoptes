@@ -4,6 +4,9 @@ services:
     restart: unless-stopped
     ports:
       - "7266:7266"
+      # The public listener, for cloud connectors through a reverse proxy; see docs/mcp.md. Publish
+      # it only to the proxy, and set PANOPTES_PUBLIC_PORT and PANOPTES_PUBLIC_URL below with it.
+      # - "7268:7268"
     volumes:
       # A bind mount instead of this named volume must be writable by uid 10001.
       - panoptes-data:/data
@@ -49,6 +52,12 @@ services:
       # See docs/sign-in.md for Caddy and Traefik examples.
       # PANOPTES_PROXY_USER_HEADER: Remote-User
       # PANOPTES_PROXY_SECRET: ${PANOPTES_PROXY_SECRET}
+      # A second port that serves only what a connector from outside needs, and the https://
+      # address your reverse proxy publishes it at. The hub's own port stays on your network.
+      # PANOPTES_PUBLIC_PORT: "7268"
+      # PANOPTES_PUBLIC_URL: https://panoptes.example.test
+      # The https:// address you reach the hub's own port at, for OAuth on your network.
+      # PANOPTES_LAN_URL: https://hub.example.test
 
   # The agent, for watching the Docker of another machine, runs on that machine, not beside the
   # hub. Add a Docker host, on the Hosts page, gives the service to paste there, with the image of

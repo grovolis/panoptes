@@ -148,6 +148,7 @@ async def test_all_ok_over_the_fakes(world: World) -> None:
         ("database", "ok"),
         ("secret key", "ok"),
         ("sign-in", "ok"),
+        ("addresses", "ok"),
         ("backups", "ok"),
         ("source fakehost", "ok"),
         ("source Home", "ok"),
@@ -246,6 +247,62 @@ async def test_still_half_set_up_fails(world: World, given: dict[str, object]) -
     assert check.status == "fail"
     assert check.summary.startswith("Sign-in through a proxy is half set up: ")
     assert PROXY_SECRET not in check.summary and "q" * 31 not in check.summary
+
+
+@pytest.mark.parametrize(
+    ("given", "status", "summary"),
+    [
+        (
+            {},
+            "ok",
+            "No public listener; programs reach the hub on its own port with tokens.",
+        ),
+        (
+            {"lan_url": "https://hub.example.test"},
+            "ok",
+            "No public listener; OAuth is offered on the hub's own port, at PANOPTES_LAN_URL.",
+        ),
+        (
+            {"public_port": 7268, "public_url": "https://panoptes.example.test"},
+            "ok",
+            "The public listener is open on port 7268, offering OAuth at PANOPTES_PUBLIC_URL.",
+        ),
+        (
+            {"public_port": 7268},
+            "warn",
+            "The public listener is open on port 7268, but PANOPTES_PUBLIC_URL is not set, so "
+            "connectors cannot sign in through it.",
+        ),
+        (
+            {"public_url": "https://panoptes.example.test"},
+            "warn",
+            "PANOPTES_PUBLIC_URL is set, but PANOPTES_PUBLIC_PORT is not, so there is no public "
+            "listener for it to name.",
+        ),
+        (
+            {"lan_url": "https://hub.example.test", "allowed_hosts": "other.example.test"},
+            "warn",
+            "The host of PANOPTES_LAN_URL is not in PANOPTES_ALLOWED_HOSTS, so the hub's own "
+            "port refuses requests made to it.",
+        ),
+    ],
+)
+def test_the_addresses_check_says_what_is_open_and_what_is_missing(
+    settings: Settings, given: dict[str, object], status: str, summary: str
+) -> None:
+    check = doctor._addresses(settings.model_copy(update=given))
+    assert (check.name, check.status, check.summary) == ("addresses", status, summary)
+    assert (check.fix is None) == (status == "ok")
+    # The addresses themselves are the owner's, and never repeated in what a program may read.
+    assert "example.test" not in f"{check.summary} {check.fix}"
+
+
+def test_the_addresses_fix_names_the_access_page(settings: Settings) -> None:
+    check = doctor._addresses(settings.model_copy(update={"public_port": 7268}))
+    assert check.fix == (
+        "Set PANOPTES_PUBLIC_URL to the https:// address your reverse proxy publishes port 7268 "
+        "at, then restart the hub; connectors are then allowed in Settings, Access."
+    )
 
 
 async def test_a_short_secret_fails_without_repeating_it(world: World) -> None:
@@ -445,7 +502,7 @@ def test_every_settings_page_a_fix_names_is_one_of_the_web_apps() -> None:
     # With string literals split over lines joined again.
     source = re.sub(r'"\n\s*"', "", Path(doctor.__file__).read_text())
     named = [source[at.end() :] for at in re.finditer("in Settings, ", source)]
-    assert len(named) == 5
+    assert len(named) == 6
     for rest in named:
         assert any(rest.startswith(title) for title in titles), rest[:40]
 

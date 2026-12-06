@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from panoptes.api.guard import reserved
+from panoptes.api.guard import reserved, served_on
 from panoptes.preflight import check_web_dir
 
 
@@ -27,3 +27,27 @@ def mount_web(app: FastAPI, web_dir: Path) -> None:
             # An embedded null byte cannot name a file; treat it as a client route.
             pass
         return FileResponse(index)
+
+
+def mount_public_web(app: FastAPI, web_dir: Path) -> None:
+    """The web app as the public listener serves it: the page at `/connect`, which signs the
+    owner in and asks for consent, and the files it loads. No other page, and no fallback."""
+    check_web_dir(web_dir)
+    root = web_dir.resolve()
+    index = root / "index.html"
+
+    @app.get("/connect", include_in_schema=False)
+    async def connect() -> FileResponse:
+        return FileResponse(index)
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def serve(path: str) -> FileResponse:
+        # The guard refuses every other path first; this holds without it.
+        if served_on(f"/{path}", "public"):
+            try:
+                candidate = (root / path).resolve()
+                if candidate.is_relative_to(root) and candidate.is_file():
+                    return FileResponse(candidate)
+            except ValueError:
+                pass
+        raise HTTPException(status_code=404)

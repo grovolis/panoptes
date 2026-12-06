@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BeforeValidator, SecretStr, ValidationError
 from pydantic_settings import (
@@ -104,6 +105,51 @@ def _check_secret_key(value: object) -> object:
     return value
 
 
+_ORIGIN_RULE = "an https:// address with no path, such as https://panoptes.example.test"
+_LAN_ORIGIN_RULE = (
+    "an https:// address with no path, such as https://hub.example.test, or http:// for this "
+    "machine only"
+)
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+# A host name or address as a browser writes it in an origin, without anything a URL parser
+# might read another way.
+_HOST = re.compile(r"[a-z0-9.-]+|\[[0-9a-f:.]+\]")
+
+
+def _origin(value: str, *, http_on_loopback: bool) -> str:
+    """The address as the origin a browser sends for it: scheme, host and a port other than the
+    scheme's own, in lower case. OAuth's issuer and the resource are these, and a request's
+    Origin is compared with them, so anything a browser would not put in an origin is refused
+    rather than dropped."""
+    if any(mark in value for mark in "?#@\\ ") or not value.isascii():
+        raise ValueError(value)
+    parts = urlsplit(value.lower())
+    host = parts.netloc.rsplit(":", 1)[0] if not parts.netloc.endswith("]") else parts.netloc
+    if not _HOST.fullmatch(host) or parts.path not in ("", "/"):
+        raise ValueError(value)
+    port = parts.port  # raises ValueError for one out of range
+    if port == 0:
+        raise ValueError(value)
+    loopback = (parts.hostname or "") in {"localhost", "127.0.0.1", "::1"}
+    if parts.scheme != "https" and not (parts.scheme == "http" and http_on_loopback and loopback):
+        raise ValueError(value)
+    shown_port = "" if port is None or port == _DEFAULT_PORTS[parts.scheme] else f":{port}"
+    return f"{parts.scheme}://{host}{shown_port}"
+
+
+def _optional_port(value: object) -> object:
+    # Settings check their defaults too, and this one is None.
+    return None if value is None else parse_port(value)
+
+
+def _check_public_url(value: object) -> object:
+    return _origin(value, http_on_loopback=False) if isinstance(value, str) else value
+
+
+def _check_lan_url(value: object) -> object:
+    return _origin(value, http_on_loopback=True) if isinstance(value, str) else value
+
+
 # Plain-language rules for the message shown when a value is rejected. Pydantic's own wording
 # names types and parsing internals, which means nothing to someone editing a compose file.
 _RULES = {
@@ -111,7 +157,11 @@ _RULES = {
     "log_level": "one of debug, info, warning or error",
     "trusted_proxies": _TRUSTED_PROXIES_RULE,
     "image": _IMAGE_RULE,
+    "public_port": RULE,
 }
+
+# Addresses can carry a user name and password, so a refused one is never repeated.
+_UNREPEATED = {"public_url": _ORIGIN_RULE, "lan_url": _LAN_ORIGIN_RULE}
 
 
 class Settings(BaseSettings):
@@ -143,6 +193,15 @@ class Settings(BaseSettings):
     # What an agent's snippet runs. The image sets it to its own reference, so that a host runs
     # the hub's version; a hub run from the source names the latest build of main.
     image: Annotated[str, BeforeValidator(_check_image)] = "ghcr.io/grovolis/panoptes:edge"
+    # A second port that serves only what a connector from outside needs (`api/public_app.py`),
+    # for a reverse proxy to publish. None leaves it closed.
+    public_port: Annotated[int | None, BeforeValidator(_optional_port)] = None
+    # Where the reverse proxy publishes the public port, and where the hub's own port is reached:
+    # each is the audience of the grants made for its listener and the issuer OAuth names there,
+    # never taken from a request's Host. OAuth is offered on a listener only when its address is
+    # set.
+    public_url: Annotated[str | None, BeforeValidator(_check_public_url)] = None
+    lan_url: Annotated[str | None, BeforeValidator(_check_lan_url)] = None
 
     @property
     def database_path(self) -> Path:
@@ -182,7 +241,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             raise blank_setting(variable, source[variable])
         values[name] = value
     try:
-        return _MappingSettings(**values)
+        settings = _MappingSettings(**values)
     except ValidationError as error:
         problem = error.errors()[0]
         name = str(problem["loc"][0])
@@ -191,5 +250,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             raise StartupError(f"{_PREFIX}DOCKER_HOST must be {_DOCKER_HOST_RULE}.") from None
         if name == "secret_key":
             raise StartupError(f"{_PREFIX}SECRET_KEY must be {_KEY_LENGTH_RULE}.") from None
+        if name in _UNREPEATED:
+            raise StartupError(f"{_PREFIX}{name.upper()} must be {_UNREPEATED[name]}.") from None
         rule = _RULES.get(name, problem["msg"].removeprefix("Input should be "))
         raise invalid_setting(_PREFIX + name.upper(), rule, problem["input"]) from None
+    if settings.public_port == settings.port:
+        raise StartupError(
+            f"{_PREFIX}PUBLIC_PORT must differ from {_PREFIX}PORT ({settings.port}): the public "
+            "listener serves less than the hub's own port, so it needs a port of its own."
+        )
+    return settings

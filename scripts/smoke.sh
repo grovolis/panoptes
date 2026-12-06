@@ -70,10 +70,13 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
     exit 1
 fi
 
-# 1. Starts under the documented restrictions and becomes healthy.
+# 1. Starts under the documented restrictions and becomes healthy, with the public listener open
+# beside the hub's own port, as for a reverse proxy that publishes it.
+public_url=https://panoptes.example.test
 docker volume create "$volume" >/dev/null
 docker run -d --name "$hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
-    -v "$volume:/data" -p 127.0.0.1::7266 "$image" >/dev/null
+    -e PANOPTES_PUBLIC_PORT=7268 -e "PANOPTES_PUBLIC_URL=$public_url" \
+    -v "$volume:/data" -p 127.0.0.1::7266 -p 127.0.0.1::7268 "$image" >/dev/null
 
 status=starting
 for _ in $(seq 1 "$health_wait"); do
@@ -96,6 +99,8 @@ fi
 
 port=$(docker port "$hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
 base="http://127.0.0.1:${port}"
+public_port=$(docker port "$hub" 7268/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
+public_base="http://127.0.0.1:${public_port}"
 
 # 2. Health endpoint.
 body=$(curl -s --max-time "$request_timeout" "$base/api/health" || true)
@@ -141,6 +146,38 @@ else
     fail "/mcp should be a JSON 401 with WWW-Authenticate: Bearer without a token, got: $headers"
 fi
 
+# 6b. The public listener serves the resource's document, naming its configured address, and the
+# 401 from its /mcp points at it; the web app and its interface are not found there.
+document=$(curl -s --max-time "$request_timeout" "$public_base/.well-known/oauth-protected-resource/mcp" || true)
+if echo "$document" | grep -q "\"resource\":\"$public_url/mcp\""; then
+    pass "the public listener serves the resource's document for $public_url/mcp"
+else
+    fail "the public listener's resource document should name $public_url/mcp, got: $document"
+fi
+headers=$(curl -s --max-time "$request_timeout" -o /dev/null -D - -X POST \
+    -H 'Content-Type: application/json' -d '{}' "$public_base/mcp" || true)
+if echo "$headers" | head -n 1 | grep -q ' 401' \
+    && echo "$headers" | grep -qi "^www-authenticate: *Bearer resource_metadata=\"$public_url/.well-known/oauth-protected-resource/mcp\""; then
+    pass "the public listener's /mcp is a 401 naming its resource document"
+else
+    fail "the public listener's /mcp should be a 401 naming its resource document, got: $headers"
+fi
+codes=""
+for path in / /settings /api/health /api/dashboard; do
+    codes="$codes $(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code}' "$public_base$path" || true)"
+done
+if [ "$codes" = " 404 404 404 404" ]; then
+    pass "the public listener does not serve the web app or its interface"
+else
+    fail "/, /settings, /api/health and /api/dashboard on the public listener should be 404, got:$codes"
+fi
+reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code}' "$base/.well-known/oauth-protected-resource/mcp" || true)
+if [ "$reply" = 404 ]; then
+    pass "the hub's own port offers no OAuth without PANOPTES_LAN_URL"
+else
+    fail "the hub's own port should answer 404 for the resource document without PANOPTES_LAN_URL, got: $reply"
+fi
+
 # 7. Runs as the unprivileged user.
 uid=$(docker exec "$hub" id -u 2>&1 || true)
 if [ "$uid" = 10001 ]; then
@@ -155,6 +192,18 @@ if echo "$version" | grep -Eq '^[0-9]+\.[0-9]+'; then
     pass "panoptes version prints $version"
 else
     fail "panoptes version printed: $version"
+fi
+
+# 8b. Stopped as Docker stops it, with both listeners open, the hub closes them in turn and exits
+# 0 without a traceback.
+docker stop -t "$exit_wait" "$hub" >/dev/null 2>&1 || true
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$hub" 2>/dev/null || echo unknown)
+logs=$(docker logs "$hub" 2>&1 || true)
+if [ "$code" = 0 ] && ! echo "$logs" | grep -q Traceback; then
+    pass "stopped with the public listener open, the hub exits 0"
+else
+    fail "stopped with the public listener open, the hub should exit 0 without a traceback, got exit code $code"
+    docker logs --tail 40 "$hub" >&2 || true
 fi
 
 # 9. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs

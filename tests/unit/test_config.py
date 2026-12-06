@@ -229,3 +229,88 @@ def test_env_key_is_kept_out_of_the_settings_repr() -> None:
     value = "k" * 40
     settings = load_settings({"PANOPTES_SECRET_KEY": value})
     assert value not in repr(settings) and value not in str(settings)
+
+
+def test_the_public_listener_and_both_addresses_are_off_by_default() -> None:
+    s = load_settings({})
+    assert (s.public_port, s.public_url, s.lan_url) == (None, None, None)
+
+
+def test_the_public_port_is_read_as_a_port() -> None:
+    assert load_settings({"PANOPTES_PUBLIC_PORT": "7268"}).public_port == 7268
+    with pytest.raises(StartupError) as error:
+        load_settings({"PANOPTES_PUBLIC_PORT": "70000"})
+    assert "PANOPTES_PUBLIC_PORT must be a whole number from 1 to 65535" in str(error.value)
+
+
+def test_the_public_port_cannot_be_the_hubs_own() -> None:
+    with pytest.raises(StartupError) as error:
+        load_settings({"PANOPTES_PUBLIC_PORT": "7266"})
+    assert "PANOPTES_PUBLIC_PORT must differ from PANOPTES_PORT" in str(error.value)
+    with pytest.raises(StartupError):
+        load_settings({"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "8000"})
+    assert load_settings({"PANOPTES_PORT": "8000", "PANOPTES_PUBLIC_PORT": "7266"}).port == 8000
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("https://panoptes.example.test", "https://panoptes.example.test"),
+        ("https://panoptes.example.test/", "https://panoptes.example.test"),
+        ("HTTPS://Panoptes.Example.TEST", "https://panoptes.example.test"),
+        ("https://panoptes.example.test:443", "https://panoptes.example.test"),
+        ("https://panoptes.example.test:8443", "https://panoptes.example.test:8443"),
+        ("https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443"),
+    ],
+)
+def test_an_address_is_kept_as_its_origin(value: str, kept: str) -> None:
+    assert load_settings({"PANOPTES_PUBLIC_URL": value}).public_url == kept
+    assert load_settings({"PANOPTES_LAN_URL": value}).lan_url == kept
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://panoptes.example.test",
+        "panoptes.example.test",
+        "https://panoptes.example.test/mcp",
+        "https://panoptes.example.test/?a=1",
+        "https://panoptes.example.test/?",
+        "https://panoptes.example.test/#top",
+        "https://panoptes.example.test:0",
+        "https://panoptes.example.test:99999",
+        "https://",
+        "ftp://panoptes.example.test",
+        "https://panoptes.example.test\\@192.0.2.1",
+        "https://pano ptes.example.test",
+    ],
+)
+def test_an_address_other_than_an_https_origin_is_refused(value: str) -> None:
+    for variable in ("PANOPTES_PUBLIC_URL", "PANOPTES_LAN_URL"):
+        with pytest.raises(StartupError) as error:
+            load_settings({variable: value})
+        assert f"{variable} must be an https:// address" in str(error.value)
+
+
+def test_an_address_holding_a_password_is_refused_without_repeating_it() -> None:
+    value = "https://owner:not-a-real-password@panoptes.example.test"
+    for variable in ("PANOPTES_PUBLIC_URL", "PANOPTES_LAN_URL"):
+        with pytest.raises(StartupError) as error:
+            load_settings({variable: value})
+        assert "not-a-real-password" not in str(error.value)
+        assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "value", ["http://localhost:7266", "http://127.0.0.1:7266", "http://[::1]:7266"]
+)
+def test_only_the_lan_address_may_be_http_and_only_on_this_machine(value: str) -> None:
+    assert load_settings({"PANOPTES_LAN_URL": value}).lan_url == value
+    with pytest.raises(StartupError):
+        load_settings({"PANOPTES_PUBLIC_URL": value})
+
+
+def test_a_lan_address_over_http_elsewhere_is_refused() -> None:
+    with pytest.raises(StartupError) as error:
+        load_settings({"PANOPTES_LAN_URL": "http://192.0.2.5:7266"})
+    assert "or http:// for this machine only" in str(error.value)

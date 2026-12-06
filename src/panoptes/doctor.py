@@ -19,6 +19,7 @@ from typing import Literal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.api.headers import LOOPBACK, allowed_hosts, host_name
 from panoptes.auth.proxy import proxy_secret, proxy_settings
 from panoptes.backup import backup_dir, list_backups
 from panoptes.config import Settings
@@ -108,7 +109,13 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
             await engine.dispose()
     elif box is not None:
         key = Check("secret key", "warn", "Loaded, but not compared: the database is not ready.")
-    checks += [key, _sign_in(settings), _backups(database_path, now_ms), *watched]
+    checks += [
+        key,
+        _sign_in(settings),
+        _addresses(settings),
+        _backups(database_path, now_ms),
+        *watched,
+    ]
     size = _database_bytes(database_path)
     checks.append(_free_space(settings.data_dir, size))
     if database_path.exists():
@@ -315,6 +322,64 @@ def _sign_in(settings: Settings) -> Check:
     if proxy is None:
         return Check(name, "ok", "Sign-in through a proxy is off.")
     return Check(name, "ok", f"Sign-in through a proxy is on, reading {proxy.header}.")
+
+
+def _addresses(settings: Settings) -> Check:
+    """The public listener and the addresses OAuth names. The addresses are the owner's own and
+    are never repeated, since a program's `doctor` reads this too."""
+    name = "addresses"
+    port = settings.public_port
+    if port is not None and settings.public_url is None:
+        return Check(
+            name,
+            "warn",
+            f"The public listener is open on port {port}, but PANOPTES_PUBLIC_URL is not set, so "
+            "connectors cannot sign in through it.",
+            f"Set PANOPTES_PUBLIC_URL to the https:// address your reverse proxy publishes port "
+            f"{port} at, then restart the hub; connectors are then allowed in Settings, Access.",
+        )
+    if port is None and settings.public_url is not None:
+        return Check(
+            name,
+            "warn",
+            "PANOPTES_PUBLIC_URL is set, but PANOPTES_PUBLIC_PORT is not, so there is no public "
+            "listener for it to name.",
+            "Set PANOPTES_PUBLIC_PORT to a free port and point your reverse proxy at it, or leave "
+            "PANOPTES_PUBLIC_URL unset.",
+        )
+    hosts = allowed_hosts(settings.allowed_hosts)
+    if (
+        settings.lan_url is not None
+        and hosts
+        and _host_of(settings.lan_url) not in hosts | LOOPBACK
+    ):
+        return Check(
+            name,
+            "warn",
+            "The host of PANOPTES_LAN_URL is not in PANOPTES_ALLOWED_HOSTS, so the hub's own port "
+            "refuses requests made to it.",
+            "Add that host to PANOPTES_ALLOWED_HOSTS, or correct PANOPTES_LAN_URL.",
+        )
+    if port is not None:
+        summary = (
+            f"The public listener is open on port {port}, offering OAuth at PANOPTES_PUBLIC_URL"
+        )
+        if settings.lan_url is not None:
+            summary += ", and on the hub's own port at PANOPTES_LAN_URL"
+        return Check(name, "ok", f"{summary}.")
+    if settings.lan_url is not None:
+        return Check(
+            name,
+            "ok",
+            "No public listener; OAuth is offered on the hub's own port, at PANOPTES_LAN_URL.",
+        )
+    return Check(
+        name, "ok", "No public listener; programs reach the hub on its own port with tokens."
+    )
+
+
+def _host_of(origin: str) -> str:
+    return host_name(origin.split("://", 1)[1])
 
 
 def _backups(database_path: Path, now_ms: int) -> Check:

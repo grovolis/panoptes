@@ -18,8 +18,10 @@ from panoptes.api.guard import (
     FROM_ANOTHER_SITE,
     LISTENER_KEY,
     MAX_BODY_BYTES,
+    RESOURCE_DOCUMENT,
     TOO_LARGE,
     client_address,
+    configured_origin,
     declared_too_large,
     foreign_origin,
     named,
@@ -98,6 +100,16 @@ def _token(scope: Scope) -> str | None:
     return token
 
 
+def _challenge(request: Request, error: str | None) -> dict[str, str]:
+    """The WWW-Authenticate header of a 401, naming the listener's resource document where OAuth
+    is offered there, so that a client that has no token yet knows where to get one."""
+    parameters = [error] if error is not None else []
+    origin = configured_origin(request)
+    if origin is not None:
+        parameters.append(f'resource_metadata="{origin}{RESOURCE_DOCUMENT}/mcp"')
+    return {"www-authenticate": " ".join(["Bearer", ", ".join(parameters)]).strip()}
+
+
 def capped(scope: Scope, receive: Receive, send: Send, limit: int) -> tuple[Receive, Send]:
     """A body counted as it arrives, cut off once it passes the limit.
 
@@ -154,7 +166,7 @@ class GrantGate:
         if SESSION_COOKIE in request.cookies:
             await refuse(401, USE_BEARER, code="use_bearer")(scope, receive, send)
             return
-        foreign = foreign_origin(request)
+        foreign = foreign_origin(request, configured_origin(request))
         if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
             foreign = FROM_ANOTHER_SITE
         if foreign is not None:
@@ -167,12 +179,12 @@ class GrantGate:
         if declared_too_large(request, MAX_BODY_BYTES):
             await refuse(413, TOO_LARGE)(scope, receive, send)
             return
+        listener: Audience = scope[LISTENER_KEY]
         token = _token(scope)
         if token is None:
-            refusal = refuse(401, TOKEN_NEEDED, headers={"www-authenticate": "Bearer"})
+            refusal = refuse(401, TOKEN_NEEDED, headers=_challenge(request, None))
             await refusal(scope, receive, send)
             return
-        listener: Audience = scope[LISTENER_KEY]
         now_ms: int = state.clock()
         try:
             async with state.engine.begin() as conn:
@@ -184,7 +196,7 @@ class GrantGate:
             await refuse(503, UNCHECKED)(scope, receive, send)
             return
         if grant is None:
-            headers = {"www-authenticate": 'Bearer error="invalid_token"'}
+            headers = _challenge(request, 'error="invalid_token"')
             await refuse(401, TOKEN_REFUSED, headers=headers)(scope, receive, send)
             return
         await self._admitted(grant, now_ms, scope, receive, send)

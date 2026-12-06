@@ -19,7 +19,7 @@ from starlette.types import Message, Receive, Scope, Send
 from accounts import Clock, Owner, sign_in
 from panoptes.api.app import create_app
 from panoptes.api.grant_gate import CALLS_PER_MINUTE, MAX_BODY_BYTES, GrantRates, capped
-from panoptes.api.guard import Guard
+from panoptes.api.public_app import create_public_app
 from panoptes.auth.grants import (
     Audience,
     new_access_token,
@@ -536,8 +536,8 @@ async def web_client(
         "/oauth/authorize",
         "/oauth/token",
         "/OAuth/token",
-        "/.well-known/oauth-protected-resource",
-        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-protected-resource/",
+        "/.well-known/oauth-authorization-server/x",
         "/.well-known/anything",
         "/.WELL-KNOWN/x",
         "//oauth/token",
@@ -577,20 +577,11 @@ async def test_the_web_app_still_falls_back_to_its_page(web_client: AsyncClient)
         assert r.status_code == 200 and "<title>Panoptes</title>" in r.text, path
 
 
-def public_listener(app: FastAPI) -> FastAPI:
-    """An app over the same state that the public listener would serve, with only the gate."""
-    public = FastAPI()
-    for name in ("engine", "clock", "proxy", "grant_rates"):
-        setattr(public.state, name, getattr(app.state, name))
-    public.add_middleware(Guard, listener="public")
-    return public
-
-
 async def test_a_grant_works_only_on_the_listener_it_was_made_for(
-    app: FastAPI, client: AsyncClient, engine: AsyncEngine, clock: Clock
+    app: FastAPI, client: AsyncClient, engine: AsyncEngine, clock: Clock, settings: Settings
 ) -> None:
     lan_program = with_program(app)
-    public = public_listener(app)
+    public = create_public_app(app.state, settings)
     public_program = with_program(public)
     lan, lan_token = await make_grant(engine, clock)
     remote, public_token = await make_grant(engine, clock, "Connector", audience="public")
@@ -598,8 +589,8 @@ async def test_a_grant_works_only_on_the_listener_it_was_made_for(
     async with AsyncClient(transport=transport, base_url="http://test") as outside:
         assert (await outside.post("/mcp", headers=bearer(lan_token))).status_code == 401
         assert (await outside.post("/mcp", headers=bearer(public_token))).status_code == 200
-        # Nothing of the web app or its interface is served there yet.
-        for path in ("/", "/api/health", "/api/auth/state", "/issues/42"):
+        # Nothing of the web app or its interface is served there beyond signing in.
+        for path in ("/", "/api/health", "/api/dashboard", "/issues/42"):
             assert (await outside.get(path)).status_code == 404, path
     assert (await client.post("/mcp", headers=bearer(public_token))).status_code == 401
     assert (await client.post("/mcp", headers=bearer(lan_token))).status_code == 200

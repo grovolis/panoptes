@@ -92,6 +92,7 @@ src/panoptes/           the hub
                         export-config and import-config commands
   recovery.py           what the two reset commands change in the database, tested without a terminal
   restore.py            a copy of the database put back with the hub stopped, every grant ended
+  serving.py            the hub's port and the public listener served together from one process
   doctor.py             the read-only checks of panoptes doctor
   backup.py             copies of the database: written, named, listed and pruned
   nightly.py            the nightly step: the copy, its pruning and housekeeping
@@ -100,7 +101,7 @@ src/panoptes/           the hub
   config.py             settings from PANOPTES_ environment variables
   crypto.py             the secret key, and secrets sealed under it
   ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
-  preflight.py          checks run before the hub starts: data directory, port
+  preflight.py          checks run before the hub starts: data directory, ports
   display.py            text from logs and systems made safe to print
   errors.py             the plain startup errors, and unexpected ones logged by their type
   agent/                the agent: its certificate and key, the read-only relay, its server, and the
@@ -111,8 +112,9 @@ src/panoptes/           the hub
                         wizard and restore, and one module for each page's routes: the dashboard,
                         issues, logs, maintenance, digests, learning, sources and hosts, settings,
                         the model, notifications, the heartbeat, the export, diagnostics, and the
-                        tokens of programs (access.py); also the health endpoint and static file
-                        serving
+                        tokens of programs (access.py); also the health endpoint, static file
+                        serving and public_app.py, the app of the public listener
+  oauth/                OAuth with the hub as its own authorisation server: the discovery documents
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   model/                the provider presets, as data (see providers.md), the adapters
                         that call Anthropic and OpenAI-compatible APIs, spend and the caps, the cost

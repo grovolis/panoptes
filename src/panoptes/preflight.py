@@ -78,21 +78,32 @@ def check_web_dir(web_dir: Path) -> None:
 
 
 def check_port_free(host: str, port: int) -> None:
+    bind_port(host, port, "PANOPTES_PORT").close()
+
+
+def bind_port(host: str, port: int, variable: str) -> socket.socket:
+    """A socket bound to the port and not yet listening, so that nothing connects until a server
+    takes it, and no other process can take the port in the meantime."""
     try:
         family, kind, proto, _, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE
         )[0]
-        with socket.socket(family, kind, proto) as probe:
+        bound = socket.socket(family, kind, proto)
+        try:
             # Match the server, so sockets left in TIME_WAIT by a restart are not mistaken for a
             # running process.
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(address)
+            bound.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            bound.bind(address)
+        except OSError:
+            bound.close()
+            raise
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
             raise StartupError(
-                f"Port {port} is already in use. Set PANOPTES_PORT to a free port."
+                f"Port {port} is already in use. Set {variable} to a free port."
             ) from None
         raise StartupError(
             f"Cannot listen on {host} port {port} ({error.strerror}). "
-            "Check PANOPTES_HOST and PANOPTES_PORT."
+            f"Check PANOPTES_HOST and {variable}."
         ) from None
+    return bound

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from panoptes.display import shown
 from panoptes.errors import StartupError
-from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
+from panoptes.preflight import bind_port, check_port_free, check_web_dir, prepare_data_dir
 
 if TYPE_CHECKING:
     from panoptes.config import Settings
@@ -99,14 +99,28 @@ def hub(arguments: argparse.Namespace) -> int:
     prepare_data_dir(settings.data_dir)
     # Taken before anything else touches the database, and held until the server returns.
     lock = _hub_lock(settings)
+    public_socket = None
     try:
         _refuse_half_restored(settings)
         check_port_free(settings.host, settings.port)
+        if settings.public_port is not None:
+            # Bound now, so that a taken port stops the hub before it migrates anything, and
+            # held until the hub has started, so that no one else can take it meanwhile.
+            public_socket = bind_port(settings.host, settings.public_port, "PANOPTES_PUBLIC_PORT")
         box = _open_database(settings)
         _configure_logging(settings.log_level)
         app = create_app(settings, create_engine(settings.database_path), box=box)
-        uvicorn.run(app, **server_options(settings))
+        if public_socket is None:
+            uvicorn.run(app, **server_options(settings))
+        else:
+            from panoptes import serving
+            from panoptes.api.public_app import create_public_app
+
+            public = create_public_app(app.state, settings)
+            serving.run_both(app, public, settings, public_socket)
     finally:
+        if public_socket is not None:
+            public_socket.close()
         if lock is not None:
             os.close(lock)
     return 0
@@ -158,6 +172,12 @@ def server_options(settings: Settings) -> dict[str, Any]:
         # connection's own address beside the client's; Uvicorn's version would overwrite it.
         "proxy_headers": False,
     }
+
+
+def public_server_options(settings: Settings) -> dict[str, Any]:
+    """What the public listener passes to Uvicorn besides the app: the hub's own, on its port,
+    without a lifespan, since the hub's runs everything once for both."""
+    return {**server_options(settings), "port": settings.public_port, "lifespan": "off"}
 
 
 def run_once_command(arguments: argparse.Namespace) -> int:

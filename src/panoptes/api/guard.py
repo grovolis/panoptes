@@ -3,7 +3,12 @@
 The guard is middleware rather than a dependency on each route, so that a route is protected by
 being registered at all: one added without a thought for sign-in still needs a session. Every path
 finds its gate in `ROUTES`, or none, which refuses it: the web app's session under /api/, a
-program's bearer token at /mcp, and the web app's own files everywhere else.
+program's bearer token at /mcp, nothing at all for the discovery documents, and the web app's own
+files everywhere else.
+
+The same guard stands in front of both listeners. The public one, which a reverse proxy publishes
+for connectors, serves only the rows that name it: the documents and `/mcp` a connector needs, and
+the sign-in and consent pages its owner passes on the way.
 """
 
 import hmac
@@ -43,7 +48,7 @@ from panoptes.store.auth import (
 )
 
 Match = Literal["exact", "prefix"]
-Gate = Literal["session", "grant", "web"]
+Gate = Literal["session", "grant", "public", "web"]
 
 
 @dataclass(frozen=True)
@@ -58,15 +63,52 @@ class RouteRow:
 
 _LISTENERS: frozenset[Audience] = frozenset({"lan", "public"})
 _LAN: frozenset[Audience] = frozenset({"lan"})
+_GET = frozenset({"GET"})
 
-# Exact rows first, then prefixes from the longest. The public listener serves only what is
-# listed for it; the sign-in and consent pages join it with OAuth.
+# The documents OAuth clients read first (RFC 9728 and RFC 8414), on whichever listener has its
+# address configured; see `oauth/metadata.py`.
+RESOURCE_DOCUMENT = "/.well-known/oauth-protected-resource"
+SERVER_DOCUMENT = "/.well-known/oauth-authorization-server"
+
+# What the sign-in and consent pages load from the built web app: its scripts and styles, its
+# fonts, and the icons and manifest `index.html` names.
+_WEB_FILES = (
+    "/favicon.ico",
+    "/favicon.svg",
+    "/favicon-attention.ico",
+    "/favicon-attention.svg",
+    "/apple-touch-icon.png",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/icon-maskable-512.png",
+    "/site.webmanifest",
+)
+
+# Exact rows first, then prefixes in order. A row on both listeners behaves on the hub's port
+# exactly as the prefix below it would; it is listed so that the public listener serves it too.
 ROUTES: tuple[RouteRow, ...] = (
     # POST alone: the server is stateless, so there is no session to end with DELETE, and a GET
     # would open a stream that nothing writes to.
     RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", _LISTENERS),
     # A program ending its own grant with the token it holds; see `api/access.py`.
     RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", _LISTENERS),
+    # The resource's document at the path RFC 9728 derives from `/mcp`, and at the root, where
+    # clients that do not derive it look.
+    RouteRow("exact", f"{RESOURCE_DOCUMENT}/mcp", _GET, "public", _LISTENERS),
+    RouteRow("exact", RESOURCE_DOCUMENT, _GET, "public", _LISTENERS),
+    RouteRow("exact", SERVER_DOCUMENT, _GET, "public", _LISTENERS),
+    # Signing in, as the consent page needs on the public listener, and the consent itself. Any
+    # method, as under /api/, so that the hub's port answers exactly as before.
+    RouteRow("exact", "/api/auth/state", None, "session", _LISTENERS),
+    RouteRow("exact", "/api/auth/sign-in", None, "session", _LISTENERS),
+    RouteRow("exact", "/api/auth/passkey/options", None, "session", _LISTENERS),
+    RouteRow("exact", "/api/auth/passkey/sign-in", None, "session", _LISTENERS),
+    RouteRow("exact", "/api/auth/sign-out", None, "session", _LISTENERS),
+    RouteRow("exact", "/api/oauth/consent", None, "session", _LISTENERS),
+    RouteRow("exact", "/connect", None, "web", _LISTENERS),
+    *(RouteRow("exact", path, None, "web", _LISTENERS) for path in _WEB_FILES),
+    RouteRow("prefix", "/assets/", None, "web", _LISTENERS),
+    RouteRow("prefix", "/fonts/", None, "web", _LISTENERS),
     RouteRow("prefix", "/api/", None, "session", _LAN),
     RouteRow("prefix", "/", None, "web", _LAN),
 )
@@ -84,6 +126,11 @@ def reserved(path: str) -> bool:
     # The first segment that is not empty, so that `//mcp` is judged as `/mcp` is.
     first = next((segment for segment in path.split("/") if segment), "")
     return first.lower() in RESERVED_ROOTS
+
+
+def served_on(path: str, listener: Audience) -> bool:
+    row = route_for(path)
+    return row is not None and listener in row.listeners
 
 
 def route_for(path: str) -> RouteRow | None:
@@ -122,6 +169,9 @@ USE_SESSION = "The web app's interface takes a browser's session, not a Panoptes
 PROXY_IGNORED = (
     "A request carried {header} without the proxy's secret, or from an address that is not a "
     "trusted proxy, so it was treated as any other."
+)
+PROXY_REFUSED = (
+    "Nobody is signed in by a proxy here. Leave {header} off requests to the public listener."
 )
 PROXY_MISMATCH = (
     "Your proxy signed you in as a user Panoptes does not have. The name in {header} must match "
@@ -197,13 +247,29 @@ HOST_DIFFERS = (
     "PANOPTES_TRUSTED_PROXIES."
 )
 FROM_ANOTHER_SITE = "A request was refused because the browser said it came from another site."
+NOT_CONFIGURED_ORIGIN = (
+    "A request was refused because its origin is not the address set for the listener it came "
+    "to, PANOPTES_LAN_URL for the hub's port or PANOPTES_PUBLIC_URL for the public one."
+)
 
 
-def foreign_origin(request: Request) -> str | None:
-    """Why the request's Origin is not the hub's own, as a log line, or None if it is."""
+def configured_origin(request: Request) -> str | None:
+    """The address set for the listener that took the request, which its Origin must be, or
+    None when none is set and the request's own scheme and Host stand in for it."""
+    origins: dict[Audience, str | None] = request.app.state.origins
+    return origins.get(request.scope[LISTENER_KEY])
+
+
+def foreign_origin(request: Request, expected: str | None = None) -> str | None:
+    """Why the request's Origin is not the hub's own, as a log line, or None if it is.
+
+    With `expected`, an address set in the settings, the Origin must be exactly that: behind a
+    proxy the request's own scheme and Host say only what the proxy chose to pass on."""
     origin = request.headers.get("origin")
     if origin is None:
         return None
+    if expected is not None:
+        return None if _same(origin.lower(), expected) else NOT_CONFIGURED_ORIGIN
     # The scheme is the one the browser used, after a trusted proxy's X-Forwarded-Proto. The whole
     # origin is compared: a page on another port or scheme of the same host is another site.
     scheme = request.url.scheme
@@ -343,6 +409,11 @@ class Guard:
             await self.app(scope, receive, send)
             return
         scope[LISTENER_KEY] = self._listener
+        if self._listener == "public" and _vouched(scope):
+            # The proxy's word never signs anyone in on the public listener, whatever the path:
+            # it is reached from outside, and what a proxy in front of it vouches for is not ours.
+            await self._refuse_vouched(scope, receive, no_store(send))
+            return
         row = route_for(scope["path"])
         if row is not None and row.gate == "web" and self._listener in row.listeners:
             await self.app(scope, receive, send)
@@ -364,7 +435,20 @@ class Guard:
         if row.gate == "grant":
             await self._grant_gate(scope, receive, send)
             return
+        if row.gate == "public":
+            # Fixed documents anyone may read; nothing a request carries changes them.
+            await self.app(scope, receive, send)
+            return
         await self._session_gate(scope, receive, send)
+
+    @staticmethod
+    async def _refuse_vouched(scope: Scope, receive: Receive, send: Send) -> None:
+        proxy: ProxySettings = scope["app"].state.proxy
+        if scope["type"] == "websocket":
+            await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
+            return
+        detail = PROXY_REFUSED.format(header=proxy.header)
+        await refuse(400, detail, code="proxy_identity")(scope, receive, send)
 
     async def _session_gate(self, scope: Scope, receive: Receive, send: Send) -> None:
         if _own_token(scope):
@@ -377,12 +461,21 @@ class Guard:
             await refuse(413, TOO_LARGE)(scope, receive, send)
             return
         session = await _session(request)
-        session, send = await self._vouch(request, session, send)
+        if self._listener == "lan":
+            session, send = await self._vouch(request, session, send)
+        elif session is not None and session.via == VIA_PROXY:
+            # A session the proxy opened lasts only while the proxy vouches for it, which it
+            # cannot do here; it is not ended either, since the proxy may still vouch for it on
+            # the hub's port.
+            session = None
         scope.setdefault("state", {})["session"] = session
 
         method = request.method
         if method not in _SAFE_METHODS:
-            foreign = foreign_origin(request)
+            # On the hub's port the request's own origin, as always; on the public listener the
+            # address it is published at, when one is set.
+            expected = configured_origin(request) if self._listener == "public" else None
+            foreign = foreign_origin(request, expected)
             if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
                 # The refusal points the owner at the log, so every refusal has a line there.
                 foreign = FROM_ANOTHER_SITE
@@ -446,6 +539,13 @@ class Guard:
         self._ignored_ms = now_ms
         # The header's name as configured, never its value.
         logger.warning(PROXY_IGNORED.format(header=header))
+
+
+def _vouched(scope: Scope) -> bool:
+    """Whether the request names someone in the proxy's user header, when sign-in through a
+    proxy is set up; without it, no header means anything to the hub."""
+    proxy: ProxySettings | None = scope["app"].state.proxy
+    return proxy is not None and named(user_values(scope, proxy.header))
 
 
 def _opens_session(request: Request) -> bool:

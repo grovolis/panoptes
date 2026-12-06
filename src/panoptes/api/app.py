@@ -70,6 +70,7 @@ from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
+from panoptes.oauth import metadata
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
@@ -88,7 +89,7 @@ def _wall_clock_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
-async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:
+async def invalid_request(_request: Request, _error: Exception) -> JSONResponse:
     # FastAPI's own answer lists each field with the value given, which may be a password.
     return JSONResponse(status_code=422, content={"detail": auth.NOT_VALID})
 
@@ -261,6 +262,9 @@ def create_app(
     app.state.database_path = settings.database_path
     # Where the grants epoch is kept beside the database.
     app.state.data_dir = settings.data_dir
+    # The address each listener is reached at, when set: what a request's Origin is held to there,
+    # and the audience and issuer OAuth names (`oauth/metadata.py`).
+    app.state.origins = {"lan": settings.lan_url, "public": settings.public_url}
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()
@@ -304,7 +308,7 @@ def create_app(
     if settings.allowed_hosts.strip():
         app.add_middleware(HostCheck, allowed=allowed_hosts(settings.allowed_hosts))
     app.add_middleware(SecurityHeaders)
-    app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(passkeys.router)
@@ -333,6 +337,7 @@ def create_app(
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
+    app.include_router(metadata.router)
     # Made once for the hub, so that however many programs ask, the checks probe sources and
     # providers at most once in a while.
     app.state.doctor = DoctorSnapshot(lambda now_ms: run_checks(settings, now_ms=now_ms))

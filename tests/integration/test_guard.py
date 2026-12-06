@@ -11,6 +11,7 @@ from starlette.types import Message, Receive, Scope, Send
 from accounts import Owner, csrf_headers, sign_in
 from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, ROUTES, Guard, RouteRow, route_for
 from panoptes.auth import passwords
+from panoptes.auth.grants import Audience
 from panoptes.store.auth import get_failures
 
 
@@ -447,23 +448,43 @@ async def test_settings_patch_keeps_its_own_smaller_limit(signed_in_client: Asyn
 
 
 def test_every_path_has_the_gate_intended() -> None:
+    both: frozenset[Audience] = frozenset({"lan", "public"})
+    lan: frozenset[Audience] = frozenset({"lan"})
+    files = (
+        "/favicon.ico",
+        "/favicon.svg",
+        "/favicon-attention.ico",
+        "/favicon-attention.svg",
+        "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+        "/site.webmanifest",
+    )
     assert (
+        RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", both),
+        RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", both),
         RouteRow(
-            "exact",
-            "/mcp",
-            frozenset({"POST"}),
-            "grant",
-            frozenset({"lan", "public"}),
+            "exact", "/.well-known/oauth-protected-resource/mcp", frozenset({"GET"}), "public", both
         ),
         RouteRow(
-            "exact",
-            "/mcp/revoke",
-            frozenset({"POST"}),
-            "grant",
-            frozenset({"lan", "public"}),
+            "exact", "/.well-known/oauth-protected-resource", frozenset({"GET"}), "public", both
         ),
-        RouteRow("prefix", "/api/", None, "session", frozenset({"lan"})),
-        RouteRow("prefix", "/", None, "web", frozenset({"lan"})),
+        RouteRow(
+            "exact", "/.well-known/oauth-authorization-server", frozenset({"GET"}), "public", both
+        ),
+        RouteRow("exact", "/api/auth/state", None, "session", both),
+        RouteRow("exact", "/api/auth/sign-in", None, "session", both),
+        RouteRow("exact", "/api/auth/passkey/options", None, "session", both),
+        RouteRow("exact", "/api/auth/passkey/sign-in", None, "session", both),
+        RouteRow("exact", "/api/auth/sign-out", None, "session", both),
+        RouteRow("exact", "/api/oauth/consent", None, "session", both),
+        RouteRow("exact", "/connect", None, "web", both),
+        *(RouteRow("exact", path, None, "web", both) for path in files),
+        RouteRow("prefix", "/assets/", None, "web", both),
+        RouteRow("prefix", "/fonts/", None, "web", both),
+        RouteRow("prefix", "/api/", None, "session", lan),
+        RouteRow("prefix", "/", None, "web", lan),
     ) == ROUTES
 
 
@@ -484,6 +505,12 @@ def test_every_path_has_the_gate_intended() -> None:
         ("/mcp.", "web"),
         ("/mcp;x", "web"),
         ("/mcp ", "web"),
+        ("/connect", "web"),
+        ("/fonts/geist.woff2", "web"),
+        ("/api/auth/state", "session"),
+        ("/api/oauth/consent", "session"),
+        ("/.well-known/oauth-protected-resource/mcp", "public"),
+        ("/.well-known/oauth-authorization-server", "public"),
     ],
 )
 def test_each_path_finds_its_row(path: str, gate: str) -> None:
@@ -502,7 +529,9 @@ def test_each_path_finds_its_row(path: str, gate: str) -> None:
         "/oauth/token",
         "/OAUTH/token",
         "/.well-known",
-        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/",
+        "/.well-known/oauth-protected-resource/mcp/",
+        "/.well-known/OAuth-Authorization-Server",
         "/.Well-Known/x",
         "//mcp",
         "///mcp/",
