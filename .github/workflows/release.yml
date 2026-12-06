@@ -242,7 +242,7 @@ jobs:
           fi
           wheel="dist/panoptes_cli-$declared-py3-none-any.whl"
           test -f "$wheel"
-          unzip -l "$wheel" | grep -q "panoptes_cli-$declared.dist-info/licenses/LICENSE"
+          unzip -l "$wheel" "panoptes_cli-$declared.dist-info/licenses/LICENSE" > /dev/null
           echo "DECLARED=$declared" >> "$GITHUB_ENV"
       - name: Install it in a clean environment and run it
         env:
@@ -250,10 +250,14 @@ jobs:
           UV_TOOL_BIN_DIR: ${{ runner.temp }}/pan-bin
         run: |
           cd "$RUNNER_TEMP"
-          uv tool install --no-config --python 3.14 "$GITHUB_WORKSPACE/dist/panoptes_cli-$DECLARED-py3-none-any.whl"
+          # As docs/mcp.md tells a user to install it, uv choosing the Python the wheel asks for.
+          uv tool install --no-config "$GITHUB_WORKSPACE/dist/panoptes_cli-$DECLARED-py3-none-any.whl"
           test "$("$UV_TOOL_BIN_DIR/pan" --version)" = "pan $DECLARED"
-          if "$UV_TOOL_BIN_DIR/pan" status; then
-            echo "::error::pan with no profile should refuse."
+          # Signed in nowhere, it must say so, with the exit code for signing in.
+          code=0
+          XDG_CONFIG_HOME="$RUNNER_TEMP/pan-config" "$UV_TOOL_BIN_DIR/pan" status || code=$?
+          if [ "$code" -ne 3 ]; then
+            echo "::error::pan status with no profile exited $code, not 3."
             exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -292,9 +296,13 @@ jobs:
           path: panoptes-${{ env.VERSION }}.spdx.json
           if-no-files-found: error
 
+  # Waits for pan's wheel too, so that X.Y and latest move only once everything the release
+  # attaches has been proven.
   sign:
-    needs: [version, build, sbom]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' }}
+    needs: [version, build, sbom, pan]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success'
+      && needs.pan.result == 'success'
     # Only a v* tag may deploy to this environment, whatever a workflow on another branch says.
     environment: release
     runs-on: ubuntu-24.04
@@ -331,6 +339,14 @@ jobs:
           subject-name: ${{ env.REGISTRY_IMAGE }}
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pan
+          path: pan
+      - name: Attest the provenance of pan's wheel
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: pan/panoptes_cli-*.whl
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -348,6 +364,9 @@ jobs:
           gh attestation verify "oci://$REGISTRY_IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY"
           gh attestation verify "oci://$REGISTRY_IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
             --predicate-type https://spdx.dev/Document/v2.3
+          for wheel in pan/panoptes_cli-*.whl; do
+            gh attestation verify "$wheel" --repo "$GITHUB_REPOSITORY"
+          done
       - name: Point X.Y and latest at the verified image
         if: env.PRERELEASE == 'false'
         run: |
@@ -385,6 +404,7 @@ jobs:
         run: |
           release="${VERSION%%-rc.*}"
           PAN="panoptes_cli-${VERSION/-rc./rc}-py3-none-any.whl"
+          PAN_SHA256=$(sha256sum "$PAN" | cut -d' ' -f1)
           if [ "$PRERELEASE" = "true" ]; then
             echo "A release candidate for $release. What it holds is under Unreleased in CHANGELOG.md." > notes.md
           else
@@ -409,8 +429,13 @@ jobs:
 
           ## pan
 
-          \`$PAN\`, the hub's command-line client, is attached below. Install it on Linux or macOS with
-          \`uv tool install\` and the wheel's address; docs/mcp.md has the rest.
+          \`$PAN\`, the hub's command-line client, is attached below, its SHA-256 \`$PAN_SHA256\`, and
+          its provenance attested. Install it on Linux or macOS with \`uv tool install\` and the
+          wheel's address; docs/mcp.md has the rest. Verify it first:
+
+          \`\`\`sh
+          gh attestation verify $PAN --repo $GITHUB_REPOSITORY
+          \`\`\`
           NOTES
           prerelease=()
           if [ "$PRERELEASE" = "true" ]; then prerelease=(--prerelease); fi
