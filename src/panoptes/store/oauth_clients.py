@@ -1,14 +1,28 @@
-"""The OAuth clients the owner makes for connectors, and removing one with all it let in."""
+"""The OAuth clients the hub keeps: connectors the owner makes, and clients that registered
+themselves while the owner allowed it; and removing either with all it let in."""
 
+import json
 import re
 import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy import (
+    ColumnElement,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    literal_column,
+    select,
+    true,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import oauth_clients, oauth_codes
+from panoptes.db.schema import grants, oauth_clients, oauth_codes, settings
 from panoptes.store.grants import Rotation, revoke_client
 
 ClientKind = Literal["connector", "document", "registered"]
@@ -16,6 +30,15 @@ ClientKind = Literal["connector", "document", "registered"]
 # Public, as a client id is: it is pasted into a connector's settings and shown on the consent
 # page. Its own shape, so that it can be told from a document's address without a lookup.
 CONNECTOR_ID = re.compile(r"connector-[0-9a-f]{32}")
+# A registered client's, so that one can never pass for a connector the owner made.
+REGISTERED_ID = re.compile(r"registered-[0-9a-f]{32}")
+# Enough for the few assistants an owner connects at once; past it a stranger registering in a
+# loop is refused rather than filling the table.
+MAX_REGISTERED = 20
+# A registration nothing was ever granted to goes after a day: long enough to finish signing in,
+# short enough that strangers' registrations do not keep the cap filled.
+UNUSED_MS = 86_400_000
+REGISTRATION_KEY = "oauth.registration"
 
 
 @dataclass(frozen=True)
@@ -51,6 +74,98 @@ def _client(row: Any) -> StoredClient:
 
 def is_connector_id(client_id: str) -> bool:
     return CONNECTOR_ID.fullmatch(client_id) is not None
+
+
+def is_registered_id(client_id: str) -> bool:
+    return REGISTERED_ID.fullmatch(client_id) is not None
+
+
+async def registration_open(conn: AsyncConnection) -> bool:
+    """Whether the owner lets clients register themselves; off unless turned on."""
+    found = (
+        await conn.execute(select(settings.c.value).where(settings.c.key == REGISTRATION_KEY))
+    ).scalar()
+    return found is True
+
+
+async def set_registration(conn: AsyncConnection, *, on: bool) -> None:
+    statement = sqlite_insert(settings).values(key=REGISTRATION_KEY, value=on)
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[settings.c.key], set_={"value": statement.excluded.value}
+        )
+    )
+
+
+def _unused(now_ms: int) -> ColumnElement[bool]:
+    """A registered client past its day with no grant ever made through it."""
+    made = exists().where(grants.c.client_id == oauth_clients.c.client_id)
+    return (
+        (oauth_clients.c.kind == "registered")
+        & (oauth_clients.c.created_ms <= now_ms - UNUSED_MS)
+        & ~made
+    )
+
+
+async def forget_unused(conn: AsyncConnection, now_ms: int) -> int:
+    """Delete the registrations past their day that nothing was granted to."""
+    return (await conn.execute(delete(oauth_clients).where(_unused(now_ms)))).rowcount
+
+
+async def register_client(
+    conn: AsyncConnection, *, name: str, redirect_uris: tuple[str, ...], now_ms: int
+) -> StoredClient | None:
+    """A registered client, under a new id, or None when as many are registered as allowed; the
+    name and the callbacks are checked already."""
+    await forget_unused(conn, now_ms)
+    held = (
+        select(func.count())
+        .select_from(oauth_clients)
+        .where(oauth_clients.c.kind == "registered")
+        .scalar_subquery()
+    )
+    values = {
+        "client_id": f"registered-{secrets.token_hex(16)}",
+        "kind": "registered",
+        "name": name,
+        "redirect_uris": json.dumps(list(redirect_uris)),
+        "created_ms": now_ms,
+    }
+    # Counted and added in the one statement, so that registrations at once cannot pass the cap.
+    chosen = select(*(literal(v).label(k) for k, v in values.items())).where(held < MAX_REGISTERED)
+    added = await conn.execute(
+        insert(oauth_clients).from_select(list(values), chosen).returning(*_COLUMNS)
+    )
+    row = added.first()
+    return None if row is None else _client(row)
+
+
+async def find_registered(
+    conn: AsyncConnection, client_id: str, *, now_ms: int | None = None
+) -> StoredClient | None:
+    """A registered client by its id; with `now_ms`, not one whose unused day is up."""
+    if not is_registered_id(client_id):
+        return None
+    usable = true() if now_ms is None else ~_unused(now_ms)
+    row = (
+        await conn.execute(
+            select(*_COLUMNS).where(
+                oauth_clients.c.client_id == client_id,
+                oauth_clients.c.kind == "registered",
+                usable,
+            )
+        )
+    ).first()
+    return None if row is None else _client(row)
+
+
+async def list_registered(conn: AsyncConnection) -> list[StoredClient]:
+    rows = await conn.execute(
+        select(*_COLUMNS)
+        .where(oauth_clients.c.kind == "registered")
+        .order_by(oauth_clients.c.created_ms, literal_column("oauth_clients.rowid"))
+    )
+    return [_client(row) for row in rows]
 
 
 async def create_connector(
@@ -96,12 +211,13 @@ async def list_connectors(conn: AsyncConnection) -> list[StoredClient]:
     return [_client(row) for row in rows]
 
 
-async def remove_connector(
+async def remove_client(
     conn: AsyncConnection, client_id: str, now_ms: int, *, rotation: Rotation
 ) -> bool:
-    """Forget a connector client, ending every grant made through it and every code it has not
-    exchanged yet, in the one transaction; False if there was no such client."""
-    if await find_connector(conn, client_id) is None:
+    """Forget a connector or a registered client, ending every grant made through it and every
+    code it has not exchanged yet, in the one transaction; False if there was no such client."""
+    found = await find_connector(conn, client_id) or await find_registered(conn, client_id)
+    if found is None:
         return False
     await revoke_client(conn, client_id, now_ms, rotation=rotation)
     await conn.execute(delete(oauth_codes).where(oauth_codes.c.client_id == client_id))

@@ -134,7 +134,7 @@ A cloud connector, such as claude.ai's, reaches the hub from the internet, so it
 The public port serves, and answers everything else with 404:
 
 - `/mcp` and `/mcp/revoke`, behind the same gate as on the hub's own port;
-- `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, for a connector to sign in (see [Signing in through OAuth](#signing-in-through-oauth));
+- `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, for a connector to sign in (see [Signing in through OAuth](#signing-in-through-oauth)), and `/oauth/register`, which is not found unless you let clients register themselves (see [Letting clients register themselves](#letting-clients-register-themselves));
 - `/connect`, the page where you sign in and allow a connector, with the scripts, styles, fonts and icons it loads, the sign-in requests it makes under `/api/auth/`, and `/api/oauth/consent`, which it reads the request from and sends your answer to;
 - the discovery documents below.
 
@@ -160,7 +160,7 @@ Caddy passes the request's `Host` on unchanged, which the public port needs, sin
 
 If you would rather the proxy published only what the port serves, these are its paths, and nothing under them but what the list says:
 
-- exactly `/mcp`, `/mcp/revoke`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/connect` and `/api/oauth/consent`;
+- exactly `/mcp`, `/mcp/revoke`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/connect` and `/api/oauth/consent`, and `/oauth/register` if you let clients register themselves;
 - exactly `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`;
 - exactly `/api/auth/state`, `/api/auth/sign-in`, `/api/auth/sign-out`, `/api/auth/passkey/options` and `/api/auth/passkey/sign-in`;
 - everything under `/assets/` and `/fonts/`;
@@ -177,9 +177,9 @@ An OAuth client first reads two documents from the address it was given: the res
 | Path | What it says |
 | --- | --- |
 | `/.well-known/oauth-protected-resource/mcp`, and the same at `/.well-known/oauth-protected-resource` | The resource, the address followed by `/mcp`, the hub as the server that grants access to it, and the scopes `read`, `logs` and `act` |
-| `/.well-known/oauth-authorization-server` | The hub, at that address, as an authorisation server: the code flow with PKCE (`S256`) alone, for public clients without a secret, refresh tokens, clients known by the address of their metadata document, no registration, and the hub's own address sent back with every answer to a sign-in ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) |
+| `/.well-known/oauth-authorization-server` | The hub, at that address, as an authorisation server: the code flow with PKCE (`S256`) alone, for public clients without a secret, refresh tokens, clients known by the address of their metadata document, a registration endpoint only while you let clients register themselves, and the hub's own address sent back with every answer to a sign-in ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) |
 
-Both are the same for everyone, carry nothing about your hub beyond where to sign in, and are sent with `Cache-Control: no-store`. A 401 from `/mcp` on a port with its address set names the resource's document in its `WWW-Authenticate` header, which is how a client that has no token yet finds it. `/mcp` answers only POST, so a client starts from the 401 to its first POST, as MCP's clients do.
+Both are the same for everyone, carry nothing about your hub beyond where to sign in, and are sent with `Cache-Control: no-store`, so that a client reads the registration endpoint's coming and going as it happens. A 401 from `/mcp` on a port with its address set names the resource's document in its `WWW-Authenticate` header, which is how a client that has no token yet finds it. `/mcp` answers only POST, so a client starts from the 401 to its first POST, as MCP's clients do.
 
 `panoptes doctor` warns when the public port is set without `PANOPTES_TRUSTED_PROXIES`, when `PANOPTES_PUBLIC_URL` is set without the port, and when `PANOPTES_LAN_URL` names a host that `PANOPTES_ALLOWED_HOSTS` leaves out.
 
@@ -187,7 +187,7 @@ Both are the same for everyone, carry nothing about your hub beyond where to sig
 
 An OAuth client names itself with a client ID, and Panoptes deals only with clients it already knows. It looks a client up without a request to anywhere, never fetching a client's document or anything else on a stranger's behalf, since the hub holds the Docker socket. A request from any other client is refused before anything else is done for it, and nothing is sent back to the address it gave.
 
-Panoptes knows two kinds of client.
+Panoptes knows two kinds of client, and a third while you let clients register themselves (see [Letting clients register themselves](#letting-clients-register-themselves)).
 
 - **Assistants that run on your machine, known by their document.** Each publishes a client metadata document, and its address is the client ID. Panoptes ships knowing these addresses and what each document says, and sends the browser back only to the assistant's own address on your machine, `http://` with the host and path below, on whichever port it listens on that time. You set nothing up for them.
 
@@ -210,9 +210,27 @@ In Settings, Access, under **Connectors**, choose **Add a connector**, give it a
 
 The name is shown when you allow the connector and with each grant made through it: 1 to 60 characters, holding no token or password. Adding a connector asks for your password, or on a session your proxy opened a code or a passkey. Its client ID, such as `connector-` followed by 32 hexadecimal digits, is public: it is listed with the connector, with a button to copy it, and there is no secret to keep.
 
-In claude.ai, add a custom connector with the address `PANOPTES_PUBLIC_URL` followed by `/mcp`, such as `https://panoptes.example.test/mcp`. Under **OAuth client**, choose your own OAuth client, which the dialog calls **Your own OAuth client** or **Use your own OAuth client**, paste the client ID, and leave the secret blank. The other choices do not work with Panoptes: Claude's published identity is a metadata document Panoptes does not know, and Panoptes does not let clients register themselves.
+In claude.ai, add a custom connector with the address `PANOPTES_PUBLIC_URL` followed by `/mcp`, such as `https://panoptes.example.test/mcp`. Under **OAuth client**, choose your own OAuth client, which the dialog calls **Your own OAuth client** or **Use your own OAuth client**, paste the client ID, and leave the secret blank. The other choices do not work with Panoptes: Claude's published identity is a metadata document Panoptes does not know, and registration is off unless you turn it on, which a connector does not need.
 
 **Remove** a connector client to end it. Every grant made through it ends at its next call, every code it has not yet exchanged is deleted, and its client ID stops working, even for a sign-in you are part way through; to connect again, add a new one and paste its new client ID into the connector.
+
+### Letting clients register themselves
+
+Some assistants know neither a metadata document Panoptes ships knowing nor a client ID you paste in: they register themselves with the server first, by Dynamic Client Registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)). For those, Settings, Access has **Registration**, off unless you turn it on. Turning it on or off asks for your password, or on a session your proxy opened a code or a passkey.
+
+While it is on, the authorisation server's document names `/oauth/register`, and any program that reaches the port can register a client there. That is the risk: a stranger who finds your public address can register clients too. None of them can reach anything by registering. A registered client is inert until you allow it on the consent page, which shows the name it gave itself, its client ID, that it registered itself, and the exact address you would be sent back to; a client you did not start a sign-in from is one to deny. What a stranger can do is fill the 20 places, so that the assistant you meant to connect is refused until one goes. So turn registration on when you connect such an assistant, and off again once it is connected.
+
+What a client may register:
+
+- a public client with PKCE: `token_endpoint_auth_method` `none`, the grant types `authorization_code` and `refresh_token`, and the response type `code`. One that leaves these out is registered with them, and the answer says so; one that asks for anything else is refused. There is no client secret.
+- one to five callbacks, each written exactly as the client will send it: an `https://` address of a host by name with a path, held to the rules for a connector's callback, or `http://127.0.0.1` or `http://localhost` with a port and a path, where the client is then sent back on any port, since a program on your machine listens on whichever it gets.
+- a name, `client_name`, of 1 to 60 characters holding no token or password; one that gives none is shown as **An unnamed program**.
+
+A request that carries a key, a logo or the address of a page (`jwks`, `jwks_uri`, `logo_uri`, `client_uri`, `policy_uri`, `tos_uri`, or a translation of one) is refused, as is a software statement, rather than registered without them: Panoptes fetches nothing on a stranger's behalf, and shows nothing a stranger supplied but the name, as text. Anything else it does not understand is passed over. The request is one JSON object of at most 4 KiB, and `/oauth/register` shares the limit of 10 requests a minute from one address with the other OAuth endpoints, with its own 60 a minute for each port. At most 20 clients are registered at once; past that a registration is refused with `access_denied` until one goes. A client that was never allowed anything goes a day after it registered, refused from that moment and deleted by the nightly step.
+
+Registered clients are listed under **Registration**, each with the name it gave itself, its client ID and its callbacks. **Remove** one to end it as you would a connector: every grant made through it ends at its next call.
+
+Turning registration off ends nothing you allowed: a registered client's grant keeps working and renewing until you revoke it or remove the client. It stops new registrations, and no registered client can be allowed anything new, a sign-in already waiting on the consent page included, until you turn it back on.
 
 ### Signing in through OAuth
 
@@ -494,7 +512,7 @@ Before the MCP server reads a request, `/mcp`:
 - refuses an `Origin` other than the port's address, `PANOPTES_LAN_URL` or `PANOPTES_PUBLIC_URL` where it is set and the hub's own scheme and host where not, a proxy's user header when sign-in through a proxy is set up, and a body over 64 KiB;
 - lets each token make 120 calls a minute, answering 429 past that.
 
-`/oauth/authorize`, `/oauth/token` and `/oauth/revoke` are public, since a client signs in through them, and are held to what [Signing in through OAuth](#signing-in-through-oauth) says.
+`/oauth/authorize`, `/oauth/token` and `/oauth/revoke` are public, since a client signs in through them, and are held to what [Signing in through OAuth](#signing-in-through-oauth) says; `/oauth/register`, while registration is on, to what [Letting clients register themselves](#letting-clients-register-themselves) says.
 
 ## Text from your logs can steer an assistant
 

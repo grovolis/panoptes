@@ -27,7 +27,7 @@ from panoptes.store.grants import (
     revoking,
 )
 from panoptes.store.housekeeping import housekeep
-from panoptes.store.oauth_clients import create_connector, remove_connector
+from panoptes.store.oauth_clients import create_connector, remove_client
 
 DAY = 86_400_000
 
@@ -269,7 +269,7 @@ async def test_a_removed_connectors_refresh_is_refused(
     asking = Asking(client_id=connector.client_id, redirect_uri=CLAUDE_CALLBACKS[0])
     tokens = await tokens_for(owner, programs, account, asking)
     async with revoking(engine, settings.data_dir) as (conn, rotation):
-        assert await remove_connector(conn, connector.client_id, clock.now_ms, rotation=rotation)
+        assert await remove_client(conn, connector.client_id, clock.now_ms, rotation=rotation)
     r = await rotate(programs, str(tokens["refresh_token"]), client_id=connector.client_id)
     assert r.status_code == 401 and r.json()["error"] == "invalid_client"
     assert not await works(programs, tokens["access_token"])

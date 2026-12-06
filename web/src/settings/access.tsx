@@ -50,6 +50,9 @@ type Listed = {
   clients: Connector[];
   // Where each kind of connector is sent back to, as the hub keeps them.
   callbacks: { claude: string[] };
+  // Whether clients may register themselves, and those that did.
+  registration: boolean;
+  registered: Connector[];
   privacy: Privacy;
   expiries: number[];
 };
@@ -556,8 +559,11 @@ function MakeConnector(props: {
 function ConnectorRow(props: {
   client: Connector;
   onRemoved: () => Promise<void>;
+  // A client that registered itself chose its own name, and has nothing to paste anywhere.
+  registered?: boolean;
 }) {
   const { client } = props;
+  const registered = props.registered === true;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { busy, error, run } = useAction();
@@ -581,6 +587,7 @@ function ConnectorRow(props: {
         <span class="channel-name">{client.name}</span>
       </div>
       <p class="channel-meta muted">
+        {registered && <span>It named itself</span>}
         <span>
           Client ID <span class="mono client-id">{client.client_id}</span>
         </span>
@@ -597,7 +604,9 @@ function ConnectorRow(props: {
         </span>
       </p>
       <div class="actions">
-        <CopyButton text={client.client_id} label="Copy client ID" />
+        {!registered && (
+          <CopyButton text={client.client_id} label="Copy client ID" />
+        )}
         <RowButton
           label={`Remove ${client.name}`}
           expanded={open}
@@ -614,13 +623,15 @@ function ConnectorRow(props: {
         <ConfirmBox title={`Remove ${client.name}?`} onCancel={close}>
           <p>
             Every assistant signed in through it is refused from its next call,
-            and its client ID stops working. Add a new connector to connect
-            again.
+            and its client ID stops working.{" "}
+            {registered
+              ? "To connect again, it registers once more."
+              : "Add a new connector to connect again."}
           </p>
           <ErrorAlert message={error} />
           <div class="actions">
             <Button primary disabled={busy} onClick={remove}>
-              Remove connector
+              {registered ? "Remove client" : "Remove connector"}
             </Button>
             <Button onClick={close}>Cancel</Button>
           </div>
@@ -708,6 +719,117 @@ function Connectors(props: {
             ? "Added. Copy its client ID into the connector's settings, then connect."
             : null}
         </p>
+      </div>
+    </Panel>
+  );
+}
+
+function Registration(props: {
+  session: Session;
+  on: boolean;
+  clients: Connector[];
+  onSwitched: (on: boolean) => void;
+  onRemoved: () => Promise<void>;
+  listPlace: RefObject<HTMLElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const confirmation = useConfirmation(props.session);
+  const { busy, error, run } = useAction();
+  const next = !props.on;
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  function submit(event: Event) {
+    event.preventDefault();
+    if (busy) return;
+    void run(async () => {
+      const confirmed = await confirmation.confirmed();
+      if (confirmed === null) return;
+      const answer = await api<{ registration: boolean }>(
+        "POST",
+        "/api/access/registration",
+        { on: next, ...confirmed },
+      );
+      props.onSwitched(answer.registration);
+      close();
+    });
+  }
+
+  return (
+    <Panel title="Registration">
+      <div class="body stack">
+        <p class="muted">
+          Lets a program Panoptes does not know register itself as a client, for
+          an assistant that cannot use a connector or a token. While it is on,
+          any program that reaches the public port can register, up to 20 at a
+          time; none can reach the hub until you allow it on the page it sends
+          you to. Turn it on to connect such an assistant, then off again.
+        </p>
+        <p>{props.on ? "Registration is on." : "Registration is off."}</p>
+        {props.clients.length === 0 ? (
+          <p
+            class="muted"
+            tabIndex={-1}
+            ref={props.listPlace as Ref<HTMLParagraphElement>}
+          >
+            No client has registered itself.
+          </p>
+        ) : (
+          <ul
+            class="channels"
+            aria-label="Registered clients"
+            tabIndex={-1}
+            ref={props.listPlace as Ref<HTMLUListElement>}
+          >
+            {props.clients.map((client) => (
+              <ConnectorRow
+                key={client.client_id}
+                client={client}
+                registered
+                onRemoved={props.onRemoved}
+              />
+            ))}
+          </ul>
+        )}
+        <div class="actions">
+          <RowButton
+            label={next ? "Turn registration on" : "Turn registration off"}
+            expanded={open}
+            buttonRef={trigger}
+            onClick={() => {
+              if (open) close();
+              else setOpen(true);
+            }}
+          >
+            {next ? "Turn registration on" : "Turn registration off"}
+          </RowButton>
+        </div>
+        {open && (
+          <ConfirmBox
+            title={next ? "Turn registration on?" : "Turn registration off?"}
+            onCancel={close}
+          >
+            <form class="stack" onSubmit={submit}>
+              <p>
+                {next
+                  ? "Programs may then register themselves until you turn it off. Unused registrations go after a day."
+                  : "This ends nothing you allowed. No program can register, and no registered client can be allowed again, until you turn it back on."}
+              </p>
+              {confirmation.fields(next ? "Turn on" : "Turn off")}
+              <ErrorAlert message={error} />
+              <div class="actions">
+                <Button type="submit" primary disabled={busy}>
+                  {next ? "Turn on" : "Turn off"}
+                </Button>
+                <Button onClick={close}>Cancel</Button>
+              </div>
+            </form>
+          </ConfirmBox>
+        )}
       </div>
     </Panel>
   );
@@ -811,10 +933,11 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   const makeButton = useRef<HTMLButtonElement>(null);
   const listPlace = useRef<HTMLElement>(null);
   const connectorPlace = useRef<HTMLElement>(null);
+  const registeredPlace = useRef<HTMLElement>(null);
   // Where focus goes once the page has drawn what replaced the control that
   // held it: a row gone with its token, or the token's field gone on Done.
   const [focus, setFocus] = useState<{
-    to: "make" | "list" | "connectors";
+    to: "make" | "list" | "connectors" | "registered";
     n: number;
   }>({
     to: "list",
@@ -825,6 +948,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     if (focus.n === 0) return;
     if (focus.to === "make") makeButton.current?.focus();
     else if (focus.to === "connectors") connectorPlace.current?.focus();
+    else if (focus.to === "registered") registeredPlace.current?.focus();
     else listPlace.current?.focus();
   }, [focus]);
 
@@ -840,7 +964,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     );
   }
 
-  function moveFocus(to: "make" | "list" | "connectors") {
+  function moveFocus(to: "make" | "list" | "connectors" | "registered") {
     setFocus((was) => ({ to, n: was.n + 1 }));
   }
 
@@ -979,6 +1103,28 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
               // Left as it was; the next visit reads it again.
             }
             moveFocus("connectors");
+          }}
+        />
+      )}
+      {listed !== null && (
+        <Registration
+          session={session}
+          on={listed.registration}
+          clients={listed.registered}
+          listPlace={registeredPlace}
+          onSwitched={(on) => {
+            setListed((was) =>
+              was === null ? was : { ...was, registration: on },
+            );
+          }}
+          onRemoved={async () => {
+            // Its grants ended with it, so the tokens' list is read again too.
+            try {
+              setListed(await api<Listed>("GET", "/api/access"));
+            } catch {
+              // Left as it was; the next visit reads it again.
+            }
+            moveFocus("registered");
           }}
         />
       )}

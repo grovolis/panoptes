@@ -1,10 +1,11 @@
 """The clients the hub lets ask for a grant, and where each may be sent back.
 
 An allowlist, looked up without a request to anywhere: the hub holds the Docker socket, so it never
-fetches a document on a stranger's say-so. A client is either one the hub ships knowing by the
-address of its metadata document, sent back only to its loopback callback with the port alone
-varying, or a connector client the owner made, sent back only to its fixed callbacks. Any other
-client is refused before anything else is done for it.
+fetches a document on a stranger's say-so. A client is one the hub ships knowing by the address of
+its metadata document, sent back only to its loopback callback with the port alone varying; a
+connector client the owner made, sent back only to its fixed callbacks; or, while the owner lets
+clients register themselves, one that did, sent back only to the callbacks it registered, a
+loopback one on any port. Any other client is refused before anything else is done for it.
 """
 
 import re
@@ -17,7 +18,13 @@ from urllib.parse import urlsplit
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.pipeline.redact import Redactor
-from panoptes.store.oauth_clients import ClientKind, find_connector
+from panoptes.store.oauth_clients import (
+    ClientKind,
+    StoredClient,
+    find_connector,
+    find_registered,
+    registration_open,
+)
 
 # Where claude.ai, Claude Desktop and Claude's other hosted apps send the browser back to, as
 # Anthropic documents for a client registered by hand, and the address Anthropic says it may move
@@ -37,10 +44,10 @@ class Client:
     client_id: str
     kind: ClientKind
     name: str
-    # A connector client's callbacks, compared whole.
+    # Callbacks compared whole.
     redirect_uris: tuple[str, ...] = ()
-    # A known native client's callback, with any port.
-    loopback: re.Pattern[str] | None = None
+    # Loopback callbacks, each with any port.
+    loopbacks: tuple[re.Pattern[str], ...] = ()
 
     def accepts(self, redirect_uri: str) -> bool:
         """Whether the browser may be sent back to this address with a code for this client."""
@@ -48,12 +55,13 @@ class Client:
             return False
         if redirect_uri in self.redirect_uris:
             return True
-        if self.loopback is None:
-            return False
         # Matched on the text as sent, never a parse of it, so that no parser's reading of an
         # odd address can differ from the browser's.
-        found = self.loopback.fullmatch(redirect_uri)
-        return found is not None and 0 < int(found["port"]) <= 65_535
+        for loopback in self.loopbacks:
+            found = loopback.fullmatch(redirect_uri)
+            if found is not None and _port(found["port"]):
+                return True
+        return False
 
 
 def _loopback(hosts: tuple[str, ...], path: str) -> re.Pattern[str]:
@@ -64,7 +72,7 @@ def _loopback(hosts: tuple[str, ...], path: str) -> re.Pattern[str]:
 
 
 def _document(client_id: str, name: str, hosts: tuple[str, ...]) -> tuple[str, Client]:
-    client = Client(client_id, "document", name, loopback=_loopback(hosts, "/callback"))
+    client = Client(client_id, "document", name, loopbacks=(_loopback(hosts, "/callback"),))
     return client_id, client
 
 
@@ -98,10 +106,22 @@ async def resolve_client(conn: AsyncConnection, client_id: str) -> Client | None
     known = KNOWN_DOCUMENT_CLIENTS.get(client_id)
     if known is not None:
         return known
-    stored = await find_connector(conn, client_id)
-    if stored is None:
-        return None
-    return Client(stored.client_id, stored.kind, stored.name, redirect_uris=stored.redirect_uris)
+    stored = await find_connector(conn, client_id) or await find_registered(conn, client_id)
+    return None if stored is None else _stored(stored)
+
+
+def _stored(stored: StoredClient) -> Client:
+    if stored.kind != "registered":
+        return Client(stored.client_id, stored.kind, stored.name, stored.redirect_uris)
+    # A registered loopback callback names the port its client listened on then; as for a native
+    # client known by its document, any port is accepted at that host and path (RFC 8252).
+    loopbacks = tuple(
+        _loopback((found["host"],), found["path"])
+        for found in map(_LOOPBACK.fullmatch, stored.redirect_uris)
+        if found is not None
+    )
+    exact = tuple(uri for uri in stored.redirect_uris if not uri.startswith("http://"))
+    return Client(stored.client_id, stored.kind, stored.name, exact, loopbacks)
 
 
 class Refused(StrEnum):
@@ -112,11 +132,20 @@ class Refused(StrEnum):
 
 
 async def admit_client(
-    conn: AsyncConnection, client_id: str | None, redirect_uri: str | None
+    conn: AsyncConnection, client_id: str | None, redirect_uri: str | None, *, now_ms: int
 ) -> Client | Refused:
     """The first thing done for a request that names a client: the client, if the hub knows it
-    and may send the browser back where the request asks, or why not."""
+    and may send the browser back where the request asks, or why not.
+
+    A registered client is admitted only while registration is on and, if nothing was ever
+    granted to it, within its first day: with registration off, no registered client is allowed
+    anything new, though what the owner allowed it before goes on.
+    """
     client = None if client_id is None else await resolve_client(conn, client_id)
+    if client is not None and client.kind == "registered":
+        usable = await find_registered(conn, client.client_id, now_ms=now_ms)
+        if usable is None or not await registration_open(conn):
+            client = None
     if client is None:
         return Refused.UNKNOWN_CLIENT
     if redirect_uri is None or not client.accepts(redirect_uri):
@@ -173,3 +202,30 @@ def connector_callback(given: str) -> str | None:
     if Redactor().redact(kept) != kept:
         return None
     return kept
+
+
+# A loopback callback as a registered client may give it: plain http to this machine by the name
+# or address native clients use, an explicit port and a path.
+_LOOPBACK = re.compile(
+    r"http://(?P<host>127\.0\.0\.1|localhost):(?P<port>[1-9][0-9]{0,4})(?P<path>/.*)"
+)
+
+
+def registered_callback(given: str) -> bool:
+    """Whether a client registering itself may name this callback, exactly as it is written: an
+    `https` address as an owner may enter for a connector, or a loopback one with its port.
+
+    Nothing is normalised, since the client sends at authorisation what it registered, and a
+    callback kept other than as given would never match.
+    """
+    if given.startswith("https://"):
+        return connector_callback(given) == given
+    found = _LOOPBACK.fullmatch(given)
+    if found is None or len(given) > MAX_REDIRECT or not _port(found["port"]):
+        return False
+    path = found["path"]
+    if not given.isascii() or not given.isprintable() or any(c in path for c in " \\?#@"):
+        return False
+    if not _PATH.fullmatch(path) or _escaped_dots(path):
+        return False
+    return Redactor().redact(given) == given

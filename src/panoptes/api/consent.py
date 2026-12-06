@@ -65,10 +65,12 @@ def _waiting(request: Request) -> Asking | None:
 
 
 async def _client(request: Request, asking: Asking) -> Client | None:
-    # Looked up again each time, so that a connector removed while the owner reads the page
-    # cannot be allowed.
+    # Looked up again each time, so that a connector removed while the owner reads the page cannot
+    # be allowed, nor a registered client once registration is turned off.
     async with request.app.state.engine.connect() as conn:
-        admitted = await admit_client(conn, asking.client_id, asking.redirect_uri)
+        admitted = await admit_client(
+            conn, asking.client_id, asking.redirect_uri, now_ms=request.app.state.clock()
+        )
     return None if isinstance(admitted, Refused) else admitted
 
 

@@ -485,6 +485,7 @@ def test_every_path_has_the_gate_intended() -> None:
         RouteRow("exact", "/oauth/authorize", frozenset({"GET"}), "oauth", both),
         RouteRow("exact", "/oauth/token", frozenset({"POST"}), "oauth", both),
         RouteRow("exact", "/oauth/revoke", frozenset({"POST"}), "oauth", both),
+        RouteRow("exact", "/oauth/register", frozenset({"POST"}), "oauth", both),
         RouteRow("exact", "/api/auth/state", None, "session", both),
         RouteRow("exact", "/api/auth/sign-in", None, "session", both),
         RouteRow("exact", "/api/auth/passkey/options", None, "session", both),
@@ -526,6 +527,7 @@ def test_every_path_has_the_gate_intended() -> None:
         ("/oauth/authorize", "oauth"),
         ("/oauth/token", "oauth"),
         ("/oauth/revoke", "oauth"),
+        ("/oauth/register", "oauth"),
     ],
 )
 def test_each_path_finds_its_row(path: str, gate: str) -> None:
@@ -542,7 +544,7 @@ def test_each_path_finds_its_row(path: str, gate: str) -> None:
         "/oauth",
         "/oauth/",
         "/oauth/token/",
-        "/oauth/register",
+        "/oauth/register/",
         "/OAUTH/token",
         "/.well-known",
         "/.well-known/oauth-protected-resource/",

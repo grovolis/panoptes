@@ -490,11 +490,15 @@ refused = mcp(outside, None, **{"remote-user": "owner"})
 check(refused.status_code == 400 and "proxy_identity" in refused.text,
       "a proxy identity header on /mcp through Caddy is refused with 400")
 for path in ("/", "/index.html", "/settings", "/issues", "/setup", "/api/health",
-             "/api/dashboard", "/api/access", "/api/settings/pipeline", "/oauth/register"):
+             "/api/dashboard", "/api/access", "/api/settings/pipeline"):
     answered = outside.get(path).status_code
     check(answered == 404, f"{path} through Caddy is not found ({answered})")
-issuer = outside.get("/.well-known/oauth-authorization-server").json().get("issuer")
-check(issuer == PUBLIC, "the public document names the public address as its issuer")
+# Registration is off unless the owner turns it on, so its endpoint is not found either.
+registering = outside.post("/oauth/register", json={"redirect_uris": [CALLBACK]}).status_code
+check(registering == 404, f"/oauth/register through Caddy is not found while off ({registering})")
+served = outside.get("/.well-known/oauth-authorization-server").json()
+check(served.get("issuer") == PUBLIC, "the public document names the public address as its issuer")
+check("registration_endpoint" not in served, "the public document names no registration endpoint")
 
 # One sign-in, end to end through Caddy: pan'"'"'s document, the owner'"'"'s password and a code.
 verifier = secrets.token_urlsafe(48)

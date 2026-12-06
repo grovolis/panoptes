@@ -135,6 +135,8 @@ async def test_a_new_hub_lists_no_grants_and_offers_its_own_privacy(
                 "https://claude.com/api/mcp/auth_callback",
             ]
         },
+        "registration": False,
+        "registered": [],
         "privacy": "standard",
         "expiries": [30, 90, 365],
     }

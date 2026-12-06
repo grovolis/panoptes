@@ -1,6 +1,7 @@
 """Settings, Access: the tokens the owner makes for programs on the LAN, what each has done, and
-revoking them, by the owner or by a program ending its own; and the connector clients the owner
-makes for cloud assistants to sign in through."""
+revoking them, by the owner or by a program ending its own; the connector clients the owner
+makes for cloud assistants to sign in through; and whether clients may register themselves, with
+those that did."""
 
 from typing import Annotated, Any, Literal
 
@@ -30,7 +31,10 @@ from panoptes.store.oauth_clients import (
     StoredClient,
     create_connector,
     list_connectors,
-    remove_connector,
+    list_registered,
+    registration_open,
+    remove_client,
+    set_registration,
 )
 
 router = APIRouter()
@@ -47,7 +51,7 @@ CALLBACK_RULE = (
     "A callback is an https:// address with a host name and a path, and no query, as the client "
     "documents it."
 )
-NO_SUCH_CONNECTOR = "There is no such connector."
+NO_SUCH_CONNECTOR = "There is no such client."
 # Where each kind of connector sends the browser back to; another client's is the owner's to enter.
 FIXED_CALLBACKS = {"claude": CLAUDE_CALLBACKS}
 
@@ -78,8 +82,19 @@ class NewConnector(BaseModel):
         return Confirmation(password=self.password, code=self.code, passkey=self.passkey)
 
 
+class RegistrationSwitch(BaseModel):
+    on: bool
+    password: Password | None = None
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+    def confirmation(self) -> Confirmation:
+        return Confirmation(password=self.password, code=self.code, passkey=self.passkey)
+
+
 def _shown_client(client: StoredClient) -> dict[str, Any]:
-    # A connector client is public, with no secret: its id is what the owner pastes.
+    # Public, with no secret: a connector's id is what the owner pastes, and a registered
+    # client's name is its own, shown as text beside its id.
     return {
         "client_id": client.client_id,
         "name": client.name,
@@ -132,6 +147,8 @@ async def read_access(request: Request) -> JSONResponse:
         found = await live_grants(conn, now_ms)
         ended = await ended_grants(conn, now_ms)
         clients = await list_connectors(conn)
+        registered = await list_registered(conn)
+        registration = await registration_open(conn)
         privacy = (await get_model_settings(conn)).privacy
     shown_ended = sorted((_ended(g) for g in ended), key=lambda g: (-g["ended_ms"], -g["id"]))
     return JSONResponse(
@@ -141,6 +158,8 @@ async def read_access(request: Request) -> JSONResponse:
             "clients": [_shown_client(c) for c in clients],
             # For the form to say where each kind of connector is sent back to.
             "callbacks": {kind: list(uris) for kind, uris in FIXED_CALLBACKS.items()},
+            "registration": registration,
+            "registered": [_shown_client(c) for c in registered],
             "privacy": privacy,
             "expiries": list(EXPIRIES),
         }
@@ -186,13 +205,24 @@ async def make_connector(body: NewConnector, request: Request) -> JSONResponse:
     return JSONResponse({"client": _shown_client(client)})
 
 
+@router.post("/api/access/registration")
+async def switch_registration(body: RegistrationSwitch, request: Request) -> JSONResponse:
+    """Let clients register themselves, or stop them. Turning it off ends nothing the owner
+    allowed; it stops new registrations, and new sign-ins by any registered client."""
+    session = session_of(request)
+    await confirm_owner(request, session, body.confirmation())
+    async with request.app.state.engine.begin() as conn:
+        await set_registration(conn, on=body.on)
+    return JSONResponse({"registration": body.on})
+
+
 @router.delete("/api/access/clients/{client_id}", status_code=204)
-async def remove_connector_client(client_id: str, request: Request) -> Response:
+async def remove_oauth_client(client_id: str, request: Request) -> Response:
     session_of(request)
     state = request.app.state
     # Its grants end with the epoch turned, as any revocation's do.
     async with revoking(state.engine, state.data_dir) as (conn, rotation):
-        removed = await remove_connector(conn, client_id, state.clock(), rotation=rotation)
+        removed = await remove_client(conn, client_id, state.clock(), rotation=rotation)
     if not removed:
         raise HTTPException(status_code=404, detail=NO_SUCH_CONNECTOR)
     return Response(status_code=204)

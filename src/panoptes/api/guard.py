@@ -104,6 +104,8 @@ ROUTES: tuple[RouteRow, ...] = (
     RouteRow("exact", "/oauth/authorize", _GET, "oauth", _LISTENERS),
     RouteRow("exact", "/oauth/token", _POST, "oauth", _LISTENERS),
     RouteRow("exact", "/oauth/revoke", _POST, "oauth", _LISTENERS),
+    # Not found unless the owner lets clients register themselves.
+    RouteRow("exact", "/oauth/register", _POST, "oauth", _LISTENERS),
     # Signing in, as the consent page needs on the public listener, and the consent itself. Any
     # method, as under /api/, so that the hub's port answers exactly as before.
     RouteRow("exact", "/api/auth/state", None, "session", _LISTENERS),

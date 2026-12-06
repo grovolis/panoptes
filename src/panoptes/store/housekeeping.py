@@ -32,6 +32,7 @@ each is recorded, and here as well, so that a hub no program calls any more stil
 Programs' tokens go once they expire, a spent refresh token among them, since one past its expiry
 is refused before it could be taken for a reuse; authorisation codes go once unused past their
 minute, or a day after they were made, which is as long as a redeemed one is kept to tell a replay.
+A client that registered itself goes a day after it registered if nothing was granted to it.
 """
 
 import json
@@ -85,6 +86,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.audit import KEEP_MS as AUDIT_KEEP_MS
 from panoptes.store.model import UNPRICED, call_tokens
+from panoptes.store.oauth_clients import forget_unused
 from panoptes.store.oauth_codes import prunable as prunable_codes
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
@@ -128,6 +130,8 @@ class Pruned:
     grant_tokens: int = 0
     # Authorisation codes no longer of use, a redeemed one kept a day to be known for a replay.
     oauth_codes: int = 0
+    # Clients that registered themselves a day ago or more and were never granted anything.
+    oauth_clients: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -362,6 +366,9 @@ async def housekeep(
             _by_id(codes_rowid, select(codes_rowid).where(prunable_codes(now_ms)))
         )
     )
+    # Few, at most the cap of registrations, so in one transaction.
+    async with engine.begin() as conn:
+        pruned_clients = await forget_unused(conn, now_ms)
 
     result = Pruned(
         runs=pruned_runs,
@@ -381,13 +388,14 @@ async def housekeep(
         mcp_audit=pruned_audit,
         grant_tokens=pruned_tokens,
         oauth_codes=pruned_codes,
+        oauth_clients=pruned_clients,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
         "%d stories, %d bursts, %d judged slots of routines, %d calls by programs, %d expired "
-        "tokens of programs and %d authorisation codes.",
+        "tokens of programs, %d authorisation codes and %d unused registrations of clients.",
         *astuple(result),
     )
     return result

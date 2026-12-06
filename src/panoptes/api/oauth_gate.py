@@ -4,11 +4,12 @@ These endpoints are public: a browser arrives at `/oauth/authorize` before anyon
 and a client reaches the token and revocation endpoints with nothing but what OAuth itself checks.
 So no session and no CSRF token count here, and the gate only keeps them cheap to call: each is
 throttled per address, an IPv6 address by its /64 as sign-in's lockout counts it, and across each
-listener, sign-ins apart from tokens and revocations; and a form is read whole, within 4 KiB,
-before any route sees it.
+listener, sign-ins, registrations, and tokens with revocations each apart; and a body is read
+whole, within 4 KiB, before any route sees it.
 """
 
 from collections import OrderedDict, deque
+from typing import Literal
 
 from fastapi import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -32,13 +33,19 @@ WINDOW_MS = 60_000
 TOO_MANY = "Too many requests. Wait a moment and try again."
 TOO_LONG = "The request's address is too long."
 
+# What a request counts against across its listener: sign-ins, registrations, or the rest.
+type Budget = Literal["authorize", "register", "token"]
+_BUDGETS: tuple[Budget, ...] = ("authorize", "register", "token")
+_BUDGET_OF: dict[str, Budget] = {"/oauth/authorize": "authorize", "/oauth/register": "register"}
+
 
 class OAuthRates:
     """Requests in the last minute, by address and across each listener, in memory.
 
-    A listener's minute is kept twice, for authorisation requests and for the rest, so that
-    clients hammering the token endpoint cannot keep the owner from starting a sign-in, nor the
-    reverse; and each listener keeps its own, so that strangers flooding the public port cannot
+    A listener's minute is kept three times, for authorisation requests, for registrations and
+    for the rest, so that clients hammering the token endpoint cannot keep the owner from
+    starting a sign-in, strangers registering cannot keep either from working, nor the reverse;
+    and each listener keeps its own, so that strangers flooding the public port cannot
     keep the LAN's programs from renewing their access.
     """
 
@@ -55,9 +62,9 @@ class OAuthRates:
         self._most = most
         self._by_address: OrderedDict[str, deque[int]] = OrderedDict()
         self._all = {
-            (listener, kind): deque[int](maxlen=hub_wide)
+            (listener, budget): deque[int](maxlen=hub_wide)
             for listener in ("lan", "public")
-            for kind in (True, False)
+            for budget in _BUDGETS
         }
 
     def admit(
@@ -66,13 +73,13 @@ class OAuthRates:
         now_ms: int,
         *,
         listener: Audience = "public",
-        authorizing: bool = False,
+        budget: Budget = "token",
     ) -> int:
         """Count one request and return 0, or return how long until the address may ask again.
         A refused request is not counted, so that refusals cannot keep an address out."""
         key = f"{listener} {address}"
         calls = self._by_address.pop(key, None) or deque(maxlen=self._per_address)
-        hub = self._all[listener, authorizing]
+        hub = self._all[listener, budget]
         self._forget(calls, now_ms)
         self._forget(hub, now_ms)
         # Newest last, so that the addresses seen least lately go first when there are too many.
@@ -113,7 +120,7 @@ class OAuthGate:
             lockout_key(client_address(request)),
             state.clock(),
             listener=scope[LISTENER_KEY],
-            authorizing=scope["path"] == "/oauth/authorize",
+            budget=_BUDGET_OF.get(scope["path"], "token"),
         )
         if wait_ms:
             headers = {"retry-after": str(-(-wait_ms // 1000))}

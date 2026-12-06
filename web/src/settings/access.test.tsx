@@ -79,6 +79,8 @@ function listed(
   privacy = "standard",
   ended: Ended[] = [],
   clients: Connector[] = [],
+  registration = false,
+  registered: Connector[] = [],
 ) {
   return {
     body: {
@@ -86,6 +88,8 @@ function listed(
       ended,
       clients,
       callbacks: { claude: [CLAUDE_CALLBACK, CLAUDE_COM_CALLBACK] },
+      registration,
+      registered,
       privacy,
       expiries: [30, 90, 365],
     },
@@ -699,4 +703,141 @@ test("the hint names each of Claude's callbacks", async () => {
   expect(screen.getByLabelText("Signs in from")).toHaveAccessibleDescription(
     `Panoptes sends the browser back only to ${CLAUDE_CALLBACK} or ${CLAUDE_COM_CALLBACK}.`,
   );
+});
+
+const REGISTERED_ID = `registered-${"0123456789abcdef".repeat(2)}`;
+
+function registration() {
+  return screen.getByRole("region", { name: "Registration" });
+}
+
+test("registration is off until turned on, and the panel says what turning it on risks", async () => {
+  await openPage({ "GET /api/access": listed([]) });
+  expect(
+    within(registration()).getByText("Registration is off."),
+  ).toBeInTheDocument();
+  expect(
+    within(registration()).getByText(
+      /any program that reaches the public port/,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(registration()).queryByRole("list", { name: "Registered clients" }),
+  ).toBeNull();
+  expect(
+    within(registration()).getByRole("button", {
+      name: "Turn registration on",
+    }),
+  ).toBeInTheDocument();
+});
+
+test("turning registration on asks for the password first", async () => {
+  const api = await openPage({
+    "GET /api/access": listed([]),
+    "POST /api/access/registration": { body: { registration: true } },
+  });
+  press("Turn registration on");
+  press("Cancel");
+  expect(api.to("POST /api/access/registration")).toHaveLength(0);
+  press("Turn registration on");
+  const password =
+    within(registration()).getByLabelText<HTMLInputElement>("Password");
+  fireEvent.input(password, { target: { value: "the owner's password" } });
+  press("Turn on");
+  await within(registration()).findByText("Registration is on.");
+  expect(api.to("POST /api/access/registration")[0]?.body).toEqual({
+    on: true,
+    password: "the owner's password",
+  });
+  expect(password.value).toBe("");
+  expect(
+    within(registration()).getByRole("button", {
+      name: "Turn registration off",
+    }),
+  ).toHaveFocus();
+});
+
+test("turning registration off on a proxy session takes a code", async () => {
+  const api = await openPage(
+    {
+      "GET /api/access": listed([], "standard", [], [], true),
+      "POST /api/access/registration": { body: { registration: false } },
+    },
+    "proxy",
+  );
+  press("Turn registration off");
+  expect(
+    within(registration()).getByText(/ends nothing you allowed/),
+  ).toBeInTheDocument();
+  fireEvent.input(within(registration()).getByLabelText(FACTOR), {
+    target: { value: "123456" },
+  });
+  press("Turn off");
+  await within(registration()).findByText("Registration is off.");
+  expect(api.to("POST /api/access/registration")[0]?.body).toEqual({
+    on: false,
+    code: "123456",
+  });
+});
+
+test("a refused password leaves registration as it was and says why", async () => {
+  await openPage({
+    "GET /api/access": listed([]),
+    "POST /api/access/registration": {
+      status: 403,
+      body: { detail: "That password is not right." },
+    },
+  });
+  press("Turn registration on");
+  fireEvent.input(within(registration()).getByLabelText("Password"), {
+    target: { value: "wrong" },
+  });
+  press("Turn on");
+  await within(registration()).findByText("That password is not right.");
+  expect(
+    within(registration()).getByText("Registration is off."),
+  ).toBeInTheDocument();
+});
+
+test("registered clients are listed with the name they chose as text, and removed after asking", async () => {
+  const path = `DELETE /api/access/clients/${REGISTERED_ID}`;
+  const client = connector({
+    client_id: REGISTERED_ID,
+    name: "<b>Claude</b>",
+    redirect_uris: ["http://127.0.0.1:8123/callback"],
+  });
+  const api = await openPage({
+    "GET /api/access": [
+      listed([], "standard", [], [], true, [client]),
+      listed([], "standard", [], [], true, []),
+    ],
+    [path]: { status: 204 },
+  });
+  const list = within(registration()).getByRole("list", {
+    name: "Registered clients",
+  });
+  const rows = within(list).getAllByRole("listitem");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveTextContent("<b>Claude</b>");
+  expect(rows[0]?.querySelector("b")).toBeNull();
+  expect(rows[0]).toHaveTextContent(/named itself/);
+  expect(rows[0]).toHaveTextContent(REGISTERED_ID);
+  expect(rows[0]).toHaveTextContent("http://127.0.0.1:8123/callback");
+  expect(
+    within(rows[0] as HTMLElement).queryByRole("button", {
+      name: "Copy client ID",
+    }),
+  ).toBeNull();
+  press("Remove <b>Claude</b>");
+  press("Cancel");
+  expect(api.to(path)).toHaveLength(0);
+  press("Remove <b>Claude</b>");
+  press("Remove client");
+  const empty = await within(registration()).findByText(
+    "No client has registered itself.",
+  );
+  expect(api.to(path)).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(empty).toHaveFocus();
+  });
 });

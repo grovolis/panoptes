@@ -224,25 +224,29 @@ async def test_a_known_client_is_sent_back_only_to_its_loopback_callback_on_any_
 async def test_any_other_client_is_unknown(engine: AsyncEngine, client_id: str) -> None:
     assert await resolved(engine, client_id) is None
     async with engine.connect() as conn:
-        assert await admit_client(conn, client_id, CLAUDE_CALLBACK) is Refused.UNKNOWN_CLIENT
+        assert (
+            await admit_client(conn, client_id, CLAUDE_CALLBACK, now_ms=0) is Refused.UNKNOWN_CLIENT
+        )
         # Unknown before the redirect is looked at, so a wrong one says nothing more.
-        assert await admit_client(conn, client_id, "nonsense") is Refused.UNKNOWN_CLIENT
-        assert await admit_client(conn, client_id, None) is Refused.UNKNOWN_CLIENT
+        assert await admit_client(conn, client_id, "nonsense", now_ms=0) is Refused.UNKNOWN_CLIENT
+        assert await admit_client(conn, client_id, None, now_ms=0) is Refused.UNKNOWN_CLIENT
 
 
 async def test_a_known_client_is_admitted_only_with_a_redirect_it_may_use(
     engine: AsyncEngine,
 ) -> None:
     async with engine.connect() as conn:
-        assert await admit_client(conn, None, "http://127.0.0.1:3118/callback") is (
+        assert await admit_client(conn, None, "http://127.0.0.1:3118/callback", now_ms=0) is (
             Refused.UNKNOWN_CLIENT
         )
-        admitted = await admit_client(conn, CLAUDE_CODE, "http://localhost:3118/callback")
+        admitted = await admit_client(conn, CLAUDE_CODE, "http://localhost:3118/callback", now_ms=0)
         assert isinstance(admitted, Client)
         assert admitted.name == "Claude Code"
-        assert await admit_client(conn, CLAUDE_CODE, None) is Refused.BAD_REDIRECT
-        assert await admit_client(conn, CLAUDE_CODE, CLAUDE_CALLBACK) is Refused.BAD_REDIRECT
-        assert await admit_client(conn, CLAUDE_CODE, "h" * 10_000) is Refused.BAD_REDIRECT
+        assert await admit_client(conn, CLAUDE_CODE, None, now_ms=0) is Refused.BAD_REDIRECT
+        assert (
+            await admit_client(conn, CLAUDE_CODE, CLAUDE_CALLBACK, now_ms=0) is Refused.BAD_REDIRECT
+        )
+        assert await admit_client(conn, CLAUDE_CODE, "h" * 10_000, now_ms=0) is Refused.BAD_REDIRECT
 
 
 class Dialled(AssertionError):
@@ -298,7 +302,7 @@ async def test_resolving_a_client_fetches_nothing(
     ):
         async with engine.connect() as conn:
             await resolve_client(conn, client_id)
-            await admit_client(conn, client_id, "http://127.0.0.1:3118/callback")
+            await admit_client(conn, client_id, "http://127.0.0.1:3118/callback", now_ms=0)
     assert no_network == []
 
 
@@ -506,7 +510,7 @@ async def test_removing_a_connector_client_ends_its_grants_and_codes_and_no_othe
 
     r = await delete(owner_hub, f"/api/access/clients/{gone['client_id']}")
     assert r.status_code == 404
-    assert r.json() == {"detail": "There is no such connector."}
+    assert r.json() == {"detail": "There is no such client."}
 
 
 @pytest.mark.parametrize(
@@ -517,7 +521,7 @@ async def test_only_a_connector_client_the_owner_made_can_be_removed(
 ) -> None:
     r = await delete(owner_hub, f"/api/access/clients/{client_id}")
     assert r.status_code == 404
-    assert r.json() == {"detail": "There is no such connector."}
+    assert r.json() == {"detail": "There is no such client."}
 
 
 async def test_removing_needs_a_session(
@@ -573,8 +577,8 @@ async def test_a_client_of_no_known_shape_is_refused_without_touching_the_databa
     client_id: str,
 ) -> None:
     conn: Any = Untouchable()
-    assert await admit_client(conn, client_id, CLAUDE_CALLBACK) is Refused.UNKNOWN_CLIENT
-    assert await admit_client(conn, None, CLAUDE_CALLBACK) is Refused.UNKNOWN_CLIENT
+    assert await admit_client(conn, client_id, CLAUDE_CALLBACK, now_ms=0) is Refused.UNKNOWN_CLIENT
+    assert await admit_client(conn, None, CLAUDE_CALLBACK, now_ms=0) is Refused.UNKNOWN_CLIENT
     # A client known by its document is found without the database too.
-    known = await admit_client(conn, CLAUDE_CODE, "http://127.0.0.1:3118/callback")
+    known = await admit_client(conn, CLAUDE_CODE, "http://127.0.0.1:3118/callback", now_ms=0)
     assert isinstance(known, Client)

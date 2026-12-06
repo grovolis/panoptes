@@ -1,5 +1,6 @@
-"""The authorisation server's endpoints: authorisation, tokens and revocation (RFC 6749, 7636,
-7009, 8707 and 9207), for public clients with PKCE and nothing else.
+"""The authorisation server's endpoints: authorisation, tokens, revocation and, while the owner
+allows it, registration (RFC 6749, 7636, 7009, 7591, 8707 and 9207), for public clients with PKCE
+and nothing else.
 
 Each listener offers them only where its address is set, and names itself by that address as the
 issuer and its `/mcp` as the one resource, so that a grant asked for on one listener works only
@@ -19,7 +20,9 @@ from panoptes.auth.grants import Audience, Scope, UnknownScope, parse_scopes
 from panoptes.oauth.clients import Client, Refused, admit_client, resolve_client
 from panoptes.oauth.consent import CONSENT_COOKIE, LIFETIME_MS, Asking, Consents, new_request_id
 from panoptes.oauth.provider import Refusal, exchange_code, refresh, revoke_token
+from panoptes.oauth.registration import Registration, read_request, registration
 from panoptes.store.grants import Issued
+from panoptes.store.oauth_clients import register_client, registration_open
 
 router = APIRouter()
 
@@ -42,6 +45,12 @@ INVALID_CLIENT = Refusal("invalid_client", "The client is not one this hub knows
 INVALID_REQUEST = Refusal("invalid_request", MISSING)
 NOT_THIS_RESOURCE = Refusal("invalid_target", "The resource is not this listener's /mcp.")
 UNSUPPORTED = Refusal("unsupported_grant_type", "Only authorization_code and refresh_token.")
+FULL = Refusal(
+    "access_denied",
+    "This hub holds as many registered clients as it allows. Its owner can remove one in "
+    "Settings, Access.",
+    403,
+)
 
 
 def resource_of(origin: str) -> str:
@@ -104,7 +113,7 @@ async def authorize(request: Request) -> Response:
     # Before anything else, so that nothing is done for, or sent to, a client the hub does not
     # know or a callback it may not use: told to the owner instead.
     async with state.engine.connect() as conn:
-        admitted = await admit_client(conn, client_id, redirect_uri)
+        admitted = await admit_client(conn, client_id, redirect_uri, now_ms=state.clock())
     if isinstance(admitted, Refused) or redirect_uri is None:
         # A page for the owner, whose browser shows it as it stands.
         return PlainTextResponse(UNKNOWN_CLIENT, status_code=400, headers=_NO_STORE)
@@ -277,3 +286,40 @@ async def revoke(request: Request) -> Response:
     )
     # The same answer whether or not the token was this client's, or anything at all (RFC 7009).
     return Response(status_code=200, headers=_NO_STORE)
+
+
+@router.post("/oauth/register", include_in_schema=False)
+async def register(request: Request) -> Response:
+    origin = configured_origin(request)
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        on = await registration_open(conn)
+    # Not found while off, as on a hub that never offered it.
+    if origin is None or not on:
+        return _not_offered()
+    found = read_request(request.headers.get("content-type", ""), await request.body())
+    asked = registration(found) if isinstance(found, dict) else found
+    if not isinstance(asked, Registration):
+        return _refused(asked)
+    now_ms: int = state.clock()
+    async with state.engine.begin() as conn:
+        client = await register_client(
+            conn, name=asked.name, redirect_uris=asked.redirect_uris, now_ms=now_ms
+        )
+    if client is None:
+        return _refused(FULL)
+    # As RFC 7591 answers, with what was registered in place of what was asked, and no secret:
+    # the client is public, and inert until the owner allows it on the consent page.
+    return JSONResponse(
+        {
+            "client_id": client.client_id,
+            "client_id_issued_at": now_ms // 1000,
+            "client_name": client.name,
+            "redirect_uris": list(client.redirect_uris),
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        },
+        status_code=201,
+        headers=_NO_STORE,
+    )
