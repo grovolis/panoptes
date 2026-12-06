@@ -172,8 +172,10 @@ class Journey:
         """One pass of the hub's schedule, as the live sources hold them."""
         self.clock.now_ms = millis(self.ha.now) + MIN
 
-        async def once(engine: AsyncEngine, sources: Any) -> RunSummary:
-            return await run_once(engine, sources, now_ms=self.clock.now_ms, box=BOX)
+        async def once(engine: AsyncEngine, sources: Any, *, requested: bool = False) -> RunSummary:
+            return await run_once(
+                engine, sources, now_ms=self.clock.now_ms, box=BOX, requested=requested
+            )
 
         live = self.app.state.live_sources
         summary: RunSummary = await live.runs(once)(self.engine, live.opened)

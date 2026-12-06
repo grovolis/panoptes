@@ -153,8 +153,10 @@ class Journey:
     async def run(self) -> RunSummary:
         """One pass of the hub's schedule over the sources it holds open."""
 
-        async def once(engine: AsyncEngine, sources: Any) -> RunSummary:
-            return await run_once(engine, sources, now_ms=self.clock.now_ms, box=BOX)
+        async def once(engine: AsyncEngine, sources: Any, *, requested: bool = False) -> RunSummary:
+            return await run_once(
+                engine, sources, now_ms=self.clock.now_ms, box=BOX, requested=requested
+            )
 
         live = self.hub.state.live_sources
         summary: RunSummary = await live.runs(once)(self.engine, live.opened)
