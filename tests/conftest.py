@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from hypothesis import settings as hypothesis_settings
 from sqlalchemy import NullPool
+from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
@@ -31,6 +32,19 @@ from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.sources.docker import DockerSource
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
+
+
+# When a task holding a connection is cancelled, SQLAlchemy closes the connection gracefully in a
+# task of its own and also queues aiosqlite's immediate close, after which the worker thread ends.
+# If a test's loop then ends while the graceful close is still running, the loop cancels it once
+# and aiosqlite's close, in its `finally`, waits on that ended thread for ever. One hub's loop
+# never ends that way, so only the tests are affected; here a connection SQLAlchemy is throwing
+# away is always closed at once.
+async def _close_at_once(_connection: AsyncAdapt_aiosqlite_connection) -> None:
+    raise OSError("Closed at once in the tests.")
+
+
+AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _close_at_once  # type: ignore[method-assign]
 
 # The generated tests run on every `make test`, so the default is small and the same each time;
 # `HYPOTHESIS_PROFILE=deep` searches far wider, at random, when looking for gaps.
