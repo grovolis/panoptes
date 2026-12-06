@@ -28,7 +28,7 @@ A passkey belongs to the hostname it was made at, and works only there. One made
 
 The sign-in page offers a passkey only when one was made for the hostname you are visiting, so that it never leads with a button that cannot work. The account page lists every passkey, and marks each one made at another address with "Made at another address; it works there." Those stay until you remove them. Your password and code work wherever the hub is reached.
 
-On the public port a connector signs in through (see [docs/mcp.md](mcp.md#signing-in-through-oauth)), the host name is `PANOPTES_PUBLIC_URL`'s, so a passkey made at the hub's own address is not offered there, and the account page, where passkeys are made, is not served there. Allow a connector with your password and a code from your authenticator, or a recovery code.
+On the public port a connector signs in through (see [docs/mcp.md](mcp.md#signing-in-through-oauth)), the host name is `PANOPTES_PUBLIC_URL`'s, so a passkey made at the hub's own address is not offered there, and the account page, where passkeys are made, is not served there. Sign in there with your password and a code from your authenticator, or a recovery code; allowing the connector then asks for your password again.
 
 ### Adding a passkey
 
@@ -199,4 +199,4 @@ Keep this hostname to yourself, as you would the published port: anyone who reac
 
 ## Allowing an assistant
 
-When an assistant signs in through OAuth, Panoptes asks you on `/connect` whether to let it in, as [docs/mcp.md](mcp.md#signing-in-through-oauth) describes. The page needs you signed in, and you may sign in on it part way through, since the request waits in your browser for ten minutes. **Allow** confirms who you are again, as making a token does: your password, or on a session your proxy opened a code or a passkey. On the public port a proxy signs nobody in, so sign in there with your password and a code. Each grant made this way is listed on the Access page, where you revoke it; `reset-password`, `reset-2fa` and `panoptes restore` end it with every other grant, and delete every code not yet exchanged.
+When an assistant signs in through OAuth, Panoptes asks you on `/connect` whether to let it in, as [docs/mcp.md](mcp.md#signing-in-through-oauth) describes. The page needs you signed in, and you may sign in on it part way through, since the request waits in your browser for ten minutes. **Allow** confirms who you are again, as making a token does: your password, or on a session your proxy opened a code or a passkey. On the public port a proxy signs nobody in, so sign in there with your password and a code, and confirm with your password. Each grant made this way is listed on the Access page, where you revoke it; `reset-password`, `reset-2fa` and `panoptes restore` end it with every other grant, and delete every code not yet exchanged.

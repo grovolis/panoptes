@@ -1,8 +1,9 @@
 import type { RefObject } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { get } from "../auth/webauthn";
+import { get, passkeysWork } from "../auth/webauthn";
+import type { Via } from "./account";
 import { Button } from "../ui";
 import { SecretField, take } from "./channels";
 
@@ -73,4 +74,42 @@ export function FactorField(props: {
       )}
     </div>
   );
+}
+
+// What confirms the owner: the password, or on a session the proxy opened a
+// code or a passkey, read from its field as the request goes.
+export function useConfirmation(session: { via: Via; passkey: boolean }) {
+  const proxy = session.via === "proxy";
+  const password = useRef<HTMLInputElement>(null);
+  const code = useRef<HTMLInputElement>(null);
+  const [withPasskey, setWithPasskey] = useState(false);
+
+  async function confirmed(): Promise<object | null> {
+    if (proxy) return takeFactor(code, withPasskey);
+    return { password: take(password) };
+  }
+
+  // Called, not mounted as a component of its own, so that a render keeps the
+  // fields and what is typed in them.
+  function fields(action: string) {
+    return proxy ? (
+      <FactorField
+        inputRef={code}
+        withPasskey={withPasskey}
+        canPasskey={session.passkey && passkeysWork()}
+        action={action}
+        onSwitch={() => {
+          setWithPasskey(!withPasskey);
+        }}
+      />
+    ) : (
+      <SecretField
+        label="Password"
+        inputRef={password}
+        autocomplete="current-password"
+      />
+    );
+  }
+
+  return { confirmed, fields };
 }

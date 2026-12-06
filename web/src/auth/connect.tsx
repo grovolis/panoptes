@@ -3,13 +3,15 @@ import { useEffect, useId, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { AuthFrame, AuthNotice } from "../brand";
 import type { Via } from "../settings/account";
-import { useConfirmation } from "../settings/access";
+import { useConfirmation } from "../settings/factor";
 import { Button, SelectField, useAction } from "../ui";
 
 type Scope = "read" | "logs" | "act";
 type Privacy = "standard" | "strict";
 
 type Asked = {
+  // Sent back with the answer, so that it is for this request and no other.
+  id: string;
   client: {
     name: string;
     client_id: string;
@@ -71,12 +73,13 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
   function answer(allow: boolean) {
     if (busy || asked === null || typeof asked === "string") return;
     void run(async () => {
-      let body: object = { allow: false };
+      let body: object = { id: asked.id, allow: false };
       if (allow) {
         const confirmed = await confirmation.confirmed();
         // A cancelled passkey is the owner's own choice, so nothing is said.
         if (confirmed === null) return;
         body = {
+          id: asked.id,
           allow: true,
           scopes: [...(logs ? ["logs"] : []), ...(act ? ["act"] : [])],
           privacy,

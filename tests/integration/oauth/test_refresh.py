@@ -4,7 +4,6 @@ made through OAuth lasts 90 days idle and a year at most; and what clears codes 
 import asyncio
 import sqlite3
 from collections.abc import AsyncIterator, Mapping
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,17 +11,12 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
-from starlette.routing import Route
-from starlette.types import Receive, Scope, Send
 
 from accounts import Clock, Owner, sign_in
 from oauth_flow import CLAUDE_CODE, LAN, PUBLIC, Asking, code_for, exchange, refresh, tokens_for
-from panoptes.api.app import create_app
-from panoptes.api.public_app import create_public_app
 from panoptes.auth.grants import Scope as GrantScope
 from panoptes.auth.sessions import token_hash
 from panoptes.config import Settings
-from panoptes.crypto import SecretBox
 from panoptes.db.schema import grant_tokens, grants, oauth_clients, oauth_codes
 from panoptes.oauth.clients import CLAUDE_CALLBACKS
 from panoptes.restore import restore_copy
@@ -36,35 +30,6 @@ from panoptes.store.housekeeping import housekeep
 from panoptes.store.oauth_clients import create_connector, remove_connector
 
 DAY = 86_400_000
-
-
-class Program:
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        while (await receive()).get("more_body", False):
-            pass
-        await send({"type": "http.response.start", "status": 200, "headers": []})
-        await send({"type": "http.response.body", "body": b"{}"})
-
-
-@pytest.fixture
-def configured(settings: Settings, web_dir: Path) -> Settings:
-    return settings.model_copy(
-        update={"web_dir": web_dir, "public_url": PUBLIC, "lan_url": LAN, "public_port": 7268}
-    )
-
-
-@pytest.fixture
-def hub(configured: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock) -> FastAPI:
-    app = create_app(configured, engine, box=box, clock=clock)
-    app.router.routes.insert(0, Route("/mcp", Program(), methods=["POST"]))
-    return app
-
-
-@pytest.fixture
-def public(hub: FastAPI, configured: Settings) -> FastAPI:
-    app = create_public_app(hub.state, configured)
-    app.router.routes.insert(0, Route("/mcp", Program(), methods=["POST"]))
-    return app
 
 
 def client_of(app: FastAPI, peer: str) -> AsyncClient:
@@ -389,3 +354,16 @@ async def test_housekeeping_drops_expired_tokens_and_old_codes(
     async with engine.connect() as conn:
         clients = (await conn.execute(select(func.count()).select_from(oauth_clients))).scalar_one()
     assert clients == 0
+
+
+async def test_a_spent_refresh_token_past_its_expiry_is_unknown_not_reused(
+    owner: AsyncClient, programs: Programs, account: Owner, clock: Clock
+) -> None:
+    first = await fresh(owner, programs, account)
+    clock.advance(89 * DAY)
+    second = (await rotate(programs, first["refresh_token"])).json()
+    # The first, spent, ran out at 90 days, as housekeeping would have deleted it by then.
+    clock.advance(2 * DAY)
+    r = await rotate(programs, first["refresh_token"])
+    assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
+    assert (await rotate(programs, second["refresh_token"])).status_code == 200

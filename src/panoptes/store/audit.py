@@ -11,6 +11,27 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import mcp_audit
 
+# The record's tool names that are not tools: a read of a resource or a prompt, by its method, the
+# resource or prompt being its target; a grant a program ended itself; and the authorisation
+# server's steps, a code exchanged or presented again and a refresh.
+RESOURCE_IN_AUDIT = "resources/read"
+PROMPT_IN_AUDIT = "prompts/get"
+REVOKE = "revoke"
+OAUTH_TOKEN = "oauth/token"  # noqa: S105  (a path)
+OAUTH_REFRESH = "oauth/refresh"
+# The target of an exchange, which names no thing of the hub's: never the code itself.
+CODE = "code"
+# Why the authorisation server refused, ending the grant: a code presented again, and a refresh
+# token used again.
+REPLAYED = "replayed"
+REUSED = "reused"
+# The calls that say least of what a program did, which the record lets go first when it is full:
+# reads, and the hourly refresh of a connector. A read of logs is not among them: what a program
+# read of them is kept as long as its acts.
+READS = frozenset(
+    {"overview", "list_issues", "get", "doctor", RESOURCE_IN_AUDIT, PROMPT_IN_AUDIT, OAUTH_REFRESH}
+)
+
 KEEP_MS = 90 * 86_400_000
 MAX_ROWS = 10_000
 # Refusals and calls are kept apart, so that a flood of either never pushes out the other.

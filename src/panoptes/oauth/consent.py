@@ -18,10 +18,18 @@ LIFETIME_MS = 600_000
 MOST_OPEN = 20
 
 
+def new_request_id() -> str:
+    return secrets.token_urlsafe(16)
+
+
 @dataclass(frozen=True)
 class Asking:
     """A client's request, exactly as admitted at `/oauth/authorize`."""
 
+    # Public, unlike the handle: the page reads it with the request and sends it back with the
+    # owner's answer, so that an answer is only ever for the request the owner was shown, even if
+    # another request has replaced the cookie meanwhile.
+    id: str
     client_id: str
     redirect_uri: str
     challenge: str

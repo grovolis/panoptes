@@ -8,7 +8,6 @@ import {
 } from "preact/hooks";
 
 import { api } from "../api";
-import { passkeysWork } from "../auth/webauthn";
 import { clock, dateOf } from "../format";
 import {
   Button,
@@ -21,8 +20,8 @@ import {
   useAction,
 } from "../ui";
 import type { Via } from "./account";
-import { ConfirmBox, RowButton, SecretField, take } from "./channels";
-import { FactorField, takeFactor } from "./factor";
+import { ConfirmBox, RowButton } from "./channels";
+import { useConfirmation } from "./factor";
 
 type Scope = "read" | "logs" | "act";
 type Privacy = "standard" | "strict";
@@ -86,10 +85,26 @@ export function scopeWords(scopes: Scope[]): string {
   return `Reads summaries${logs ? " and logs" : ""}${acts ? ", and acts" : ""}`;
 }
 
+// The authorisation server's steps, in place of the hub's tool names.
+const SIGN_IN_STEPS: Record<string, string> = {
+  "oauth/token": "Signed in",
+  "oauth/refresh": "Access renewed",
+  revoke: "Access ended by the program",
+};
+
+const ENDED_BY: Record<string, string> = {
+  replayed: "Refused: a sign-in code was used again, so access ended",
+  reused: "Refused: a refresh token was used again, so access ended",
+};
+
 function outcomeWords(call: Call): string {
+  if (call.outcome === "refused" && call.error_code !== null) {
+    const ended = ENDED_BY[call.error_code];
+    if (ended !== undefined) return ended;
+  }
   switch (call.outcome) {
     case "ok":
-      return "Answered";
+      return SIGN_IN_STEPS[call.tool] ?? "Answered";
     case "refused":
       return call.error_code === null
         ? "Refused"
@@ -101,44 +116,6 @@ function outcomeWords(call: Call): string {
     case "failed":
       return "Failed";
   }
-}
-
-// What confirms the owner: the password, or on a session the proxy opened a
-// code or a passkey, read from its field as the request goes.
-export function useConfirmation(session: Session) {
-  const proxy = session.via === "proxy";
-  const password = useRef<HTMLInputElement>(null);
-  const code = useRef<HTMLInputElement>(null);
-  const [withPasskey, setWithPasskey] = useState(false);
-
-  async function confirmed(): Promise<object | null> {
-    if (proxy) return takeFactor(code, withPasskey);
-    return { password: take(password) };
-  }
-
-  // Called, not mounted as a component of its own, so that a render keeps the
-  // fields and what is typed in them.
-  function fields(action: string) {
-    return proxy ? (
-      <FactorField
-        inputRef={code}
-        withPasskey={withPasskey}
-        canPasskey={session.passkey && passkeysWork()}
-        action={action}
-        onSwitch={() => {
-          setWithPasskey(!withPasskey);
-        }}
-      />
-    ) : (
-      <SecretField
-        label="Password"
-        inputRef={password}
-        autocomplete="current-password"
-      />
-    );
-  }
-
-  return { confirmed, fields };
 }
 
 function MakeToken(props: {

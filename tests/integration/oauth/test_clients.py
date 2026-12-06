@@ -119,6 +119,7 @@ async def outstanding_code(conn: AsyncConnection, client_id: str, now_ms: int) -
             redirect_uri=CLAUDE_CALLBACK,
             challenge="c" * 43,
             resource="https://panoptes.example.test/mcp",
+            listener="public",
             scopes=["read"],
             privacy="standard",
             created_ms=now_ms,

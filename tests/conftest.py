@@ -40,6 +40,9 @@ hypothesis_settings.register_profile(
 hypothesis_settings.register_profile("deep", max_examples=5000, deadline=None, print_blob=True)
 hypothesis_settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
+# The OAuth tests' fixtures, kept apart since only they use them.
+pytest_plugins = ["oauth_fixtures"]
+
 
 @pytest.fixture(autouse=True)
 def _restore_umask() -> Iterator[None]:

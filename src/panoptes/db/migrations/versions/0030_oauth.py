@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("redirect_uri", sa.Text(), nullable=False),
         sa.Column("challenge", sa.Text(), nullable=False),
         sa.Column("resource", sa.Text(), nullable=False),
+        sa.Column("listener", sa.Text(), nullable=False),
         sa.Column("scopes", sa.JSON(), nullable=False),
         sa.Column("privacy", sa.Text(), nullable=False),
         sa.Column("grant_id", sa.Integer(), sa.ForeignKey("grants.id", ondelete="SET NULL")),

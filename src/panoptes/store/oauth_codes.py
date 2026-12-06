@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.auth.grants import Privacy, Scope
+from panoptes.auth.grants import Audience, Privacy, Scope
 from panoptes.auth.sessions import token_hash
 from panoptes.db.schema import oauth_codes
 
@@ -28,6 +28,9 @@ class Allowed:
     # The PKCE challenge, S256 of the client's verifier.
     challenge: str
     resource: str
+    # The listener it was allowed on, which its resource alone cannot tell where both listeners
+    # are published under one address.
+    listener: Audience
     scopes: frozenset[Scope]
     privacy: Privacy
 
@@ -53,6 +56,7 @@ async def store_code(conn: AsyncConnection, code: str, allowed: Allowed, now_ms:
             redirect_uri=allowed.redirect_uri,
             challenge=allowed.challenge,
             resource=allowed.resource,
+            listener=allowed.listener,
             scopes=sorted(allowed.scopes),
             privacy=allowed.privacy,
             created_ms=now_ms,
@@ -72,6 +76,7 @@ def _allowed(row: Any) -> Allowed:
         redirect_uri=row.redirect_uri,
         challenge=row.challenge,
         resource=row.resource,
+        listener=row.listener,
         scopes=frozenset(Scope(word) for word in row.scopes),
         privacy=row.privacy,
     )
@@ -85,14 +90,16 @@ async def redeem_code(
     redirect_uri: str,
     verifier: str,
     resource: str,
+    listener: Audience,
     now_ms: int,
 ) -> Redeemed | Replayed | None:
     """The code's allowance, marked redeemed, when every binding matches and it was never used.
 
-    A code redeemed before is a replay whatever else is sent with it, even by its own client
-    retrying an answer it lost. A code sent with the wrong client, redirect, resource or verifier
-    is refused and left as it was, so that a thief without the verifier cannot spend it before the
-    client does.
+    A code redeemed before is a replay when it comes with its client, redirect and verifier, even
+    from its own client retrying an answer it lost; without them it is refused as any unknown code
+    is, so that whoever only saw a used code cannot end the grant made with it. A code sent with
+    the wrong client, redirect, resource, listener or verifier is refused and left as it was, so
+    that a thief without the verifier cannot spend it before the client does.
     """
     found = token_hash(code)
     # A write that changes nothing, first, so that two exchanges of one code are serialised: the
@@ -103,15 +110,19 @@ async def redeem_code(
     row = (await conn.execute(select(oauth_codes).where(oauth_codes.c.hash == found))).first()
     if row is None:
         return None
-    if row.consumed_ms is not None:
-        return Replayed(row.grant_id)
     allowed = _allowed(row)
-    bound = (
-        row.expires_ms > now_ms
-        and allowed.client_id == client_id
+    holder = (
+        allowed.client_id == client_id
         and allowed.redirect_uri == redirect_uri
-        and allowed.resource == resource
         and hmac.compare_digest(allowed.challenge, s256(verifier))
+    )
+    if row.consumed_ms is not None:
+        return Replayed(row.grant_id) if holder else None
+    bound = (
+        holder
+        and row.expires_ms > now_ms
+        and allowed.resource == resource
+        and allowed.listener == listener
     )
     if not bound:
         return None

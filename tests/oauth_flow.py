@@ -13,9 +13,15 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from httpx import AsyncClient, Response
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Receive, Scope, Send
 
 from accounts import Owner, csrf_headers
+from panoptes.api.guard import LISTENER_KEY
+from panoptes.db.schema import grants
 
 LAN = "https://hub.example.test"
 PUBLIC = "https://panoptes.example.test"
@@ -91,8 +97,14 @@ async def consent(
     scopes: list[str] | None = None,
     privacy: str = "standard",
     password: str | None = None,
+    request_id: str | None = None,
 ) -> Response:
+    """The owner's answer to the request the page shows, by the id the page read with it."""
+    if request_id is None:
+        shown = await browser.get("/api/oauth/consent")
+        request_id = shown.json()["id"] if shown.status_code == 200 else "none-shown"
     body: dict[str, object] = {
+        "id": request_id,
         "allow": allow,
         "scopes": ["logs", "act"] if scopes is None else scopes,
         "privacy": privacy,
@@ -152,3 +164,42 @@ async def tokens_for(
     assert answered.status_code == 200, answered.text
     body: dict[str, object] = answered.json()
     return body
+
+
+class Program:
+    """Stands in for the MCP server, recording which grant on which listener reached it."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[int, str, frozenset[str]]] = []
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        while (await receive()).get("more_body", False):
+            pass
+        grant = scope["state"]["grant"]
+        self.seen.append((grant.id, scope[LISTENER_KEY], frozenset(grant.scopes)))
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+
+def client_of(app: FastAPI, base: str, peer: str = "198.51.100.7") -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app, client=(peer, 50000)), base_url=base)
+
+
+def bearer(token: object) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def count(engine: AsyncEngine, table: Any) -> int:
+    async with engine.connect() as conn:
+        return int((await conn.execute(select(func.count()).select_from(table))).scalar_one())
+
+
+async def grant_rows(engine: AsyncEngine) -> list[Any]:
+    async with engine.connect() as conn:
+        return list(await conn.execute(select(grants).order_by(grants.c.id)))
+
+
+def error_of(response: Response) -> dict[str, str]:
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].startswith(f"{CALLBACK}?")
+    return returned(response)

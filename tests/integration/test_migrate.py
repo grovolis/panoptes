@@ -1470,6 +1470,7 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             "redirect_uri",
             "challenge",
             "resource",
+            "listener",
             "scopes",
             "privacy",
             "grant_id",
@@ -1492,10 +1493,10 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             " ('h-oauth', 1, 'access', 99), ('h-owner', 2, 'owner', 99)"
         )
         conn.execute(
-            "INSERT INTO oauth_codes (hash, client_id, redirect_uri, challenge, resource, scopes,"
-            " privacy, grant_id, created_ms, expires_ms) VALUES ('c', 'connector-1',"
-            " 'https://x.example.test/cb', 'ch', 'https://p.example.test/mcp', '[\"read\"]',"
-            " 'standard', 1, 1, 61)"
+            "INSERT INTO oauth_codes (hash, client_id, redirect_uri, challenge, resource, listener,"
+            " scopes, privacy, grant_id, created_ms, expires_ms) VALUES ('c', 'connector-1',"
+            " 'https://x.example.test/cb', 'ch', 'https://p.example.test/mcp', 'public',"
+            " '[\"read\"]', 'standard', 1, 1, 61)"
         )
         # A code outlives the grant it made, without it, so that its replay is still known.
         conn.execute("DELETE FROM grant_tokens WHERE grant_id = 1")

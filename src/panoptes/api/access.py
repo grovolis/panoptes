@@ -11,9 +11,8 @@ from pydantic import BaseModel, Field, StringConstraints
 from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confirm_owner, session_of
 from panoptes.api.params import path_id
 from panoptes.auth.grants import Scope
-from panoptes.mcp.audit import READS
 from panoptes.oauth.clients import CLAUDE_CALLBACKS, connector_callback
-from panoptes.store.audit import Entry, recent, record
+from panoptes.store.audit import READS, REVOKE, Entry, recent, record
 from panoptes.store.grants import (
     MAX_NAME,
     Grant,
@@ -247,10 +246,6 @@ async def read_activity(grant_id: str, request: Request) -> JSONResponse:
     )
 
 
-# For the audit: a program ending its own grant, which no tool does.
-REVOKE_IN_AUDIT = "revoke"
-
-
 async def revoke_own_grant(request: Request) -> Response:
     """A program's way to end the grant whose token it holds, as `pan logout` does, so that
     signing out leaves no token in force. The grant gate has found the grant already, so this
@@ -266,7 +261,7 @@ async def revoke_own_grant(request: Request) -> Response:
                 conn,
                 Entry(
                     grant_id=grant.id,
-                    tool=REVOKE_IN_AUDIT,
+                    tool=REVOKE,
                     target=None,
                     result_bytes=None,
                     outcome="ok",

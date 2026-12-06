@@ -12,14 +12,26 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth.grants import Audience, Privacy, Scope, new_code
 from panoptes.oauth.clients import Client
 from panoptes.oauth.consent import Asking
+from panoptes.store.audit import (
+    CODE,
+    OAUTH_REFRESH,
+    OAUTH_TOKEN,
+    READS,
+    REPLAYED,
+    REUSED,
+    REVOKE,
+    Entry,
+    record,
+)
 from panoptes.store.grants import (
     Issued,
     RefreshRefused,
+    Reused,
     create_oauth_grant,
     grant_name,
     oauth_grant_of,
@@ -71,12 +83,38 @@ async def issue_code(
         redirect_uri=asking.redirect_uri,
         challenge=asking.challenge,
         resource=asking.resource,
+        listener=asking.audience,
         scopes=scopes | {Scope.READ},
         privacy=privacy,
     )
     async with engine.begin() as conn:
         await store_code(conn, code, allowed, now_ms)
     return code
+
+
+async def _record(
+    conn: AsyncConnection,
+    grant_id: int,
+    tool: str,
+    now_ms: int,
+    *,
+    target: str | None = None,
+    refused: str | None = None,
+) -> None:
+    # In the transaction of the step it records, so that a row says only what was committed.
+    await record(
+        conn,
+        Entry(
+            grant_id=grant_id,
+            tool=tool,
+            target=target,
+            result_bytes=None,
+            outcome="ok" if refused is None else "refused",
+            error_code=refused,
+            at_ms=now_ms,
+        ),
+        reads=READS,
+    )
 
 
 async def exchange_code(
@@ -99,18 +137,20 @@ async def exchange_code(
             redirect_uri=redirect_uri,
             verifier=verifier,
             resource=resource,
+            listener=audience,
             now_ms=now_ms,
         )
         if isinstance(redeemed, Replayed):
             # OAuth 2.1: the tokens a replayed code was exchanged for are revoked, since either
-            # the code was stolen or its client cannot tell what it already holds.
-            if redeemed.grant_id is not None and await revoke(
-                conn, redeemed.grant_id, now_ms, rotation=rotation
-            ):
+            # the code was stolen with its verifier or its client cannot tell what it already
+            # holds.
+            grant_id = redeemed.grant_id
+            if grant_id is not None and await revoke(conn, grant_id, now_ms, rotation=rotation):
+                await _record(conn, grant_id, OAUTH_TOKEN, now_ms, target=CODE, refused=REPLAYED)
                 logger.warning(
                     "An authorisation code was presented again, so grant %d, made with it, was "
                     "ended; its program signs in again.",
-                    redeemed.grant_id,
+                    grant_id,
                 )
             return INVALID_GRANT
         if redeemed is None:
@@ -126,6 +166,7 @@ async def exchange_code(
         )
         await link_code(conn, redeemed.hash, issued.grant.id)
         await touch_client(conn, client.client_id, now_ms)
+        await _record(conn, issued.grant.id, OAUTH_TOKEN, now_ms, target=CODE)
     return issued
 
 
@@ -151,12 +192,17 @@ async def refresh(
         )
         if isinstance(refreshed, Issued):
             await touch_client(conn, client.client_id, now_ms)
+            await _record(conn, refreshed.grant.id, OAUTH_REFRESH, now_ms)
             return refreshed
-    if refreshed is RefreshRefused.REUSED:
+        if isinstance(refreshed, Reused):
+            await _record(conn, refreshed.grant_id, OAUTH_REFRESH, now_ms, refused=REUSED)
+    if isinstance(refreshed, Reused):
         logger.warning(
-            "A refresh token already used was presented again, so the grant it belonged to was "
-            "ended; its program signs in again."
+            "A refresh token already used was presented again, so grant %d, which it belonged "
+            "to, was ended; its program signs in again.",
+            refreshed.grant_id,
         )
+        return INVALID_GRANT
     return INVALID_SCOPE if refreshed is RefreshRefused.WIDER else INVALID_GRANT
 
 
@@ -167,5 +213,9 @@ async def revoke_token(
     same whether or not there was one, so nothing is returned."""
     async with revoking(engine, data_dir) as (conn, rotation):
         grant = await oauth_grant_of(conn, token)
-        if grant is not None and grant.client_id == client.client_id:
-            await revoke(conn, grant.id, now_ms, rotation=rotation)
+        if (
+            grant is not None
+            and grant.client_id == client.client_id
+            and await revoke(conn, grant.id, now_ms, rotation=rotation)
+        ):
+            await _record(conn, grant.id, REVOKE, now_ms)

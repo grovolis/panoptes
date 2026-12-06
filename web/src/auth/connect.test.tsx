@@ -14,6 +14,7 @@ const FACTOR = "Code from your authenticator or a recovery code";
 function asked(overrides: Record<string, unknown> = {}) {
   return {
     body: {
+      id: "request-one",
       client: { name: "Claude Code", client_id: CLIENT_ID, kind: "document" },
       redirect_uri: CALLBACK,
       resource: "https://panoptes.example.test/mcp",
@@ -108,6 +109,7 @@ test("Allow sends what was ticked with the password, then goes back to the clien
   });
   const [sent] = api.to("POST /api/oauth/consent");
   expect(sent?.body).toEqual({
+    id: "request-one",
     allow: true,
     scopes: ["logs"],
     privacy: "standard",
@@ -129,7 +131,10 @@ test("Deny needs no password and goes back with the refusal", async () => {
   await vi.waitFor(() => {
     expect(go).toHaveBeenCalledWith(refused);
   });
-  expect(api.to("POST /api/oauth/consent")[0]?.body).toEqual({ allow: false });
+  expect(api.to("POST /api/oauth/consent")[0]?.body).toEqual({
+    id: "request-one",
+    allow: false,
+  });
 });
 
 test("a refused password is said, and the request stays to answer again", async () => {
@@ -182,4 +187,23 @@ test("the facts fall into one column on a phone", () => {
   expect(css).toMatch(
     /@media \(max-width: 479px\) \{\s*\.connect-facts \{\s*grid-template-columns: minmax\(0, 1fr\);/,
   );
+});
+
+test("an answer to a request replaced meanwhile is refused, and the page says to reload", async () => {
+  const go = vi.spyOn(away, "go").mockImplementation(() => undefined);
+  await openPage({
+    "GET /api/oauth/consent": asked(),
+    "POST /api/oauth/consent": {
+      status: 409,
+      body: { detail: "Another request to connect has reached this browser." },
+    },
+  });
+  await screen.findByText(/asks to reach this hub/);
+  press("Deny");
+  expect(
+    await screen.findByText(
+      "Another request to connect has reached this browser.",
+    ),
+  ).toBeVisible();
+  expect(go).not.toHaveBeenCalled();
 });

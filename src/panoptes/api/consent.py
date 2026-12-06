@@ -7,11 +7,12 @@ the app's other sensitive changes do. The client's name is its own, so it is sho
 its client id and kind, and the exact callback the browser is sent back to.
 """
 
+import hmac
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confirm_owner, session_of
 from panoptes.api.guard import LISTENER_KEY
@@ -29,9 +30,15 @@ NO_REQUEST = (
     "ten minutes, or its client was removed. Start again from the assistant."
 )
 WIDER = "Only what the assistant asked for can be allowed."
+REPLACED = (
+    "Another request to connect has reached this browser since this page was opened. Reload "
+    "the page to see it before you answer."
+)
 
 
 class Decision(BaseModel):
+    # The id the page read with the request it shows, so that the answer is for that request.
+    id: Annotated[str, StringConstraints(max_length=64)]
     allow: bool
     # What the owner ticked, of what was asked for; `read` goes with every grant.
     scopes: Annotated[list[Scope], Field(max_length=3)] = []
@@ -83,6 +90,7 @@ async def read_consent(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         privacy = (await get_model_settings(conn)).privacy
     shown: dict[str, Any] = {
+        "id": asking.id,
         "client": {"name": client.name, "client_id": client.client_id, "kind": client.kind},
         "redirect_uri": asking.redirect_uri,
         "resource": asking.resource,
@@ -100,6 +108,10 @@ async def decide(body: Decision, request: Request) -> JSONResponse:
     asking = _waiting(request)
     if asking is None:
         raise HTTPException(status_code=404, detail=NO_REQUEST)
+    if not hmac.compare_digest(body.id.encode(), asking.id.encode()):
+        # The cookie now holds another request than the page showed: the owner would be allowing
+        # something unseen. The one waiting stays, for the owner to read and answer.
+        raise HTTPException(status_code=409, detail=REPLACED)
     approved = frozenset(body.scopes) | {Scope.READ}
     if body.allow:
         if not approved <= asking.scopes | {Scope.READ}:

@@ -409,6 +409,57 @@ test("revoke all asks for the password and empties the list", async () => {
   expect(within(tokens()).queryAllByRole("listitem")).toHaveLength(0);
 });
 
+test("a sign-in's steps are told in words, a replay and a reuse as what ended it", async () => {
+  const at = (n: number) => MADE_AT + n * 60_000;
+  const step = (
+    tool: string,
+    outcome: string,
+    code: string | null,
+    n: number,
+  ) => ({
+    tool,
+    target: tool === "oauth/token" ? "code" : null,
+    outcome,
+    error_code: code,
+    result_bytes: null,
+    at_ms: at(n),
+  });
+  await openPage({
+    "GET /api/access": listed([
+      grant({
+        kind: "oauth",
+        name: "Claude Code",
+        client_id: "https://claude.ai/c",
+      }),
+    ]),
+    "GET /api/access/7/activity": {
+      body: {
+        calls: [
+          step("oauth/refresh", "refused", "reused", 4),
+          step("oauth/token", "refused", "replayed", 3),
+          step("revoke", "ok", null, 2),
+          step("oauth/refresh", "ok", null, 1),
+          step("oauth/token", "ok", null, 0),
+        ],
+      },
+    },
+  });
+  press("Activity of Claude Code");
+  const list = await screen.findByRole("list", {
+    name: "Recent calls of Claude Code",
+  });
+  const calls = within(list).getAllByRole("listitem");
+  expect(calls[0]).toHaveTextContent(
+    "Refused: a refresh token was used again, so access ended",
+  );
+  expect(calls[1]).toHaveTextContent(
+    "Refused: a sign-in code was used again, so access ended",
+  );
+  expect(calls[2]).toHaveTextContent("Access ended by the program");
+  expect(calls[3]).toHaveTextContent("Access renewed");
+  expect(calls[4]).toHaveTextContent("Signed in");
+});
+
 test("a token's activity lists its recent calls", async () => {
   await openPage({
     "GET /api/access": listed([grant()]),

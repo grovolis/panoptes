@@ -12,12 +12,12 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from panoptes.api.guard import LISTENER_KEY, NOT_FOUND, configured_origin
-from panoptes.auth.grants import Audience, UnknownScope, parse_scopes
+from panoptes.auth.grants import Audience, Scope, UnknownScope, parse_scopes
 from panoptes.oauth.clients import Client, Refused, admit_client, resolve_client
-from panoptes.oauth.consent import CONSENT_COOKIE, LIFETIME_MS, Asking, Consents
+from panoptes.oauth.consent import CONSENT_COOKIE, LIFETIME_MS, Asking, Consents, new_request_id
 from panoptes.oauth.provider import Refusal, exchange_code, refresh, revoke_token
 from panoptes.store.grants import Issued
 
@@ -52,6 +52,22 @@ def redirect_to(redirect_uri: str, params: Mapping[str, str | None]) -> str:
     """The client's callback with the response's parameters. A callback the hub accepts has no
     query of its own, so these are its whole query."""
     return f"{redirect_uri}?{urlencode({k: v for k, v in params.items() if v is not None})}"
+
+
+# RFC 6749: scope words joined by single spaces, the only shape a client sends.
+_SCOPE = re.compile(r"[a-z]+(?: [a-z]+)*")
+
+
+def _scopes(text: str) -> frozenset[Scope] | None:
+    """The scopes asked for, `read` among them, or None for a list this hub refuses."""
+    if text == "":
+        return frozenset({Scope.READ})
+    if len(text) > MAX_SCOPE or not _SCOPE.fullmatch(text):
+        return None
+    try:
+        return parse_scopes(text)
+    except UnknownScope:
+        return None
 
 
 def _not_offered() -> JSONResponse:
@@ -90,12 +106,12 @@ async def authorize(request: Request) -> Response:
     async with state.engine.connect() as conn:
         admitted = await admit_client(conn, client_id, redirect_uri)
     if isinstance(admitted, Refused) or redirect_uri is None:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "invalid_request", "error_description": UNKNOWN_CLIENT},
-        )
+        # A page for the owner, whose browser shows it as it stands.
+        return PlainTextResponse(UNKNOWN_CLIENT, status_code=400, headers=_NO_STORE)
     params = _pairs(query)
-    given_state = None if params is None else params.get("state")
+    # Sent back whatever else is wrong, so that the client can tell the answer is to its own
+    # request: unless it is itself given twice, or longer than any client sends.
+    given_state = _first(query, "state")
     if given_state is not None and len(given_state) > MAX_STATE:
         given_state = None
         params = None
@@ -114,17 +130,14 @@ async def authorize(request: Request) -> Response:
     resource = params.get("resource", resource_of(origin))
     if resource != resource_of(origin):
         return back("invalid_target")
-    scope = params.get("scope", "")
-    try:
-        if len(scope) > MAX_SCOPE:
-            raise UnknownScope
-        scopes = parse_scopes(scope)
-    except UnknownScope:
+    scopes = _scopes(params.get("scope", ""))
+    if scopes is None:
         return back("invalid_scope")
     listener: Audience = request.scope[LISTENER_KEY]
     consents: Consents = state.consents
     handle = consents.open(
         Asking(
+            id=new_request_id(),
             client_id=admitted.client_id,
             redirect_uri=redirect_uri,
             challenge=challenge,
@@ -230,9 +243,8 @@ async def token(request: Request) -> Response:
             refresh_token = form.get("refresh_token")
             if not refresh_token:
                 return _refused(INVALID_REQUEST)
-            try:
-                scopes = parse_scopes(form["scope"]) if "scope" in form else None
-            except UnknownScope:
+            scopes = _scopes(form["scope"]) if "scope" in form else None
+            if "scope" in form and scopes is None:
                 return _refused(Refusal("invalid_scope", "The scope asked for is not known."))
             answer = await refresh(
                 state.engine,

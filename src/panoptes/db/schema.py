@@ -963,10 +963,10 @@ oauth_clients = Table(
 )
 
 # Authorisation codes, by the hash of each, bound to what the owner allowed: the client, the exact
-# redirect, the PKCE challenge, the resource, the scopes and the privacy level. A code is used once,
-# within a minute; a used one keeps `consumed_ms` and the grant it made until it expires, so that a
-# replay is recognised and that grant ended. `client_id` is not a foreign key, since a client known
-# by its document has no row.
+# redirect, the PKCE challenge, the resource and listener, the scopes and the privacy level. A code
+# is used once, within a minute; a used one keeps `consumed_ms` and the grant it made for a day, so
+# that a replay is recognised and that grant ended. `client_id` is not a foreign key, since a client
+# known by its document has no row.
 oauth_codes = Table(
     "oauth_codes",
     metadata,
@@ -975,6 +975,9 @@ oauth_codes = Table(
     Column("redirect_uri", Text, nullable=False),
     Column("challenge", Text, nullable=False),
     Column("resource", Text, nullable=False),
+    # The listener the owner allowed it on, `lan` or `public`: the resource alone does not tell
+    # them apart where both are published under one address.
+    Column("listener", Text, nullable=False),
     Column("scopes", JSON, nullable=False),
     Column("privacy", Text, nullable=False),
     Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),

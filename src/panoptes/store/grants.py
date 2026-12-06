@@ -526,12 +526,18 @@ async def _issue(conn: AsyncConnection, grant: Grant, family: str, now_ms: int) 
 
 
 class RefreshRefused(StrEnum):
-    # The first two are answered alike, `invalid_grant`, so that a client learns nothing it could
-    # use; a scope wider than the grant's is `invalid_scope`, and spends nothing.
+    # Answered `invalid_grant`, as a reuse is, so that a client learns nothing it could use.
     UNKNOWN = "unknown"
-    # A spent one presented again: its family, and so its grant, has just been ended.
-    REUSED = "reused"
+    # A scope wider than the grant's is `invalid_scope`, and spends nothing.
     WIDER = "wider"
+
+
+@dataclass(frozen=True)
+class Reused:
+    """A spent refresh token presented again: its family, and so this grant, has just been
+    ended."""
+
+    grant_id: int
 
 
 async def refresh_grant(
@@ -543,7 +549,7 @@ async def refresh_grant(
     scopes: frozenset[Scope] | None,
     now_ms: int,
     rotation: Rotation,
-) -> Issued | RefreshRefused:
+) -> Issued | Reused | RefreshRefused:
     """Spend a refresh token for the next pair of its family, sliding the grant's idle expiry.
 
     A spent token is kept until its family ends, so that presenting it again, by a thief or by a
@@ -580,7 +586,7 @@ async def refresh_grant(
         return RefreshRefused.UNKNOWN
     if row.spent_ms is not None:
         await _end(conn, grants.c.id == grant.id, now_ms, rotation)
-        return RefreshRefused.REUSED
+        return Reused(grant.id)
     live = grant.revoked_ms is None and grant.expires_ms > now_ms
     idle_ok = grant.idle_expires_ms is None or grant.idle_expires_ms > now_ms
     if not (live and idle_ok):
