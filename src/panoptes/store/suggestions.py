@@ -8,8 +8,8 @@ from sqlalchemy import Row, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import proposal_submissions, sources, streams, suggestions
-from panoptes.store.grants import lock_live
+from panoptes.db.schema import grants, proposal_submissions, sources, streams, suggestions
+from panoptes.store.grants import live, lock_live
 
 DAY_MS = 86_400_000
 
@@ -42,6 +42,7 @@ WRONG_STATE_ACCEPT = "This suggestion has already been decided."
 WRONG_STATE_UNDO = "There is no decision on this suggestion to undo."
 NO_APPLIER = "Panoptes no longer knows how to apply this suggestion."
 UNDO_GONE = "This can no longer be undone."
+NOTHING_LEFT = "Undone, though nothing of it was left to take back: it had changed since."
 NOT_REOPENED = (
     "An assistant's proposal is not opened again once decided; ask the assistant for it again."
 )
@@ -118,7 +119,8 @@ class NotApplicable(Exception):
 # engine, or its writes would escape the rollback. `apply` returns JSON-serialisable data that is
 # enough for `undo`. A proposal that can no longer apply raises NotApplicable with a fixed
 # sentence for the owner; anything else is a server error and leaves the suggestion open. `undo`
-# runs long after `apply`, so it must cope with the subject having changed since.
+# runs long after `apply`, so it must cope with the subject having changed since; it may say
+# whether it reverted anything, False when nothing of the change was left to take back.
 class Applier(Protocol):
     async def apply(
         self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
@@ -126,7 +128,7 @@ class Applier(Protocol):
 
     async def undo(
         self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
-    ) -> None: ...
+    ) -> bool | None: ...
 
 
 # Each kind's module registers its applier here when it is imported.
@@ -346,12 +348,7 @@ async def offer_frozen(
     )
     if (still_open or 0) >= OPEN_PER_GRANT:
         return Submission(Submitted.OPEN_FULL)
-    today = await conn.scalar(
-        select(func.count())
-        .select_from(proposal_submissions)
-        .where(proposal_submissions.c.at_ms > now_ms - DAY_MS)
-    )
-    if (today or 0) >= SUBMISSIONS_PER_DAY:
+    if await _made_today(conn, now_ms) >= SUBMISSIONS_PER_DAY:
         return Submission(Submitted.DAY_FULL)
     made = await conn.execute(
         insert(suggestions)
@@ -379,7 +376,38 @@ async def offer_frozen(
     return Submission(Submitted.TAKEN, suggestion_id)
 
 
+async def count_refusal(
+    conn: AsyncConnection, kind: str, *, grant_id: int, now_ms: int
+) -> Submitted:
+    """Count a proposal refused for what only the hub could tell, as a submission of the day, so
+    that guesses of that kind are bounded with the rest; ENDED or DAY_FULL when not counted."""
+    if not await lock_live(conn, grant_id, now_ms):
+        return Submitted.ENDED
+    if await _made_today(conn, now_ms) >= SUBMISSIONS_PER_DAY:
+        return Submitted.DAY_FULL
+    await conn.execute(
+        insert(proposal_submissions).values(grant_id=grant_id, kind=kind, at_ms=now_ms)
+    )
+    return Submitted.TAKEN
+
+
+async def _made_today(conn: AsyncConnection, now_ms: int) -> int:
+    today = await conn.scalar(
+        select(func.count())
+        .select_from(proposal_submissions)
+        .where(proposal_submissions.c.at_ms > now_ms - DAY_MS)
+    )
+    return int(today or 0)
+
+
 async def tidy(conn: AsyncConnection, now_ms: int) -> None:
+    # A grant that ran out was never revoked, which would have expired these with it.
+    ended = select(grants.c.id).where(~live(now_ms))
+    await conn.execute(
+        update(suggestions)
+        .where(suggestions.c.status == Status.OPEN, suggestions.c.grant_id.in_(ended))
+        .values(status=Status.EXPIRED, decided_ms=now_ms, revision=_NEXT)
+    )
     await conn.execute(
         update(suggestions)
         .where(
@@ -612,8 +640,12 @@ async def _undo_proposal(conn: AsyncConnection, found: Suggestion, now_ms: int) 
         conn, found.id, Status.ACCEPTED, found.revision, status=Status.UNDONE, decided_ms=now_ms
     ):
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
-    await applier.undo(conn, found, found.applied, now_ms)
-    return Decided(Outcome.DONE, suggestion=await get(conn, found.id))
+    reverted = await applier.undo(conn, found, found.applied, now_ms)
+    return Decided(
+        Outcome.DONE,
+        NOTHING_LEFT if reverted is False else None,
+        suggestion=await get(conn, found.id),
+    )
 
 
 async def names(

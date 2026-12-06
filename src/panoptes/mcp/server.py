@@ -44,7 +44,7 @@ from mcp.types import (
     TextResourceContents,
     Tool,
 )
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.datastructures import MutableHeaders, State
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
@@ -471,19 +471,38 @@ async def _presented(model: Result, ctx: Presentation) -> CallToolResult:
     return await asyncio.to_thread(present, model, ctx)
 
 
+def _models_in(annotation: Any) -> list[type[BaseModel]]:
+    """The models an annotation holds, through unions, lists and `Annotated`."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [found for arg in get_args(annotation) for found in _models_in(arg)]
+
+
+def _field_path(model: type[BaseModel], loc: tuple[int | str, ...]) -> str | None:
+    """The dotted names of the fields a problem is at, as the arguments model declares them, or
+    None for one outside them. A union's tag and a list's index are passed over, so that only
+    names of the tool's own appear, never what the program sent."""
+    if not loc or not isinstance(loc[0], str) or loc[0] not in model.model_fields:
+        return None
+    path = [loc[0]]
+    models = _models_in(model.model_fields[loc[0]].annotation)
+    for part in loc[1:]:
+        holding = [m for m in models if isinstance(part, str) and part in m.model_fields]
+        if holding:
+            path.append(str(part))
+            models = [
+                found for m in holding for found in _models_in(m.model_fields[str(part)].annotation)
+            ]
+    return ".".join(path)
+
+
 def _bad_arguments(tool: ToolSpec, error: ValidationError) -> str:
-    declared = tool.arguments.model_fields
-    named = sorted(
-        {
-            str(problem["loc"][0])
-            for problem in error.errors(include_input=False, include_url=False)
-            if problem["loc"] and problem["loc"][0] in declared
-        }
-    )
-    undeclared = any(
-        not problem["loc"] or problem["loc"][0] not in declared
+    paths = [
+        _field_path(tool.arguments, tuple(problem["loc"]))
         for problem in error.errors(include_input=False, include_url=False)
-    )
+    ]
+    named = sorted({path for path in paths if path is not None})
+    undeclared = any(path is None for path in paths)
     said = [f"{', '.join(named)} {'is' if len(named) == 1 else 'are'} not valid"] if named else []
     if undeclared:
         said.append("it was given an argument it does not take")

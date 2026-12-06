@@ -15,6 +15,7 @@ from panoptes.store.suggestions import (
     APPLIERS,
     NO_APPLIER,
     NOT_REOPENED,
+    NOTHING_LEFT,
     WRONG_STATE_ACCEPT,
     WRONG_STATE_UNDO,
 )
@@ -291,3 +292,31 @@ async def test_an_assistant_s_dismissal_is_not_offered_an_undo(
     assert (r.json()["status"], r.json()["undoable"]) == ("dismissed", False)
     r = await act(signed_in, proposed, "undo", r.json()["revision"])
     assert (r.status_code, r.json()["detail"]) == (409, NOT_REOPENED)
+
+
+async def test_an_undo_that_reverted_nothing_says_so(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Nothing:
+        async def apply(self, *args: Any) -> dict[str, Any]:
+            return {"done": True}
+
+        async def undo(self, *args: Any) -> bool:
+            return False
+
+    monkeypatch.setitem(APPLIERS, "mcp_test", Nothing())
+    async with seed.engine.begin() as conn:
+        grant, _ = await create_token_grant(
+            conn,
+            name="Agent",
+            scopes=frozenset({Scope.READ, Scope.ACT}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=seed.now_ms + DAY,
+            now_ms=seed.now_ms,
+        )
+    proposed = await seed.suggestion(kind="mcp_test", key="p", grant_id=grant.id)
+    r = await act(signed_in, proposed, "accept")
+    assert "said" not in r.json()
+    r = await act(signed_in, proposed, "undo", r.json()["revision"])
+    assert (r.json()["status"], r.json()["said"]) == ("undone", NOTHING_LEFT)

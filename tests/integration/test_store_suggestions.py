@@ -969,3 +969,18 @@ async def test_tidy_forgets_submissions_only_long_after_the_caps_count_them(
     async with engine.begin() as conn:
         await store.tidy(conn, NOW + store.SUBMISSIONS_KEPT_MS + 1)
     assert await _submissions(engine) == 0
+
+
+async def test_tidy_expires_the_open_proposals_of_a_grant_that_ran_out(
+    engine: AsyncEngine,
+) -> None:
+    running_out = await _grant(engine, expires_ms=NOW + DAY)
+    lasting = await _grant(engine, "Lasting")
+    gone = await _frozen(engine, running_out, "a")
+    kept = await _frozen(engine, lasting, "b")
+    assert gone.suggestion_id is not None and kept.suggestion_id is not None
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW + DAY)
+    found = await _found(engine, gone.suggestion_id)
+    assert (found.status, found.decided_ms, found.revision) == (Status.EXPIRED, NOW + DAY, 1)
+    assert (await _found(engine, kept.suggestion_id)).status is Status.OPEN

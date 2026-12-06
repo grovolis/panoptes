@@ -517,7 +517,7 @@ test("an assistant's proposal names its grant and quotes its reason, as text", a
           kind: "mcp_settle",
           title: "Resolve issue 4 on app on nas",
           why: "Accepting resolves it, as Resolve on its page does.",
-          proposal: { issue_id: 4, text: "ERROR <b>disk</b> full" },
+          proposal: { issue_id: 4, title: "ERROR <b>disk</b> full" },
           proposed_by: {
             name: "<b>Laptop</b> agent",
             reason: "<img src=x>The disk was replaced.",
@@ -598,4 +598,35 @@ test("a proposal without a kept name is an assistant's, and Undo is offered only
   });
   expect(within(toast()).queryByRole("button", { name: "Undo" })).toBeNull();
   expect(fetched.to("POST /api/suggestions/1/dismiss")).toHaveLength(1);
+});
+
+test("an Undo the hub says reverted nothing tells the owner so", async () => {
+  const accepted = suggestion({
+    id: 5,
+    kind: "mcp_settle",
+    status: "accepted",
+    title: "Resolve issue 4",
+    decided_ms: Date.now() - HOUR,
+    revision: 3,
+  });
+  open({
+    "GET /api/suggestions": [
+      listing({ open: [], recent: [accepted] }),
+      listing({ open: [] }),
+    ],
+    "POST /api/suggestions/5/undo": {
+      body: suggestion({
+        id: 5,
+        kind: "mcp_settle",
+        status: "undone",
+        said: "Nothing of it was left to take back.",
+      }),
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Undo Resolve issue 4" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Nothing of it was left to take back.");
+  });
 });

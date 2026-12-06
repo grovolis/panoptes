@@ -53,7 +53,6 @@ from panoptes.mcp.registry import NoArguments, ToolCall, ToolSpec
 from panoptes.mcp.tools.read import Id, known
 from panoptes.pipeline.scheduler import Admission
 from panoptes.store import actions
-from panoptes.store import facts as facts_store
 from panoptes.store import suggestions as suggestions_store
 from panoptes.store.suggestions import OPEN_PER_GRANT, SUBMISSIONS_PER_DAY, Submitted
 from panoptes.triage import assess
@@ -285,31 +284,52 @@ def _proposal_target(args: Any) -> str | None:
     return None
 
 
+# What keys a proposal, apart from every other use of the secret key.
+PROPOSALS_LABEL = "mcp-proposals"
+
+
+def _proposal_key(call: ToolCall, change: BaseModel) -> str:
+    """The key of a proposal: the change as sent, keyed for the grant, so that the same change
+    sent again is the one card. Taken before any alias is turned back, since two changes that
+    name one host, by its alias and by a guess at its name, would otherwise be one card, and the
+    answer would say so."""
+    secret = call.state.box.derive(PROPOSALS_LABEL)
+    sent = change.model_dump_json()
+    message = f"{call.grant.id}:{call.grant.created_ms}:{sent}".encode()
+    return f"grant:{call.grant.id}:" + hmac.new(secret, message, hashlib.sha256).hexdigest()[:32]
+
+
 async def propose(call: ToolCall) -> Result:
     args = cast(ProposeArguments, call.arguments)
     redactor = call.presentation.redactor
-    # Kept as a note is: controls out, this grant's aliases turned back into names under Strict,
-    # then redacted with the hub's secrets. Never answered.
-    reason = redactor.redact(_named(strip_controls(args.reason).strip(), call))
     change = args.change
-    if isinstance(change, proposals.FactChange):
-        # Refused, not redacted, if it holds a secret, as the facts list refuses one.
-        text = _named(strip_controls(change.text), call)
-        # Beyond the facts list's own checks, every secret the hub holds, since a fact is sent to
-        # the model and an assistant may have read one in a log.
-        if redactor.redact(text) != text:
-            return Refusal(code="invalid", detail=facts_store.HOLDS_SECRET)
-        change = change.model_copy(update={"text": text})
-    elif isinstance(change, proposals.IgnoreRuleChange) and change.pattern is not None:
-        pattern = _named(strip_controls(change.pattern), call, re.escape)
+    kind = proposals.KINDS[change.kind]
+    if isinstance(change, proposals.IgnoreRuleChange) and change.pattern is not None:
+        pattern = strip_controls(change.pattern)
+        # Refused, since a rule cannot be kept redacted; and counted as a proposal of the day,
+        # since whether a guess is refused tells whether the hub holds it.
         if redactor.redact(pattern) != pattern:
+            async with call.state.engine.begin() as conn:
+                counted = await suggestions_store.count_refusal(
+                    conn, kind, grant_id=call.grant.id, now_ms=call.now_ms
+                )
+            if counted is Submitted.ENDED:
+                return Refusal(code="scope", detail=proposals.ENDED)
+            if counted is Submitted.DAY_FULL:
+                return Refusal(code="over_cap", detail=_DAY_FULL)
             return Refusal(code="invalid", detail=proposals.PATTERN_HOLDS_SECRET)
-        change = change.model_copy(update={"pattern": pattern})
+    author = proposals.Author(
+        grant=call.grant,
+        # Kept as a note is: controls out, this grant's aliases turned back into names under
+        # Strict, then redacted with the hub's secrets. Never answered.
+        reason=redactor.redact(_named(strip_controls(args.reason).strip(), call)),
+        key=_proposal_key(call, change),
+        redactor=redactor,
+        name_back=lambda text, escape: _named(text, call, escape),
+    )
     # Read apart from the write below, which takes the grant's row before it reads anything.
     async with call.state.engine.connect() as conn:
-        built = await proposals.build(
-            conn, change, grant=call.grant, reason=reason, box=call.state.box, now_ms=call.now_ms
-        )
+        built = await proposals.build(conn, change, author=author, now_ms=call.now_ms)
     if isinstance(built, proposals.Refused):
         return Refusal(code=built.code, detail=built.sentence)
     async with call.state.engine.begin() as conn:

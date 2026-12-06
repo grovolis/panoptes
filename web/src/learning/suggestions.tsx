@@ -29,7 +29,16 @@ type View = {
   // undone, is never opened again.
   undoable: boolean;
   proposed_by?: ProposedBy | null;
-  proposal?: { action?: unknown; text?: unknown; reason?: unknown };
+  // What the hub had to add to a decision, such as an Undo that found
+  // nothing left to take back.
+  said?: string;
+  proposal?: {
+    action?: unknown;
+    text?: unknown;
+    reason?: unknown;
+    title?: unknown;
+    pattern?: unknown;
+  };
   source: Ref | null;
   stream: Ref | null;
 };
@@ -144,7 +153,7 @@ export function Suggestions(props: {
 
   function undo(view: View) {
     void post(path(view.id, "undo"), view).then((undone) => {
-      if (undone !== null) toast("Undone.");
+      if (undone !== null) toast(undone.said ?? "Undone.");
       settle(undone !== null);
     });
   }
@@ -311,12 +320,21 @@ function ProposedLine(props: { by: ProposedBy | null; short?: boolean }) {
 }
 
 function quoted(view: View): string | null {
+  // What an assistant's proposal is about, in the words it will apply: a
+  // fact, a pattern, or the title of the issue it would settle or mute.
+  if (view.kind.startsWith("mcp_")) {
+    for (const said of [
+      view.proposal?.text,
+      view.proposal?.pattern,
+      view.proposal?.title,
+    ]) {
+      if (typeof said === "string" && said !== "") return said;
+    }
+    return null;
+  }
   const text = view.proposal?.text;
   if (typeof text !== "string") return null;
   if (view.kind === "fact" || view.kind === "upgrade") return text;
-  // What an assistant's proposal is about, in the words it will apply: a
-  // fact, a pattern, or the title of the issue it would settle or mute.
-  if (view.kind.startsWith("mcp_") && text !== "") return text;
   const action = view.proposal?.action;
   if (view.kind === "reflection" && (action === "add" || action === "remove"))
     return text;

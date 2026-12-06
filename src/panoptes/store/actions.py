@@ -208,15 +208,16 @@ async def set_stream_pin(
     return StreamPinned(change_id)
 
 
-async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
-    """Resolve a locked issue; whether it was open until now."""
+async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> Status | None:
+    """Resolve a locked issue; the status it had, or None when it was resolved already."""
     stored = await store.get_issue(conn, issue_id)
     if stored is None:
-        return False
+        return None
     resolved, transitions = resolve_by_owner(stored.state, now_ms=now_ms)
-    if transitions:
-        await store.update_issue(conn, issue_id, resolved)
-    return bool(transitions)
+    if not transitions:
+        return None
+    await store.update_issue(conn, issue_id, resolved)
+    return stored.state.status
 
 
 async def resolve(
@@ -229,9 +230,8 @@ async def resolve(
 ) -> bool:
     if not await _lock(conn, issue_id):
         return False
-    stored = await store.get_issue(conn, issue_id)
-    before = None if stored is None else stored.state.status
-    if await _resolve(conn, issue_id, now_ms):
+    before = await _resolve(conn, issue_id, now_ms)
+    if before is not None:
         # The status it had is kept, so that a reopen can put it back.
         await _event(
             conn,
@@ -440,18 +440,6 @@ async def reopen_if_latest(
     return True
 
 
-async def issues_by_proposal(conn: AsyncConnection, type_: str, proposal: int) -> list[int]:
-    """The issues an accepted suggestion wrote `type_` events on, by the events themselves."""
-    e = issue_events.c
-    rows = await conn.execute(
-        select(e.issue_id)
-        .where(e.type == type_, func.json_extract(e.detail, "$.proposal") == proposal)
-        .distinct()
-        .order_by(e.issue_id)
-    )
-    return list(rows.scalars())
-
-
 async def ignore(
     conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
 ) -> tuple[Ignored, int | None]:
@@ -490,7 +478,7 @@ async def ignore(
         ).scalar_one()
     # With the rule already there, an issue still open (one the owner reopened, or that a run
     # wrote just before the rule) is resolved all the same.
-    if await _resolve(conn, issue_id, now_ms) or existing is None:
+    if await _resolve(conn, issue_id, now_ms) is not None or existing is None:
         await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason))
     return Ignored.DONE, rule_id
 
@@ -526,7 +514,31 @@ async def add_rule(
     proposal: int | None = None,
 ) -> tuple[RuleView, int]:
     """Add a rule and resolve the open log issues it ignores, in one transaction; the rule and
-    how many issues it resolved.
+    how many issues it resolved."""
+    view, resolved = await add_rule_resolving(
+        conn,
+        kind=kind,
+        stream_id=stream_id,
+        value=value,
+        note=note,
+        now_ms=now_ms,
+        proposal=proposal,
+    )
+    return view, len(resolved)
+
+
+async def add_rule_resolving(
+    conn: AsyncConnection,
+    *,
+    kind: str,
+    stream_id: int | None,
+    value: str,
+    note: str | None,
+    now_ms: int,
+    proposal: int | None = None,
+) -> tuple[RuleView, list[int]]:
+    """Add a rule and resolve the open log issues it ignores, in one transaction; the rule and
+    the issues it resolved.
 
     A rule is also met at the next run, which stops counting what it ignores, but an issue
     already open would stay open with its count frozen. A pattern that is broader than the
@@ -536,13 +548,13 @@ async def add_rule(
     rule_id = await store.insert_rule(
         conn, kind=kind, stream_id=stream_id, value=value, note=note, now_ms=now_ms
     )
-    resolved = 0
+    resolved: list[int] = []
     # A stream rule without a stream is refused by the route; read here as every stream, it
     # would resolve every open log issue.
     if kind == "stream" and stream_id is not None:
-        resolved = await _resolve_matching(conn, stream_id, None, now_ms, rule_id, proposal)
+        resolved = await _resolve_matching(conn, stream_id, None, now_ms, proposal)
     elif kind == "regex":
-        resolved = await _resolve_matching(conn, stream_id, value, now_ms, rule_id, proposal)
+        resolved = await _resolve_matching(conn, stream_id, value, now_ms, proposal)
     view = _view((await conn.execute(_rules_query().where(ignore_rules.c.id == rule_id))).one())
     return view, resolved
 
@@ -552,11 +564,10 @@ async def _resolve_matching(
     stream_id: int | None,
     pattern: str | None,
     now_ms: int,
-    rule_id: int,
     proposal: int | None,
-) -> int:
+) -> list[int]:
     """Resolve the open log issues of a stream, or those a pattern finds in their title or any
-    stored sample (on the stream, or on any when `stream_id` is None); how many.
+    stored sample (on the stream, or on any when `stream_id` is None); which.
 
     An observation is never resolved by a rule: it says what a system did, not what it logged.
     The whole pass, reads and resolves and matching alike, has the one deadline of
@@ -569,7 +580,7 @@ async def _resolve_matching(
     if stream_id is not None:
         where.append(c.stream_id == stream_id)
     deadline = _monotonic() + patterns.RULE_BUDGET_S
-    resolved = 0
+    resolved: list[int] = []
     if pattern is None:
         rows = await conn.execute(
             select(c.id).where(*where).order_by(c.id).limit(store.MAX_OPEN_ISSUES)
@@ -577,12 +588,13 @@ async def _resolve_matching(
         for issue_id in list(rows.scalars()):
             if _monotonic() > deadline:
                 break
-            resolved += await _ignored(conn, issue_id, now_ms, rule_id, proposal)
+            if await _ignored(conn, issue_id, now_ms, proposal):
+                resolved.append(issue_id)
         return resolved
     try:
         compiled = patterns.compile_user_pattern(pattern)
     except patterns.PatternProblem:
-        return 0
+        return []
     last_id, looked_at = 0, 0
     while looked_at < MAX_RULE_ISSUES and _monotonic() <= deadline:
         chunk = list(
@@ -617,23 +629,20 @@ async def _resolve_matching(
                     found = False
                 if found:
                     break
-            if found:
-                resolved += await _ignored(conn, issue_id, now_ms, rule_id, proposal)
+            if found and await _ignored(conn, issue_id, now_ms, proposal):
+                resolved.append(issue_id)
     return resolved
 
 
-async def _ignored(
-    conn: AsyncConnection, issue_id: int, now_ms: int, rule_id: int, proposal: int | None
-) -> int:
-    stored = await store.get_issue(conn, issue_id)
-    before = None if stored is None else stored.state.status
-    if not await _resolve(conn, issue_id, now_ms):
-        return 0
-    # The rule and the status it had are kept, so that taking the rule back can reopen what it
-    # resolved, as it was.
-    detail = BY_OWNER | {"rule": rule_id, "from": str(before)} | _from(proposal)
+async def _ignored(conn: AsyncConnection, issue_id: int, now_ms: int, proposal: int | None) -> bool:
+    before = await _resolve(conn, issue_id, now_ms)
+    if before is None:
+        return False
+    # For a rule an accepted proposal added, the status it had, so that the proposal's Undo can
+    # reopen what the rule resolved, as it was.
+    detail = BY_OWNER | ({} if proposal is None else {"from": str(before), "proposal": proposal})
     await _event(conn, issue_id, now_ms, "ignored", detail)
-    return 1
+    return True
 
 
 async def delete_rule(conn: AsyncConnection, rule_id: int) -> bool:

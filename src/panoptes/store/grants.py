@@ -181,6 +181,11 @@ def grant_name(value: str) -> str | None:
     return name
 
 
+def live(now_ms: int) -> ColumnElement[bool]:
+    """Whether a grant still lets a program in at `now_ms`."""
+    return _live(now_ms)
+
+
 def _live(now_ms: int) -> ColumnElement[bool]:
     return (
         grants.c.revoked_ms.is_(None)

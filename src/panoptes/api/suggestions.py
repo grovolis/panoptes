@@ -101,7 +101,11 @@ async def _decide(
     # The row as the deciding transaction committed it. Not read again, since by now it could
     # show a later decision.
     async with request.app.state.engine.connect() as conn:
-        return JSONResponse((await _views(conn, [decided.suggestion]))[0])
+        view = (await _views(conn, [decided.suggestion]))[0]
+    # A decision made that has more to say, such as an Undo that found nothing left to revert.
+    if decided.sentence is not None:
+        view["said"] = decided.sentence
+    return JSONResponse(view)
 
 
 @router.post("/api/suggestions/{suggestion_id}/accept")

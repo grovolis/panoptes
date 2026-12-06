@@ -116,6 +116,8 @@ A note an assistant leaves on an issue, with the `act` scope, is redacted with t
 
 A preview of an assessment, which a token with `act` and `logs` can ask for, is sent to the model exactly as **Assess now** sends it, under the hub's level, whatever the token's; the verdict it answers is then shown under the token's level, with the token's aliases under Strict. On a Strict hub a preview only reads the numbered placeholders and adds none, so an issue holding an address or name that has never been numbered is refused and nothing is sent.
 
+A proposal a token with `act` makes is kept as a note is: its reason redacted with the hub's secrets, and a Strict token's own aliases of your hosts' and streams' names turned back into the names, in the reason, in a fact and, escaped, in a pattern. Under Strict, what the token is answered never depends on what an alias stands for: a proposal's length, its checks and whether it is the same as one already waiting are judged on what the token sent, and only what is kept for you has the names back. A fact you accept from a proposal is then one of your facts, sent to the model with the problems it concerns under the hub's level, as every fact is.
+
 What an assistant does with what it reads, and where its own provider sends it, is outside Panoptes. A Strict token is the way to keep addresses and names away from an assistant whose provider is in the cloud.
 
 ## Choosing
