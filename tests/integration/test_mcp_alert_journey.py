@@ -7,6 +7,7 @@ room, the waiting issue is triaged and queued as it would have been, and nothing
 muted or ignored until the owner accepts a proposal, which then settles the issue it names."""
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
@@ -44,6 +45,9 @@ FAILING = "ERROR the queue refused the connection"
 UNHEALTHY = "The container is unhealthy"
 # The model is unreachable while the waiting issue is first sent, and for each pass asked for.
 UNREACHABLE = Status(529)
+# Words found nowhere in Panoptes, put in everything the assistant writes, so that any of it
+# reaching the model can be told.
+SENTINELS = ("quillwort", "tamarisk", "zephyrine")
 NO_MODEL = "The model provider could not be reached (unreachable), so this run went on without it."
 
 
@@ -81,7 +85,9 @@ def verdict(topic: str, severity: str = "alert") -> dict[str, str]:
 
 class Schedule:
     """The hub's scheduler over real passes at the test's clock, whose sleep ends when the test
-    says the schedule's next pass is due."""
+    says the schedule's next pass is due. It calls `run_once` itself in place of the hub's
+    `LocalRuns`, whose passing on of `requested` `test_local_runs.py`'s
+    `test_a_pass_asked_for_is_told_so_through_to_run_once` holds."""
 
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
@@ -177,10 +183,13 @@ class Journey:
             )
             return {row.issue_id for row in rows}
 
-    async def ignore_rules(self) -> int:
+    async def rows(self, table: sa.Table) -> int:
         async with self.engine.connect() as conn:
-            found = await conn.execute(sa.select(sa.func.count()).select_from(schema.ignore_rules))
+            found = await conn.execute(sa.select(sa.func.count()).select_from(table))
             return int(found.scalar_one())
+
+    async def ignore_rules(self) -> int:
+        return await self.rows(schema.ignore_rules)
 
 
 @pytest.fixture
@@ -267,7 +276,8 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         provider.script(Verdicts([verdict("web")]))
         await schedule.next_pass()
         await journey.tick()
-        assert len(fake_webhook.posts) == 1
+        [first] = fake_webhook.posts
+        assert first.body["title"].startswith("web: ")
 
         # 2. At ten, `db` has been unhealthy for five minutes, another hard rule; its alert waits
         #    in the queue, held by the hour's cap.
@@ -278,6 +288,7 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         held = await journey.issue_titled(UNHEALTHY)
         assert (held.hard_rule, held.severity) == (True, "alert")
         assert (await journey.queued())[held.id] is not None
+        assert held.id not in await journey.alerted()
         assert len(fake_webhook.posts) == 1
 
         # 3. At fifteen, `app` logs an error while the model cannot be reached, so it waits for a
@@ -305,8 +316,9 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
             },
         )
         token = made["token"]
+        note = f"Looked at this one: {SENTINELS[0]}."
         for issue_id in (held.id, waiting.id):
-            await answer(mcp_app, token, "note_issue", id=issue_id, text="Looked at this one.")
+            await answer(mcp_app, token, "note_issue", id=issue_id, text=note)
             await answer(mcp_app, token, "acknowledge_issue", id=issue_id)
 
         #    Two passes asked for in a row, a little over a minute apart, in which `db`'s check
@@ -326,31 +338,49 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         assert (await journey.queued())[held.id] is not None
         assert (await journey.issue(waiting.id)).status == "untriaged"
 
-        #    An assessment's preview of the waiting issue, which the model calls an alert.
-        provider.script(Verdicts([verdict("app")]))
+        #    An assessment's preview of the waiting issue, which the model calls one to ignore,
+        #    unlike the triage that follows, so that a preview kept by mistake would show.
+        provider.script(Verdicts([verdict("app", "ignore")]))
         preview = await answer(mcp_app, token, "assess_issue", id=waiting.id)
-        assert preview["severity"] == "alert"
+        assert preview["severity"] == "ignore"
         assert (await journey.issue(waiting.id)).verdict is None
 
-        #    And proposals to settle the held issue, snooze the waiting one and ignore its stream.
-        reason = "This looks harmless to me."
-        changes = (
+        #    And proposals to settle the held issue, snooze the waiting one, ignore its stream,
+        #    keep quiet hours on it all day and add a fact about it.
+        reason = f"Nothing to worry about here: {SENTINELS[1]}."
+        every_day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+        changes: tuple[dict[str, Any], ...] = (
             {"kind": "settle", "issue_id": held.id},
             {"kind": "snooze", "issue_id": waiting.id, "minutes": 600},
             {"kind": "ignore_rule", "rule": "stream", "stream_id": waiting.stream_id},
+            {
+                "kind": "quiet_hours",
+                "stream_id": waiting.stream_id,
+                "days": every_day,
+                "start": "00:00",
+                "minutes": 1440,
+            },
+            {
+                "kind": "fact",
+                "stream_id": waiting.stream_id,
+                "text": f"The app's queue is the {SENTINELS[2]} broker, restarted each night.",
+            },
         )
         kept = [
             await answer(mcp_app, token, "propose", change=change, reason=reason)
             for change in changes
         ]
-        assert [k["kind"] for k in kept] == ["settle", "snooze", "ignore_rule"]
+        assert [k["kind"] for k in kept] == [change["kind"] for change in changes]
 
         async def nothing_settled_muted_or_ignored() -> None:
             assert (await journey.issue(held.id)).status != "resolved"
             assert (await journey.issue(waiting.id)).muted_until_ms is None
             assert await journey.ignore_rules() == 0
+            assert await journey.rows(schema.quiet_hours) == 0
+            assert await journey.rows(schema.facts) == 0
 
         await nothing_settled_muted_or_ignored()
+        await journey.tick()
         assert len(fake_webhook.posts) == 1
 
         # 5. The hold ends: the schedule's first pass once the hour has room. The schedule's
@@ -369,6 +399,7 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         assert held.id in await journey.alerted()
         assert len(fake_webhook.posts) == 2
         assert held.id not in await journey.queued()
+        assert fake_webhook.posts[1].body["message"].startswith("db on ")
         triaged = await journey.issue(waiting.id)
         assert (triaged.status, triaged.severity, triaged.verdict["by"]) == (
             "open",
@@ -377,6 +408,11 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         )
         assert waiting.id in await journey.queued()
         await nothing_settled_muted_or_ignored()
+        #    Nothing the assistant wrote reached the model, in triage or in the preview.
+        sent = json.dumps(
+            [r.json for r in provider.requests + provider.tidy_requests + provider.story_requests]
+        ).casefold()
+        assert all(word not in sent for word in SENTINELS)
 
         # 6. The owner accepts the proposal to settle, and only then is the issue resolved.
         listed = (await hub.get("/api/suggestions")).json()["open"]
@@ -388,6 +424,8 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         assert (await journey.issue(held.id)).status == "resolved"
         assert (await journey.issue(waiting.id)).muted_until_ms is None
         assert await journey.ignore_rules() == 0
+        assert await journey.rows(schema.quiet_hours) == 0
+        assert await journey.rows(schema.facts) == 0
 
         # 7. And `app`'s alert goes out once the next hour has room.
         journey.at(127)
@@ -396,5 +434,6 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         await journey.tick()
         assert waiting.id in await journey.alerted()
         assert len(fake_webhook.posts) == 3
+        assert fake_webhook.posts[2].body["message"].startswith("app on ")
     finally:
         await scheduler.stop()
