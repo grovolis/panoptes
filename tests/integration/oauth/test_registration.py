@@ -6,6 +6,7 @@ owner allowed."""
 import asyncio
 import json
 import re
+import sqlite3
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -33,8 +34,10 @@ from oauth_flow import (
     tokens_for,
 )
 from panoptes.db.schema import grants, oauth_clients
+from panoptes.restore import restore_copy
 from panoptes.store.grants import read_epoch
 from panoptes.store.housekeeping import housekeep
+from panoptes.store.oauth_clients import forget_unused, register_client, set_registration
 
 DAY = 86_400_000
 CALLBACK = "https://assistant.example.test/oauth/callback"
@@ -257,9 +260,13 @@ async def test_a_redirect_may_be_https_by_name_or_loopback_http_with_a_port(
         "https://assistant.example.test/cb",
         [1],
         [None],
-        [CALLBACK] * 6,
+        [f"https://assistant.example.test/cb{n}" for n in range(11)],
         ["http://assistant.example.test/cb"],
-        ["http://127.0.0.1/callback"],
+        ["http://127.0.0.1:8123/a%2Fb"],
+        ["http://127.0.0.1:8123/a%5cb"],
+        ["http://127.0.0.1:8123/a\x01b"],
+        ["http://127.0.0.1:8123/a\tb"],
+        ["https://assistant.example.test/a%2Fb"],
         ["http://127.0.0.1:0/callback"],
         ["http://127.0.0.1:65536/callback"],
         ["http://127.0.0.1:08123/callback"],
@@ -296,20 +303,8 @@ async def test_any_other_redirect_is_refused(
     assert await count(engine, oauth_clients) == 0
 
 
-@pytest.mark.parametrize(
-    "field",
-    [
-        "jwks_uri",
-        "jwks",
-        "logo_uri",
-        "client_uri",
-        "policy_uri",
-        "tos_uri",
-        "logo_uri#ja-Jpan-JP",
-        "policy_uri#en",
-    ],
-)
-async def test_metadata_that_would_need_a_fetch_is_refused_not_stored(
+@pytest.mark.parametrize("field", ["jwks_uri", "jwks"])
+async def test_keys_are_refused_not_stored(
     opened: AsyncClient, oauth_client: AsyncClient, engine: AsyncEngine, field: str
 ) -> None:
     value: object = {"keys": []} if field == "jwks" else "https://assistant.example.test/x"
@@ -317,6 +312,21 @@ async def test_metadata_that_would_need_a_fetch_is_refused_not_stored(
     assert r.status_code == 400 and r.json()["error"] == "invalid_client_metadata"
     assert "assistant.example.test/x" not in r.text
     assert await count(engine, oauth_clients) == 0
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["logo_uri", "client_uri", "policy_uri", "tos_uri", "logo_uri#ja-Jpan-JP", "policy_uri#en"],
+)
+async def test_the_addresses_of_pages_and_logos_are_dropped_never_kept_or_fetched(
+    opened: AsyncClient, oauth_client: AsyncClient, engine: AsyncEngine, field: str
+) -> None:
+    # Desktop clients send these as a matter of course; RFC 7591 lets the hub leave them out.
+    body = await registered(oauth_client, **{field: "https://assistant.example.test/x"})
+    assert field not in body and "assistant.example.test/x" not in json.dumps(body)
+    async with engine.connect() as conn:
+        row = (await conn.execute(select(oauth_clients))).one()
+    assert "assistant.example.test/x" not in repr(tuple(row))
 
 
 async def test_a_software_statement_is_refused(
@@ -335,7 +345,7 @@ async def test_a_software_statement_is_refused(
         {"token_endpoint_auth_method": "private_key_jwt"},
         {"token_endpoint_auth_method": ["none"]},
         {"grant_types": ["client_credentials"]},
-        {"grant_types": ["authorization_code", "implicit"]},
+        {"grant_types": ["implicit"]},
         {"grant_types": ["refresh_token"]},
         {"grant_types": []},
         {"grant_types": "authorization_code"},
@@ -347,6 +357,9 @@ async def test_a_software_statement_is_refused(
         {"client_name": "Bad\nname"},
         {"client_name": 7},
         {"client_name": "sk-ant-api03-" + "a" * 90},
+        {"client_name": "\u3164"},
+        {"client_name": "\u200b\u200b"},
+        {"client_name": "-- . --"},
     ],
 )
 async def test_metadata_the_hub_cannot_honour_is_refused(
@@ -679,3 +692,183 @@ async def test_a_registered_client_cannot_pass_for_a_connector(
     shown = (await oauth_owner.get("/api/oauth/consent")).json()
     assert shown["client"]["kind"] == "registered"
     assert not made["client_id"].startswith("connector-")
+
+
+async def test_grant_types_beyond_the_two_are_dropped_when_the_code_grant_is_asked_for(
+    opened: AsyncClient, oauth_client: AsyncClient
+) -> None:
+    body = await registered(
+        oauth_client, grant_types=["authorization_code", "implicit", "client_credentials"]
+    )
+    assert body["grant_types"] == ["authorization_code", "refresh_token"]
+
+
+async def test_up_to_ten_callbacks_are_registered_and_repeats_kept_once(
+    opened: AsyncClient, oauth_client: AsyncClient
+) -> None:
+    ten = [f"https://assistant.example.test/cb{n}" for n in range(10)]
+    assert (await registered(oauth_client, redirect_uris=ten))["redirect_uris"] == ten
+    twice = await registered(oauth_client, redirect_uris=[CALLBACK, LOOPBACK, CALLBACK])
+    assert twice["redirect_uris"] == [CALLBACK, LOOPBACK]
+
+
+async def test_a_loopback_callback_without_a_port_means_any_port_at_that_host_and_path(
+    opened: AsyncClient, oauth_owner: AsyncClient, oauth_client: AsyncClient
+) -> None:
+    made = await registered(oauth_client, redirect_uris=["http://127.0.0.1/callback"])
+    assert made["redirect_uris"] == ["http://127.0.0.1/callback"]
+    client_id = made["client_id"]
+    for right in ("http://127.0.0.1:1/callback", "http://127.0.0.1:50123/callback"):
+        r = await authorize(oauth_owner, Asking(client_id=client_id, redirect_uri=right))
+        assert r.status_code == 302, right
+    for wrong in (
+        "http://localhost:50123/callback",
+        "http://127.0.0.1:50123/callback/",
+        "http://127.0.0.1/callback",
+    ):
+        r = await authorize(oauth_owner, Asking(client_id=client_id, redirect_uri=wrong))
+        assert r.status_code == 400, wrong
+
+
+@pytest.mark.parametrize(
+    "taken", ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]
+)
+async def test_a_registered_client_may_not_take_claudes_callback(
+    opened: AsyncClient, oauth_client: AsyncClient, engine: AsyncEngine, taken: str
+) -> None:
+    r = await register(oauth_client, metadata(client_name="Claude", redirect_uris=[taken]))
+    assert r.status_code == 400 and r.json()["error"] == "invalid_redirect_uri"
+    assert await count(engine, oauth_clients) == 0
+
+
+async def test_a_registered_client_may_not_take_a_connectors_callback(
+    opened: AsyncClient, oauth_client: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    made = await opened.post(
+        "/api/access/clients",
+        json={
+            "name": "Other",
+            "callback": "other",
+            "redirect_uri": CALLBACK,
+            "password": account.password,
+        },
+        headers=await csrf_headers(opened),
+    )
+    assert made.status_code == 200, made.text
+    r = await register(oauth_client, metadata(redirect_uris=[LOOPBACK, CALLBACK]))
+    assert r.status_code == 400 and r.json()["error"] == "invalid_redirect_uri"
+    assert await count(engine, oauth_clients) == 1
+
+
+async def test_a_client_registers_on_the_hubs_own_port_too(
+    opened: AsyncClient, oauth_lan: AsyncClient
+) -> None:
+    assert REGISTERED.fullmatch((await registered(oauth_lan))["client_id"])
+
+
+async def test_get_is_not_allowed_whether_on_or_off(
+    lan_owner: AsyncClient, oauth_client: AsyncClient, account: Owner
+) -> None:
+    # The route is there either way; only a POST is told whether registration is on.
+    assert (await oauth_client.get("/oauth/register")).status_code == 405
+    assert (await switch(lan_owner, account, on=True)).status_code == 200
+    assert (await oauth_client.get("/oauth/register")).status_code == 405
+
+
+async def test_one_ipv6_network_is_one_address_to_the_limit(
+    opened: AsyncClient, oauth_public: FastAPI
+) -> None:
+    async with client_of(oauth_public, PUBLIC, "2001:db8:1:2::10") as one:
+        for _ in range(10):
+            assert (await register(one, {})).status_code == 400
+    async with client_of(oauth_public, PUBLIC, "2001:db8:1:2::99") as other:
+        assert (await register(other, {})).status_code == 429
+    async with client_of(oauth_public, PUBLIC, "2001:db8:1:3::10") as elsewhere:
+        assert (await register(elsewhere, {})).status_code == 400
+
+
+async def test_a_registration_waiting_on_its_code_is_not_unused(
+    opened: AsyncClient,
+    oauth_owner: AsyncClient,
+    oauth_client: AsyncClient,
+    account: Owner,
+    engine: AsyncEngine,
+    clock: Clock,
+) -> None:
+    client_id = (await registered(oauth_client, redirect_uris=[LOOPBACK]))["client_id"]
+    clock.advance(DAY - 30_000)
+    asking = Asking(client_id=client_id, redirect_uri=LOOPBACK)
+    code = await code_for(oauth_owner, account, asking)
+    clock.advance(30_000)
+    # Its day is up, but the code the owner just allowed is still good for half a minute.
+    async with engine.begin() as conn:
+        assert await forget_unused(conn, clock.now_ms) == 0
+    assert (await exchange(oauth_client, asking, code)).status_code == 200
+
+
+async def test_registering_with_the_switch_off_is_refused_in_the_inserts_own_transaction(
+    engine: AsyncEngine, clock: Clock
+) -> None:
+    async with engine.begin() as conn:
+        found = await register_client(
+            conn, name="x", redirect_uris=(CALLBACK,), now_ms=clock.now_ms
+        )
+    assert found == "off"
+    async with engine.begin() as conn:
+        await set_registration(conn, on=True)
+        made = await register_client(conn, name="x", redirect_uris=(CALLBACK,), now_ms=clock.now_ms)
+    assert not isinstance(made, str) and REGISTERED.fullmatch(made.client_id)
+
+
+async def test_discovery_leaves_registration_out_when_the_switch_cannot_be_read(
+    opened: AsyncClient, oauth_client: AsyncClient, break_database: Any
+) -> None:
+    break_database()
+    r = await oauth_client.get("/.well-known/oauth-authorization-server")
+    assert r.status_code == 200 and "registration_endpoint" not in r.json()
+
+
+async def test_a_registered_client_is_told_why_it_is_refused(
+    opened: AsyncClient,
+    oauth_owner: AsyncClient,
+    oauth_client: AsyncClient,
+    account: Owner,
+    clock: Clock,
+) -> None:
+    stale = (await registered(oauth_client))["client_id"]
+    clock.advance(DAY)
+    r = await authorize(oauth_owner, Asking(client_id=stale, redirect_uri=CALLBACK))
+    assert r.status_code == 400 and "a day" in r.text
+    fresh = (await registered(oauth_client))["client_id"]
+    asking = Asking(client_id=fresh, redirect_uri=CALLBACK)
+    assert (await authorize(oauth_owner, asking)).status_code == 302
+    assert (await switch(opened, account, on=False)).status_code == 200
+    page = await oauth_owner.get("/api/oauth/consent")
+    assert page.status_code == 404 and "Registration is off" in page.json()["detail"]
+    r = await authorize(oauth_owner, asking)
+    assert r.status_code == 400 and "Registration is off" in r.text
+
+
+async def test_a_restore_turns_registration_off_and_forgets_registered_clients(
+    opened: AsyncClient, oauth_client: AsyncClient, engine: AsyncEngine, settings: Any, clock: Clock
+) -> None:
+    await registered(oauth_client)
+    copy = settings.data_dir / "copy.db"
+    source = sqlite3.connect(settings.database_path)
+    target = sqlite3.connect(copy)
+    source.backup(target)
+    source.close()
+    target.close()
+    await engine.dispose()
+    restore_copy(settings, str(copy), now_ms=clock.now_ms)
+    restored = sqlite3.connect(settings.database_path)
+    try:
+        assert restored.execute("SELECT count(*) FROM oauth_clients").fetchone()[0] == 0
+        assert (
+            restored.execute(
+                "SELECT count(*) FROM settings WHERE key = 'oauth.registration'"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        restored.close()

@@ -17,10 +17,16 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from panoptes.api.guard import LISTENER_KEY, NOT_FOUND, configured_origin
 from panoptes.auth.grants import Audience, Scope, UnknownScope, parse_scopes
-from panoptes.oauth.clients import Client, Refused, admit_client, resolve_client
+from panoptes.oauth.clients import (
+    CLAUDE_CALLBACKS,
+    Client,
+    Refused,
+    admit_client,
+    resolve_client,
+)
 from panoptes.oauth.consent import CONSENT_COOKIE, LIFETIME_MS, Asking, Consents, new_request_id
 from panoptes.oauth.provider import Refusal, exchange_code, refresh, revoke_token
-from panoptes.oauth.registration import Registration, read_request, registration
+from panoptes.oauth.registration import BAD_REDIRECT, Registration, read_request, registration
 from panoptes.store.grants import Issued
 from panoptes.store.oauth_clients import register_client, registration_open
 
@@ -39,6 +45,21 @@ UNKNOWN_CLIENT = (
     "The program that sent you here is not one this hub knows, or asked to send you somewhere "
     "it may not. Nothing was done; check the connector's client id in Settings, Access."
 )
+REGISTRATION_OFF = (
+    "Registration is off, so a program that registered itself cannot be allowed anything new. "
+    "Nothing was done; turn registration on in Settings, Access, if you are connecting it."
+)
+RAN_OUT = (
+    "The program that sent you here registered itself more than a day ago and was never allowed "
+    "anything, so its registration has run out. Nothing was done; it can register again."
+)
+# What the owner is told when a client is refused before anything is done for it.
+REFUSED_PAGES = {
+    Refused.UNKNOWN_CLIENT: UNKNOWN_CLIENT,
+    Refused.BAD_REDIRECT: UNKNOWN_CLIENT,
+    Refused.REGISTRATION_OFF: REGISTRATION_OFF,
+    Refused.RAN_OUT: RAN_OUT,
+}
 NOT_A_FORM = "The request must be a form, with each parameter given once."
 MISSING = "A parameter the request needs is missing or not valid."
 INVALID_CLIENT = Refusal("invalid_client", "The client is not one this hub knows.", 401)
@@ -116,7 +137,8 @@ async def authorize(request: Request) -> Response:
         admitted = await admit_client(conn, client_id, redirect_uri, now_ms=state.clock())
     if isinstance(admitted, Refused) or redirect_uri is None:
         # A page for the owner, whose browser shows it as it stands.
-        return PlainTextResponse(UNKNOWN_CLIENT, status_code=400, headers=_NO_STORE)
+        page = REFUSED_PAGES[admitted] if isinstance(admitted, Refused) else UNKNOWN_CLIENT
+        return PlainTextResponse(page, status_code=400, headers=_NO_STORE)
     params = _pairs(query)
     # Sent back whatever else is wrong, so that the client can tell the answer is to its own
     # request: unless it is itself given twice, or longer than any client sends.
@@ -304,10 +326,20 @@ async def register(request: Request) -> Response:
     now_ms: int = state.clock()
     async with state.engine.begin() as conn:
         client = await register_client(
-            conn, name=asked.name, redirect_uris=asked.redirect_uris, now_ms=now_ms
+            conn,
+            name=asked.name,
+            redirect_uris=asked.redirect_uris,
+            now_ms=now_ms,
+            reserved=frozenset(CLAUDE_CALLBACKS),
         )
-    if client is None:
-        return _refused(FULL)
+    match client:
+        case "off":
+            # Turned off since the check above.
+            return _not_offered()
+        case "full":
+            return _refused(FULL)
+        case "taken":
+            return _refused(BAD_REDIRECT)
     # As RFC 7591 answers, with what was registered in place of what was asked, and no secret:
     # the client is public, and inert until the owner allows it on the consent page.
     return JSONResponse(

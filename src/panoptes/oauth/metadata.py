@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from panoptes.api.guard import NOT_FOUND, RESOURCE_DOCUMENT, SERVER_DOCUMENT, configured_origin
 from panoptes.auth.grants import Scope
@@ -78,6 +79,11 @@ async def authorization_server(request: Request) -> JSONResponse:
     origin = configured_origin(request)
     if origin is None:
         return _answer(None)
-    async with request.app.state.engine.connect() as conn:
-        registration = await registration_open(conn)
+    try:
+        async with request.app.state.engine.connect() as conn:
+            registration = await registration_open(conn)
+    except SQLAlchemyError:
+        # Said as off when the switch cannot be read, so that nobody is pointed at an endpoint
+        # the hub may not offer.
+        registration = False
     return _answer(server_document(origin, registration=registration))

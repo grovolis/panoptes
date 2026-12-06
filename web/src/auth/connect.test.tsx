@@ -207,3 +207,24 @@ test("an answer to a request replaced meanwhile is refused, and the page says to
   ).toBeVisible();
   expect(go).not.toHaveBeenCalled();
 });
+
+const WARNING =
+  "Anyone who can reach this hub could have registered this. Allow it only if you started this sign-in yourself, just now.";
+
+test("a client that registered itself comes with a warning, and no other kind does", async () => {
+  await openPage({
+    "GET /api/oauth/consent": asked({
+      client: {
+        name: "Claude",
+        client_id: `registered-${"0".repeat(32)}`,
+        kind: "registered",
+      },
+    }),
+  });
+  expect(screen.getByRole("note")).toHaveTextContent(WARNING);
+});
+
+test("a client known by its document or made as a connector has no such warning", async () => {
+  await openPage({ "GET /api/oauth/consent": asked() });
+  expect(screen.queryByText(WARNING)).toBeNull();
+});

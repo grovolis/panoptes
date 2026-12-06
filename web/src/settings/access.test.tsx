@@ -718,7 +718,7 @@ test("registration is off until turned on, and the panel says what turning it on
   ).toBeInTheDocument();
   expect(
     within(registration()).getByText(
-      /any program that reaches the public port/,
+      /any program that can reach either port where OAuth is offered/,
     ),
   ).toBeInTheDocument();
   expect(

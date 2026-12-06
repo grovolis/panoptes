@@ -24,6 +24,7 @@ from panoptes.db.migrate import known_revisions, stored_revision
 from panoptes.errors import StartupError
 from panoptes.preflight import LockHeld, take_hub_lock
 from panoptes.store.grants import EPOCH_KEY, Rotation, new_epoch
+from panoptes.store.oauth_clients import REGISTRATION_KEY
 from panoptes.store.pipeline import LEASE_KEY
 
 # The database and the files SQLite keeps beside it, which belong with it.
@@ -204,14 +205,18 @@ def _clear(incoming: Path, rotation: Rotation, now_ms: int) -> int:
                 "DELETE FROM suggestions WHERE status = 'open' AND grant_id IS NOT NULL"
             )
             connection.execute("DELETE FROM grant_tokens")
-            # Codes first, which refer to grants; connectors too, so that one removed after the
-            # copy was made does not come back with it.
+            # Codes first, which refer to grants; connector and registered clients too, so that one
+            # removed after the copy was made does not come back with it.
             for table in ("oauth_codes", "oauth_clients"):
                 if table in tables:
                     connection.execute(f"DELETE FROM {table}")  # noqa: S608  (a fixed name)
             connection.execute("DELETE FROM grants")
-        # Taken by a pass running as the copy was made, which is not running now.
-        connection.execute("DELETE FROM settings WHERE key = ?", (LEASE_KEY,))
+        # Taken by a pass running as the copy was made, which is not running now; and
+        # registration, off after a restore, so that a copy made while it was on does not open
+        # it again unseen.
+        connection.execute(
+            "DELETE FROM settings WHERE key IN (?, ?)", (LEASE_KEY, REGISTRATION_KEY)
+        )
         epoch = new_epoch()
         connection.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) "

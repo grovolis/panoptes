@@ -48,6 +48,7 @@ from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import read_state
 from panoptes.store.notify import channel_url, list_channels
+from panoptes.store.oauth_clients import list_registered, registration_open
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
 
@@ -415,7 +416,24 @@ async def _watched(
     async with engine.connect() as conn:
         checks += await _channels(conn, box)
         checks.append(await _heartbeat(conn, now_ms))
+        checks.append(await _registration(conn))
     return checks
+
+
+async def _registration(conn: AsyncConnection) -> Check:
+    # A warning while on, since then anyone who reaches the hub can register clients and fill
+    # its places; the owner turns it on only while connecting such a client.
+    name = "registration"
+    if not await registration_open(conn):
+        return Check(name, "ok", "Clients cannot register themselves.")
+    held = len(await list_registered(conn))
+    return Check(
+        name,
+        "warn",
+        f"Clients may register themselves; {held} are registered.",
+        "Turn registration off in Settings, Access, once the client you are connecting has "
+        "signed in; turning it off ends nothing you allowed.",
+    )
 
 
 async def _sources(engine: AsyncEngine, box: SecretBox, settings: Settings) -> list[Check]:

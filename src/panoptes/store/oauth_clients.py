@@ -98,12 +98,17 @@ async def set_registration(conn: AsyncConnection, *, on: bool) -> None:
 
 
 def _unused(now_ms: int) -> ColumnElement[bool]:
-    """A registered client past its day with no grant ever made through it."""
+    """A registered client past its day with no grant ever made through it, and no code the
+    owner allowed it still waiting to be exchanged."""
     made = exists().where(grants.c.client_id == oauth_clients.c.client_id)
+    waiting = exists().where(
+        (oauth_codes.c.client_id == oauth_clients.c.client_id) & (oauth_codes.c.expires_ms > now_ms)
+    )
     return (
         (oauth_clients.c.kind == "registered")
         & (oauth_clients.c.created_ms <= now_ms - UNUSED_MS)
         & ~made
+        & ~waiting
     )
 
 
@@ -112,12 +117,28 @@ async def forget_unused(conn: AsyncConnection, now_ms: int) -> int:
     return (await conn.execute(delete(oauth_clients).where(_unused(now_ms)))).rowcount
 
 
+type NotRegistered = Literal["off", "full", "taken"]
+
+
 async def register_client(
-    conn: AsyncConnection, *, name: str, redirect_uris: tuple[str, ...], now_ms: int
-) -> StoredClient | None:
-    """A registered client, under a new id, or None when as many are registered as allowed; the
-    name and the callbacks are checked already."""
+    conn: AsyncConnection,
+    *,
+    name: str,
+    redirect_uris: tuple[str, ...],
+    now_ms: int,
+    reserved: frozenset[str] = frozenset(),
+) -> StoredClient | NotRegistered:
+    """A registered client, under a new id; or why not: registration is off, as many are
+    registered as allowed, or a callback is `reserved` or a connector's, which a stranger's client
+    could otherwise use to pass for it. The name and the callbacks' shapes are checked already."""
+    # The delete takes the write lock first, so that the switch and the connectors read below
+    # cannot change before the insert commits.
     await forget_unused(conn, now_ms)
+    if not await registration_open(conn):
+        return "off"
+    taken = reserved | {uri for c in await list_connectors(conn) for uri in c.redirect_uris}
+    if taken & set(redirect_uris):
+        return "taken"
     held = (
         select(func.count())
         .select_from(oauth_clients)
@@ -137,7 +158,7 @@ async def register_client(
         insert(oauth_clients).from_select(list(values), chosen).returning(*_COLUMNS)
     )
     row = added.first()
-    return None if row is None else _client(row)
+    return "full" if row is None else _client(row)
 
 
 async def find_registered(

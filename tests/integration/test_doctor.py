@@ -41,6 +41,7 @@ from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import record_ping
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel
+from panoptes.store.oauth_clients import set_registration
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
 
@@ -155,6 +156,7 @@ async def test_all_ok_over_the_fakes(world: World) -> None:
         ("model triage and digest", "ok"),
         ("channel Phone", "ok"),
         ("heartbeat", "ok"),
+        ("registration", "ok"),
         ("free space", "ok"),
         ("database size", "ok"),
     ], doctor.render(checks)
@@ -510,7 +512,7 @@ def test_every_settings_page_a_fix_names_is_one_of_the_web_apps() -> None:
     # With string literals split over lines joined again.
     source = re.sub(r'"\n\s*"', "", Path(doctor.__file__).read_text())
     named = [source[at.end() :] for at in re.finditer("in Settings, ", source)]
-    assert len(named) == 6
+    assert len(named) == 7
     for rest in named:
         assert any(rest.startswith(title) for title in titles), rest[:40]
 
@@ -571,3 +573,16 @@ async def test_a_heartbeat_not_set_is_ok(settings: Settings, engine: AsyncEngine
         await check_key(conn, box)
     heartbeat = by_name(await doctor.run_checks(settings, now_ms=now_ms()))["heartbeat"]
     assert (heartbeat.status, heartbeat.summary) == ("ok", "Not set.")
+
+
+async def test_registration_left_on_is_a_warning_naming_the_access_page(
+    world: World, engine: AsyncEngine
+) -> None:
+    found = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))["registration"]
+    assert (found.status, found.summary) == ("ok", "Clients cannot register themselves.")
+    async with engine.begin() as conn:
+        await set_registration(conn, on=True)
+    found = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))["registration"]
+    assert found.status == "warn"
+    assert found.summary == "Clients may register themselves; 0 are registered."
+    assert found.fix is not None and "Settings, Access" in found.fix

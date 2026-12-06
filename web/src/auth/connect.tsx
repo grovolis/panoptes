@@ -136,6 +136,14 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           A program calling itself <strong>{asked.client.name}</strong> asks to
           reach this hub. It chose that name itself, so check the details below.
         </p>
+        {asked.client.kind === "registered" && (
+          // Any program that reached the hub while registration was on could
+          // be behind this, whatever name it chose.
+          <p class="notice" role="note">
+            Anyone who can reach this hub could have registered this. Allow it
+            only if you started this sign-in yourself, just now.
+          </p>
+        )}
         <dl class="connect-facts">
           <dt>Client ID</dt>
           <dd class="client-id">{asked.client.client_id}</dd>

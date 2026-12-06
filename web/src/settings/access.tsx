@@ -21,7 +21,9 @@ import {
 } from "../ui";
 import type { Via } from "./account";
 import { ConfirmBox, RowButton } from "./channels";
+import { type Connector, ConnectorRow, type Session } from "./clients";
 import { useConfirmation } from "./factor";
+import { Registration } from "./registration";
 
 type Scope = "read" | "logs" | "act";
 type Privacy = "standard" | "strict";
@@ -65,17 +67,6 @@ type Call = {
   result_bytes: number | null;
   at_ms: number;
 };
-
-// A client a cloud assistant signs in through; public, so its id is shown.
-type Connector = {
-  client_id: string;
-  name: string;
-  redirect_uris: string[];
-  created_ms: number;
-  last_used_ms: number | null;
-};
-
-type Session = { via: Via; passkey: boolean };
 
 const PRIVACY_WORDS: Record<Privacy, string> = {
   standard: "Standard",
@@ -556,91 +547,6 @@ function MakeConnector(props: {
   );
 }
 
-function ConnectorRow(props: {
-  client: Connector;
-  onRemoved: () => Promise<void>;
-  // A client that registered itself chose its own name, and has nothing to paste anywhere.
-  registered?: boolean;
-}) {
-  const { client } = props;
-  const registered = props.registered === true;
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const { busy, error, run } = useAction();
-
-  function close() {
-    setOpen(false);
-    trigger.current?.focus();
-  }
-
-  function remove() {
-    if (busy) return;
-    void run(async () => {
-      await api("DELETE", `/api/access/clients/${client.client_id}`);
-      await props.onRemoved();
-    });
-  }
-
-  return (
-    <li class="channel">
-      <div class="channel-head">
-        <span class="channel-name">{client.name}</span>
-      </div>
-      <p class="channel-meta muted">
-        {registered && <span>It named itself</span>}
-        <span>
-          Client ID <span class="mono client-id">{client.client_id}</span>
-        </span>
-        {client.redirect_uris.map((uri) => (
-          <span key={uri}>
-            Sends you back to <span class="mono client-id">{uri}</span>
-          </span>
-        ))}
-        <span>Made {dateOf(client.created_ms)}</span>
-        <span>
-          {client.last_used_ms === null
-            ? "Never used"
-            : `Last used ${clock(client.last_used_ms)}`}
-        </span>
-      </p>
-      <div class="actions">
-        {!registered && (
-          <CopyButton text={client.client_id} label="Copy client ID" />
-        )}
-        <RowButton
-          label={`Remove ${client.name}`}
-          expanded={open}
-          buttonRef={trigger}
-          onClick={() => {
-            if (open) close();
-            else setOpen(true);
-          }}
-        >
-          Remove
-        </RowButton>
-      </div>
-      {open && (
-        <ConfirmBox title={`Remove ${client.name}?`} onCancel={close}>
-          <p>
-            Every assistant signed in through it is refused from its next call,
-            and its client ID stops working.{" "}
-            {registered
-              ? "To connect again, it registers once more."
-              : "Add a new connector to connect again."}
-          </p>
-          <ErrorAlert message={error} />
-          <div class="actions">
-            <Button primary disabled={busy} onClick={remove}>
-              {registered ? "Remove client" : "Remove connector"}
-            </Button>
-            <Button onClick={close}>Cancel</Button>
-          </div>
-        </ConfirmBox>
-      )}
-    </li>
-  );
-}
-
 function Connectors(props: {
   session: Session;
   clients: Connector[];
@@ -719,117 +625,6 @@ function Connectors(props: {
             ? "Added. Copy its client ID into the connector's settings, then connect."
             : null}
         </p>
-      </div>
-    </Panel>
-  );
-}
-
-function Registration(props: {
-  session: Session;
-  on: boolean;
-  clients: Connector[];
-  onSwitched: (on: boolean) => void;
-  onRemoved: () => Promise<void>;
-  listPlace: RefObject<HTMLElement | null>;
-}) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const confirmation = useConfirmation(props.session);
-  const { busy, error, run } = useAction();
-  const next = !props.on;
-
-  function close() {
-    setOpen(false);
-    trigger.current?.focus();
-  }
-
-  function submit(event: Event) {
-    event.preventDefault();
-    if (busy) return;
-    void run(async () => {
-      const confirmed = await confirmation.confirmed();
-      if (confirmed === null) return;
-      const answer = await api<{ registration: boolean }>(
-        "POST",
-        "/api/access/registration",
-        { on: next, ...confirmed },
-      );
-      props.onSwitched(answer.registration);
-      close();
-    });
-  }
-
-  return (
-    <Panel title="Registration">
-      <div class="body stack">
-        <p class="muted">
-          Lets a program Panoptes does not know register itself as a client, for
-          an assistant that cannot use a connector or a token. While it is on,
-          any program that reaches the public port can register, up to 20 at a
-          time; none can reach the hub until you allow it on the page it sends
-          you to. Turn it on to connect such an assistant, then off again.
-        </p>
-        <p>{props.on ? "Registration is on." : "Registration is off."}</p>
-        {props.clients.length === 0 ? (
-          <p
-            class="muted"
-            tabIndex={-1}
-            ref={props.listPlace as Ref<HTMLParagraphElement>}
-          >
-            No client has registered itself.
-          </p>
-        ) : (
-          <ul
-            class="channels"
-            aria-label="Registered clients"
-            tabIndex={-1}
-            ref={props.listPlace as Ref<HTMLUListElement>}
-          >
-            {props.clients.map((client) => (
-              <ConnectorRow
-                key={client.client_id}
-                client={client}
-                registered
-                onRemoved={props.onRemoved}
-              />
-            ))}
-          </ul>
-        )}
-        <div class="actions">
-          <RowButton
-            label={next ? "Turn registration on" : "Turn registration off"}
-            expanded={open}
-            buttonRef={trigger}
-            onClick={() => {
-              if (open) close();
-              else setOpen(true);
-            }}
-          >
-            {next ? "Turn registration on" : "Turn registration off"}
-          </RowButton>
-        </div>
-        {open && (
-          <ConfirmBox
-            title={next ? "Turn registration on?" : "Turn registration off?"}
-            onCancel={close}
-          >
-            <form class="stack" onSubmit={submit}>
-              <p>
-                {next
-                  ? "Programs may then register themselves until you turn it off. Unused registrations go after a day."
-                  : "This ends nothing you allowed. No program can register, and no registered client can be allowed again, until you turn it back on."}
-              </p>
-              {confirmation.fields(next ? "Turn on" : "Turn off")}
-              <ErrorAlert message={error} />
-              <div class="actions">
-                <Button type="submit" primary disabled={busy}>
-                  {next ? "Turn on" : "Turn off"}
-                </Button>
-                <Button onClick={close}>Cancel</Button>
-              </div>
-            </form>
-          </ConfirmBox>
-        )}
       </div>
     </Panel>
   );

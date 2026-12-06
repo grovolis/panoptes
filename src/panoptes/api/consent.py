@@ -30,6 +30,17 @@ NO_REQUEST = (
     "ten minutes, or its client was removed. Start again from the assistant."
 )
 WIDER = "Only what the assistant asked for can be allowed."
+# A registered client refused once the page was open: said as such, since nothing else is wrong.
+REGISTERED_REFUSED = {
+    Refused.REGISTRATION_OFF: (
+        "Registration is off, so a program that registered itself cannot be allowed anything "
+        "new. Turn it on in Settings, Access, then start again from the assistant."
+    ),
+    Refused.RAN_OUT: (
+        "This program registered itself more than a day ago and was never allowed anything, so "
+        "its registration has run out. Start again from the assistant."
+    ),
+}
 REPLACED = (
     "Another request to connect has reached this browser since this page was opened. Reload "
     "the page to see it before you answer."
@@ -64,20 +75,24 @@ def _waiting(request: Request) -> Asking | None:
     return asking
 
 
-async def _client(request: Request, asking: Asking) -> Client | None:
+async def _client(request: Request, asking: Asking) -> Client | Refused:
     # Looked up again each time, so that a connector removed while the owner reads the page cannot
     # be allowed, nor a registered client once registration is turned off.
     async with request.app.state.engine.connect() as conn:
         admitted = await admit_client(
             conn, asking.client_id, asking.redirect_uri, now_ms=request.app.state.clock()
         )
-    return None if isinstance(admitted, Refused) else admitted
+    return admitted
 
 
-def _gone(request: Request) -> HTTPException:
+def _refusal(refused: Refused) -> HTTPException:
+    return HTTPException(status_code=404, detail=REGISTERED_REFUSED.get(refused, NO_REQUEST))
+
+
+def _gone(request: Request, refused: Refused) -> HTTPException:
     consents: Consents = request.app.state.consents
     consents.take(_handle(request), request.app.state.clock())
-    return HTTPException(status_code=404, detail=NO_REQUEST)
+    return _refusal(refused)
 
 
 @router.get("/api/oauth/consent")
@@ -87,8 +102,8 @@ async def read_consent(request: Request) -> JSONResponse:
     if asking is None:
         raise HTTPException(status_code=404, detail=NO_REQUEST)
     client = await _client(request, asking)
-    if client is None:
-        raise _gone(request)
+    if isinstance(client, Refused):
+        raise _gone(request, client)
     async with request.app.state.engine.connect() as conn:
         privacy = (await get_model_settings(conn)).privacy
     shown: dict[str, Any] = {
@@ -126,8 +141,9 @@ async def decide(body: Decision, request: Request) -> JSONResponse:
     # Taken only now, so that each request is decided once, however many answers race.
     if consents.take(_handle(request), now_ms) is None:
         raise HTTPException(status_code=404, detail=NO_REQUEST)
-    if await _client(request, asking) is None:
-        raise HTTPException(status_code=404, detail=NO_REQUEST)
+    client = await _client(request, asking)
+    if isinstance(client, Refused):
+        raise _refusal(client)
     params: dict[str, str | None]
     if body.allow:
         code = await issue_code(

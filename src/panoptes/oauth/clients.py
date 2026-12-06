@@ -113,8 +113,8 @@ async def resolve_client(conn: AsyncConnection, client_id: str) -> Client | None
 def _stored(stored: StoredClient) -> Client:
     if stored.kind != "registered":
         return Client(stored.client_id, stored.kind, stored.name, stored.redirect_uris)
-    # A registered loopback callback names the port its client listened on then; as for a native
-    # client known by its document, any port is accepted at that host and path (RFC 8252).
+    # A registered loopback callback names the port its client listened on then, or none; as for a
+    # native client known by its document, any port is accepted at that host and path (RFC 8252).
     loopbacks = tuple(
         _loopback((found["host"],), found["path"])
         for found in map(_LOOPBACK.fullmatch, stored.redirect_uris)
@@ -125,10 +125,13 @@ def _stored(stored: StoredClient) -> Client:
 
 
 class Refused(StrEnum):
-    # Neither is sent back to the client's redirect: OAuth tells the owner, not a redirect it
-    # cannot trust, when the client or its redirect is wrong.
+    # None is sent back to the client's redirect: OAuth tells the owner, not a redirect it cannot
+    # trust, when the client or its redirect is wrong.
     UNKNOWN_CLIENT = "unknown_client"
     BAD_REDIRECT = "bad_redirect"
+    # A registered client, while registration is off, or never allowed anything in its first day.
+    REGISTRATION_OFF = "registration_off"
+    RAN_OUT = "ran_out"
 
 
 async def admit_client(
@@ -143,9 +146,10 @@ async def admit_client(
     """
     client = None if client_id is None else await resolve_client(conn, client_id)
     if client is not None and client.kind == "registered":
-        usable = await find_registered(conn, client.client_id, now_ms=now_ms)
-        if usable is None or not await registration_open(conn):
-            client = None
+        if not await registration_open(conn):
+            return Refused.REGISTRATION_OFF
+        if await find_registered(conn, client.client_id, now_ms=now_ms) is None:
+            return Refused.RAN_OUT
     if client is None:
         return Refused.UNKNOWN_CLIENT
     if redirect_uri is None or not client.accepts(redirect_uri):
@@ -207,21 +211,28 @@ def connector_callback(given: str) -> str | None:
 # A loopback callback as a registered client may give it: plain http to this machine by the name
 # or address native clients use, an explicit port and a path.
 _LOOPBACK = re.compile(
-    r"http://(?P<host>127\.0\.0\.1|localhost):(?P<port>[1-9][0-9]{0,4})(?P<path>/.*)"
+    r"http://(?P<host>127\.0\.0\.1|localhost)(?::(?P<port>[1-9][0-9]{0,4}))?(?P<path>/.*)"
 )
+# An escaped slash or backslash, which a server may decode into another path than the one shown.
+_ESCAPED_SEPARATOR = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
 
 
 def registered_callback(given: str) -> bool:
     """Whether a client registering itself may name this callback, exactly as it is written: an
-    `https` address as an owner may enter for a connector, or a loopback one with its port.
+    `https` address as an owner may enter for a connector, or a loopback one, with its port or
+    without one, either way accepted on any port at authorisation as RFC 8252 asks.
 
     Nothing is normalised, since the client sends at authorisation what it registered, and a
     callback kept other than as given would never match.
     """
+    if _ESCAPED_SEPARATOR.search(given):
+        return False
     if given.startswith("https://"):
         return connector_callback(given) == given
     found = _LOOPBACK.fullmatch(given)
-    if found is None or len(given) > MAX_REDIRECT or not _port(found["port"]):
+    if found is None or len(given) > MAX_REDIRECT:
+        return False
+    if found["port"] is not None and not _port(found["port"]):
         return False
     path = found["path"]
     if not given.isascii() or not given.isprintable() or any(c in path for c in " \\?#@"):
