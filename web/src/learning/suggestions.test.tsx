@@ -15,7 +15,9 @@ type Body = Record<string, unknown>;
 const HOUR = 3_600_000;
 
 function suggestion(overrides: Body = {}): Body {
+  const status = overrides.status ?? "open";
   return {
+    undoable: status === "accepted" || status === "dismissed",
     id: 1,
     kind: "ignore_pattern",
     status: "open",
@@ -505,4 +507,126 @@ test("the page tells the shell how many are open", async () => {
   expect(
     await within(nav).findByRole("link", { name: "Learning" }),
   ).toBeInTheDocument();
+});
+
+test("an assistant's proposal names its grant and quotes its reason, as text", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "mcp_settle",
+          title: "Resolve issue 4 on app on nas",
+          why: "Accepting resolves it, as Resolve on its page does.",
+          proposal: { issue_id: 4, title: "ERROR <b>disk</b> full" },
+          proposed_by: {
+            name: "<b>Laptop</b> agent",
+            reason: "<img src=x>The disk was replaced.",
+          },
+        }),
+      ],
+    }),
+  });
+  const card = (
+    await screen.findByRole("heading", {
+      name: "Resolve issue 4 on app on nas",
+    })
+  ).closest("li") as HTMLElement;
+  expect(
+    within(card).getByText("Proposed by <b>Laptop</b> agent"),
+  ).toBeVisible();
+  expect(
+    within(card).getByText("Its reason: “<img src=x>The disk was replaced.”"),
+  ).toBeVisible();
+  expect(within(card).getByText("“ERROR <b>disk</b> full”")).toBeVisible();
+  expect(card.querySelector("b, img")).toBeNull();
+});
+
+test("a proposal without a kept name is an assistant's, and Undo is offered only where it may be", async () => {
+  const fetched = open({
+    "GET /api/suggestions": [
+      listing({
+        open: [
+          suggestion({
+            kind: "mcp_fact",
+            title: "Remember a fact about the hub",
+            proposal: { text: "" },
+            proposed_by: { name: null, reason: null },
+          }),
+        ],
+        recent: [
+          suggestion({
+            id: 8,
+            kind: "mcp_snooze",
+            status: "undone",
+            title: "Mute issue 4 for 1 hour",
+            decided_ms: Date.now() - HOUR,
+            proposed_by: { name: "Laptop agent", reason: "Noisy." },
+          }),
+        ],
+      }),
+      listing({ open: [] }),
+    ],
+    "POST /api/suggestions/1/dismiss": {
+      body: suggestion({
+        kind: "mcp_fact",
+        status: "dismissed",
+        undoable: false,
+        revision: 1,
+      }),
+    },
+  });
+  const card = (
+    await screen.findByRole("heading", {
+      name: "Remember a fact about the hub",
+    })
+  ).closest("li") as HTMLElement;
+  expect(within(card).getByText("Proposed by an assistant")).toBeVisible();
+  expect(within(card).queryByText(/Its reason/)).toBeNull();
+  const undone = screen
+    .getByText("Mute issue 4 for 1 hour")
+    .closest("li") as HTMLElement;
+  expect(undone).toHaveTextContent("Undone 1 h ago");
+  expect(undone).toHaveTextContent("Proposed by Laptop agent");
+  expect(within(undone).queryByRole("button")).toBeNull();
+  fireEvent.click(
+    within(card).getByRole("button", {
+      name: "Dismiss Remember a fact about the hub",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Dismissed.");
+  });
+  expect(within(toast()).queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(fetched.to("POST /api/suggestions/1/dismiss")).toHaveLength(1);
+});
+
+test("an Undo the hub says reverted nothing tells the owner so", async () => {
+  const accepted = suggestion({
+    id: 5,
+    kind: "mcp_settle",
+    status: "accepted",
+    title: "Resolve issue 4",
+    decided_ms: Date.now() - HOUR,
+    revision: 3,
+  });
+  open({
+    "GET /api/suggestions": [
+      listing({ open: [], recent: [accepted] }),
+      listing({ open: [] }),
+    ],
+    "POST /api/suggestions/5/undo": {
+      body: suggestion({
+        id: 5,
+        kind: "mcp_settle",
+        status: "undone",
+        said: "Nothing of it was left to take back.",
+      }),
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Undo Resolve issue 4" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Nothing of it was left to take back.");
+  });
 });

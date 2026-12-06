@@ -243,10 +243,43 @@ async def test_activity_is_text_not_markup(signed_in: AsyncClient, seed: Seed) -
     assert r.headers["content-type"] == "application/json"
 
 
+async def test_an_assistant_s_note_and_acknowledgement_are_not_the_hub_s_activity(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR a")
+    for at_ms, kind in ((seed.now_ms - 2 * MIN, "noted"), (seed.now_ms - MIN, "acknowledged")):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=at_ms,
+            type=kind,
+            detail={"by": "assistant", "grant": 1, "name": "Laptop agent"},
+        )
+    activity = (await signed_in.get("/api/dashboard")).json()["activity"]
+    # They belong to the issue's history, where they say whose they are, not to what the hub did.
+    assert not [a for a in activity if '"ERROR a"' in a["text"]]
+
+
 class Stand:
-    """What the dashboard reads the schedule's interval from."""
+    """What the dashboard reads the schedule's interval and next pass from; this one has not
+    begun to sleep."""
 
     interval_seconds = 600
+    next_pass_ms: int | None = None
+
+
+async def test_the_next_pass_is_the_schedule_s_own_while_it_runs(
+    signed_in: AsyncClient, app: FastAPI, seed: Seed
+) -> None:
+    await seed.source()
+    # A pass asked for a minute ago, after which the schedule kept its time.
+    await seed.run(seed.now_ms - MIN)
+    sleeping = Stand()
+    sleeping.next_pass_ms = seed.now_ms + 4 * MIN
+    app.state.scheduler = sleeping
+    assert (await get(signed_in))["verdict"]["next_run_ms"] == seed.now_ms + 4 * MIN
+    assert (await signed_in.get("/api/attention")).json()["next_run_ms"] == seed.now_ms + 4 * MIN
 
 
 async def test_the_interval_is_the_one_the_schedule_runs(

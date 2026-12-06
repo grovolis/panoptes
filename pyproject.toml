@@ -15,6 +15,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "fastapi>=0.162.2",
     "httpx>=0.28.1",
+    "mcp==2.3.0",
     "openai>=3.49.0",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.2",
@@ -40,11 +41,20 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/panoptes"]
 
+[tool.uv.workspace]
+# pan, the command-line client, released with the hub but built and installed on its own.
+members = ["clients/cli"]
+
+[tool.uv.sources]
+panoptes-cli = { workspace = true }
+
 [dependency-groups]
 dev = [
     "aiosmtpd>=1.4.6",
+    "httpx2>=2.16.0",
     "hypothesis>=6.170.24",
     "mypy>=2.4.1",
+    "panoptes-cli[keyring]",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
     "pytest-cov>=7.1.0",
@@ -58,7 +68,7 @@ screenshots = [
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "scripts"]
+src = ["src", "tests", "scripts", "clients/cli/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "S", "ASYNC", "RUF"]
@@ -67,21 +77,31 @@ allowed-confusables = ["–"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+"clients/cli/tests/**" = ["S101"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "clients/cli/src", "clients/cli/tests"]
 mypy_path = "scripts"
+
+# `scene_hub.py`'s browser helpers name Playwright's types, which only `make screenshots` and
+# `make compare` install; the tests reach the hub without it.
+[[tool.mypy.overrides]]
+module = ["playwright.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers"
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+# The client's tests run against the hub, built from the same helpers as the hub's own.
+pythonpath = ["scripts", "tests"]
 
 [tool.coverage.run]
 source = ["panoptes"]
+# pan's copy of the result models is the hub's file, measured by the hub's tests.
+omit = ["*/pan/models.py"]
 
 [tool.coverage.report]
 fail_under = 90

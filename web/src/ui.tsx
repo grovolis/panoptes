@@ -358,7 +358,9 @@ const CANNOT_COPY =
 // With `copied`, the outcome is a toast, whose sentence that is, and the
 // button has no status of its own beside it.
 export function CopyButton(props: {
-  text: string;
+  // A function reads the text only when pressed, for text the page keeps in a
+  // field rather than in its state.
+  text: string | (() => string);
   label: string;
   copied?: string;
   icon?: JSX.Element;
@@ -368,7 +370,9 @@ export function CopyButton(props: {
   const toast = useToast();
   async function copy() {
     try {
-      await navigator.clipboard.writeText(props.text);
+      await navigator.clipboard.writeText(
+        typeof props.text === "function" ? props.text() : props.text,
+      );
       if (props.copied === undefined) setState("copied");
       else toast(props.copied);
     } catch {

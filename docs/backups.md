@@ -30,27 +30,24 @@ The copies are in the same volume as the database, so they help against a bad up
 
 ## Restoring a copy
 
+`panoptes restore` puts a copy back in place of the database, with the hub stopped.
+
 1. Stop the hub:
 
    ```sh
    docker compose stop panoptes
    ```
 
-2. Open a shell on the data volume as the user Panoptes runs as:
+2. Choose a copy. This lists them:
 
    ```sh
-   docker compose run --rm --no-deps --user 10001:10001 --entrypoint sh panoptes
+   docker compose run --rm --no-deps --user 10001:10001 --entrypoint ls panoptes /data/backups
    ```
 
-3. Move the database and its companion files aside (`mv` may say that a companion is missing, which is fine), and copy the backup you want into its place:
+3. Restore it, by its name in `/data/backups` or by its path in the container:
 
    ```sh
-   cd /data
-   ls backups
-   mkdir -p before-restore
-   mv panoptes.db panoptes.db-wal panoptes.db-shm panoptes.db-journal before-restore/
-   cp backups/panoptes-nightly-2026-11-19-r0012.db panoptes.db
-   exit
+   docker compose run --rm --no-deps --user 10001:10001 panoptes restore panoptes-nightly-2026-11-19-r0012.db
    ```
 
 4. Start the hub with the same secret key as when the copy was made:
@@ -59,7 +56,30 @@ The copies are in the same volume as the database, so they help against a bad up
    docker compose up -d
    ```
 
-Everything Panoptes recorded after the copy was made is gone. Once the hub is working, delete `/data/before-restore`.
+The restore checks the copy before it changes anything, and refuses a file that is not a Panoptes database, one that fails its check, and one made by a newer Panoptes than the image it runs from. It refuses while the hub is running: a running hub holds a lock on `/data/hub.lock` for as long as it runs, which the restore sees from any container that shares the volume, and the restore holds the same lock while it works, so the hub cannot start beneath it. A second hub started on the same volume refuses for the same reason. The restore also refuses while a pass holds the run lease, which happens after a pass was cut short, while `panoptes run-once` runs, or while a hub older than this version runs, since an older hub holds no lock; it says when the lease runs out. Run it with `docker compose run` as above rather than `docker compose exec`, which would run it beside the hub. It does not upgrade the copy: the hub does that when it starts, as after any upgrade, so a copy made before an upgrade can be restored for the version it was made with (see Rolling back).
+
+The database and its companion files are moved into a folder of their own, `/data/before-restore-` followed by the time in UTC, such as `/data/before-restore-20261119T082210Z` (with `-2`, `-3` after it for a second restore in the same second), and the copy is put in their place. A restore that fails part of the way puts them back. A restore cut off outright, by a power cut or a killed container, leaves `/data/panoptes.db.restoring` behind, and the hub then refuses to start until `panoptes restore` is run again. Everything Panoptes recorded after the copy was made is gone. Once the hub is working, delete the `before-restore-` folder.
+
+The restore ends every grant for programs that the copy holds, with its tokens and the open proposals its assistant made, since the copy may hold a grant you revoked after it was made. It also deletes the copy's authorisation codes, connector clients and clients that registered themselves, so that a client you removed after the copy was made does not come back. Registration, which lets clients register themselves, is off after a restore whatever the copy held; turn it on again in Settings, Access, if you need it. Make new tokens and connectors in Settings, Access, and sign each connector in again. A proposal you already accepted or dismissed stays, without the grant.
+
+A database copied back by hand, rather than with `panoptes restore`, is caught when the hub starts: the hub keeps a mark in the database and the same mark in `/data/grants.epoch`, changes both whenever a grant is revoked, and ends every grant when the two differ, saying so in its log.
+
+**On a file system that keeps no locks**, as some network mounts, the hub starts with a warning that the restore cannot tell whether it is running, and the restore refuses. Restore by hand there, with the hub stopped:
+
+```sh
+docker compose stop panoptes
+docker compose run --rm --no-deps --user 10001:10001 --entrypoint sh panoptes
+cd /data
+mkdir before-restore
+mv panoptes.db panoptes.db-wal panoptes.db-shm panoptes.db-journal before-restore/
+cp backups/panoptes-nightly-2026-11-19-r0012.db panoptes.db
+exit
+docker compose up -d
+```
+
+`mv` may say that a companion file is missing, which is fine. The hub ends every grant when it starts, as for any database copied back by hand.
+
+**Restoring the whole data volume**, from a backup of the volume or of the machine, brings back `grants.epoch` with the database, so the two agree and every grant the volume held when it was copied works again, including any you revoked since. After restoring a volume, choose **Revoke all** in Settings, Access, and make new tokens for the programs you still use.
 
 ## Upgrading
 
@@ -79,7 +99,7 @@ A hub refuses a database made by a newer Panoptes than itself, naming the databa
 To go back to the version you ran before an upgrade:
 
 1. Stop the hub with `docker compose stop panoptes`.
-2. Restore the newest copy whose name starts with `panoptes-premigrate-`, as in the steps above. Its name shows the revisions it went from and to.
+2. Restore the newest copy whose name starts with `panoptes-premigrate-` with `panoptes restore`, as in the steps above, using the newer image you are leaving. Its name shows the revisions it went from and to.
 3. In `compose.yaml`, set `image` to the tag you ran before, and start it with `docker compose up -d`.
 
 The older version cannot read the upgraded database, which is why the copy made before the upgrade is the way back. Whatever the newer version recorded after the upgrade is lost.
@@ -141,6 +161,7 @@ The text of a pattern rule and of a title rule is under `value`.
 - **No secret of any kind**: no provider key, Home Assistant token, agent token or certificate, channel address (which holds the channel's password or token) or heartbeat address, and no hash of any of them. The file can be kept anywhere, and a lost copy gives nobody a way into your hub or your channels.
 - **No history**: no issues, verdicts, topics, stories, logs, runs, spending, digests, deliveries, periods a host was out of reach, the bursts a stream's lines came in, or a routine's runs. A rebuilt hub starts fresh and learns its hosts again.
 - **Not the account**: no user name, password, authenticator, recovery codes or passkeys. The new hub's setup wizard makes the account first, as on any new hub.
+- **No access for programs**: no tokens, grants, connector clients or registered clients, and registration is off on the new hub until you turn it on. Make tokens and connectors again in Settings, Access.
 
 An ignore rule made with Ignore on an issue matches that issue's exact pattern, which cannot be carried to another hub, so the file holds it as a title rule: it ignores the lines of its stream whose title, the pattern as the Issues page shows it, is the rule's text. Two patterns can share a title, so a title rule can ignore a little more than the press it came from. A rule whose issue is gone is left out, and the export says how many were.
 

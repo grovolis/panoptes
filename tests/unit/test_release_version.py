@@ -5,9 +5,13 @@ import pytest
 from release_version import BadRelease, Release, check, main
 
 
-def write(tmp_path: Path, version: str, changelog: str) -> Path:
+def write(tmp_path: Path, version: str, changelog: str, pan: str | None = None) -> Path:
     (tmp_path / "pyproject.toml").write_text(
         f'[project]\nname = "panoptes"\nversion = "{version}"\n', encoding="utf-8"
+    )
+    (tmp_path / "clients" / "cli").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "clients" / "cli" / "pyproject.toml").write_text(
+        f'[project]\nname = "panoptes-cli"\nversion = "{pan or version}"\n', encoding="utf-8"
     )
     (tmp_path / "CHANGELOG.md").write_text(f"# Changelog\n\n{changelog}", encoding="utf-8")
     return tmp_path
@@ -39,6 +43,19 @@ def test_a_version_that_differs_is_refused(tmp_path: Path) -> None:
 def test_a_candidate_needs_the_python_spelling(tmp_path: Path) -> None:
     with pytest.raises(BadRelease, match=r"0\.1\.0rc1"):
         check("v0.1.0-rc.1", write(tmp_path, "0.1.0-rc.1", ""))
+
+
+def test_pan_is_released_at_the_same_version(tmp_path: Path) -> None:
+    with pytest.raises(
+        BadRelease,
+        match=r"clients/cli/pyproject\.toml says 0\.0\.9, the tag 0\.1\.0; set it to 0\.1\.0",
+    ):
+        check("v0.1.0", write(tmp_path, "0.1.0", "## [0.1.0]\n", pan="0.0.9"))
+
+
+def test_a_candidate_of_pan_needs_the_python_spelling_too(tmp_path: Path) -> None:
+    with pytest.raises(BadRelease, match=r"clients/cli/pyproject\.toml says 0\.1\.0, the tag"):
+        check("v0.1.0-rc.1", write(tmp_path, "0.1.0rc1", "", pan="0.1.0"))
 
 
 def test_a_final_release_needs_its_changelog_section(tmp_path: Path) -> None:

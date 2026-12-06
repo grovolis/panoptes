@@ -268,6 +268,13 @@ async def source_names(conn: AsyncConnection) -> list[str]:
     return [name for name in rows.scalars() if name]
 
 
+async def stream_names(conn: AsyncConnection) -> list[str]:
+    """Every stream's name, once each, gone streams' too, since an old issue may still name one:
+    any left out would be shown under Strict."""
+    rows = await conn.execute(select(streams.c.name).distinct().order_by(streams.c.name))
+    return [name for name in rows.scalars() if name]
+
+
 async def topic_less_issues(
     conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
 ) -> list[PendingIssue]:

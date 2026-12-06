@@ -57,7 +57,15 @@ class SecretBox:
     def __init__(self, key: bytes) -> None:
         if len(key) != KEY_BYTES:
             raise ValueError(f"A secret key is {KEY_BYTES} bytes.")
+        self._key = key
         self._aead = AESGCM(key)
+
+    def derive(self, label: str) -> bytes:
+        """A key of its own for one purpose, so that a use of the key outside sealing (a keyed
+        hash, say) never shares it with the seal, and a new secret key changes it too."""
+        return HKDF(
+            algorithm=hashes.SHA256(), length=KEY_BYTES, salt=None, info=label.encode()
+        ).derive(self._key)
 
     def seal(self, plaintext: str, *, purpose: str) -> str:
         nonce = os.urandom(_NONCE_BYTES)

@@ -3676,6 +3676,7 @@ a.btn.quiet:hover {
 .confirm h3 {
   font-size: 14px;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .confirm h3:focus {
@@ -7669,4 +7670,93 @@ button.wh-cell.mnt {
   .lg-ln .lg-made {
     grid-column: 2;
   }
+}
+
+/* Settings, Access: a token shown once in a field of its own, a token's recent calls, each a
+   line that wraps on a phone, the ended tokens folded away under a line that is a 44 px
+   target like any control, and a connector's client ID and callback, each one long word. */
+.scopes {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.scopes legend {
+  margin-bottom: var(--s1);
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scopes .hint {
+  margin: 0 0 var(--s2);
+}
+
+.token-once {
+  min-width: 0;
+  font-family: var(--mono);
+}
+
+.activity {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.activity li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The consent page: what a client says of itself, each value one long word that wraps, in two
+   columns and, on a phone, one. */
+.auth-card div.connect {
+  padding: var(--s5);
+}
+
+.connect-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  font-size: var(--t-14);
+}
+
+.connect-facts dt {
+  color: var(--ink2);
+}
+
+.connect-facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 479px) {
+  .connect-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connect-facts dd {
+    margin-bottom: var(--s2);
+  }
+}
+
+.client-id {
+  overflow-wrap: anywhere;
+}
+
+.ended summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
 }

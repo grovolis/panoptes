@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any, Literal
 
 from sqlalchemy import func, select
@@ -164,3 +165,33 @@ async def get_digest(conn: AsyncConnection, digest_id: int) -> DigestDetail | No
         _count(counts.get("ignored")),
         _count(counts.get("learning")),
     )
+
+
+async def latest_digest(conn: AsyncConnection) -> DigestDetail | None:
+    found = (
+        await conn.execute(select(digests.c.id).order_by(digests.c.id.desc()).limit(1))
+    ).scalar()
+    return None if found is None else await get_digest(conn, int(found))
+
+
+def _midnight(day: date, zone: tzinfo) -> int:
+    return int(datetime.combine(day, time(), tzinfo=zone).timestamp() * 1000)
+
+
+async def digest_on(conn: AsyncConnection, day: date, zone: tzinfo) -> DigestDetail | None:
+    """The digest whose period ended on `day` in `zone`, the hub's time zone for its digests,
+    which is the day the digest is dated by; the latest when the time of day moved and two did."""
+    try:
+        start, end = _midnight(day, zone), _midnight(day + timedelta(days=1), zone)
+    except OverflowError, ValueError:
+        # A day at the edge of the calendar, which no digest ends on.
+        return None
+    found = (
+        await conn.execute(
+            select(digests.c.id)
+            .where(digests.c.period_end_ms >= start, digests.c.period_end_ms < end)
+            .order_by(digests.c.period_end_ms.desc(), digests.c.id.desc())
+            .limit(1)
+        )
+    ).scalar()
+    return None if found is None else await get_digest(conn, int(found))

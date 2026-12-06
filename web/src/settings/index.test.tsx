@@ -22,6 +22,7 @@ test("lists the settings pages", async () => {
     ["Diagnostics", "/settings/diagnostics"],
     ["Rebuild", "/settings/rebuild"],
     ["Account and security", "/settings/account"],
+    ["Access", "/settings/access"],
   ]);
   expect(
     within(pages).getByText(

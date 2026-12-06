@@ -60,6 +60,12 @@ TABLES = [
     "bursts",
     "routines",
     "routine_runs",
+    "grants",
+    "grant_tokens",
+    "mcp_audit",
+    "proposal_submissions",
+    "oauth_clients",
+    "oauth_codes",
 ]
 
 
@@ -193,19 +199,22 @@ def reflected(connection: sa.Connection, inspector: sa.Inspector, name: str) -> 
             + _expression_indexes(connection, name),
             key=repr,
         ),
-        "foreign_keys": sorted(
-            (
-                (
-                    list(f["constrained_columns"]),
-                    f["referred_table"],
-                    list(f["referred_columns"]),
-                    f["options"].get("ondelete"),
-                )
-                for f in inspector.get_foreign_keys(name)
-            ),
-            key=repr,
-        ),
+        "foreign_keys": _foreign_keys(connection, name),
     }
+
+
+def _foreign_keys(connection: Any, table: str) -> list[Any]:
+    """The foreign keys as SQLite enforces them. SQLAlchemy's reflection reads `ON DELETE` only
+    from a table constraint, and a column added by ALTER TABLE declares its key inline."""
+    keys: dict[int, tuple[list[str], str, list[str], str | None]] = {}
+    rows = connection.exec_driver_sql(f"PRAGMA foreign_key_list({table})")
+    for key, _seq, referred, column, referred_column, _update, on_delete, _match in rows:
+        found = keys.setdefault(
+            key, ([], referred, [], None if on_delete == "NO ACTION" else on_delete)
+        )
+        found[0].append(column)
+        found[2].append(referred_column)
+    return sorted(keys.values(), key=repr)
 
 
 def facet_differences(label: str, left: Any, right: Any) -> list[str]:
@@ -845,6 +854,14 @@ SEEDED = [
         # So is a story, whose members go with their issues and which housekeeping deletes.
         "stories",
         *SIGN_IN_TABLES,
+        # A program's grant is the owner's, as a session is.
+        "grants",
+        "grant_tokens",
+        "mcp_audit",
+        "proposal_submissions",
+        # So are the clients it is made through, and their codes.
+        "oauth_clients",
+        "oauth_codes",
     )
 ]
 
@@ -1011,6 +1028,9 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "digests",
         "notifications",
         "deliveries",
+        "grants",
+        "mcp_audit",
+        "proposal_submissions",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name
@@ -1031,6 +1051,19 @@ async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> No
         rp_id="hub.example.org",
         created_ms=1,
     )
+    await _insert(
+        engine,
+        schema.grants,
+        kind="token",
+        name="Agent",
+        scopes=["read"],
+        privacy="standard",
+        audience="lan",
+        created_ms=1,
+        expires_ms=2,
+    )
+    await _insert(engine, schema.mcp_audit, tool="overview", outcome="ok", at_ms=1)
+    await _insert(engine, schema.proposal_submissions, kind="mcp_fact", at_ms=1)
     async with engine.begin() as conn:
         row = (await conn.execute(sa.select(table).order_by(table.c.id.desc()))).first()
         assert row is not None

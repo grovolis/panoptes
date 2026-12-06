@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
@@ -15,6 +15,7 @@ import css from "../style.css?raw";
 import {
   authState,
   healthy,
+  pinClock,
   press,
   selectsOutOfSystem,
   stubApi,
@@ -25,6 +26,13 @@ const MIN = 60_000;
 const H = 60 * MIN;
 
 type Body = Record<string, unknown>;
+
+// The page shows times to the minute and dates without the year, which the
+// tests build from the clock before the page reads it. On a moving clock a
+// minute could turn between the two, and a new year would add the year.
+beforeEach(() => {
+  pinClock();
+});
 
 function row(overrides: Body = {}): Body {
   const now = Date.now();
@@ -356,6 +364,39 @@ test("a pin in the history is named as the severity choices name it", async () =
   const [alert, digest] = within(history).getAllByRole("listitem");
   expect(alert).toHaveTextContent("Pinned to Always alert");
   expect(digest).toHaveTextContent("Pinned to Digest only");
+});
+
+test("an assistant's note and acknowledgement name its token, as text", async () => {
+  const name = "<b>Laptop</b> agent";
+  const note = "<img src=x onerror=alert(1)> Disk is full.";
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 2 * MIN,
+          type: "noted",
+          detail: { by: "assistant", grant: 4, name, key: "k", text: note },
+        },
+        {
+          at_ms: Date.now() - 3 * MIN,
+          type: "acknowledged",
+          detail: { by: "assistant", grant: 4, name, episode: 1 },
+        },
+        {
+          at_ms: Date.now() - 4 * MIN,
+          type: "noted",
+          detail: { by: "assistant", text: "From a token since deleted." },
+        },
+      ],
+    }),
+  );
+  const history = await screen.findByRole("region", { name: "History" });
+  const [noted, acked, unnamed] = within(history).getAllByRole("listitem");
+  expect(noted).toHaveTextContent(`Noted through ${name}`);
+  expect(noted?.querySelector("q.why")?.textContent).toBe(note);
+  expect(acked).toHaveTextContent(`Acknowledged through ${name}`);
+  expect(unnamed).toHaveTextContent("Noted through an assistant");
+  expect(history.querySelector("b, img")).toBeNull();
 });
 
 test("an issue without a sent alert has no tag", async () => {

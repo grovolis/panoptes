@@ -308,9 +308,9 @@ async def test_a_stream_rule_stops_at_its_deadline(
     ticks = Ticks()
     real = actions._ignored
 
-    async def slow(conn: Any, issue_id: int, now_ms: int) -> int:
+    async def slow(conn: Any, issue_id: int, now_ms: int, *rest: Any) -> int:
         ticks.now += 0.4
-        return int(await real(conn, issue_id, now_ms))
+        return int(await real(conn, issue_id, now_ms, *rest))
 
     monkeypatch.setattr(actions, "_monotonic", ticks)
     monkeypatch.setattr(actions, "_ignored", slow)

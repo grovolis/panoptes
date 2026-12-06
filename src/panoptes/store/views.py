@@ -56,6 +56,7 @@ from panoptes.store.lanes import (
     mark_hours,
     outage_spans,
 )
+from panoptes.store.maintenance import unsettled_windows
 from panoptes.store.model import unpriced_call
 from panoptes.store.needs import (
     _NEW_RANK,
@@ -89,6 +90,12 @@ MAX_ACTIVITY = 10
 MAX_LIST = 200
 MAX_SAMPLES = 100
 MAX_EVENTS = 50
+# An assistant's events on an issue, read apart from the hub's and the owner's, so that no number
+# of grants can push those off the page.
+MAX_ASSISTANT_EVENTS = 10
+# What an assistant adds to an issue through a grant (`store/actions.py`): events of its own, which
+# nothing an alert, a pass, learning or the owner's reasons reads.
+ASSISTANT_EVENTS = ("noted", "acknowledged")
 MAX_CHANGES = 10
 DETAIL_HOURS = 24
 CHANGES_BEFORE_MS = 7 * 86_400_000
@@ -557,13 +564,16 @@ def _folded(key: str, members: list[Need]) -> Need:
     )
 
 
-async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[Need]:
+async def _issue_needs(
+    conn: AsyncConnection, now_ms: int, limit: int, only: int | None = None
+) -> list[Need]:
     if limit <= 0:
         return []
     q = _needs_query(now_ms)
+    on_source = [] if only is None else [q.c.source_id == only]
     rows = await conn.execute(
         select(q, _need_since(q).label("since_ms"))
-        .where(q.c.rank.is_not(None))
+        .where(q.c.rank.is_not(None), *on_source)
         .order_by(*_need_order(q))
         .limit(MAX_FOLD_SCAN)
     )
@@ -645,6 +655,8 @@ class _NeedCounts:
     # The best rank of each stream's needs, and each source's, by id.
     streams: dict[int, int]
     sources: dict[int, int]
+    # How many needs each source has, by id.
+    counted: dict[int, int] = field(default_factory=dict)
 
 
 async def _need_counts(conn: AsyncConnection, now_ms: int) -> _NeedCounts:
@@ -658,12 +670,14 @@ async def _need_counts(conn: AsyncConnection, now_ms: int) -> _NeedCounts:
     total = 0
     by_stream: dict[int, int] = {}
     by_source: dict[int, int] = {}
+    counted: dict[int, int] = {}
     for source_id, stream_id, rank, count in rows:
         total += count
         if stream_id is not None:
             by_stream[stream_id] = rank
         by_source[source_id] = min(rank, by_source.get(source_id, rank))
-    return _NeedCounts(total, by_stream, by_source)
+        counted[source_id] = counted.get(source_id, 0) + count
+    return _NeedCounts(total, by_stream, by_source, counted)
 
 
 @dataclass(frozen=True)
@@ -1111,6 +1125,16 @@ async def _open_issues(conn: AsyncConnection) -> int:
     )
 
 
+def _next_run(
+    last_run: tuple[int, int] | None, interval_seconds: int, next_pass_ms: int | None
+) -> int | None:
+    """The schedule's own time for its next pass, `next_pass_ms`, while it runs, since a pass asked
+    for between leaves it; otherwise an interval after the last pass began."""
+    if next_pass_ms is not None:
+        return next_pass_ms
+    return None if last_run is None else last_run[0] + interval_seconds * 1000
+
+
 async def _last_run(conn: AsyncConnection) -> tuple[int, int] | None:
     row = (
         await conn.execute(
@@ -1201,7 +1225,8 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
         .join(sources, sources.c.id == issues.c.source_id)
         .outerjoin(streams, streams.c.id == issues.c.stream_id)
         # An alert is one line however many issues it covered, which `_notification_items` has.
-        .where(e.type != "alert_sent")
+        # An assistant's note says nothing of what the hub saw; the issue's history names it.
+        .where(e.type != "alert_sent", e.type.not_in(ASSISTANT_EVENTS))
         .order_by(e.at_ms.desc(), e.id.desc())
         .limit(MAX_ACTIVITY)
     )
@@ -1432,13 +1457,15 @@ class Attention:
     suggestions: int
 
 
-async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds: int) -> Attention:
+async def read_attention(
+    conn: AsyncConnection, *, now_ms: int, interval_seconds: int, next_pass_ms: int | None = None
+) -> Attention:
     needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
     last_run = await _last_run(conn)
     return Attention(
         needs=needs,
         last_run_ms=None if last_run is None else last_run[1],
-        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         interval_seconds=interval_seconds,
         suggestions=await open_count(conn),
     )
@@ -1456,6 +1483,90 @@ async def read_needs(conn: AsyncConnection, *, now_ms: int, limit: int) -> tuple
     and the total count of needs, which the rows may not reach."""
     all_needs = await _all_needs(conn, await _sources(conn), now_ms)
     return await _needs_of(conn, all_needs, now_ms, limit)
+
+
+@dataclass(frozen=True)
+class HostSummary:
+    id: int
+    name: str
+    # As the dashboard reports it.
+    state: str
+    last_read_ms: int | None
+    open_issues: int
+
+
+@dataclass(frozen=True)
+class HubSummary:
+    """The dashboard's verdict in brief, for the whole hub or one host: what needs attention and
+    the first of it, the open issues by effective severity, each host and its freshness, the run
+    timing and the windows of maintenance under way."""
+
+    state: str
+    needs: int
+    first: list[Need]
+    open_issues: int
+    # Open issues counted by their severity, None for those not yet judged.
+    by_severity: dict[str | None, int]
+    hosts: list[HostSummary]
+    last_run_ms: int | None
+    next_run_ms: int | None
+    maintenance: int
+
+
+async def read_hub_summary(
+    conn: AsyncConnection,
+    *,
+    now_ms: int,
+    interval_seconds: int,
+    limit: int,
+    only: int | None = None,
+    next_pass_ms: int | None = None,
+) -> HubSummary:
+    """Counted as the dashboard counts, over every open issue, and with `only`, over that host's;
+    at most `limit` needs listed, in the dashboard's order."""
+    everywhere = await _sources(conn)
+    found = everywhere if only is None else [s for s in everywhere if s.id == only]
+    all_needs = await _all_needs(conn, everywhere, now_ms)
+    first = [n for n in all_needs.first if only is None or n.source.id == only]
+    total = len(first) + (
+        all_needs.counts.total if only is None else all_needs.counts.counted.get(only, 0)
+    )
+    listed = (first + await _issue_needs(conn, now_ms, limit - len(first), only))[:limit]
+    c = issues.c
+    on_source = [] if only is None else [c.source_id == only]
+    by_severity: dict[str | None, int] = {}
+    by_source: dict[int, int] = {}
+    for source_id, severity, count in await conn.execute(
+        select(c.source_id, c.severity, func.count())
+        .where(c.status != _RESOLVED, *on_source)
+        .group_by(c.source_id, c.severity)
+    ):
+        by_severity[severity] = by_severity.get(severity, 0) + count
+        by_source[source_id] = by_source.get(source_id, 0) + count
+    unread = {need.source.id for need in all_needs.unread}
+    last_run = await _last_run(conn)
+    windows = unsettled_windows(now_ms).subquery()
+    maintenance = (await conn.execute(select(func.count()).select_from(windows))).scalar_one()
+    return HubSummary(
+        state=_verdict_state(found, last_run, total, now_ms),
+        needs=total,
+        first=listed,
+        open_issues=sum(by_severity.values()),
+        by_severity=by_severity,
+        hosts=[
+            HostSummary(
+                s.id,
+                s.name,
+                _source_state(s, all_needs.counts, unread),
+                s.last_ok_ms,
+                by_source.get(s.id, 0),
+            )
+            for s in found
+        ],
+        last_run_ms=None if last_run is None else last_run[1],
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
+        maintenance=int(maintenance),
+    )
 
 
 async def need_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
@@ -1480,7 +1591,12 @@ async def can_wait_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
 
 
 async def read_dashboard(
-    conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
+    conn: AsyncConnection,
+    *,
+    now_ms: int,
+    day_start_ms: int,
+    interval_seconds: int,
+    next_pass_ms: int | None = None,
 ) -> Dashboard:
     found = await _sources(conn)
     all_needs = await _all_needs(conn, found, now_ms)
@@ -1501,7 +1617,7 @@ async def read_dashboard(
         streams=kpis.streams_watched,
         sources=sum(1 for s in found if s.enabled),
         last_run_ms=None if last_run is None else last_run[1],
-        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         learning=learning,
     )
     return Dashboard(
@@ -1936,9 +2052,12 @@ def _list_filters(
     topic: str | None = None,
     title: str | None = None,
     maintenance: int | None = None,
+    seen_since: int | None = None,
 ) -> list[Any]:
     c = issues.c
     found: list[Any] = []
+    if seen_since is not None:
+        found.append(c.last_seen_ms >= seen_since)
     if maintenance is not None:
         found.append(c.maintenance_id == maintenance)
     if topic is not None:
@@ -2312,14 +2431,18 @@ async def list_issues(
     suggested: bool = False,
     since: int | None = None,
     maintenance: int | None = None,
+    seen_since: int | None = None,
     with_totals: bool = True,
+    with_detail: bool = True,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
     with `suggested`, only the rows whose assessment suggests something the page can do. With
-    `since`, the totals also say what changed since then. With `maintenance`, the issues that
+    `since`, the totals also say what changed since then; with `seen_since`, only the issues
+    seen at or after it are listed and counted. With `maintenance`, the issues that
     window linked, open and resolved, whatever `status` and `bucket` ask for. Without
-    `with_totals`, no totals, which are the same for every group of one page."""
+    `with_totals`, no totals, which are the same for every group of one page. Without
+    `with_detail`, the rows alone: no folds, no hours and no stories."""
     c = issues.c
     if maintenance is not None:
         status, bucket, after, suggested = "all", None, None, False
@@ -2334,6 +2457,7 @@ async def list_issues(
         topic=topic,
         title=title,
         maintenance=maintenance,
+        seen_since=seen_since,
     )
     # The type's own counts are taken without it, so that each chip says what it would show.
     filters = [*type_free, *([] if type_ is None else [_type_of() == type_])]
@@ -2342,7 +2466,8 @@ async def list_issues(
         source_id=source_id,
         stream_id=stream_id,
         issues_only=any(
-            f is not None for f in (q, min_level, kind, severity, topic, title, type_, maintenance)
+            f is not None
+            for f in (q, min_level, kind, severity, topic, title, type_, maintenance, seen_since)
         ),
     )
     totals = await _totals(conn, now_ms, filters, scope, type_free, since) if with_totals else None
@@ -2353,12 +2478,42 @@ async def list_issues(
         query = query.where(c.id < before_id)
     rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
+    next_id = page[-1].id if len(rows) > limit else None
+    if not with_detail:
+        return IssuePage(page, next_id, [], totals)
     folds = await _folds(conn, filters, now_ms)
     return IssuePage(
-        _in_listed_folds(await _with_activity(conn, page, now_ms), folds),
-        page[-1].id if len(rows) > limit else None,
-        folds,
-        totals,
+        _in_listed_folds(await _with_activity(conn, page, now_ms), folds), next_id, folds, totals
+    )
+
+
+async def count_issues(
+    conn: AsyncConnection,
+    *,
+    status: str = "open",
+    source_id: int | None = None,
+    stream_id: int | None = None,
+    kind: str | None = None,
+    severity: str | None = None,
+    seen_since: int | None = None,
+    before_id: int | None = None,
+) -> int:
+    """How many issues `list_issues` would list under the same filters, over every page from the
+    one before `before_id`."""
+    filters = _list_filters(
+        status=status,
+        source_id=source_id,
+        stream_id=stream_id,
+        q=None,
+        min_level=None,
+        kind=kind,
+        severity=severity,
+        seen_since=seen_since,
+    )
+    if before_id is not None:
+        filters.append(issues.c.id < before_id)
+    return int(
+        (await conn.execute(select(func.count()).select_from(issues).where(*filters))).scalar_one()
     )
 
 
@@ -2629,14 +2784,24 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         HourCount(hour, counted.get(hour, 0)) for hour in range(first_hour, last_hour + 1, _HOUR_MS)
     ]
     e = issue_events.c
-    events = [
-        IssueEvent(at_ms, type_, dict(detail))
-        for at_ms, type_, detail in await conn.execute(
-            select(e.at_ms, e.type, e.detail)
-            .where(e.issue_id == issue_id)
-            .order_by(e.at_ms.desc(), e.id.desc())
+    newest = (e.at_ms.desc(), e.id.desc())
+    found = [
+        *await conn.execute(
+            select(e.id, e.at_ms, e.type, e.detail)
+            .where(e.issue_id == issue_id, e.type.not_in(ASSISTANT_EVENTS))
+            .order_by(*newest)
             .limit(MAX_EVENTS)
-        )
+        ),
+        *await conn.execute(
+            select(e.id, e.at_ms, e.type, e.detail)
+            .where(e.issue_id == issue_id, e.type.in_(ASSISTANT_EVENTS))
+            .order_by(*newest)
+            .limit(MAX_ASSISTANT_EVENTS)
+        ),
+    ]
+    events = [
+        IssueEvent(row.at_ms, row.type, dict(row.detail))
+        for row in sorted(found, key=lambda row: (row.at_ms, row.id), reverse=True)
     ]
     changes: list[StreamChange] = []
     if row.stream_id is not None:

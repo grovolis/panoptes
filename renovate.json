@@ -38,6 +38,11 @@
       "groupName": "container images"
     },
     {
+      "description": "The MCP SDK is pinned exactly and parts of it are marked provisional, so each update comes as its own pull request, with its types package",
+      "matchPackageNames": ["mcp", "mcp-types"],
+      "groupName": "mcp sdk"
+    },
+    {
       "description": "Update uv in the Dockerfile and in CI's setup-uv step together, so that both use the same version",
       "matchPackageNames": ["ghcr.io/astral-sh/uv", "astral-sh/uv"],
       "groupName": "uv"

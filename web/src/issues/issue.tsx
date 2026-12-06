@@ -201,6 +201,13 @@ function mutedWord(issue: IssueRow): string {
     : `Muted until ${clock(issue.muted_until_ms)}`;
 }
 
+// The name the owner gave the token an assistant used, kept with the event,
+// since the token itself may since have been deleted.
+function grantName(event: Happening): string {
+  const { name } = event.detail;
+  return typeof name === "string" && name !== "" ? name : "an assistant";
+}
+
 function happened(event: Happening): string {
   switch (event.type) {
     case "created":
@@ -226,6 +233,10 @@ function happened(event: Happening): string {
         : `Muted until ${clock(event.detail.until_ms)}`;
     case "unmuted":
       return "Unmuted";
+    case "noted":
+      return `Noted through ${grantName(event)}`;
+    case "acknowledged":
+      return `Acknowledged through ${grantName(event)}`;
     default: {
       const words = event.type.replace(/_/g, " ");
       return words.charAt(0).toUpperCase() + words.slice(1);
@@ -945,6 +956,10 @@ function History(props: { events: Happening[] }) {
               {typeof event.detail.reason === "string" && (
                 <q class="why">{event.detail.reason}</q>
               )}
+              {event.type === "noted" &&
+                typeof event.detail.text === "string" && (
+                  <q class="why">{event.detail.text}</q>
+                )}
             </li>
           ))}
         </ol>

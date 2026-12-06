@@ -6,11 +6,14 @@ Nothing read here is stored: the source's own logs are the only copy.
 import asyncio
 import heapq
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import State
 
 from panoptes.api.params import MAX_ID, path_id, whole_number
 from panoptes.pipeline.became import IGNORED, ISSUE, WORTH, Shape, made_of, shape_of
@@ -155,12 +158,36 @@ def _stream_events(
 
 
 @dataclass(frozen=True)
-class _Line:
+class Line:
     ts_ns: int
     stderr: bool
     level: int | None
+    # Redacted, as the pipeline stores and judges it.
     text: str
     shape: Shape
+    # As the reader is shown it, which a filter is matched against.
+    shown: str
+
+
+@dataclass(frozen=True)
+class StreamRead:
+    """The lines a read found, each with what became of it, and what is known of the read."""
+
+    source_id: int
+    found: list[Line]
+    made: list[dict[str, Any]]
+    stored: Stored
+    # Where the next tail reads from: past every line read, shown or filtered out.
+    position: int
+    # Whether the source's read was cut, and whether lines were left out at its cut.
+    cut: bool
+    skipped: bool
+    # Some lines were judged without the owner's pattern rules, which ran out of time.
+    rules_cut_short: bool
+    # Whether the time allowed for the read's processing ran out before its oldest lines, and how
+    # much of it the read spent.
+    spent: bool = False
+    cpu_used_s: float = 0.0
 
 
 def _matching(
@@ -173,22 +200,36 @@ def _matching(
     target: LogTarget,
     redactor: Redactor = _REDACTOR,
     levels: frozenset[int] | None = None,
-) -> tuple[list[_Line], bool]:
-    """Every event that begins after `start_ns`, whose redacted text holds `query` and whose level
-    is among `levels` when given, oldest first, each with its fingerprint; and whether any were
-    left out at a cut.
+    view: Callable[[str], str] | None = None,
+    cpu_s: float | None = None,
+) -> tuple[list[Line], bool, bool, float]:
+    """Every event that begins after `start_ns`, whose text as shown holds `query` and whose level
+    is among `levels` when given, oldest first, each with its fingerprint; whether any were left
+    out at a cut; whether `cpu_s` seconds of this thread's time ran out first; and how many it
+    spent.
+
+    The text shown is the redacted text passed through `view` when given. Joining the lines into
+    events counts against `cpu_s` but is not cut short by it; redacting and showing them is, the
+    events being taken from the newest back, so that what time leaves out is the oldest.
 
     With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
     stream's first event is left out, whatever it holds, and any that could be the rest of a
     private key block after it.
     """
+    began = time.thread_time()
+    deadline = None if cpu_s is None else began + cpu_s
     # Each output stream is joined on its own, so that a line on stdout cannot split a trace on
     # stderr, as in the pipeline.
     out, out_skipped = _stream_events(lines, False, max_line_bytes, drop_first=cut)
     err, err_skipped = _stream_events(lines, True, max_line_bytes, drop_first=cut)
     wanted = query.casefold()
-    found: list[_Line] = []
-    for event, stderr in heapq.merge(out, err, key=lambda pair: pair[0].ts_ns):
+    found: list[Line] = []
+    spent = False
+    merged = list(heapq.merge(out, err, key=lambda pair: pair[0].ts_ns))
+    for event, stderr in reversed(merged):
+        if deadline is not None and time.thread_time() > deadline:
+            spent = True
+            break
         # Begun before the window, so read only for its context.
         if event.ts_ns <= start_ns:
             continue
@@ -196,13 +237,15 @@ def _matching(
         if levels is not None and (event.level is None or int(event.level) not in levels):
             continue
         text = redactor.redact(event.text)
-        # On the redacted text, so that a filter cannot find a secret the view does not show.
-        if wanted and wanted not in text.casefold():
+        shown = text if view is None else view(text)
+        # On the text as shown, so that a filter cannot find a secret the reader is not shown.
+        if wanted and wanted not in shown.casefold():
             continue
         level = None if event.level is None else int(event.level)
         shape = shape_of(target.source_id, target.stream_key, text)
-        found.append(_Line(event.ts_ns, stderr, level, text, shape))
-    return found, out_skipped or err_skipped
+        found.append(Line(event.ts_ns, stderr, level, text, shape, shown))
+    found.reverse()
+    return found, out_skipped or err_skipped, spent, time.thread_time() - began
 
 
 def _sampled(picked: list[int], shapes: list[str], limit: int) -> list[int]:
@@ -241,20 +284,27 @@ def _spread(positions: list[int], k: int) -> list[int]:
     return [positions[n - 1 - round(j * (n - 1) / k)] for j in range(k)]
 
 
+def _made(
+    found: list[Line], stored: Stored, *, new_from_ms: int
+) -> tuple[list[dict[str, Any]], bool]:
+    """What became of each line found, and whether some were judged without the owner's pattern
+    rules, which ran out of time."""
+    use = RuleUse(budget_s=_RULE_BUDGET_S, total_s=_RULE_BUDGET_S)
+    made = [made_of(line.shape, line.text, stored, use, new_from_ms=new_from_ms) for line in found]
+    return made, use.cut_short
+
+
 def _judged(
-    found: list[_Line],
-    stored: Stored,
+    read: StreamRead,
     limit: int,
     *,
-    new_from_ms: int,
     only: bool = False,
     of_pattern: str | None = None,
     sample: bool = False,
 ) -> dict[str, Any]:
-    """What became of each line found, the newest `limit` of them (or a sample of each pattern)
-    kept, the patterns they fold into, and what the page sums up from them."""
-    use = RuleUse(budget_s=_RULE_BUDGET_S, total_s=_RULE_BUDGET_S)
-    made = [made_of(line.shape, line.text, stored, use, new_from_ms=new_from_ms) for line in found]
+    """The newest `limit` lines found (or a sample of each pattern) with what became of each, the
+    patterns they fold into, and what the page sums up from them."""
+    found, made, stored = read.found, read.made, read.stored
     folded: dict[str, dict[str, Any]] = {}
     ignored = 0
     for line, what in zip(found, made, strict=True):
@@ -310,7 +360,7 @@ def _judged(
         "events": events,
         "matched": len(picked),
         "limited": len(kept) < len(picked),
-        "rules_cut_short": use.cut_short,
+        "rules_cut_short": read.rules_cut_short,
         "patterns": patterns,
         "fold": {
             "lines": len(found),
@@ -330,11 +380,24 @@ def _judged(
     }
 
 
-async def _redactor(request: Request) -> Redactor:
-    state = request.app.state
+async def _redactor(state: State) -> Redactor:
     async with state.engine.connect() as conn:
         held = await held_secrets(conn, state.box)
     return Redactor(literals=held.whole, token_literals=held.parts)
+
+
+# Why a read was refused, for a caller that answers in words of its own.
+Refused = Literal["no_stream", "no_live", "gone", "no_logs", "not_reading", "busy", "slow", "down"]
+
+
+class LogsRefused(Exception):
+    """A read refused, with the status and sentence the logs view answers it with."""
+
+    def __init__(self, reason: Refused, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.reason: Refused = reason
+        self.status = status
+        self.detail = detail
 
 
 async def _read(
@@ -345,9 +408,9 @@ async def _read(
             container_id, since_ns=since_ns, until_ns=until_ns, tail=tail, max_line_bytes=size
         )
     except ContainerGone:
-        raise HTTPException(status_code=404, detail=CONTAINER_GONE) from None
+        raise LogsRefused("gone", 404, CONTAINER_GONE) from None
     except SourceUnreachable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+        raise LogsRefused("down", 503, str(exc)) from None
 
 
 async def _window_and_context(
@@ -362,6 +425,99 @@ async def _window_and_context(
         source, container_id, since_ns - CONTEXT_NS, since_ns, CONTEXT_LINES, line_bytes
     )
     return window, context
+
+
+async def read_stream(
+    state: State,
+    stream_id: int,
+    *,
+    since_ns: int,
+    until_ns: int | None,
+    query: str = "",
+    levels: frozenset[int] | None = None,
+    new_from_ms: int,
+    live: bool = False,
+    view: Callable[[str], str] | None = None,
+    cpu_s: float | None = None,
+    page: bool = True,
+) -> StreamRead:
+    """A stream's lines from its source, joined, redacted, matched and judged, for the logs view
+    and for an assistant alike; refused with `LogsRefused`. For the page it takes one of the
+    page's two read slots while it reads; an assistant's read passes `page=False` and is bounded
+    by programs' own slots instead, so that assistants can never refuse the owner. `view` is the
+    text as the reader is shown it, which `query` is matched against; `cpu_s` is what joining,
+    redacting and showing may spend of the worker thread's time, joining being counted but not cut
+    short."""
+    async with state.engine.connect() as conn:
+        target = await log_target(conn, stream_id)
+        line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
+    if target is None:
+        raise LogsRefused("no_stream", 404, NO_SUCH_STREAM)
+    if live and target.source_kind in _NO_LIVE_KINDS:
+        raise LogsRefused("no_live", 422, NO_LIVE)
+    if target.gone:
+        raise LogsRefused("gone", 404, CONTAINER_GONE)
+    if target.no_logs is not None:
+        raise LogsRefused("no_logs", 409, _sentence(target.no_logs))
+    source: Source | None = state.sources.get(target.source_id)
+    # One turned off during a pass stays open here until the pass ends.
+    if source is None or not target.enabled:
+        raise LogsRefused("not_reading", 503, NOT_READING)
+    slots: asyncio.Semaphore | None = state.log_reads if page else None
+    if slots is not None:
+        try:
+            async with asyncio.timeout(SLOT_WAIT_S):
+                await slots.acquire()
+        except TimeoutError:
+            raise LogsRefused("busy", 503, TOO_MANY) from None
+    try:
+        async with asyncio.timeout(READ_DEADLINE_S):
+            window, context = await _window_and_context(
+                source, target.container_id, since_ns, until_ns, line_bytes
+            )
+    except TimeoutError:
+        raise LogsRefused("slow", 503, TOO_SLOW) from None
+    finally:
+        if slots is not None:
+            slots.release()
+    lines = window.lines
+    joined = lines if context is None else context.lines + lines
+    cut = window.cut or (context is not None and context.cut)
+    # Joining, redacting and fingerprinting a full read takes long enough to hold up other
+    # requests.
+    found, skipped, spent, used = await asyncio.to_thread(
+        _matching,
+        joined,
+        line_bytes,
+        query,
+        start_ns=since_ns,
+        cut=cut,
+        target=target,
+        redactor=await _redactor(state),
+        levels=levels,
+        view=view,
+        cpu_s=cpu_s,
+    )
+    async with state.engine.connect() as conn:
+        stored = await stored_for(
+            conn, stream_id, {line.shape.fingerprint for line in found}, state.clock()
+        )
+    made, rules_cut_short = await asyncio.to_thread(_made, found, stored, new_from_ms=new_from_ms)
+    position = max(
+        (line.ts_ns for line in lines), default=since_ns if until_ns is None else until_ns
+    )
+    return StreamRead(
+        target.source_id,
+        found,
+        made,
+        stored,
+        position,
+        cut,
+        skipped,
+        rules_cut_short,
+        spent,
+        used,
+    )
 
 
 @router.get("/api/streams/{stream_id}/logs")
@@ -391,73 +547,28 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     pattern = request.query_params.get("pattern")
     if pattern is not None and _PATTERN.fullmatch(pattern) is None:
         raise HTTPException(status_code=422, detail="pattern must be a pattern's fingerprint.")
-    async with request.app.state.engine.connect() as conn:
-        target = await log_target(conn, wanted)
-        line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
-    if target is None:
-        raise HTTPException(status_code=404, detail=NO_SUCH_STREAM)
-    if after_ns is not None and target.source_kind in _NO_LIVE_KINDS:
-        raise HTTPException(status_code=422, detail=NO_LIVE)
-    if target.gone:
-        raise HTTPException(status_code=404, detail=CONTAINER_GONE)
-    if target.no_logs is not None:
-        raise HTTPException(status_code=409, detail=_sentence(target.no_logs))
-    source: Source | None = request.app.state.sources.get(target.source_id)
-    # One turned off during a pass stays open here until the pass ends.
-    if source is None or not target.enabled:
-        raise HTTPException(status_code=503, detail=NOT_READING)
-    slots: asyncio.Semaphore = request.app.state.log_reads
     try:
-        async with asyncio.timeout(SLOT_WAIT_S):
-            await slots.acquire()
-    except TimeoutError:
-        raise HTTPException(status_code=503, detail=TOO_MANY) from None
-    try:
-        async with asyncio.timeout(READ_DEADLINE_S):
-            window, context = await _window_and_context(
-                source, target.container_id, since_ns, until_ns, line_bytes
-            )
-    except TimeoutError:
-        raise HTTPException(status_code=503, detail=TOO_SLOW) from None
-    finally:
-        slots.release()
-    lines = window.lines
-    joined = lines if context is None else context.lines + lines
-    cut = window.cut or (context is not None and context.cut)
-    # Joining, redacting and fingerprinting a full read takes long enough to hold up other
-    # requests.
-    found, skipped = await asyncio.to_thread(
-        _matching,
-        joined,
-        line_bytes,
-        query,
-        start_ns=since_ns,
-        cut=cut,
-        target=target,
-        redactor=await _redactor(request),
-        levels=levels,
-    )
-    async with request.app.state.engine.connect() as conn:
-        stored = await stored_for(
-            conn,
+        read = await read_stream(
+            request.app.state,
             wanted,
-            {line.shape.fingerprint for line in found},
-            request.app.state.clock(),
+            since_ns=since_ns,
+            until_ns=until_ns,
+            query=query,
+            levels=levels,
+            new_from_ms=new_from_ms,
+            live=after_ns is not None,
         )
+    except LogsRefused as refused:
+        raise HTTPException(status_code=refused.status, detail=refused.detail) from None
     judged = await asyncio.to_thread(
         _judged,
-        found,
-        stored,
+        read,
         DEFAULT_LIMIT if limit is None else limit,
-        new_from_ms=new_from_ms,
         only=_flag(request, "only"),
         of_pattern=pattern,
         sample=_flag(request, "sample"),
     )
-    # Where the next tail reads from: past every line read, shown or filtered out.
-    position = max(
-        (line.ts_ns for line in lines), default=since_ns if until_ns is None else until_ns
-    )
+    skipped, cut, position = read.skipped, read.cut, read.position
     return JSONResponse(
         {
             "events": judged["events"],

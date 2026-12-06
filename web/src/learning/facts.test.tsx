@@ -438,7 +438,12 @@ test("an accepted fact suggestion reads the facts again", async () => {
     source: { id: 1, name: "nas" },
     stream: { id: 11, name: "backup" },
   };
-  const accepted = { ...offered, status: "accepted", revision: 1 };
+  const accepted = {
+    ...offered,
+    status: "accepted",
+    revision: 1,
+    undoable: true,
+  };
   const fetched = open({
     "GET /api/suggestions": [
       { body: { open: [offered], open_total: 1, recent: [], notes: [] } },

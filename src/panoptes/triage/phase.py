@@ -243,6 +243,9 @@ class _Sender:
     stopped: bool = False
     left: bool = False
     last_error: str | None = None
+    # An assessment's preview, which keeps nothing of a call but its cost: no request body, and
+    # no fact counted as used, since nothing the answer says is kept either.
+    preview: bool = False
 
     def stop(self, kind: str | None, sentence: str) -> None:
         """Send nothing more. `kind` is what `model.last_error` records, None when the model is
@@ -974,6 +977,10 @@ async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Samp
         return _Outcome.UNSENT
 
 
+# What a preview may bring the month's spend to, of each cap: the rest is kept for the passes.
+PREVIEW_SHARE = (4, 5)
+
+
 class _Unusable(Exception):
     """The answer is not a valid set of verdicts, or the model stopped before giving one."""
 
@@ -1001,6 +1008,7 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
                 stream_id=stream_id,
                 run_id=sender.run_id,
                 now_ms=sender.now_ms,
+                share=PREVIEW_SHARE if sender.preview else (1, 1),
             )
     except OperationalError:
         sender.stop("busy", BUSY)
@@ -1010,7 +1018,7 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
         return None
     sender.count.calls.append(call_id)
     reserved = reservation_micro(request_bytes, sent.max_tokens, gate.price)
-    body = sent.data if gate.settings.keep_request_bodies else None
+    body = sent.data if gate.settings.keep_request_bodies and not sender.preview else None
     try:
         reply = await sender.provider.complete(sent)
     except ProviderError as error:
@@ -1024,7 +1032,8 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
     outcome = reply.stop if reply.stop != "done" else ("ok" if answer is not None else "invalid")
     await _settle_call(sender, call_id, outcome, reply.usage, body, reserved)
     # After the settling, so that a failure here can never leave a call reserved.
-    await _mark_facts_used(sender, built.fact_ids)
+    if not sender.preview:
+        await _mark_facts_used(sender, built.fact_ids)
     if answer is None:
         raise _Unusable
     return answer

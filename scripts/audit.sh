@@ -17,7 +17,8 @@ echo "== Exceptions"
 $reader check "$exceptions" || status=1
 
 echo "== Python (pip-audit)"
-uv export --frozen --no-hashes --format requirements-txt --no-emit-project >"$work/requirements.txt"
+# Without the workspace's own packages, the hub and pan, which are not published to audit.
+uv export --frozen --no-hashes --format requirements-txt --no-emit-workspace >"$work/requirements.txt"
 ignores=()
 while IFS= read -r id; do
     [ -n "$id" ] && ignores+=(--ignore-vuln "$id")

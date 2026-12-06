@@ -233,9 +233,15 @@ def quiet(
     is_observation: bool,
     policy: Policy,
     wait_ms: int | None = None,
+    counts_clear: bool = True,
 ) -> tuple[IssueState, list[Transition]]:
+    """`counts_clear` is false for a pass asked for between the schedule's, which may not count a
+    check clear: two of them a minute apart would otherwise end a check's damping, and with it an
+    alert held for it, sooner than the schedule would."""
     _check_clock(state, now_ms)
     if state.status is Status.RESOLVED:
+        return state, []
+    if is_observation and not counts_clear:
         return state, []
     if is_observation:
         # A check that is clear says so every run, so only consecutive clear runs count, never

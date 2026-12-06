@@ -1,5 +1,5 @@
 """The commands that open the database: the hub, run-once, status, doctor, the two recovery
-commands and the configuration's export and import.
+commands, restoring a copy, and the configuration's export and import.
 
 Imported only when one of them runs, so that the health check stays light; within each, the
 heavy modules are imported inside the function that needs them.
@@ -7,6 +7,7 @@ heavy modules are imported inside the function that needs them.
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import UTC, date, datetime
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from panoptes.display import shown
 from panoptes.errors import StartupError
-from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
+from panoptes.preflight import bind_port, check_port_free, check_web_dir, prepare_data_dir
 
 if TYPE_CHECKING:
     from panoptes.config import Settings
@@ -96,12 +97,67 @@ def hub(arguments: argparse.Namespace) -> int:
     if settings.web_dir is not None:
         check_web_dir(settings.web_dir)
     prepare_data_dir(settings.data_dir)
-    check_port_free(settings.host, settings.port)
-    box = _open_database(settings)
-    _configure_logging(settings.log_level)
-    app = create_app(settings, create_engine(settings.database_path), box=box)
-    uvicorn.run(app, **server_options(settings))
+    # Taken before anything else touches the database, and held until the server returns.
+    lock = _hub_lock(settings)
+    public_socket = None
+    try:
+        _refuse_half_restored(settings)
+        check_port_free(settings.host, settings.port)
+        if settings.public_port is not None:
+            # Bound now, so that a taken port stops the hub before it migrates anything; it is not
+            # listened on until the hub has started, so nothing connects before then.
+            public_socket = bind_port(settings.host, settings.public_port, "PANOPTES_PUBLIC_PORT")
+        box = _open_database(settings)
+        _configure_logging(settings.log_level)
+        app = create_app(settings, create_engine(settings.database_path), box=box)
+        if public_socket is None:
+            uvicorn.run(app, **server_options(settings))
+        else:
+            from panoptes import serving
+            from panoptes.api.public_app import create_public_app
+
+            public = create_public_app(app.state, settings)
+            serving.run_both(app, public, settings, public_socket)
+    finally:
+        if public_socket is not None:
+            public_socket.close()
+        if lock is not None:
+            os.close(lock)
     return 0
+
+
+def _hub_lock(settings: Settings) -> int | None:
+    from panoptes.preflight import LockHeld, take_hub_lock
+
+    try:
+        return take_hub_lock(settings.data_dir)
+    except LockHeld:
+        raise StartupError(
+            f"Another hub is already running on {settings.data_dir}. Stop it first, or give this "
+            "one a data directory of its own."
+        ) from None
+    except OSError as error:
+        # A file system that keeps no locks, as some network mounts: the hub still runs, and the
+        # owner learns that restore cannot see it.
+        reason = (error.strerror or type(error).__name__).lower()
+        print(
+            f"panoptes: warning: {settings.data_dir} cannot be locked ({reason}), so "
+            "panoptes restore cannot tell that this hub is running; stop the hub before "
+            "restoring a copy.",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _refuse_half_restored(settings: Settings) -> None:
+    from panoptes.restore import INCOMING
+
+    # Started now, the hub could find no database and make an empty one in its place.
+    if (settings.data_dir / INCOMING).exists():
+        raise StartupError(
+            f"A restore was cut short, and left {settings.data_dir / INCOMING} behind. Run "
+            "panoptes restore again with the copy you chose, before starting the hub."
+        )
 
 
 def server_options(settings: Settings) -> dict[str, Any]:
@@ -115,6 +171,19 @@ def server_options(settings: Settings) -> dict[str, Any]:
         # The hub reads the forwarded headers itself (`api/forwarded.py`), so that it keeps the
         # connection's own address beside the client's; Uvicorn's version would overwrite it.
         "proxy_headers": False,
+    }
+
+
+def public_server_options(settings: Settings) -> dict[str, Any]:
+    """What the public listener passes to Uvicorn besides the app: the hub's own, on its port,
+    without a lifespan, since the hub's runs everything once for both."""
+    return {
+        **server_options(settings),
+        "port": settings.public_port,
+        "lifespan": "off",
+        # The hub's own shutdown waits for this one's, so a connection that never finishes is
+        # cut after a while rather than holding the database open.
+        "timeout_graceful_shutdown": 10,
     }
 
 
@@ -463,6 +532,31 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
     return "".join(f"{shown(line)}\n" for line in lines)
 
 
+def restore(arguments: argparse.Namespace) -> int:
+    from panoptes.restore import restore_copy
+
+    # Never _open_database: a copy made before an upgrade is put back as it is, so that the
+    # version it was made with can run it again.
+    settings = _watcher_settings()
+    prepare_data_dir(settings.data_dir)
+    restored = restore_copy(settings, arguments.copy, now_ms=time.time_ns() // 1_000_000)
+    lines = [f"Restored {restored.copy}."]
+    if restored.aside is not None:
+        lines.append(
+            f"The database it replaced is in {restored.aside}; delete that folder once the hub "
+            "works."
+        )
+    if restored.grants_ended:
+        many = restored.grants_ended != 1
+        lines.append(
+            f"The {restored.grants_ended} grant{'s' if many else ''} for programs it held "
+            f"{'are' if many else 'is'} ended; make new tokens in Settings, Access."
+        )
+    lines.append("Start the hub with the secret key the copy was made under.")
+    print("".join(f"{shown(line)}\n" for line in lines), end="")
+    return 0
+
+
 def reset_password(arguments: argparse.Namespace) -> int:
     import asyncio
 
@@ -470,7 +564,7 @@ def reset_password(arguments: argparse.Namespace) -> int:
     prepare_data_dir(settings.data_dir)
     _open_database(settings)
     asyncio.run(_reset_password(settings, from_stdin=arguments.stdin))
-    print("Password changed. Every session has been signed out.")
+    print("Password changed. Every session has been signed out and every grant for programs ended.")
     return 0
 
 
@@ -483,7 +577,9 @@ async def _reset_password(settings: Settings, *, from_stdin: bool) -> None:
         # Before anyone types a password for nothing.
         await owner_name(engine)
         password = _new_password(from_stdin)
-        await reset_password(engine, password, now_ms=time.time_ns() // 1_000_000)
+        await reset_password(
+            engine, password, now_ms=time.time_ns() // 1_000_000, data_dir=settings.data_dir
+        )
     finally:
         await engine.dispose()
 
@@ -543,15 +639,20 @@ async def _reset_2fa(settings: Settings, box: SecretBox) -> None:
             code = _typed("Code from your authenticator: ")
             try:
                 codes = await reset_second_factor(
-                    engine, box, secret, code, now_ms=time.time_ns() // 1_000_000
+                    engine,
+                    box,
+                    secret,
+                    code,
+                    now_ms=time.time_ns() // 1_000_000,
+                    data_dir=settings.data_dir,
                 )
             except WrongCode as wrong:
                 print(wrong, file=sys.stderr)
                 continue
             print(
-                "\nAuthenticator replaced. Every passkey has been removed and every session "
-                "signed out.\n\nThese are your new recovery codes. Keep them somewhere safe; "
-                "each works once.\n"
+                "\nAuthenticator replaced. Every passkey has been removed, every session signed "
+                "out and every grant for programs ended.\n\nThese are your new recovery codes. "
+                "Keep them somewhere safe; each works once.\n"
             )
             print("\n".join(codes))
             return

@@ -27,10 +27,13 @@ ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_COMPILE_BYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-editable --no-install-project
+# uv reads the lock through every member of the workspace, so pan's manifest comes too; only the
+# hub is installed, so the image holds nothing of pan.
+COPY clients/cli/pyproject.toml clients/cli/
+RUN uv sync --frozen --no-dev --no-editable --no-install-project --package panoptes
 COPY README.md LICENSE ./
 COPY src/ src/
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable --package panoptes
 
 
 FROM python AS runtime
@@ -64,8 +67,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 USER 10001:10001
 VOLUME /data
-# The hub on 7266; the agent, started with the command agent, on 7267.
-EXPOSE 7266 7267
+# The hub on 7266; the agent, started with the command agent, on 7267; the hub's public listener,
+# when PANOPTES_PUBLIC_PORT is set to it, on 7268.
+EXPOSE 7266 7267 7268
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["panoptes", "healthcheck"]
 ENTRYPOINT ["panoptes"]

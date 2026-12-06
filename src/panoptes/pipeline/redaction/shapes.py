@@ -57,6 +57,9 @@ _ANYWHERE = (
     r"do[opr]_v1_[a-f0-9]{64}",
     r"shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}",
     r"AGE-SECRET-KEY-1[0-9A-Z]{58}",
+    # Panoptes's own owner, access and refresh tokens and authorisation codes, whose exact length
+    # makes them unmistakable wherever they start.
+    r"pn[oarc]_[\w-]{43}",
 )
 # These prefixes also end ordinary words (`task-`, `shelf_`, `pnpm_`), so a token of these
 # shapes has to start at a boundary or touch another token.

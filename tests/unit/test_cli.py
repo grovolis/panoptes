@@ -286,7 +286,7 @@ def test_healthcheck_and_settings_agree_on_the_port_rule(
 # import costs a hundred times more, so it must not pay for importing the web framework, the
 # database layer, the migrations, the settings library, argparse, an HTTP client or the package
 # metadata.
-HUB = ("fastapi", "sqlalchemy", "uvicorn", "alembic", "pydantic", "pydantic_settings")
+HUB = ("fastapi", "sqlalchemy", "uvicorn", "alembic", "pydantic", "pydantic_settings", "mcp")
 LIGHT = ("argparse", "http.client", "importlib.metadata", "panoptes.commands", "panoptes.recovery")
 
 

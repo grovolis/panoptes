@@ -219,7 +219,8 @@ async def spend_code(request: Request, account: Account, code: str, now_ms: int)
 
 
 def request_party(request: Request) -> Party | None:
-    """The relying party for this request: the scheme and host the guard checks Origin against."""
+    """The relying party for this request, from its scheme and its Host header: on the public
+    listener the scheme is https once PANOPTES_PUBLIC_URL is set (see the guard)."""
     return party_of(request.url.scheme, request.headers.get("host", ""))
 
 

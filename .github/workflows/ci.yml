@@ -56,8 +56,10 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy src tests
+      - run: uv run mypy src tests clients/cli/src clients/cli/tests
       - run: uv run pytest --cov=panoptes
+      # pan, the command-line client in clients/cli, against the hub served in the same process.
+      - run: uv run pytest clients/cli/tests --cov=pan
 
   frontend:
     runs-on: ubuntu-24.04

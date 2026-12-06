@@ -517,3 +517,26 @@ async def test_bursts_and_routine_runs_go_after_the_runs_period(engine: AsyncEng
         runs = (await conn.execute(sa.select(schema.routine_runs.c.slot_ms))).scalars().all()
     assert left == [NOW - 89 * DAY]
     assert runs == [NOW - 89 * DAY]
+
+
+async def test_programs_calls_go_after_ninety_days_on_a_quiet_hub(engine: AsyncEngine) -> None:
+    # Calls are pruned as each is recorded, too; a hub no program calls any more still lets them
+    # go after their 90 days.
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.mcp_audit),
+            [
+                {"tool": "overview", "outcome": "ok", "at_ms": NOW - 91 * DAY},
+                {
+                    "tool": "get",
+                    "outcome": "refused",
+                    "error_code": "scope",
+                    "at_ms": NOW - 95 * DAY,
+                },
+                {"tool": "overview", "outcome": "ok", "at_ms": NOW - 89 * DAY},
+            ],
+        )
+    assert (await housekeep(engine, NOW)).mcp_audit == 2
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.mcp_audit.c.at_ms))).scalars().all()
+    assert left == [NOW - 89 * DAY]

@@ -15,11 +15,12 @@ format:
 	npm --prefix web run format
 
 typecheck:
-	uv run mypy src tests
+	uv run mypy src tests clients/cli/src clients/cli/tests
 	npm --prefix web run typecheck
 
 test:
 	uv run pytest --cov=panoptes
+	uv run pytest clients/cli/tests --cov=pan
 	npm --prefix web test
 
 build:

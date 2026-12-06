@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs a built Panoptes image against this machine's Docker the way the Compose example does, with
 # a container that crashes in a loop beside it, and checks what the hub makes of it, read directly
-# and through an agent. Works on macOS's bash 3.2 and on Linux. It starts only containers, volumes
-# and a network of its own, with names unique to the run, and removes them however it ends.
+# and through an agent; then a hub whose public listener is published through Caddy. Works on
+# macOS's bash 3.2 and on Linux. It starts only containers, volumes and a network of its own, with
+# names unique to the run, and removes them however it ends.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -18,6 +19,10 @@ CRASHER_IMAGE=docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930
 CRASHER_LINE='ERROR: cannot open device /dev/ttyUSB0: code 17'
 # The template Panoptes keeps: a number after a letter is part of a name and stays.
 CRASHER_TITLE='ERROR: cannot open device /dev/ttyUSB0: code <n>'
+# The reverse proxy docs/mcp.md shows, in front of a hub's public listener, and the secret it sends
+# the hub, made up for the run.
+PROXY_SECRET=e2e-proxy-secret-not-real-0123456789abcdef
+CADDY_IMAGE=docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 # The whole script stops after this many seconds, whatever it is waiting for.
 TIME_LIMIT=${E2E_TIME_LIMIT:-600}
 
@@ -33,10 +38,15 @@ paired="${run_id}-paired"
 paired_volume="${run_id}-paired-data"
 agent="${run_id}-agent"
 network="${run_id}-net"
+# A hub with a public listener, reached only through a Caddy of the run's own on its network.
+proxied="${run_id}-proxied"
+proxied_volume="${run_id}-proxied-data"
+proxy="${run_id}-caddy"
 agent_dir=
 failures=0
 watchdog=
 pulled=
+caddy_pulled=
 
 cleanup() {
     if [ -n "$watchdog" ]; then
@@ -46,12 +56,17 @@ cleanup() {
         agent_compose down -v --timeout 5 >/dev/null 2>&1 || true
         rm -rf "$agent_dir"
     fi
-    docker rm -f -v "$crasher" "$hub" "$blind" "$paired" "$agent" >/dev/null 2>&1 || true
-    docker volume rm -f "$volume" "$blind_volume" "$paired_volume" >/dev/null 2>&1 || true
+    docker rm -f -v "$crasher" "$hub" "$blind" "$paired" "$agent" "$proxied" "$proxy" \
+        >/dev/null 2>&1 || true
+    docker volume rm -f "$volume" "$blind_volume" "$paired_volume" "$proxied_volume" \
+        >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     # Only an image this run pulled; one that was here before stays.
     if [ -n "$pulled" ]; then
         docker image rm "$CRASHER_IMAGE" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$caddy_pulled" ]; then
+        docker image rm "$CADDY_IMAGE" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
@@ -228,6 +243,17 @@ else
     fail "doctor --json should answer \"ok\": true, got: $said"
 fi
 
+# 6c. A restore from a second container on the same volume refuses while the hub runs, since the
+# hub holds the volume's lock however long it has been idle.
+if said=$(docker run --rm ${platform:+--platform="$platform"} "${compose_style[@]}" \
+    -v "$volume:/data" "$image" restore no-such-copy.db 2>&1); then
+    fail "restore beside a running hub should refuse, got: $said"
+elif echo "$said" | grep -q 'The hub is running'; then
+    pass "restore from a second container refuses while the hub runs"
+else
+    fail "restore beside a running hub should say the hub is running, got: $said"
+fi
+
 # 7. Without the socket, the hub stays healthy and says why it cannot read Docker.
 docker volume create "$blind_volume" >/dev/null
 docker run -d --name "$blind" ${platform:+--platform="$platform"} "${compose_style[@]}" \
@@ -401,6 +427,167 @@ if [ "$told" = True ] && [ "$refused" = 403 ]; then
 else
     fail "revoking should tell the agent and leave it answering 403, got: told $told, answered $refused"
 fi
+
+# 11. A hub whose public listener is published by Caddy alone, as docs/mcp.md shows it, with the
+# hub's own port reached directly. The program runs in the hub's container, reaching the hub's
+# port on its loopback address and the public address through Caddy, by the name Caddy answers
+# for on the run's network and with Caddy's own certificate authority, which nothing trusts.
+# Each check prints "ok" or "fail" and what it holds.
+proxied_checks() {
+    docker exec -e SETUP_CODE="$1" -e PROXY_ADDRESS="$2" "$proxied" python3 -c '
+import base64, hashlib, os, secrets, time
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import httpx
+import pyotp
+
+PUBLIC = "https://panoptes.example.test"
+PAN = "https://grovolis.github.io/panoptes/clients/pan.json"
+CALLBACK = "http://127.0.0.1:43210/callback"
+PASSWORD = "e2e-password-not-real"
+INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2025-06-18", "capabilities": {},
+    "clientInfo": {"name": "e2e", "version": "0"}}}
+
+
+def check(held, what):
+    print(("ok " if held else "fail ") + what, flush=True)
+
+
+def mcp(client, token, **headers):
+    sent = {"accept": "application/json, text/event-stream"} | headers
+    if token:
+        sent["authorization"] = "Bearer " + token
+    return client.post("/mcp", json=INITIALIZE, headers=sent)
+
+
+def csrf(client):
+    return {"x-csrf-token": client.get("/api/auth/state").json()["csrf"], "origin": PUBLIC}
+
+
+hub = httpx.Client(base_url="http://127.0.0.1:7266", timeout=60)
+# A program on the hub port carries no session cookie, which /mcp refuses.
+direct = httpx.Client(base_url="http://127.0.0.1:7266", timeout=60)
+outside = httpx.Client(base_url=PUBLIC, verify=False, timeout=60)
+
+hub.headers["x-csrf-token"] = hub.get("/api/auth/state").json()["csrf"]
+started = hub.post("/api/setup/account", json={
+    "setup_code": os.environ["SETUP_CODE"], "username": "owner", "password": PASSWORD}).json()
+totp = pyotp.TOTP(started["secret"])
+used = totp.now()
+hub.headers["x-csrf-token"] = hub.post("/api/setup/second-factor", json={"code": used}).json()["csrf"]
+check(hub.post("/api/setup/finish").status_code == 204, "the proxied hub is set up")
+made = hub.post("/api/access/tokens", json={"name": "e2e", "scopes": ["read"],
+    "privacy": "standard", "expires_days": 30, "password": PASSWORD})
+lan_token = made.json().get("token", "")
+
+check(mcp(direct, lan_token).status_code == 200, "a LAN token reaches /mcp on the hub port")
+check(mcp(outside, lan_token).status_code == 401,
+      "a LAN token is refused at the public address, through Caddy")
+# Sign-in through a proxy is set up, and Caddy passes a client'"'"'s own header on: the public
+# port refuses it rather than let the proxy'"'"'s word sign anyone in.
+refused = mcp(outside, None, **{"remote-user": "owner"})
+check(refused.status_code == 400 and "proxy_identity" in refused.text,
+      "a proxy identity header on /mcp through Caddy is refused with 400")
+for path in ("/", "/index.html", "/settings", "/issues", "/setup", "/api/health",
+             "/api/dashboard", "/api/access", "/api/settings/pipeline"):
+    answered = outside.get(path).status_code
+    check(answered == 404, f"{path} through Caddy is not found ({answered})")
+# Registration is off unless the owner turns it on, so its endpoint is not found either.
+registering = outside.post("/oauth/register", json={"redirect_uris": [CALLBACK]}).status_code
+check(registering == 404, f"/oauth/register through Caddy is not found while off ({registering})")
+served = outside.get("/.well-known/oauth-authorization-server").json()
+check(served.get("issuer") == PUBLIC, "the public document names the public address as its issuer")
+check("registration_endpoint" not in served, "the public document names no registration endpoint")
+
+# One sign-in, end to end through Caddy: pan'"'"'s document, the owner'"'"'s password and a code.
+verifier = secrets.token_urlsafe(48)
+challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+state = secrets.token_urlsafe(16)
+browser = httpx.Client(base_url=PUBLIC, verify=False, timeout=60)
+opened = browser.get("/oauth/authorize?" + urlencode({
+    "response_type": "code", "client_id": PAN, "redirect_uri": CALLBACK, "scope": "read logs",
+    "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
+    "resource": PUBLIC + "/mcp"}))
+check(opened.status_code == 302 and opened.headers.get("location") == "/connect",
+      "authorize sends the browser to the consent page")
+# A code the setup did not spend: each is taken once.
+while totp.now() == used:
+    time.sleep(1)
+signed = browser.post("/api/auth/sign-in", headers=csrf(browser),
+                      json={"username": "owner", "password": PASSWORD, "code": totp.now()})
+check(signed.status_code == 200, "the owner signs in on the public address")
+shown = browser.get("/api/oauth/consent").json()
+decided = browser.post("/api/oauth/consent", headers=csrf(browser), json={
+    "id": shown.get("id", ""), "allow": True, "scopes": ["logs"], "privacy": "standard",
+    "password": PASSWORD})
+back = parse_qs(urlsplit(decided.json().get("redirect", "")).query)
+check(back.get("state") == [state] and back.get("iss") == [PUBLIC],
+      "the owner allows it, and the answer carries its state and the issuer")
+program = httpx.Client(base_url=PUBLIC, verify=False, timeout=60)
+issued = program.post("/oauth/token", data={
+    "grant_type": "authorization_code", "code": back.get("code", [""])[0],
+    "redirect_uri": CALLBACK, "client_id": PAN, "code_verifier": verifier,
+    "resource": PUBLIC + "/mcp"}).json()
+access = issued.get("access_token", "")
+reached = mcp(outside, access)
+check(reached.status_code == 200 and "panoptes" in reached.text,
+      "the token it was given reaches /mcp through Caddy")
+check(mcp(direct, access).status_code == 401, "that public token is refused on the hub port")
+check(mcp(direct, access, host="panoptes.example.test").status_code == 401,
+      "the public address sent straight to the hub port grants nothing public")
+check(direct.get("/.well-known/oauth-authorization-server",
+              headers={"host": "panoptes.example.test"}).status_code == 404,
+      "nor offers the public sign-in there")
+renewed = program.post("/oauth/token", data={"grant_type": "refresh_token",
+    "refresh_token": issued.get("refresh_token", ""), "client_id": PAN}).json()
+check(mcp(outside, renewed.get("access_token", "")).status_code == 200,
+      "the renewed token reaches /mcp through Caddy")
+program.post("/oauth/revoke", data={"token": renewed.get("refresh_token", ""), "client_id": PAN})
+check(mcp(outside, renewed.get("access_token", "")).status_code == 401,
+      "once revoked, it is refused")
+ended = [g for g in hub.get("/api/access").json()["ended"] if g["client_id"] == PAN]
+seen_from = ended[0]["last_address"] if ended else None
+check(bool(seen_from) and seen_from != os.environ["PROXY_ADDRESS"],
+      "with Caddy trusted and sending the secret, the grant was last used from the program")
+print("done", flush=True)
+'
+}
+
+docker volume create "$proxied_volume" >/dev/null
+if ! docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1; then
+    caddy_pulled=yes
+    docker pull --quiet "$CADDY_IMAGE" >/dev/null
+fi
+# Started first, so that its address can be named as the hub's trusted proxy; it looks the hub up
+# by name only when a request comes.
+docker run -d --name "$proxy" --network "$network" --network-alias panoptes.example.test \
+    "$CADDY_IMAGE" caddy reverse-proxy --from panoptes.example.test --to "$proxied:7268" \
+    --header-up "X-Panoptes-Proxy-Secret: $PROXY_SECRET" --internal-certs --disable-redirects \
+    >/dev/null
+proxy_address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$proxy")
+docker run -d --name "$proxied" ${platform:+--platform="$platform"} "${compose_style[@]}" \
+    --network "$network" -e PANOPTES_DOCKER_HOST=none -e PANOPTES_PUBLIC_PORT=7268 \
+    -e PANOPTES_PUBLIC_URL=https://panoptes.example.test \
+    -e PANOPTES_TRUSTED_PROXIES="$proxy_address" -e PANOPTES_PROXY_SECRET="$PROXY_SECRET" \
+    -e PANOPTES_PROXY_USER_HEADER=Remote-User -v "$proxied_volume:/data" "$image" >/dev/null
+wait_healthy "$proxied"
+proxied_code=$(docker logs "$proxied" 2>&1 | sed -n 's/.*enter the setup code \(.*\)\.$/\1/p' | tail -1)
+checked=$(proxied_checks "$proxied_code" "$proxy_address" 2>&1 || true)
+# The program prints "done" last, so that one stopped part-way is a failure, not fewer checks.
+if [ "$(echo "$checked" | tail -1)" != done ]; then
+    fail "the checks through Caddy did not all run: $(echo "$checked" | tail -5)"
+fi
+while IFS= read -r line; do
+    case "$line" in
+        done) ;;
+        "ok "*) pass "${line#ok }" ;;
+        "fail "*) fail "${line#fail }" ;;
+        *) if [ -n "$line" ]; then fail "through Caddy: $line"; fi ;;
+    esac
+done <<EOF_CHECKS
+$checked
+EOF_CHECKS
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed" >&2

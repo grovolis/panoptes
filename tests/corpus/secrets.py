@@ -198,6 +198,12 @@ SHOPIFY = "shpat" + "_" + _body("2d", 32)
 SHOPIFY_SHARED = "shpss" + "_" + _body("3c", 32)
 AGE_KEY = "AGE" + "-SECRET-KEY-1" + _body("FAKEQ0", 58)
 TELEGRAM = "1" * 9 + ":" + _body("FakeBot0_", 35)
+# Panoptes's own: an owner token, an access token, a refresh token and an authorisation code.
+PANOPTES_OWNER = "pno" + "_" + _body("FakeOwner0-_", 43)
+PANOPTES_ACCESS = "pna" + "_" + _body("FakeAccess1_-", 43)
+PANOPTES_REFRESH = "pnr" + "_" + _body("FakeRefresh2", 43)
+PANOPTES_CODE = "pnc" + "_" + _body("-FakeCode3", 43)
+PANOPTES_TOKENS = (PANOPTES_OWNER, PANOPTES_ACCESS, PANOPTES_REFRESH, PANOPTES_CODE)
 SLACK_HOOK_PATH = "T" + "0" * 8 + "/B" + "0" * 8 + "/" + _body("Fake", 24)
 DISCORD_HOOK_PATH = "1" * 18 + "/" + _body("Fake0-", 68)
 OPENROUTER_STYLE = "sk" + "-or-v1-" + _body("0f", 64)
@@ -415,6 +421,7 @@ SHAPED_TOKENS: tuple[str, ...] = (
     SHOPIFY,
     AGE_KEY,
     TELEGRAM,
+    *PANOPTES_TOKENS,
 )
 
 # A credential after a scheme word, followed directly by a character that does not continue it.

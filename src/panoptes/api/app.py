@@ -10,11 +10,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.routing import Route
 
 import panoptes
 from panoptes.api import (
+    access,
     attention,
     auth,
+    consent,
     dashboard,
     diagnostics,
     digests,
@@ -30,6 +33,7 @@ from panoptes.api import (
     maintenance,
     model,
     notifications,
+    oauth,
     passkeys,
     quiet_hours,
     rebuild,
@@ -42,8 +46,10 @@ from panoptes.api import (
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
 from panoptes.api.forwarded import Forwarded
+from panoptes.api.grant_gate import GrantRates
 from panoptes.api.guard import Guard
 from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
+from panoptes.api.oauth_gate import OAuthRates
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
@@ -54,21 +60,30 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
+from panoptes.doctor import DoctorSnapshot, run_checks
 from panoptes.learning import registry
 from panoptes.learning.task import Learning
+
+# Imported for what it registers: the appliers of assistants' proposals, which the owner can
+# accept whether or not the MCP server is ever called.
+from panoptes.mcp import appliers  # noqa: F401
+from panoptes.mcp.server import McpMount, build_mcp
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
+from panoptes.oauth import metadata
+from panoptes.oauth.consent import Consents
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
 from panoptes.sources.local import LiveSources, LocalRuns
+from panoptes.store.grants import EPOCH_FILE, check_epoch
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
-from panoptes.triage.assess import Assessing
+from panoptes.triage.assess import Assessing, Previews
 from panoptes.triage.dryrun import DryRunLog
 
 logger = logging.getLogger(__name__)
@@ -78,7 +93,7 @@ def _wall_clock_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
-async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:
+async def invalid_request(_request: Request, _error: Exception) -> JSONResponse:
     # FastAPI's own answer lists each field with the value given, which may be a password.
     return JSONResponse(status_code=422, content={"detail": auth.NOT_VALID})
 
@@ -149,6 +164,18 @@ def create_app(
         # The first sign-in with an unknown user name would otherwise also make the reference
         # hash, and take noticeably longer than one with the right name.
         await verify_password(None, "")
+        # Before anything serves, so that no grant a copied-back database brought with it is
+        # honoured even once.
+        ended = await check_epoch(engine, started.state.data_dir, started.state.clock())
+        if ended:
+            logger.warning(
+                "The database does not match %s beside it, as after a copy of it is put back by "
+                "hand, so its %d grant%s for programs %s ended.",
+                EPOCH_FILE,
+                ended,
+                "" if ended == 1 else "s",
+                "was" if ended == 1 else "were",
+            )
         await announce_setup(engine, started.state.setup_code)
         if started.state.proxy_problem is not None:
             logger.warning("%s", started.state.proxy_problem)
@@ -192,6 +219,7 @@ def create_app(
                 interval=interval,
                 run=live.runs(LocalRuns(box, dry_run_log)),
                 after_pass=beat.after_pass,
+                clock=started.state.clock,
             )
             # What the dashboard counts the next run from.
             started.state.scheduler = scheduler
@@ -200,7 +228,10 @@ def create_app(
             await notifier.start()
             try:
                 await scheduler.start()
-                yield
+                # Last in and first out, so that no program is served while the rest is not.
+                mcp: McpMount = started.state.mcp
+                async with mcp.lifespan():
+                    yield
             finally:
                 await notifier.stop()
                 # Before the engine is disposed of; a night's run cut off here is skipped.
@@ -228,9 +259,16 @@ def create_app(
     # None while sign-in through a proxy is off, whether it was never set or set up wrongly.
     app.state.proxy, app.state.proxy_problem = proxy_settings(settings)
     app.state.assessing = Assessing()
+    # Programs' previews of assessments in the last hour, across every grant.
+    app.state.previews = Previews()
     app.state.redactor = Redactor()
     # Where the nightly copy is made from and kept beside.
     app.state.database_path = settings.database_path
+    # Where the grants epoch is kept beside the database.
+    app.state.data_dir = settings.data_dir
+    # The address each listener is reached at, when set: what a request's Origin is held to there,
+    # and the audience and issuer OAuth names (`oauth/metadata.py`).
+    app.state.origins = {"lan": settings.lan_url, "public": settings.public_url}
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()
@@ -247,9 +285,16 @@ def create_app(
     app.state.sources = dict(sources) if sources is not None else {}
     # What the routes that change a source tell, so that the change applies without a restart.
     app.state.live_sources = LiveSources(engine, box, settings.docker_host)
+    # The Logs page's reads, which programs never take.
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
+    # Programs' reads of logs, held while each is processed too; see `mcp/tools/logs.py`.
+    app.state.mcp_log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
+    app.state.grant_rates = GrantRates()
+    # The authorisation server's own limits, and the requests waiting for the owner's consent.
+    app.state.oauth_rates = OAuthRates()
+    app.state.consents = Consents()
     app.state.confirm_failures = SessionFailures()
     # Its own, so that sign-in failures from anyone cannot use up the confirmations of a
     # signed-in owner, and only signed-in sessions can use up this one.
@@ -270,10 +315,11 @@ def create_app(
     if settings.allowed_hosts.strip():
         app.add_middleware(HostCheck, allowed=allowed_hosts(settings.allowed_hosts))
     app.add_middleware(SecurityHeaders)
-    app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(passkeys.router)
+    app.include_router(access.router)
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
     app.include_router(model.router)
@@ -298,6 +344,21 @@ def create_app(
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
+    app.include_router(metadata.router)
+    app.include_router(oauth.router)
+    app.include_router(consent.router)
+    # Made once for the hub, so that however many programs ask, the checks probe sources and
+    # providers at most once in a while.
+    app.state.doctor = DoctorSnapshot(lambda now_ms: run_checks(settings, now_ms=now_ms))
+    app.state.mcp = build_mcp(app.state)
+    # Its own route, which Starlette prefers to the web app's fallback since it matches the path
+    # and the method; the guard answers any method other than POST before either is reached.
+    app.router.routes.append(
+        Route("/mcp", app.state.mcp.asgi, methods=["POST"], include_in_schema=False)
+    )
+    app.router.routes.append(
+        Route("/mcp/revoke", access.revoke_own_grant, methods=["POST"], include_in_schema=False)
+    )
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

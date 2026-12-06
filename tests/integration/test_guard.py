@@ -1,5 +1,6 @@
 import logging
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 
 import pytest
 from fastapi import APIRouter, FastAPI, WebSocket
@@ -9,8 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Owner, csrf_headers, sign_in
-from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, Guard
+from panoptes.api.guard import (
+    MAX_BODY_BYTES,
+    PUBLIC,
+    ROUTES,
+    WEB_FILES,
+    Guard,
+    RouteRow,
+    route_for,
+)
 from panoptes.auth import passwords
+from panoptes.auth.grants import Audience
 from panoptes.store.auth import get_failures
 
 
@@ -444,3 +454,128 @@ async def test_settings_patch_keeps_its_own_smaller_limit(signed_in_client: Asyn
         headers=await csrf_headers(signed_in_client),
     )
     assert r.status_code == 413 and r.json() == {"detail": "The request is too large."}
+
+
+def test_every_path_has_the_gate_intended() -> None:
+    both: frozenset[Audience] = frozenset({"lan", "public"})
+    lan: frozenset[Audience] = frozenset({"lan"})
+    files = (
+        "/favicon.ico",
+        "/favicon.svg",
+        "/favicon-attention.ico",
+        "/favicon-attention.svg",
+        "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+        "/site.webmanifest",
+    )
+    assert (
+        RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", both),
+        RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", both),
+        RouteRow(
+            "exact", "/.well-known/oauth-protected-resource/mcp", frozenset({"GET"}), "open", both
+        ),
+        RouteRow(
+            "exact", "/.well-known/oauth-protected-resource", frozenset({"GET"}), "open", both
+        ),
+        RouteRow(
+            "exact", "/.well-known/oauth-authorization-server", frozenset({"GET"}), "open", both
+        ),
+        RouteRow("exact", "/oauth/authorize", frozenset({"GET"}), "oauth", both),
+        RouteRow("exact", "/oauth/token", frozenset({"POST"}), "oauth", both),
+        RouteRow("exact", "/oauth/revoke", frozenset({"POST"}), "oauth", both),
+        RouteRow("exact", "/oauth/register", frozenset({"POST"}), "oauth", both),
+        RouteRow("exact", "/api/auth/state", None, "session", both),
+        RouteRow("exact", "/api/auth/sign-in", None, "session", both),
+        RouteRow("exact", "/api/auth/passkey/options", None, "session", both),
+        RouteRow("exact", "/api/auth/passkey/sign-in", None, "session", both),
+        RouteRow("exact", "/api/auth/sign-out", None, "session", both),
+        RouteRow("exact", "/api/oauth/consent", None, "session", both),
+        RouteRow("exact", "/connect", None, "web", both),
+        *(RouteRow("exact", path, None, "web", both) for path in files),
+        RouteRow("prefix", "/assets/", None, "web", both),
+        RouteRow("prefix", "/fonts/", None, "web", both),
+        RouteRow("prefix", "/api/", None, "session", lan),
+        RouteRow("prefix", "/", None, "web", lan),
+    ) == ROUTES
+
+
+@pytest.mark.parametrize(
+    ("path", "gate"),
+    [
+        ("/mcp", "grant"),
+        ("/mcp/revoke", "grant"),
+        ("/api/", "session"),
+        ("/api/health", "session"),
+        ("/api/nope/deeper", "session"),
+        ("/", "web"),
+        ("/api", "web"),
+        ("/issues/42", "web"),
+        ("/mcpx", "web"),
+        ("/oauthx/y", "web"),
+        ("/assets/app.js", "web"),
+        ("/mcp.", "web"),
+        ("/mcp;x", "web"),
+        ("/mcp ", "web"),
+        ("/connect", "web"),
+        ("/fonts/geist.woff2", "web"),
+        ("/api/auth/state", "session"),
+        ("/api/oauth/consent", "session"),
+        ("/.well-known/oauth-protected-resource/mcp", "open"),
+        ("/.well-known/oauth-authorization-server", "open"),
+        ("/oauth/authorize", "oauth"),
+        ("/oauth/token", "oauth"),
+        ("/oauth/revoke", "oauth"),
+        ("/oauth/register", "oauth"),
+    ],
+)
+def test_each_path_finds_its_row(path: str, gate: str) -> None:
+    row = route_for(path)
+    assert row is not None and row.gate == gate, path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/mcp/",
+        "/MCP",
+        "/mcp/x",
+        "/oauth",
+        "/oauth/",
+        "/oauth/token/",
+        "/oauth/register/",
+        "/OAUTH/token",
+        "/.well-known",
+        "/.well-known/oauth-protected-resource/",
+        "/.well-known/oauth-protected-resource/mcp/",
+        "/.well-known/OAuth-Authorization-Server",
+        "/.Well-Known/x",
+        "//mcp",
+        "///mcp/",
+        "//oauth/token",
+        "/mcp\n",
+        "/mcp\x00",
+        "/mcp\t",
+        "/mcp\x7f",
+        "/mcp/revoke\n",
+        "/api/health\n",
+        "/\n",
+        "/issues/\x1f",
+        "/.well-known/oauth-authorization-server\n",
+    ],
+)
+def test_a_reserved_path_without_a_row_has_none(path: str) -> None:
+    # No gate is the decision: such a path is refused before anything reads it.
+    assert route_for(path) is None
+
+
+def test_the_public_listener_serves_every_file_the_web_app_ships_beside_its_page() -> None:
+    # The sign-in page on the public listener loads these; one added to `web/public` must be
+    # listed too, or it is not found there.
+    public = Path(__file__).parents[2] / "web" / "public"
+    files = {f"/{entry.name}" for entry in public.iterdir() if entry.is_file()}
+    folders = {f"/{entry.name}/" for entry in public.iterdir() if entry.is_dir()}
+    assert files == set(WEB_FILES)
+    prefixes = {row.path for row in ROUTES if row.match == "prefix" and "public" in row.listeners}
+    assert folders | {"/assets/"} == prefixes

@@ -146,6 +146,22 @@ async def remove(conn: AsyncConnection, fact_id: int) -> bool:
     return result.rowcount > 0
 
 
+async def remove_suggested(
+    conn: AsyncConnection, fact_id: int, suggestion_id: int, text: object
+) -> bool:
+    """Remove a fact an accepted suggestion added, only while it is as that suggestion added it:
+    one the owner has edited is theirs (`edit` makes it so) and stays."""
+    result = await conn.execute(
+        delete(facts).where(
+            facts.c.id == fact_id,
+            facts.c.origin == SUGGESTION,
+            facts.c.suggestion_id == suggestion_id,
+            facts.c.text == text,
+        )
+    )
+    return result.rowcount > 0
+
+
 async def all_facts(conn: AsyncConnection) -> list[Fact]:
     rows = await conn.execute(select(facts).order_by(facts.c.id))
     return [Fact(**row._mapping) for row in rows]

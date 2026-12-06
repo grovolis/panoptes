@@ -257,6 +257,19 @@ def test_observation_clear_runs_follow_the_policy() -> None:
         assert t == expected
 
 
+def test_a_pass_that_cannot_count_clear_leaves_an_observation_as_it_was() -> None:
+    once, _ = quiet(open_, now_ms=T0 + H, is_observation=True, policy=P)
+    for state in (open_, once):
+        assert quiet(
+            state, now_ms=T0 + 2 * H, is_observation=True, policy=P, counts_clear=False
+        ) == (state, [])
+    # A log issue's wait is time, which such a pass reads as any other.
+    later, t = quiet(
+        open_, now_ms=T0 + 30 * DAY, is_observation=False, policy=P, counts_clear=False
+    )
+    assert (later.status, t) == (Status.RESOLVED, [Transition.RESOLVED])
+
+
 def test_one_occurrence_resets_clear_runs() -> None:
     clear, _ = quiet(open_, now_ms=T0 + H, is_observation=True, policy=P)
     assert clear.clear_runs == 1

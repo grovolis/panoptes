@@ -5,14 +5,19 @@ gate, budget, privacy level, parser and verdict write, so that it obeys the spen
 dry-run switch and Strict, and none of the safety rules has a second copy. It differs from a pass
 in three ways: it is sent whatever would have kept a pass from sending it (a mute, a pin, the
 triage level, learning), since the owner asked; it never queues an alert, since the owner is
-looking at the issue; and an issue with nothing pending is sent with the reason "asked"."""
+looking at the issue; and an issue with nothing pending is sent with the reason "asked".
+
+A program's preview (`preview_issue`) is the same request under the same claim, answered and never
+saved: it records the call's cost, which the cap must count, and nothing else, so that a program
+can learn what the model thinks without changing what the owner or a pass will find."""
 
 import contextlib
 import dataclasses
 import functools
 import logging
+from collections import deque
 from dataclasses import dataclass
-from typing import get_args
+from typing import Literal, get_args
 
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -21,7 +26,7 @@ from panoptes.crypto import SecretBox
 from panoptes.errors import log_unexpected
 from panoptes.model.base import ErrorKind, error_sentence
 from panoptes.model.factory import build_provider
-from panoptes.model.spend import triage_gate
+from panoptes.model.spend import Gate, spend_state, triage_gate
 from panoptes.model.status import GATE_SENTENCES
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
@@ -29,8 +34,8 @@ from panoptes.store import triage as store
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import get_pipeline_settings, set_setting
-from panoptes.store.triage import PendingIssue
-from panoptes.triage.actions import ACTION_REASON_LIMIT
+from panoptes.store.triage import PendingIssue, Verdict
+from panoptes.triage.actions import ACTION_REASON_LIMIT, fits
 from panoptes.triage.phase import (
     _REASONS,
     CHANGES_PER_STREAM,
@@ -44,7 +49,13 @@ from panoptes.triage.phase import (
     _Unusable,
     _verdict,
 )
-from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
+from panoptes.triage.privacy import (
+    Placeholders,
+    TooManyPlaceholders,
+    UnpreparedValue,
+    build_hidden,
+    known_placeholders,
+)
 from panoptes.triage.privacy import prepare_placeholders as _prepare
 from panoptes.triage.request import (
     REQUEST_BYTES,
@@ -73,6 +84,22 @@ ALREADY_ASSESSING = "This issue is already being assessed."
 UNUSABLE = "The model's answer could not be used. Nothing was changed."
 UNEXPECTED = "The assessment could not be made. Try again in a moment."
 TOO_LARGE = "This issue's request is too large to send, even with one sample."
+UNPREPARED = (
+    "Strict privacy has not yet numbered a private value this request would carry, and a preview "
+    "numbers none, so nothing was sent. A pass that sends the issue, or the owner's assessment, "
+    "numbers it."
+)
+# A program's previews across the hub in a rolling hour, so that one steered into asking again and
+# again spends a bounded amount.
+PREVIEWS_PER_HOUR = 10
+TOO_MANY_PREVIEWS = (
+    "Ten assessments were previewed in the last hour, the most allowed, so nothing was sent; "
+    "ask again later."
+)
+KEPT_FOR_TRIAGE = (
+    "This month's spending on the model has reached 80 % of its cap, and the rest is kept for "
+    "the passes, so nothing was sent."
+)
 TOO_MANY_PLACEHOLDERS = (
     "Strict privacy has numbered as many private values as it keeps, so nothing was sent."
 )
@@ -94,6 +121,33 @@ def provider_refused(kind: str) -> str:
 
 
 _ERROR_SENTENCES: dict[str, str] = {kind: error_sentence(kind) for kind in get_args(ErrorKind)}
+
+
+class Previews:
+    """The previews admitted in the last hour, across every grant, kept in memory: a restart
+    forgets them, which costs at most one more hour's allowance."""
+
+    def __init__(self) -> None:
+        self._admitted: deque[int] = deque()
+
+    def admitted(self, now_ms: int) -> int:
+        while self._admitted and not 0 <= now_ms - self._admitted[0] < _HOUR_MS:
+            self._admitted.popleft()
+        # A time ahead of now is one from before the clock was put back, and holds nothing.
+        while self._admitted and self._admitted[-1] > now_ms:
+            self._admitted.pop()
+        return len(self._admitted)
+
+    def admit(self, now_ms: int) -> bool:
+        if self.admitted(now_ms) >= PREVIEWS_PER_HOUR:
+            return False
+        self._admitted.append(now_ms)
+        return True
+
+    def give_back(self, now_ms: int) -> None:
+        """For a preview admitted at `now_ms` that sent nothing, so it costs no allowance."""
+        with contextlib.suppress(ValueError):
+            self._admitted.remove(now_ms)
 
 
 class Assessing:
@@ -118,6 +172,35 @@ class Assessed:
     refused: str | None
 
 
+# Why a preview was refused, as a program can act on it: `cannot` when this hub cannot make it as
+# things stand, however soon it is asked again; `spent` when the share of the cap a preview may use
+# is used; `busy` when asking again shortly may get past it.
+PreviewRefusal = Literal["no_issue", "cannot", "spent", "busy"]
+
+
+@dataclass(frozen=True)
+class Previewed:
+    """The verdict a preview was given, or why there is none (`refused`, with its `code`).
+    `names` holds the issue's host's name, which the verdict may run into other words; the
+    stream's is hidden only as a word of its own, as every stream's is already."""
+
+    verdict: Verdict | None
+    refused: str | None = None
+    code: PreviewRefusal | None = None
+    names: tuple[str, ...] = ()
+    # Whether the issue's page would offer the verdict's action now, so a preview never suggests
+    # what the owner could not press, such as an ignore of a hard rule.
+    action_fits: bool = False
+
+
+@dataclass(frozen=True)
+class _Answer:
+    issue: PendingIssue
+    verdict: Verdict
+    reason: Reason
+    baseline: bool
+
+
 async def assess_issue(
     engine: AsyncEngine,
     box: SecretBox,
@@ -130,13 +213,79 @@ async def assess_issue(
     if not assessing.claim(issue_id):
         return Assessed(ALREADY_ASSESSING)
     try:
-        return await _assess(engine, box, issue_id, now_ms, redactor)
+        answer = await _ask(engine, box, issue_id, now_ms, redactor)
+        if isinstance(answer, str):
+            return Assessed(answer)
+        await _save(engine, answer, now_ms)
+        return Assessed(None)
     except Exception as exc:
         # By its type alone, as a pass logs one: the message could quote a log line or a reply.
         log_unexpected(logger, "an assessment the owner asked for", exc)
         return Assessed(UNEXPECTED)
     finally:
         assessing.release(issue_id)
+
+
+async def preview_issue(
+    engine: AsyncEngine,
+    box: SecretBox,
+    issue_id: int,
+    now_ms: int,
+    *,
+    redactor: Redactor,
+    assessing: Assessing,
+    previews: Previews,
+) -> Previewed:
+    """The verdict an assessment would write, written nowhere. The call is reserved and settled
+    in the spend ledger as any other, under the same claim, gate and privacy level as the owner's
+    assessment; nothing else is written: no verdict or event, no fact counted as used, no
+    placeholder numbered or stamped, no provider error recorded or cleared, no request body.
+    Unlike the owner's, it is held to `PREVIEWS_PER_HOUR` across the hub and to 80 % of each
+    monthly cap, so that a program can never spend what the passes need."""
+    if not assessing.claim(issue_id):
+        return _refused(ALREADY_ASSESSING)
+    try:
+        answer = await _ask(engine, box, issue_id, now_ms, redactor, previews=previews)
+    except Exception as exc:
+        log_unexpected(logger, "an assessment previewed for a program", exc)
+        return _refused(UNEXPECTED)
+    finally:
+        assessing.release(issue_id)
+    if isinstance(answer, str):
+        return _refused(answer)
+    issue = answer.issue
+    action = answer.verdict.action
+    shown = fits(
+        action,
+        kind=issue.kind,
+        stream_id=issue.stream_id,
+        status=str(issue.status),
+        muted=issue.muted_until_ms is not None and issue.muted_until_ms > now_ms,
+        hard_rule=issue.hard_rule,
+    )
+    return Previewed(answer.verdict, names=(issue.source_name,), action_fits=shown)
+
+
+def _refused(sentence: str) -> Previewed:
+    if sentence == NO_SUCH_ISSUE:
+        return Previewed(None, sentence, "no_issue")
+    if sentence == KEPT_FOR_TRIAGE:
+        return Previewed(None, sentence, "spent")
+    return Previewed(None, sentence, "cannot" if sentence in _CANNOT else "busy")
+
+
+# Refusals that asking again will not get past until the owner changes something. A refused key
+# or request is the provider's word on the hub's settings, which only the owner can change.
+_CANNOT = frozenset(
+    {
+        TOO_LARGE,
+        TOO_MANY_PLACEHOLDERS,
+        UNPREPARED,
+        provider_refused("auth"),
+        provider_refused("refused_request"),
+        *(sentence for reason, sentence in REFUSED.items() if reason not in ("capped", "busy")),
+    }
+)
 
 
 def _reason(issue: PendingIssue, baseline: bool) -> Reason:
@@ -147,16 +296,34 @@ def _reason(issue: PendingIssue, baseline: bool) -> Reason:
     return _REASONS.get(issue.status, "asked")
 
 
-async def _assess(
-    engine: AsyncEngine, box: SecretBox, issue_id: int, now_ms: int, redactor: Redactor
-) -> Assessed:
+async def _ask(
+    engine: AsyncEngine,
+    box: SecretBox,
+    issue_id: int,
+    now_ms: int,
+    redactor: Redactor,
+    *,
+    previews: Previews | None = None,
+) -> _Answer | str:
+    """The model's verdict on the issue, or the sentence that says why there is none. The call is
+    reserved and settled in the spend ledger either way. Unless `preview`, it also counts the
+    facts it carried as used, numbers and stamps Strict's placeholders, keeps the request body
+    when the owner asked for that, and records or clears the provider's error, as a pass does.
+    A preview (`previews` given) is also refused from 80 % of either cap and past the hourly
+    allowance, which it takes only once nothing but sending is left, and gives back if nothing
+    was sent."""
+    preview = previews is not None
     async with engine.connect() as conn:
         issue = await store.issue_for_triage(conn, issue_id, now_ms - now_ms % _HOUR_MS)
         if issue is None:
-            return Assessed(NO_SUCH_ISSUE)
+            return NO_SUCH_ISSUE
         gate = await triage_gate(conn, box, now_ms)
         if not gate.available:
-            return Assessed(REFUSED.get(gate.reason or "", REFUSED["no_provider"]))
+            if preview and gate.reason == "capped":
+                return KEPT_FOR_TRIAGE
+            return REFUSED.get(gate.reason or "", REFUSED["no_provider"])
+        if preview and (await spend_state(conn, gate.settings, now_ms)).state != "ok":
+            return KEPT_FOR_TRIAGE
         settings = await get_pipeline_settings(conn)
         samples = (await store.recent_samples(conn, [issue.id], settings.triage_samples)).get(
             issue.id, []
@@ -193,9 +360,12 @@ async def _assess(
         )
 
     if gate.model is None or gate.preset is None or gate.job is None:
-        return Assessed(REFUSED["no_provider"])
+        return REFUSED["no_provider"]
     stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
     fact_ids = tuple(fact.id for fact in carried)
+    # A preview numbers no value Strict has not numbered already: the table is the hub's own
+    # record for triage, and a program's question is no reason to add to it.
+    prepare = known_placeholders if preview else _prepare
 
     async def make(lean: bool) -> tuple[BuiltRequest, Placeholders | None]:
         build = functools.partial(
@@ -214,7 +384,7 @@ async def _assess(
         if gate.settings.privacy != "strict":
             made, placeholders = build(), None
         else:
-            made, placeholders = await build_hidden(engine, build, _prepare, now_ms=now_ms)
+            made, placeholders = await build_hidden(engine, build, prepare, now_ms=now_ms)
         return dataclasses.replace(made, fact_ids=fact_ids), placeholders
 
     try:
@@ -222,13 +392,44 @@ async def _assess(
         if built.data_bytes > REQUEST_BYTES:
             built, placeholders = await make(lean=True)
     except TooManyPlaceholders:
-        return Assessed(TOO_MANY_PLACEHOLDERS)
+        return TOO_MANY_PLACEHOLDERS
+    except UnpreparedValue:
+        if not preview:
+            raise
+        return UNPREPARED
     if built.data_bytes > REQUEST_BYTES:
-        return Assessed(TOO_LARGE)
+        return TOO_LARGE
     request = _Request(stream, [issue], {issue.id} if baseline else set())
     request.built, request.placeholders = built, placeholders
+    # Taken here, with no wait between the count and the taking, so that previews asked at once
+    # cannot all see room, and so that every refusal above costs nothing.
+    if previews is not None and not previews.admit(now_ms):
+        return TOO_MANY_PREVIEWS
+    count = _Count()
+    try:
+        return await _send(engine, gate, request, issue, reason, baseline, now_ms, count, preview)
+    finally:
+        # A preview refused at the reservation, or failing before it, sent nothing.
+        if previews is not None and not count.calls:
+            previews.give_back(now_ms)
+
+
+async def _send(
+    engine: AsyncEngine,
+    gate: Gate,
+    request: _Request,
+    issue: PendingIssue,
+    reason: Reason,
+    baseline: bool,
+    now_ms: int,
+    count: _Count,
+    preview: bool,
+) -> _Answer | str:
+    if gate.preset is None or gate.job is None or request.built is None:
+        raise ValueError("The gate is closed or the request was not built.")
+    placeholders = request.placeholders
     provider = build_provider(gate.preset, gate.job, gate.key)
-    sender = _Sender(engine, gate, provider, None, now_ms, _Count())
+    sender = _Sender(engine, gate, provider, None, now_ms, count, preview=preview)
     try:
         answer = None
         for _ in range(2):
@@ -238,30 +439,41 @@ async def _assess(
                 continue
             break
         else:
-            await _clear_error(engine)
-            return Assessed(UNUSABLE)
+            if not preview:
+                await _clear_error(engine)
+            return UNUSABLE
     finally:
         with contextlib.suppress(Exception):
             await provider.aclose()
     if answer is None:
         kind = sender.last_error or "error"
-        async with engine.begin() as conn:
-            await set_setting(conn, LAST_ERROR, {"kind": kind, "at_ms": now_ms})
-        return Assessed(REFUSED[kind] if kind in ("capped", "busy") else provider_refused(kind))
-    await _clear_error(engine)
+        if not preview:
+            async with engine.begin() as conn:
+                await set_setting(conn, LAST_ERROR, {"kind": kind, "at_ms": now_ms})
+        elif kind == "capped":
+            # Refused at its share of the cap, short of the cap the sentence for the owner names.
+            return KEPT_FOR_TRIAGE
+        return REFUSED[kind] if kind in ("capped", "busy") else provider_refused(kind)
+    if not preview:
+        await _clear_error(engine)
     kept = _revealed(answer[issue.id], placeholders)
     verdict = _verdict(issue, "model", answer=kept, model=gate.model)
+    return _Answer(issue, verdict, reason, baseline)
+
+
+async def _save(engine: AsyncEngine, answer: _Answer, now_ms: int) -> None:
+    """Write the verdict as a pass would, but never queue an alert: the owner is looking."""
     for attempt in range(2):
         try:
             async with engine.begin() as conn:
                 # None when a pass settled the issue meanwhile: its verdict stands.
                 await store.write_verdict(
                     conn,
-                    issue.id,
-                    str(issue.status),
-                    verdict,
-                    reason=reason,
-                    baseline=baseline,
+                    answer.issue.id,
+                    str(answer.issue.status),
+                    answer.verdict,
+                    reason=answer.reason,
+                    baseline=answer.baseline,
                     now_ms=now_ms,
                     queue_alert=False,
                 )
@@ -271,7 +483,6 @@ async def _assess(
                 raise
             continue
         break
-    return Assessed(None)
 
 
 async def _clear_error(engine: AsyncEngine) -> None:

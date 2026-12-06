@@ -6,10 +6,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { App } from "../app";
 import {
+  AFTERNOON,
   deletedClassesIn,
   selectsOutOfSystem,
   signedInRoutes,
@@ -24,6 +25,16 @@ import { groupOrder, type Sort, type SortKey, sortRows } from "./words";
 
 const MIN = 60_000;
 const H = 60 * MIN;
+
+// The rows below are built from the clock as the file loads, and the tests
+// read them against the clock as they run, with the hours and dates the page
+// draws from it. One pinned afternoon for both, so that neither midnight nor
+// a new year can fall between them; each test starts a second after the rows
+// were built, as it would on a real clock.
+pinClock();
+beforeEach(() => {
+  pinClock(AFTERNOON + 1000);
+});
 
 type Body = Record<string, unknown>;
 

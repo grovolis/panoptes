@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
+import { Connect } from "./auth/connect";
 import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
@@ -14,6 +15,7 @@ import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
+import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
 import { SettingsLayout } from "./settings/layout";
@@ -304,6 +306,16 @@ function pageFor(
       ),
     };
   }
+  if (match("/settings/access", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Access">
+          <AccessPage via={session.via} passkey={session.passkey} />
+        </SettingsLayout>
+      ),
+    };
+  }
   return {
     // An address under Settings that names no page is still in Settings.
     current: path.startsWith("/settings/") ? "settings" : null,
@@ -473,7 +485,14 @@ function Screens() {
     load();
   }, []);
 
-  useAttention(screen.kind === "home", setNeeds, setSuggestions, setRun);
+  // The consent page stands alone, on a listener that serves nothing else.
+  const connecting = match("/connect", path) !== null;
+  useAttention(
+    screen.kind === "home" && !connecting,
+    setNeeds,
+    setSuggestions,
+    setRun,
+  );
 
   // What the overview said belongs to the session that read it.
   useEffect(() => {
@@ -532,6 +551,7 @@ function Screens() {
         />
       );
     case "home": {
+      if (connecting) return <Connect session={screen.session} />;
       const page = pageFor(
         path,
         screen.session,

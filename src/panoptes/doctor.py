@@ -11,7 +11,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -19,6 +19,7 @@ from typing import Literal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.api.headers import LOOPBACK, allowed_hosts, host_name
 from panoptes.auth.proxy import proxy_secret, proxy_settings
 from panoptes.backup import backup_dir, list_backups
 from panoptes.config import Settings
@@ -47,6 +48,7 @@ from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import read_state
 from panoptes.store.notify import channel_url, list_channels
+from panoptes.store.oauth_clients import list_registered, registration_open
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
 
@@ -108,12 +110,67 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
             await engine.dispose()
     elif box is not None:
         key = Check("secret key", "warn", "Loaded, but not compared: the database is not ready.")
-    checks += [key, _sign_in(settings), _backups(database_path, now_ms), *watched]
+    checks += [
+        key,
+        _sign_in(settings),
+        _addresses(settings),
+        _backups(database_path, now_ms),
+        *watched,
+    ]
     size = _database_bytes(database_path)
     checks.append(_free_space(settings.data_dir, size))
     if database_path.exists():
         checks.append(_database_size(size))
     return checks
+
+
+# The checks list sources and ask the model for its models, so a hub probes at most this often
+# however many programs ask.
+PROBE_EVERY_MS = 300_000
+
+
+# In place of the checks when making them failed, so that the next callers wait the same while.
+PROBE_FAILED = Check(
+    "doctor", "fail", "The checks could not be made.", "Look in the hub's log for why."
+)
+
+
+class DoctorSnapshot:
+    """The doctor's checks for the hub's own use, made at most once in `PROBE_EVERY_MS`: callers
+    that arrive while the checks are being made wait for them rather than make their own, and a
+    caller that goes away leaves them to finish for the next."""
+
+    def __init__(self, probe: Callable[[int], Awaitable[list[Check]]]) -> None:
+        self._probe = probe
+        self._lock = asyncio.Lock()
+        self._checks: list[Check] = []
+        self._made_ms: int | None = None
+        self._making: asyncio.Task[tuple[list[Check], int]] | None = None
+
+    async def checks(self, now_ms: int) -> tuple[list[Check], int]:
+        """The checks and when they were made."""
+        async with self._lock:
+            made = self._made_ms
+            if made is not None and 0 <= now_ms - made < PROBE_EVERY_MS:
+                return list(self._checks), made
+            if self._making is None:
+                self._making = asyncio.create_task(self._make(now_ms))
+            making = self._making
+        # Shielded, so that a caller cancelled while waiting does not cancel the checks.
+        checks, made_ms = await asyncio.shield(making)
+        return list(checks), made_ms
+
+    async def _make(self, now_ms: int) -> tuple[list[Check], int]:
+        try:
+            checks = await self._probe(now_ms)
+        except Exception:
+            logger.exception("The doctor's checks could not be made.")
+            checks = [PROBE_FAILED]
+        finally:
+            self._making = None
+        # Kept even when they failed, so that a probe that fails does not run for every caller.
+        self._checks, self._made_ms = checks, now_ms
+        return checks, now_ms
 
 
 def render(checks: Sequence[Check]) -> str:
@@ -268,6 +325,67 @@ def _sign_in(settings: Settings) -> Check:
     return Check(name, "ok", f"Sign-in through a proxy is on, reading {proxy.header}.")
 
 
+def _addresses(settings: Settings) -> Check:
+    """The public listener and the addresses OAuth names. The addresses are the owner's own and
+    are never repeated, since a program's `doctor` reads this too."""
+    name = "addresses"
+    port = settings.public_port
+    if port is not None and not settings.trusted_proxies:
+        return Check(
+            name,
+            "warn",
+            f"The public listener is set to open on port {port}, but PANOPTES_TRUSTED_PROXIES is "
+            "empty, so every connector seems to come from the proxy's address and shares one "
+            "lockout.",
+            "Set PANOPTES_TRUSTED_PROXIES to your reverse proxy's address and restart the hub, so "
+            "that each connector's own address is seen; connectors are then allowed in Settings, "
+            "Access.",
+        )
+    if port is None and settings.public_url is not None:
+        return Check(
+            name,
+            "warn",
+            "PANOPTES_PUBLIC_URL is set, but PANOPTES_PUBLIC_PORT is not, so there is no public "
+            "listener for it to name.",
+            "Set PANOPTES_PUBLIC_PORT to a free port and point your reverse proxy at it, or leave "
+            "PANOPTES_PUBLIC_URL unset.",
+        )
+    hosts = allowed_hosts(settings.allowed_hosts)
+    if (
+        settings.lan_url is not None
+        and hosts
+        and _host_of(settings.lan_url) not in hosts | LOOPBACK
+    ):
+        return Check(
+            name,
+            "warn",
+            "The host of PANOPTES_LAN_URL is not in PANOPTES_ALLOWED_HOSTS, so the hub's own port "
+            "refuses requests made to it.",
+            "Add that host to PANOPTES_ALLOWED_HOSTS, or correct PANOPTES_LAN_URL.",
+        )
+    if port is not None:
+        summary = (
+            f"The public listener is set to open on port {port}, offering OAuth at "
+            "PANOPTES_PUBLIC_URL"
+        )
+        if settings.lan_url is not None:
+            summary += ", and on the hub's own port at PANOPTES_LAN_URL"
+        return Check(name, "ok", f"{summary}.")
+    if settings.lan_url is not None:
+        return Check(
+            name,
+            "ok",
+            "No public listener; OAuth is offered on the hub's own port, at PANOPTES_LAN_URL.",
+        )
+    return Check(
+        name, "ok", "No public listener; programs reach the hub on its own port with tokens."
+    )
+
+
+def _host_of(origin: str) -> str:
+    return host_name(origin.split("://", 1)[1])
+
+
 def _backups(database_path: Path, now_ms: int) -> Check:
     name = "backups"
     found = list_backups(database_path)
@@ -298,7 +416,24 @@ async def _watched(
     async with engine.connect() as conn:
         checks += await _channels(conn, box)
         checks.append(await _heartbeat(conn, now_ms))
+        checks.append(await _registration(conn))
     return checks
+
+
+async def _registration(conn: AsyncConnection) -> Check:
+    # A warning while on, since then anyone who reaches the hub can register clients and fill
+    # its places; the owner turns it on only while connecting such a client.
+    name = "registration"
+    if not await registration_open(conn):
+        return Check(name, "ok", "Clients cannot register themselves.")
+    held = len(await list_registered(conn))
+    return Check(
+        name,
+        "warn",
+        f"Clients may register themselves; {held} are registered.",
+        "Turn registration off in Settings, Access, once the client you are connecting has "
+        "signed in; turning it off ends nothing you allowed.",
+    )
 
 
 async def _sources(engine: AsyncEngine, box: SecretBox, settings: Settings) -> list[Check]:
