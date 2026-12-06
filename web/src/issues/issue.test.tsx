@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
@@ -15,6 +15,7 @@ import css from "../style.css?raw";
 import {
   authState,
   healthy,
+  pinClock,
   press,
   selectsOutOfSystem,
   stubApi,
@@ -25,6 +26,13 @@ const MIN = 60_000;
 const H = 60 * MIN;
 
 type Body = Record<string, unknown>;
+
+// The page shows times to the minute and dates without the year, which the
+// tests build from the clock before the page reads it. On a moving clock a
+// minute could turn between the two, and a new year would add the year.
+beforeEach(() => {
+  pinClock();
+});
 
 function row(overrides: Body = {}): Body {
   const now = Date.now();
