@@ -583,6 +583,32 @@ class PassAsked(Result):
         )
 
 
+class PreviewText(Untrusted):
+    summary: str
+    cause: str | None = Field(default=None, exclude_if=_unset)
+    next_step: str | None = Field(default=None, exclude_if=_unset)
+    action_reason: str | None = Field(default=None, exclude_if=_unset)
+    topic: str | None = Field(default=None, exclude_if=_unset)
+
+
+class AssessmentPreview(Result):
+    """The verdict the model gave an issue when asked now, saved nowhere: the issue keeps the
+    verdict, severity and alerts it had. `severity` is the verdict's after the owner's pins,
+    `model_severity` the model's own."""
+
+    issue_id: int
+    severity: Severity
+    model_severity: Severity | None = Field(default=None, exclude_if=_unset)
+    action: SuggestedAction | None = Field(default=None, exclude_if=_unset)
+    untrusted: PreviewText
+
+    def summary(self) -> str:
+        return (
+            f"A preview of issue {self.issue_id}'s assessment, {self.severity}; nothing was "
+            "saved, so its verdict, severity and alerts are unchanged."
+        )
+
+
 # --- the resources and the prompt --------------------------------------------------------------
 
 

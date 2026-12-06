@@ -291,11 +291,7 @@ async def prepare_placeholders(
     last used, are written in the caller's transaction, so they are kept only if it commits;
     past the limit on how many there are, `TooManyPlaceholders` is raised and the request must
     not be sent."""
-    # The names first, as the source comes first in a request.
-    wanted: dict[tuple[str, str], None] = {("host", name.lower()): None for name in names if name}
-    for text in texts:
-        for kind, value, _, _ in find_private(text):
-            wanted[(kind, value)] = None
+    wanted = _wanted(texts, names)
     if not wanted:
         return Placeholders({})
     # The stamp first: a write, so that the transaction holds the lock before it reads and
@@ -306,6 +302,28 @@ async def prepare_placeholders(
     if missing:
         numbers.update(await assign_placeholders(conn, missing, now_ms=now_ms))
     return Placeholders(numbers)
+
+
+async def known_placeholders(
+    conn: AsyncConnection, texts: Iterable[str], names: Iterable[str] = (), *, now_ms: int
+) -> Placeholders:
+    """`prepare_placeholders` for a request that must write nothing, as an assessment's preview:
+    the numbers the store holds already, neither stamped as used nor added to. Raises
+    `UnpreparedValue` when a value has none, and the request must not be sent."""
+    wanted = _wanted(texts, names)
+    numbers = await load_placeholders(conn, wanted) if wanted else {}
+    if any(pair not in numbers for pair in wanted):
+        raise UnpreparedValue
+    return Placeholders(numbers)
+
+
+def _wanted(texts: Iterable[str], names: Iterable[str]) -> dict[tuple[str, str], None]:
+    # The names first, as the source comes first in a request.
+    wanted: dict[tuple[str, str], None] = {("host", name.lower()): None for name in names if name}
+    for text in texts:
+        for kind, value, _, _ in find_private(text):
+            wanted[(kind, value)] = None
+    return wanted
 
 
 class Gathered:

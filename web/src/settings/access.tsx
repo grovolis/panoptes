@@ -218,8 +218,9 @@ function MakeToken(props: {
             Act
           </label>
           <p id={`${hint}-act`} class="hint">
-            Notes and acknowledgements in an issue's history, and a pass asked
-            for now, none of which can keep an alert from being sent. A pass
+            Notes and acknowledgements in an issue's history, a pass asked for
+            now and, with Logs, an assessment previewed at the model's cost and
+            never saved, none of which can keep an alert from being sent. A pass
             asked for never counts a check as clear, and reads only what a pass
             reads.
           </p>

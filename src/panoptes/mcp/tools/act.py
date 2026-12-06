@@ -1,5 +1,6 @@
 """The acts under `act`: a note on an issue (`note_issue`), a record that an assistant has seen one
-(`acknowledge_issue`), and a pass asked for now (`run_pass`).
+(`acknowledge_issue`), a pass asked for now (`run_pass`), and, with `logs` too, an assessment
+previewed (`assess_issue`).
 
 A note and an acknowledgement are each an event of the assistant's own in the issue's history,
 named by its grant. Neither changes the issue's status, severity, mute or pin, its place in the
@@ -11,6 +12,12 @@ A pass asked for is one the scheduler admits or refuses as busy (`pipeline/sched
 as a scheduled pass does, under the run lease every pass shares, reading only what a scheduled
 pass reads, except that it never counts a check clear (`pipeline/lifecycle.py`'s `quiet`), so that
 it cannot resolve one, and drop an alert held for it, sooner than the schedule would.
+
+An assessment previewed is the owner's assessment from the issue's page, sent under the same claim,
+gate, spending cap and hub privacy level, whose verdict is answered and never saved
+(`triage/assess.py`'s `preview_issue`): only its cost is recorded, so the issue, its alerts and
+everything a pass reads stay as they were. It needs `logs`, since the request carries the issue's
+stored log lines to the provider.
 """
 
 import hashlib
@@ -23,12 +30,21 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr
 
 from panoptes.auth.grants import Scope
 from panoptes.mcp.aliases import Aliases
-from panoptes.mcp.models import Acknowledged, NoteKept, PassAsked, Refusal, Result
+from panoptes.mcp.models import (
+    Acknowledged,
+    AssessmentPreview,
+    NoteKept,
+    PassAsked,
+    PreviewText,
+    Refusal,
+    Result,
+)
 from panoptes.mcp.present import ACT_BYTES, Presentation, strip_controls
 from panoptes.mcp.registry import NoArguments, ToolCall, ToolSpec
-from panoptes.mcp.tools.read import Id
+from panoptes.mcp.tools.read import Id, _known
 from panoptes.pipeline.scheduler import Admission
 from panoptes.store import actions
+from panoptes.triage import assess
 
 __all__ = ["ACT_TOOLS"]
 
@@ -56,6 +72,26 @@ _BUSY: dict[str, str] = {
     "recent": "The last pass ended less than a minute ago; overview shows what it found.",
     "hourly": "Ten passes were asked for in the last hour, the most allowed; ask again later.",
 }
+
+# Each call is a request of its own to the provider, paid for, which reads none of the hub's
+# sources but reaches the provider.
+_ASK = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
+# An assessment this hub cannot make, as asked, however soon it is asked again; refusals that a
+# retry may get past are `busy`.
+_CANNOT = frozenset(
+    {
+        assess.TOO_LARGE,
+        assess.TOO_MANY_PLACEHOLDERS,
+        assess.UNPREPARED,
+        *(
+            sentence
+            for reason, sentence in assess.REFUSED.items()
+            if reason not in ("capped", "busy")
+        ),
+    }
+)
 
 
 def _has_words(text: str) -> str:
@@ -153,6 +189,52 @@ async def run_pass(call: ToolCall) -> Result:
     return Refusal(code="busy", detail=_BUSY[admission.outcome])
 
 
+def _text(value: str | None) -> str | None:
+    return value or None
+
+
+async def assess_issue(call: ToolCall) -> Result:
+    args = cast(IssueArguments, call.arguments)
+    state = call.state
+    found = await assess.preview_issue(
+        state.engine,
+        state.box,
+        args.id,
+        call.now_ms,
+        redactor=state.redactor,
+        assessing=state.assessing,
+    )
+    verdict = found.verdict
+    if verdict is None:
+        refused = found.refused or assess.UNEXPECTED
+        if refused == assess.NO_SUCH_ISSUE:
+            return _not_found(args.id)
+        if refused == assess.REFUSED["capped"]:
+            return Refusal(code="budget_spent", detail=refused)
+        return Refusal(code="not_found" if refused in _CANNOT else "busy", detail=refused)
+    call.names.extend(found.names)
+    severities = AssessmentPreview.model_fields["model_severity"].annotation
+    return AssessmentPreview(
+        issue_id=args.id,
+        severity=_known(str(verdict.severity), severities),
+        model_severity=_known(
+            None if verdict.model_severity is None else str(verdict.model_severity), severities
+        ),
+        action=_known(
+            None if verdict.action is None else str(verdict.action),
+            AssessmentPreview.model_fields["action"].annotation,
+        ),
+        untrusted=PreviewText(
+            origin="model",
+            summary=verdict.summary,
+            cause=_text(verdict.cause),
+            next_step=_text(verdict.next_step),
+            action_reason=_text(verdict.action_reason),
+            topic=_text(verdict.topic),
+        ),
+    )
+
+
 _ID = {"type": "integer", "minimum": 1}
 
 ACT_TOOLS = (
@@ -213,5 +295,25 @@ ACT_TOOLS = (
         budget=ACT_BYTES,
         handler=run_pass,
         arguments=NoArguments,
+    ),
+    ToolSpec(
+        name="assess_issue",
+        scope=frozenset({Scope.READ, Scope.ACT, Scope.LOGS}),
+        description=(
+            "Ask the model for its verdict on an issue now and get it as a preview; nothing is "
+            "saved, but the call counts against the hub's spending cap."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"id": _ID},
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+        annotations=_ASK,
+        results=(AssessmentPreview,),
+        budget=ACT_BYTES,
+        handler=assess_issue,
+        arguments=IssueArguments,
+        target=lambda args: f"issue:{args.id}",
     ),
 )

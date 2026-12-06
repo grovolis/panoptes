@@ -114,6 +114,8 @@ What Strict does not hide from an assistant is what it does not hide from the mo
 
 A note an assistant leaves on an issue, with the `act` scope, is redacted with the hub's secrets when it is kept, as a log line is, at every level. A Strict token writes from what it was shown, so its own aliases of your hosts' and streams' names are turned back into the names, for you to read; an address's alias, or any other, stays as written. The issue's page shows the note to you as kept. No token, the one that wrote it included, is given a note's words back, and no note is sent to the model.
 
+A preview of an assessment, which a token with `act` and `logs` can ask for, is sent to the model exactly as **Assess now** sends it, under the hub's level, whatever the token's; the verdict it answers is then shown under the token's level, with the token's aliases under Strict. On a Strict hub a preview only reads the numbered placeholders and adds none, so an issue holding an address or name that has never been numbered is refused and nothing is sent.
+
 What an assistant does with what it reads, and where its own provider sends it, is outside Panoptes. A Strict token is the way to keep addresses and names away from an assistant whose provider is in the cloud.
 
 ## Choosing
