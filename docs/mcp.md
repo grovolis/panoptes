@@ -144,6 +144,30 @@ A credential belongs to the port it was made for, whatever name a request gives 
 
 A proxy that signs you in to Panoptes (see [docs/sign-in.md](sign-in.md#signing-in-through-a-proxy)) does not sign anyone in on the public port: a request there that carries the proxy's user header is refused with 400, whatever the path, and a session the proxy opened on the hub's own port counts for nothing there.
 
+### Publishing it through a reverse proxy
+
+Publish `PANOPTES_PUBLIC_URL`'s name and send everything under it to the public port. The port itself answers only the paths above and 404 to every other, so the proxy need not list them. With Caddy, in the same Compose file as the hub, whose service is called `panoptes`:
+
+```caddyfile
+panoptes.example.test {
+	reverse_proxy panoptes:7268
+}
+```
+
+Caddy passes the request's `Host` on unchanged, which the public port needs, since it answers only that name. Keep the site that publishes the web app, if you have one, on another name, and keep it on your network or behind your VPN: it forwards to 7266, the hub's own port, which never belongs on the internet.
+
+If you would rather the proxy published only what the port serves, these are its paths, and nothing under them but what the list says:
+
+- exactly `/mcp`, `/mcp/revoke`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/connect` and `/api/oauth/consent`;
+- exactly `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`;
+- exactly `/api/auth/state`, `/api/auth/sign-in`, `/api/auth/sign-out`, `/api/auth/passkey/options` and `/api/auth/passkey/sign-in`;
+- everything under `/assets/` and `/fonts/`;
+- exactly `/favicon.ico`, `/favicon.svg`, `/favicon-attention.ico`, `/favicon-attention.svg`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png` and `/site.webmanifest`.
+
+Set `PANOPTES_TRUSTED_PROXIES` to the proxy's address. Without it, the hub takes every request on the public port as coming from the proxy: every connector shares one address for the limits and the sign-in lockout, and the Access page shows the proxy's address as each grant's last address, rather than the address the program called from.
+
+Keep the proxy's access log from recording query strings on `/oauth/`, as [Signing in through OAuth](#signing-in-through-oauth) explains. Caddy keeps no access log unless you add a `log` directive.
+
 ### Discovery
 
 An OAuth client first reads two documents from the address it was given: the resource's ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)), which names the server that grants access to it, and that server's ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)), which says how to ask. Each port publishes its own, built from its address, never from a request's `Host`, and only where its address is set: the public port where `PANOPTES_PUBLIC_URL` is set, the hub's own where `PANOPTES_LAN_URL` is. Elsewhere they are not found, and OAuth is not offered on that port.
@@ -192,6 +216,8 @@ In claude.ai, add a custom connector with the address `PANOPTES_PUBLIC_URL` foll
 
 A client signs in on the port whose address it was given, the public one for a cloud connector, or the hub's own where `PANOPTES_LAN_URL` is set, and its grant works only on that port.
 
+Where both addresses are set, sign a program in at the address of the side it runs on, and give it that address to reach `/mcp` at: a program on your network, such as `pan` or Claude Code on your own machine, at `PANOPTES_LAN_URL`, and a cloud connector at `PANOPTES_PUBLIC_URL`. A grant made at one address is refused at the other, even where a split-horizon DNS gives both ports one name, and a program that signed in at the public address and is then moved inside your network has to sign in again at the hub's own.
+
 1. The client sends your browser to `/oauth/authorize` with its client ID, where to send you back, the scopes it asks for and a PKCE challenge. Panoptes looks the client and that address up first: an unknown client, or an address it may not use, gets a page saying so and nothing else, and is not sent back to. The resource it may name ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) must be this port's address followed by `/mcp`; a client that names none is taken to mean that one. Scopes are separated by single spaces, as OAuth writes them.
 2. Panoptes keeps the request for ten minutes, at most 20 at once, the oldest giving way, and sends your browser to `/connect`. The request's handle is in a cookie only that browser holds, never in an address, so a link to the page grants nothing. The cookie is always marked Secure, which browsers accept on `https://` and, except Safari, on `http://localhost`: with a `PANOPTES_LAN_URL` of `http://localhost`, sign a client in from another browser, or serve the hub's own port over `https://`.
 3. Sign in if you are not signed in, with your password and a code from your authenticator, or a recovery code. On the public port that is the only way: a passkey belongs to the host name it was made at (see [docs/sign-in.md](sign-in.md#where-passkeys-work)), so one made at the hub's own address is not offered at `PANOPTES_PUBLIC_URL`'s, and a session your proxy opened counts for nothing there.
@@ -201,7 +227,7 @@ A client signs in on the port whose address it was given, the public one for a c
 
 The grant is listed on the Access page under the client's name, with its client ID beside it, and can be revoked there like a token. Its access tokens last an hour. Its refresh token is used once: each refresh gives a new pair, and one already used, presented again, ends the grant, since either it was stolen or the client lost track of what it holds. A grant ends after 90 days without a refresh, and a year after it was made in any case, when the client signs in again. A client may end its own grant at `/oauth/revoke` with either of its tokens; Panoptes answers the same whether or not the token was one.
 
-`/oauth/token` and `/oauth/revoke` take a form of at most 4 KiB. All three endpoints together are limited to 10 requests a minute from one address, an IPv6 address counted with the rest of its /64 network, and the hub to 60 a minute for `/oauth/authorize` and 60 for the other two, answering 429 past that; none takes a session or page token. Their answers carry `Cache-Control: no-store`, and no code, token, verifier or consent handle is written to the hub's log at any level. Codes and tokens never reach the hub in an address, but the query of `/oauth/authorize` carries the client's own `state`, which it uses to tell its sign-ins apart, so keep your proxy's access log from recording query strings on `/oauth/`.
+`/oauth/token` and `/oauth/revoke` take a form of at most 4 KiB. All three endpoints together are limited to 10 requests a minute from one address, an IPv6 address counted with the rest of its /64 network, and each port to 60 a minute for `/oauth/authorize` and 60 for the other two, answering 429 past that; none takes a session or page token. Each port keeps its own minute, so that strangers flooding the public port cannot keep programs on your network from renewing their access, nor you from signing one in there. Their answers carry `Cache-Control: no-store`, and no code, token, verifier or consent handle is written to the hub's log at any level. Codes and tokens never reach the hub in an address, but the query of `/oauth/authorize` carries the client's own `state`, which it uses to tell its sign-ins apart, so keep your proxy's access log from recording query strings on `/oauth/`.
 
 To connect:
 
@@ -211,7 +237,7 @@ To connect:
 
 ## pan, from a terminal
 
-`pan` is a command-line client of the same server: each tool and resource has a command, for you at a terminal and for scripts and cron. `pan mcp` also lets an assistant that starts its servers as programs on your machine reach the hub through it, with the token `pan` keeps (see [pan mcp, for a local assistant](#pan-mcp-for-a-local-assistant)). It reaches the hub only through `/mcp` and a token you made, so it can do no more than the token allows, and it does not replace the commands you run in the hub's container.
+`pan` is a command-line client of the same server: each tool and resource has a command, for you at a terminal and for scripts and cron. `pan mcp` also lets an assistant that starts its servers as programs on your machine reach the hub through it, with the token `pan` keeps (see [pan mcp, for a local assistant](#pan-mcp-for-a-local-assistant)). It reaches the hub only through `/mcp`, with a token you made or a grant you allowed it, so it can do no more than that allows, and it does not replace the commands you run in the hub's container.
 
 ### Installing it
 
@@ -236,15 +262,27 @@ It runs on Linux and macOS. On Windows, run it inside WSL, the Windows Subsystem
 
 ### Signing in
 
-Make a token on the Access page (see [Making a token](#making-a-token)), then give it to `pan` on standard input, never on the command line, where the shell's history and the process list would keep it:
+Where the hub offers OAuth at the address you give, sign in through your browser:
+
+```sh
+pan login https://hub.example.test
+```
+
+Give the address set as `PANOPTES_LAN_URL`, or `PANOPTES_PUBLIC_URL` if `pan` runs outside your network (see [Signing in through OAuth](#signing-in-through-oauth)). `pan` checks that the hub's documents name that very address, and refuses a hub that says it signs in as another. It then listens on a port of `127.0.0.1` that the system picks, prints the address of the hub's consent page and opens it in your browser; on a machine without one, open the printed address in a browser on the same machine. Sign in there if you are not signed in, choose what `pan` may do and allow it. Your browser brings the answer back to `pan`, which takes it only if it carries the `state` `pan` sent and names the hub it asked (RFC 9207), and exchanges the code with the verifier only it holds. The page then says you can close it. Nothing `pan` prints holds a code or a token.
+
+`pan` renews its access itself, an hour at a time, before a command needs it. Two commands renewing at once renew once: the second waits for the first and uses what it kept, since the hub ends the grant when one refresh token is used twice. Once the hub has ended the grant, because you revoked it, 90 days passed without a command, or it saw a refresh token used twice, `pan` says to sign in again and exits 3.
+
+Where the hub offers no OAuth at that address, or for a machine with no browser, make a token on the Access page (see [Making a token](#making-a-token)) and give it to `pan` on standard input, never on the command line, where the shell's history and the process list would keep it:
 
 ```sh
 pan login https://hub.example.test --token
 ```
 
-`pan` asks for the token without showing it, or reads it from a pipe, checks it with the hub and keeps it with the hub's address. It keeps the token in the system's keychain when `keyring` is installed and finds one, and otherwise in `~/.config/pan/credentials/`, in a file only you can read. Signing in again replaces the token and revokes the one it replaces.
+`pan` asks for the token without showing it, or reads it from a pipe, checks it with the hub and keeps it with the hub's address.
 
-`pan logout` revokes the token on the hub, as **Revoke** does, then forgets it. If the hub cannot be reached it forgets the token anyway and says so: revoke it on the Access page.
+Either way, `pan` keeps what it was given in the system's keychain when `keyring` is installed and finds one, and otherwise in `~/.config/pan/credentials/`, in a file only you can read. Signing in again replaces what the profile held and revokes it.
+
+`pan logout` revokes the token, or the grant `pan` signed in for, on the hub, as **Revoke** does, then forgets it. If the hub cannot be reached it forgets it anyway and says so: revoke it on the Access page.
 
 ### Profiles
 
@@ -278,7 +316,7 @@ Each prints a table on a terminal, and with `--json` the result as the hub gave 
 | 0 | Done |
 | 1 | The hub refused or found nothing, `pan status` found something that needs attention, or `pan doctor` a check that failed; also a hub of another version |
 | 2 | Arguments that are not valid, on the command line or as the hub read them |
-| 3 | `pan` must sign in: no token, or one the hub no longer takes |
+| 3 | `pan` must sign in: no token, one the hub no longer takes, a grant the hub has ended, or a sign-in through the browser that `pan` refused or you denied |
 | 4 | The hub cannot be reached, or could not answer |
 | 5 | `pan` itself failed, or this machine kept it from working, such as a keychain that refused it |
 
@@ -286,11 +324,11 @@ A failure is one sentence on standard error, in `pan`'s own words: it never repe
 
 ### Requests and the limit
 
-Each command makes two or three requests to `/mcp`: one to open the conversation, one for the tool or resource, and, after a tool answers, one more in which the MCP client reads the tool list to check the answer against the tool's schema, which it does only for a tool it has not yet listed. A token may make 120 a minute (see [What the gate refuses](#what-the-gate-refuses)), so a script can run about 40 commands a minute with one token. `pan logout` makes one request of its own, to `/mcp/revoke`. Through `pan mcp`, the conversation is opened once, when it starts, and then each request an assistant makes is one. `pan` lists the hub's tools for the same check only for a tool it has not seen listed yet, so once an assistant has listed them, a call is one request.
+Each command makes two or three requests to `/mcp`: one to open the conversation, one for the tool or resource, and, after a tool answers, one more in which the MCP client reads the tool list to check the answer against the tool's schema, which it does only for a tool it has not yet listed. A token may make 120 a minute (see [What the gate refuses](#what-the-gate-refuses)), so a script can run about 40 commands a minute with one token. `pan logout` makes one request of its own, to `/mcp/revoke`, or to `/oauth/revoke` for a grant `pan` signed in for. Renewing an hour's access is one request to `/oauth/token`, which counts against that endpoint's limits rather than the token's. Through `pan mcp`, the conversation is opened once, when it starts, and then each request an assistant makes is one. `pan` lists the hub's tools for the same check only for a tool it has not seen listed yet, so once an assistant has listed them, a call is one request.
 
 ### pan mcp, for a local assistant
 
-`pan mcp` is an MCP server on standard input and output, for an assistant that starts its servers as programs on your machine. It forwards every request to the profile's hub with the profile's token, or with `PAN_TOKEN` and `PAN_URL` when they are set, one request at a time, and answers with what the hub answered: the same server name and version, the same instruction, tools, resources and prompt, and the hub's refusals and errors as the hub gave them. Where the hub gave no answer of its own, such as a token it no longer takes or an answer `pan` cannot read, the error is a sentence of `pan`'s. It reads nothing but its profile, writes nothing, and writes nothing to standard output but the protocol. It checks the hub's version when it starts, and only then: after you upgrade the hub, restart `pan mcp`, or the assistant, so that it checks again. If the hub stops answering, `pan mcp` ends, with exit code 4 and a sentence on standard error, and the assistant shows the server as failed; once the hub is back, reconnect it from the assistant (in Claude Code, `/mcp`), or restart the assistant.
+`pan mcp` is an MCP server on standard input and output, for an assistant that starts its servers as programs on your machine. It forwards every request to the profile's hub with the profile's token, or with `PAN_TOKEN` and `PAN_URL` when they are set, one request at a time, and answers with what the hub answered: the same server name and version, the same instruction, tools, resources and prompt, and the hub's refusals and errors as the hub gave them. Where the hub gave no answer of its own, such as a token it no longer takes or an answer `pan` cannot read, the error is a sentence of `pan`'s. It reads nothing but its profile, writes nothing but the profile's renewed access when `pan` signed in through the browser, and writes nothing to standard output but the protocol. It checks the hub's version when it starts, and only then: after you upgrade the hub, restart `pan mcp`, or the assistant, so that it checks again. If the hub stops answering, `pan mcp` ends, with exit code 4 and a sentence on standard error, and the assistant shows the server as failed; once the hub is back, reconnect it from the assistant (in Claude Code, `/mcp`), or restart the assistant.
 
 Use it where an assistant cannot send a header, or so that the token stays in your keychain rather than in the assistant's settings. For Claude Code:
 

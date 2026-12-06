@@ -2,7 +2,7 @@
 that every command reaches the real MCP server through the real gate."""
 
 import io
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +71,8 @@ class Pan:
     chooses_vault: bool = True
     # What `pan mcp` serves on in place of the process's standard input and output.
     stdio: Stdio | None = None
+    # What `pan login` opens the owner's browser with, in place of the system's browser.
+    browse: Callable[[str], Awaitable[None]] | None = None
 
     async def __call__(self, *argv: str, stdin: str = "", tty: bool = False) -> Ran:
         out, err = io.StringIO(), io.StringIO()
@@ -86,6 +88,7 @@ class Pan:
                 vault=self.vault if self.chooses_vault else None,
                 transport=self.transport,
                 stdio=self.stdio,
+                browse=self.browse,
             ),
         )
         return Ran(code, out.getvalue(), err.getvalue())

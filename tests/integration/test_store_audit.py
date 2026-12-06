@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.db import schema
 from panoptes.db.schema import mcp_audit
+from panoptes.store import audit
 from panoptes.store.audit import KEEP_MS, MAX_REFUSALS, MAX_ROWS, Entry, record
 
 NOW = 1_800_000_000_000
@@ -122,6 +123,26 @@ async def test_calls_lose_reads_first(engine: AsyncEngine) -> None:
     found = await rows_of(engine)
     assert sum(r.tool == "overview" for r in found) == 0
     assert len(found) == MAX_ROWS - MAX_REFUSALS
+
+
+async def test_a_connectors_hourly_renewals_go_before_its_sign_ins_and_revocations(
+    engine: AsyncEngine,
+) -> None:
+    # With the record's own list: a refresh says least, as a read does; a sign-in, a revocation
+    # and a read of logs say what a program was let do, and are kept as long as its acts.
+    assert {"oauth/refresh", "overview", "get"} <= audit.READS
+    assert not {"oauth/token", "revoke", "read_logs", "note_issue"} & audit.READS
+    kept = MAX_ROWS - MAX_REFUSALS - 100
+    await fill_rows(engine, [("oauth/token", "ok")] * kept + [("oauth/refresh", "ok")] * 100)
+    async with engine.begin() as conn:
+        for _ in range(50):
+            await record(conn, entry("ok", tool="revoke"), reads=audit.READS)
+        for _ in range(50):
+            await record(conn, entry("ok", tool="oauth/token"), reads=audit.READS)
+    found = await rows_of(engine)
+    assert sum(r.tool == "oauth/refresh" for r in found) == 0
+    assert sum(r.tool == "oauth/token" for r in found) == kept + 50
+    assert sum(r.tool == "revoke" for r in found) == 50
 
 
 async def test_the_entry_just_kept_is_never_the_one_dropped(engine: AsyncEngine) -> None:

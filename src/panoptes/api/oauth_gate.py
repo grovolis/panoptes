@@ -3,9 +3,9 @@
 These endpoints are public: a browser arrives at `/oauth/authorize` before anyone has signed in,
 and a client reaches the token and revocation endpoints with nothing but what OAuth itself checks.
 So no session and no CSRF token count here, and the gate only keeps them cheap to call: each is
-throttled per address, an IPv6 address by its /64 as sign-in's lockout counts it, and across the
-hub, sign-ins apart from tokens and revocations; and a form is read whole, within 4 KiB, before
-any route sees it.
+throttled per address, an IPv6 address by its /64 as sign-in's lockout counts it, and across each
+listener, sign-ins apart from tokens and revocations; and a form is read whole, within 4 KiB,
+before any route sees it.
 """
 
 from collections import OrderedDict, deque
@@ -13,7 +13,14 @@ from collections import OrderedDict, deque
 from fastapi import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from panoptes.api.guard import TOO_LARGE, client_address, declared_too_large, refuse
+from panoptes.api.guard import (
+    LISTENER_KEY,
+    TOO_LARGE,
+    client_address,
+    declared_too_large,
+    refuse,
+)
+from panoptes.auth.grants import Audience
 from panoptes.auth.throttle import lockout_key
 
 # Far above what any client sends, for the authorisation request's query too.
@@ -27,10 +34,12 @@ TOO_LONG = "The request's address is too long."
 
 
 class OAuthRates:
-    """Requests in the last minute, by address and across the hub, in memory.
+    """Requests in the last minute, by address and across each listener, in memory.
 
-    The hub's minute is kept twice, for authorisation requests and for the rest, so that clients
-    hammering the token endpoint cannot keep the owner from starting a sign-in, nor the reverse.
+    A listener's minute is kept twice, for authorisation requests and for the rest, so that
+    clients hammering the token endpoint cannot keep the owner from starting a sign-in, nor the
+    reverse; and each listener keeps its own, so that strangers flooding the public port cannot
+    keep the LAN's programs from renewing their access.
     """
 
     def __init__(
@@ -45,17 +54,29 @@ class OAuthRates:
         self._window_ms = window_ms
         self._most = most
         self._by_address: OrderedDict[str, deque[int]] = OrderedDict()
-        self._all = {kind: deque[int](maxlen=hub_wide) for kind in (True, False)}
+        self._all = {
+            (listener, kind): deque[int](maxlen=hub_wide)
+            for listener in ("lan", "public")
+            for kind in (True, False)
+        }
 
-    def admit(self, address: str, now_ms: int, *, authorizing: bool = False) -> int:
+    def admit(
+        self,
+        address: str,
+        now_ms: int,
+        *,
+        listener: Audience = "public",
+        authorizing: bool = False,
+    ) -> int:
         """Count one request and return 0, or return how long until the address may ask again.
         A refused request is not counted, so that refusals cannot keep an address out."""
-        calls = self._by_address.pop(address, None) or deque(maxlen=self._per_address)
-        hub = self._all[authorizing]
+        key = f"{listener} {address}"
+        calls = self._by_address.pop(key, None) or deque(maxlen=self._per_address)
+        hub = self._all[listener, authorizing]
         self._forget(calls, now_ms)
         self._forget(hub, now_ms)
         # Newest last, so that the addresses seen least lately go first when there are too many.
-        self._by_address[address] = calls
+        self._by_address[key] = calls
         while len(self._by_address) > self._most:
             self._by_address.popitem(last=False)
         waits = [
@@ -91,6 +112,7 @@ class OAuthGate:
         wait_ms = rates.admit(
             lockout_key(client_address(request)),
             state.clock(),
+            listener=scope[LISTENER_KEY],
             authorizing=scope["path"] == "/oauth/authorize",
         )
         if wait_ms:

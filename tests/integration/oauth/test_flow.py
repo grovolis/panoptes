@@ -52,16 +52,16 @@ PROXY = "172.18.0.2"
 
 
 async def test_the_code_flow_with_pkce_grants_what_the_owner_allowed(
-    owner: AsyncClient,
-    program_client: AsyncClient,
-    lan: AsyncClient,
+    oauth_owner: AsyncClient,
+    oauth_client: AsyncClient,
+    oauth_lan: AsyncClient,
     account: Owner,
     engine: AsyncEngine,
     clock: Clock,
-    program: Program,
+    oauth_program: Program,
 ) -> None:
     asking = Asking()
-    opened = await authorize(owner, asking)
+    opened = await authorize(oauth_owner, asking)
     assert opened.status_code == 302
     # The browser goes to the consent page with nothing in its address; the handle is in the
     # cookie alone.
@@ -75,7 +75,7 @@ async def test_the_code_flow_with_pkce_grants_what_the_owner_allowed(
     assert handle not in opened.text
     assert opened.headers["cache-control"] == "no-store"
 
-    shown = await owner.get("/api/oauth/consent")
+    shown = await oauth_owner.get("/api/oauth/consent")
     assert shown.status_code == 200, shown.text
     request_id = shown.json()["id"]
     assert len(request_id) >= 16 and request_id not in handle
@@ -90,7 +90,7 @@ async def test_the_code_flow_with_pkce_grants_what_the_owner_allowed(
     }
     assert handle not in shown.text
 
-    decided = await consent(owner, account, scopes=["logs"], privacy="strict")
+    decided = await consent(oauth_owner, account, scopes=["logs"], privacy="strict")
     assert decided.status_code == 200, decided.text
     redirect = decided.json()["redirect"]
     assert redirect.startswith(f"{CALLBACK}?")
@@ -102,9 +102,9 @@ async def test_the_code_flow_with_pkce_grants_what_the_owner_allowed(
     # Used once: the transaction and its cookie are gone.
     assert f"{CONSENT_COOKIE}=" in decided.headers["set-cookie"]
     assert "max-age=0" in decided.headers["set-cookie"].lower()
-    assert (await owner.get("/api/oauth/consent")).status_code == 404
+    assert (await oauth_owner.get("/api/oauth/consent")).status_code == 404
 
-    answered = await exchange(program_client, asking, back["code"])
+    answered = await exchange(oauth_client, asking, back["code"])
     assert answered.status_code == 200, answered.text
     assert answered.headers["cache-control"] == "no-store"
     assert answered.headers["pragma"] == "no-cache"
@@ -123,24 +123,24 @@ async def test_the_code_flow_with_pkce_grants_what_the_owner_allowed(
     assert grant.idle_expires_ms == clock.now_ms + 90 * DAY
 
     # Only on the listener its resource names, as an owner's token is checked.
-    r = await program_client.post("/mcp", json={}, headers=bearer(body["access_token"]))
+    r = await oauth_client.post("/mcp", json={}, headers=bearer(body["access_token"]))
     assert r.status_code == 200, r.text
-    assert program.seen == [(grant.id, "public", frozenset({"read", "logs"}))]
+    assert oauth_program.seen == [(grant.id, "public", frozenset({"read", "logs"}))]
     assert (
-        await lan.post("/mcp", json={}, headers=bearer(body["access_token"]))
+        await oauth_lan.post("/mcp", json={}, headers=bearer(body["access_token"]))
     ).status_code == 401
     # A refresh token is never a bearer.
-    r = await program_client.post("/mcp", json={}, headers=bearer(body["refresh_token"]))
+    r = await oauth_client.post("/mcp", json={}, headers=bearer(body["refresh_token"]))
     assert r.status_code == 401
 
 
-async def test_the_documents_say_iss_is_sent(program_client: AsyncClient) -> None:
-    document = (await program_client.get("/.well-known/oauth-authorization-server")).json()
+async def test_the_documents_say_iss_is_sent(oauth_client: AsyncClient) -> None:
+    document = (await oauth_client.get("/.well-known/oauth-authorization-server")).json()
     assert document["authorization_response_iss_parameter_supported"] is True
 
 
 async def test_every_authorisation_response_carries_iss(
-    owner: AsyncClient, account: Owner, clock: Clock
+    oauth_owner: AsyncClient, account: Owner, clock: Clock
 ) -> None:
     # Errors sent back to the client, each with the state it gave and the issuer.
     cases: list[tuple[Asking, dict[str, str], str]] = [
@@ -159,7 +159,7 @@ async def test_every_authorisation_response_carries_iss(
     for asking, extra, error in cases:
         # Spaced out, so that the endpoint's limit per address is not what answers.
         clock.advance(7_000)
-        r = await authorize(owner, asking, **extra)
+        r = await authorize(oauth_owner, asking, **extra)
         back = error_of(r)
         assert back["error"] == error, (asking, back)
         assert back["iss"] == PUBLIC
@@ -168,31 +168,31 @@ async def test_every_authorisation_response_carries_iss(
         assert r.headers["cache-control"] == "no-store"
     # A parameter given twice is refused, as RFC 6749 says.
     asking = Asking()
-    r = await owner.get(f"/oauth/authorize?{asking.query()}&scope=read")
+    r = await oauth_owner.get(f"/oauth/authorize?{asking.query()}&scope=read")
     back = error_of(r)
     assert back["error"] == "invalid_request"
     # The client's state still goes back with it, so that the client can tell the answer is its.
     assert back["state"] == asking.state and back["iss"] == PUBLIC
     clock.advance(7_000)
-    r = await owner.get(f"/oauth/authorize?{asking.query()}&state=other")
+    r = await oauth_owner.get(f"/oauth/authorize?{asking.query()}&state=other")
     back = error_of(r)
     assert back["error"] == "invalid_request" and "state" not in back
     # Deny, and Allow, likewise.
     clock.advance(60_000)
     asking = Asking()
-    await authorize(owner, asking)
-    denied = await consent(owner, account, allow=False)
+    await authorize(oauth_owner, asking)
+    denied = await consent(oauth_owner, account, allow=False)
     back = single(urlsplit(denied.json()["redirect"]).query)
     assert back == {"error": "access_denied", "state": asking.state, "iss": PUBLIC}
     asking = Asking(state=None)
-    await authorize(owner, asking)
-    allowed = await consent(owner, account)
+    await authorize(oauth_owner, asking)
+    allowed = await consent(oauth_owner, account)
     back = single(urlsplit(allowed.json()["redirect"]).query)
     assert set(back) == {"code", "iss"} and back["iss"] == PUBLIC
 
 
 async def test_an_unknown_client_or_redirect_is_refused_before_anything_else(
-    owner: AsyncClient, engine: AsyncEngine
+    oauth_owner: AsyncClient, engine: AsyncEngine
 ) -> None:
     cases = [
         Asking(client_id="https://attacker.example.test/client.json"),
@@ -202,7 +202,7 @@ async def test_an_unknown_client_or_redirect_is_refused_before_anything_else(
         Asking(client_id=CODEX, redirect_uri="http://127.0.0.1:3118/elsewhere"),
     ]
     for asking in cases:
-        r = await authorize(owner, asking)
+        r = await authorize(oauth_owner, asking)
         # Told to the owner, never sent to a redirect the hub cannot trust.
         assert r.status_code == 400, asking
         assert "location" not in r.headers and "set-cookie" not in r.headers
@@ -218,9 +218,9 @@ async def test_an_unknown_client_or_redirect_is_refused_before_anything_else(
         f"{asking.query()}&client_id={CLAUDE_CODE}",
         f"{asking.query()}&redirect_uri={CALLBACK}",
     ):
-        r = await owner.get(f"/oauth/authorize?{query}")
+        r = await oauth_owner.get(f"/oauth/authorize?{query}")
         assert r.status_code == 400 and "location" not in r.headers
-    assert (await owner.get("/api/oauth/consent")).status_code == 404
+    assert (await oauth_owner.get("/api/oauth/consent")).status_code == 404
     assert await count(engine, oauth_codes) == 0
 
 
@@ -228,14 +228,14 @@ async def test_an_unknown_client_or_redirect_is_refused_before_anything_else(
 
 
 async def test_a_code_is_redeemed_only_with_every_binding(
-    owner: AsyncClient,
-    public: FastAPI,
-    program_client: AsyncClient,
+    oauth_owner: AsyncClient,
+    oauth_public: FastAPI,
+    oauth_client: AsyncClient,
     account: Owner,
     engine: AsyncEngine,
 ) -> None:
     asking = Asking()
-    code = await code_for(owner, account, asking)
+    code = await code_for(oauth_owner, account, asking)
     other = Asking()
     refusals: list[tuple[dict[str, str | None], str, int]] = [
         ({"code_verifier": other.verifier}, "invalid_grant", 400),
@@ -252,7 +252,7 @@ async def test_a_code_is_redeemed_only_with_every_binding(
     ]
     for n, (changes, error, status) in enumerate(refusals):
         # From an address each, so that the endpoint's limit per address is not what answers.
-        async with client_of(public, PUBLIC, f"198.51.100.{60 + n}") as client:
+        async with client_of(oauth_public, PUBLIC, f"198.51.100.{60 + n}") as client:
             r = await exchange(client, asking, code, **changes)
         assert r.status_code == status, (changes, r.text)
         assert r.json()["error"] == error, changes
@@ -260,70 +260,70 @@ async def test_a_code_is_redeemed_only_with_every_binding(
         assert code not in r.text and asking.verifier not in r.text
     assert await count(engine, grants) == 0
     # None of those spent it: the client that holds the verifier still can.
-    assert (await exchange(program_client, asking, code)).status_code == 200
+    assert (await exchange(oauth_client, asking, code)).status_code == 200
 
 
 async def test_a_code_lasts_a_minute(
-    owner: AsyncClient, program_client: AsyncClient, account: Owner, clock: Clock
+    oauth_owner: AsyncClient, oauth_client: AsyncClient, account: Owner, clock: Clock
 ) -> None:
     asking = Asking()
-    code = await code_for(owner, account, asking)
+    code = await code_for(oauth_owner, account, asking)
     clock.advance(60_001)
-    r = await exchange(program_client, asking, code)
+    r = await exchange(oauth_client, asking, code)
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
 
 
 async def test_a_code_is_redeemed_only_on_the_listener_it_was_made_for(
-    owner: AsyncClient, lan: AsyncClient, account: Owner
+    oauth_owner: AsyncClient, oauth_lan: AsyncClient, account: Owner
 ) -> None:
     asking = Asking()
-    code = await code_for(owner, account, asking)
-    r = await exchange(lan, asking, code)
+    code = await code_for(oauth_owner, account, asking)
+    r = await exchange(oauth_lan, asking, code)
     assert r.status_code == 400 and r.json()["error"] == "invalid_target"
-    r = await exchange(lan, asking, code, resource=f"{LAN}/mcp")
+    r = await exchange(oauth_lan, asking, code, resource=f"{LAN}/mcp")
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
 
 
 async def test_a_replayed_code_is_refused_and_its_tokens_revoked(
-    owner: AsyncClient,
-    program_client: AsyncClient,
+    oauth_owner: AsyncClient,
+    oauth_client: AsyncClient,
     account: Owner,
     engine: AsyncEngine,
     settings: Settings,
 ) -> None:
     asking = Asking()
-    code = await code_for(owner, account, asking)
-    first = await exchange(program_client, asking, code)
+    code = await code_for(oauth_owner, account, asking)
+    first = await exchange(oauth_client, asking, code)
     assert first.status_code == 200
     tokens = first.json()
     assert (
-        await program_client.post("/mcp", json={}, headers=bearer(tokens["access_token"]))
+        await oauth_client.post("/mcp", json={}, headers=bearer(tokens["access_token"]))
     ).status_code == 200
     async with engine.connect() as conn:
         epoch = await read_epoch(conn)
     # A client that lost the first answer and asks again is replaying the code too.
-    again = await exchange(program_client, asking, code)
+    again = await exchange(oauth_client, asking, code)
     assert again.status_code == 400 and again.json()["error"] == "invalid_grant"
-    r = await program_client.post("/mcp", json={}, headers=bearer(tokens["access_token"]))
+    r = await oauth_client.post("/mcp", json={}, headers=bearer(tokens["access_token"]))
     assert r.status_code == 401
-    assert (await refresh(program_client, str(tokens["refresh_token"]))).status_code == 400
+    assert (await refresh(oauth_client, str(tokens["refresh_token"]))).status_code == 400
     (grant,) = await grant_rows(engine)
     assert grant.revoked_ms is not None
     async with engine.connect() as conn:
         assert await read_epoch(conn) != epoch
     assert (settings.data_dir / "grants.epoch").read_text().strip() != epoch
     # The client signs in again from the start, and that works.
-    await tokens_for(owner, program_client, account)
+    await tokens_for(oauth_owner, oauth_client, account)
 
 
 async def test_two_exchanges_at_once_make_one_grant(
-    owner: AsyncClient, public: FastAPI, account: Owner, engine: AsyncEngine
+    oauth_owner: AsyncClient, oauth_public: FastAPI, account: Owner, engine: AsyncEngine
 ) -> None:
     for _ in range(5):
         asking = Asking()
-        code = await code_for(owner, account, asking)
+        code = await code_for(oauth_owner, account, asking)
         before = await count(engine, grants)
-        clients = [client_of(public, PUBLIC, f"198.51.100.{n}") for n in (41, 42, 43)]
+        clients = [client_of(oauth_public, PUBLIC, f"198.51.100.{n}") for n in (41, 42, 43)]
         try:
             answers = await asyncio.gather(*(exchange(c, asking, code) for c in clients))
         finally:
@@ -346,53 +346,53 @@ async def test_two_exchanges_at_once_make_one_grant(
 
 
 async def test_requested_and_approved_scopes(
-    owner: AsyncClient, program_client: AsyncClient, account: Owner
+    oauth_owner: AsyncClient, oauth_client: AsyncClient, account: Owner
 ) -> None:
     # Approving less than was asked for.
-    body = await tokens_for(owner, program_client, account, scopes=[])
+    body = await tokens_for(oauth_owner, oauth_client, account, scopes=[])
     assert body["scope"] == "read"
     # Asking for nothing is asking for `read`, which every grant holds.
     asking = Asking(scope=None)
-    await authorize(owner, asking)
-    assert (await owner.get("/api/oauth/consent")).json()["scopes"] == ["read"]
-    decided = await consent(owner, account, scopes=[])
+    await authorize(oauth_owner, asking)
+    assert (await oauth_owner.get("/api/oauth/consent")).json()["scopes"] == ["read"]
+    decided = await consent(oauth_owner, account, scopes=[])
     code = single(urlsplit(decided.json()["redirect"]).query)["code"]
-    answered = await exchange(program_client, asking, code)
+    answered = await exchange(oauth_client, asking, code)
     assert answered.json()["scope"] == "read"
 
 
 async def test_scopes_are_never_widened(
-    owner: AsyncClient, program_client: AsyncClient, account: Owner
+    oauth_owner: AsyncClient, oauth_client: AsyncClient, account: Owner
 ) -> None:
     asking = Asking(scope="read logs")
-    await authorize(owner, asking)
-    r = await consent(owner, account, scopes=["logs", "act"])
+    await authorize(oauth_owner, asking)
+    r = await consent(oauth_owner, account, scopes=["logs", "act"])
     assert r.status_code == 422
     # Still open, for the owner to decide again.
-    assert (await owner.get("/api/oauth/consent")).status_code == 200
-    r = await consent(owner, account, scopes=["logs"])
+    assert (await oauth_owner.get("/api/oauth/consent")).status_code == 200
+    r = await consent(oauth_owner, account, scopes=["logs"])
     code = single(urlsplit(r.json()["redirect"]).query)["code"]
-    tokens = (await exchange(program_client, asking, code)).json()
-    r = await refresh(program_client, tokens["refresh_token"], scope="read logs act")
+    tokens = (await exchange(oauth_client, asking, code)).json()
+    r = await refresh(oauth_client, tokens["refresh_token"], scope="read logs act")
     assert r.status_code == 400 and r.json()["error"] == "invalid_scope"
-    r = await refresh(program_client, tokens["refresh_token"], resource=f"{LAN}/mcp")
+    r = await refresh(oauth_client, tokens["refresh_token"], resource=f"{LAN}/mcp")
     assert r.status_code == 400 and r.json()["error"] == "invalid_target"
     # Neither spent it.
-    r = await refresh(program_client, tokens["refresh_token"], scope="read")
+    r = await refresh(oauth_client, tokens["refresh_token"], scope="read")
     assert r.status_code == 200 and r.json()["scope"] == "logs read"
 
 
 async def test_deny_sends_access_denied_and_makes_nothing(
-    owner: AsyncClient, account: Owner, engine: AsyncEngine
+    oauth_owner: AsyncClient, account: Owner, engine: AsyncEngine
 ) -> None:
     asking = Asking()
-    await authorize(owner, asking)
-    denied = await consent(owner, account, allow=False)
+    await authorize(oauth_owner, asking)
+    denied = await consent(oauth_owner, account, allow=False)
     assert denied.status_code == 200
     assert single(urlsplit(denied.json()["redirect"]).query)["error"] == "access_denied"
     assert "max-age=0" in denied.headers["set-cookie"].lower()
     assert await count(engine, oauth_codes) == 0
-    assert (await owner.get("/api/oauth/consent")).status_code == 404
+    assert (await oauth_owner.get("/api/oauth/consent")).status_code == 404
 
 
 async def test_a_code_stays_on_its_listener_when_both_share_an_address(
@@ -407,28 +407,28 @@ async def test_a_code_stays_on_its_listener_when_both_share_an_address(
     same = settings.model_copy(
         update={"web_dir": web_dir, "public_url": PUBLIC, "lan_url": PUBLIC, "public_port": 7268}
     )
-    hub = create_app(same, engine, box=box, clock=clock)
-    public = create_public_app(hub.state, same)
+    oauth_hub = create_app(same, engine, box=box, clock=clock)
+    oauth_public = create_public_app(oauth_hub.state, same)
     asking = Asking()
-    async with client_of(public, PUBLIC, "198.51.100.10") as browser:
-        assert (await sign_in(browser, account)).status_code == 200
-        code = await code_for(browser, account, asking)
-    async with client_of(hub, PUBLIC, "192.0.2.30") as inside:
+    async with client_of(oauth_public, PUBLIC, "198.51.100.10") as oauth_browser:
+        assert (await sign_in(oauth_browser, account)).status_code == 200
+        code = await code_for(oauth_browser, account, asking)
+    async with client_of(oauth_hub, PUBLIC, "192.0.2.30") as inside:
         r = await exchange(inside, asking, code)
         assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
-    async with client_of(public, PUBLIC, "198.51.100.20") as outside:
+    async with client_of(oauth_public, PUBLIC, "198.51.100.20") as outside:
         assert (await exchange(outside, asking, code)).status_code == 200
     (grant,) = await grant_rows(engine)
     assert grant.audience == "public" and grant.revoked_ms is None
 
 
 async def test_a_used_code_with_the_wrong_verifier_ends_nothing(
-    owner: AsyncClient, public: FastAPI, account: Owner, engine: AsyncEngine
+    oauth_owner: AsyncClient, oauth_public: FastAPI, account: Owner, engine: AsyncEngine
 ) -> None:
     # Whoever saw a used code, in a log say, could otherwise end the grant made with it.
     asking = Asking()
-    code = await code_for(owner, account, asking)
-    async with client_of(public, PUBLIC, "198.51.100.21") as client:
+    code = await code_for(oauth_owner, account, asking)
+    async with client_of(oauth_public, PUBLIC, "198.51.100.21") as client:
         tokens = (await exchange(client, asking, code)).json()
     other = Asking()
     for n, changes in enumerate(
@@ -438,11 +438,11 @@ async def test_a_used_code_with_the_wrong_verifier_ends_nothing(
             {"client_id": CODEX, "redirect_uri": CALLBACK},
         )
     ):
-        async with client_of(public, PUBLIC, f"198.51.100.{30 + n}") as client:
+        async with client_of(oauth_public, PUBLIC, f"198.51.100.{30 + n}") as client:
             r = await exchange(client, asking, code, **changes)
             assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
     (grant,) = await grant_rows(engine)
     assert grant.revoked_ms is None
-    async with client_of(public, PUBLIC, "198.51.100.40") as client:
+    async with client_of(oauth_public, PUBLIC, "198.51.100.40") as client:
         r = await client.post("/mcp", json={}, headers=bearer(tokens["access_token"]))
         assert r.status_code == 200

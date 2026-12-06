@@ -4,7 +4,7 @@ any call, the results read by the contract's models, and what each failure ends 
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any, Literal
@@ -56,8 +56,10 @@ NO_SUCH_NAME = (
 FAILED = "pan failed unexpectedly ({kind}). Run it again; if it fails the same way, report it."
 SIGN_IN_AGAIN = (
     "The hub refused the token: it is not valid, or has expired or been revoked. Sign in again "
-    "with pan login --token."
+    "with pan login."
 )
+# A token, or what gives the token to present now, which may renew it first.
+type Token = str | Callable[[], Awaitable[str]]
 
 
 def pan_version() -> str:
@@ -254,9 +256,24 @@ class _Statuses:
             self.rpc_error = isinstance(body, JSONRPCError)
 
 
+class _Bearer(httpx2.Auth):
+    """The token on every request, asked for each time, so that a long `pan mcp` session
+    presents a renewed access token once the one it started with is due."""
+
+    def __init__(self, token: Token) -> None:
+        self._token = token
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        token = self._token if isinstance(self._token, str) else await self._token()
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+
 @contextlib.asynccontextmanager
 async def connect(
-    url: str, token: str, *, transport: httpx2.AsyncBaseTransport | None = None
+    url: str, token: Token, *, transport: httpx2.AsyncBaseTransport | None = None
 ) -> AsyncIterator[Session]:
     """A session with the hub at `url`, once it has said it is a Panoptes hub of a version pan
     can talk to: nothing is called before that."""
@@ -264,7 +281,7 @@ async def connect(
     with _translated(url, statuses) as connected:
         async with httpx2.AsyncClient(
             transport=transport,
-            headers={"Authorization": f"Bearer {token}"},
+            auth=_Bearer(token),
             timeout=TIMEOUT,
             event_hooks={"response": [statuses]},
         ) as http:

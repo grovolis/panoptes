@@ -37,10 +37,10 @@ def client_of(app: FastAPI, peer: str) -> AsyncClient:
 
 
 @pytest.fixture
-async def owner(public: FastAPI, account: Owner) -> AsyncIterator[AsyncClient]:
-    async with client_of(public, "198.51.100.10") as browser:
-        assert (await sign_in(browser, account)).status_code == 200
-        yield browser
+async def owner(oauth_public: FastAPI, account: Owner) -> AsyncIterator[AsyncClient]:
+    async with client_of(oauth_public, "198.51.100.10") as oauth_browser:
+        assert (await sign_in(oauth_browser, account)).status_code == 200
+        yield oauth_browser
 
 
 class Programs:
@@ -65,8 +65,8 @@ class Programs:
 
 
 @pytest.fixture
-def programs(public: FastAPI) -> Programs:
-    return Programs(public)
+def programs(oauth_public: FastAPI) -> Programs:
+    return Programs(oauth_public)
 
 
 async def works(programs: Programs, access: object) -> bool:
@@ -145,7 +145,11 @@ async def test_a_spent_refresh_token_presented_again_ends_the_family(
 
 
 async def test_a_refresh_token_is_only_its_clients_and_listeners(
-    owner: AsyncClient, programs: Programs, public: FastAPI, hub: FastAPI, account: Owner
+    owner: AsyncClient,
+    programs: Programs,
+    oauth_public: FastAPI,
+    oauth_hub: FastAPI,
+    account: Owner,
 ) -> None:
     first = await fresh(owner, programs, account)
     r = await rotate(
@@ -153,9 +157,9 @@ async def test_a_refresh_token_is_only_its_clients_and_listeners(
     )
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
     async with AsyncClient(
-        transport=ASGITransport(app=hub, client=("192.0.2.9", 1)), base_url=LAN
-    ) as lan:
-        r = await refresh(lan, first["refresh_token"])
+        transport=ASGITransport(app=oauth_hub, client=("192.0.2.9", 1)), base_url=LAN
+    ) as oauth_lan:
+        r = await refresh(oauth_lan, first["refresh_token"])
         assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
     # Neither spent it, and neither was taken for a reuse.
     assert (await rotate(programs, first["refresh_token"])).status_code == 200
@@ -202,10 +206,14 @@ async def test_an_access_token_lasts_an_hour(
 
 
 async def test_two_refreshes_at_once_with_one_token_end_the_family(
-    owner: AsyncClient, public: FastAPI, programs: Programs, account: Owner, engine: AsyncEngine
+    owner: AsyncClient,
+    oauth_public: FastAPI,
+    programs: Programs,
+    account: Owner,
+    engine: AsyncEngine,
 ) -> None:
     tokens = await fresh(owner, programs, account)
-    clients = [client_of(public, f"198.51.100.{n}") for n in (71, 72)]
+    clients = [client_of(oauth_public, f"198.51.100.{n}") for n in (71, 72)]
     try:
         answers = await asyncio.gather(*(refresh(c, tokens["refresh_token"]) for c in clients))
     finally:
@@ -217,12 +225,16 @@ async def test_two_refreshes_at_once_with_one_token_end_the_family(
 
 
 async def test_revocation_racing_a_refresh_leaves_nothing_in_force(
-    owner: AsyncClient, public: FastAPI, programs: Programs, account: Owner, engine: AsyncEngine
+    owner: AsyncClient,
+    oauth_public: FastAPI,
+    programs: Programs,
+    account: Owner,
+    engine: AsyncEngine,
 ) -> None:
     for n in range(6):
         tokens = await fresh(owner, programs, account)
-        a = client_of(public, f"203.0.113.{n + 1}")
-        b = client_of(public, f"203.0.113.{n + 101}")
+        a = client_of(oauth_public, f"203.0.113.{n + 1}")
+        b = client_of(oauth_public, f"203.0.113.{n + 101}")
         try:
             revoked, refreshed = await asyncio.gather(
                 a.post(
