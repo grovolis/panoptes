@@ -552,9 +552,19 @@ What each result comes to as its budget counts it, the structured result and the
 
 A message on the wire is larger than its result: it carries the JSON-RPC envelope, and a resource's JSON travels inside a string, with its quotes escaped.
 
+### Tried with real clients
+
+On 6 December 2026 a hub on this machine, with no hosts and no account, was reached with an owner token holding every scope by three clients, each asked to call `overview` and say what it found:
+
+- **Claude Code** over HTTP, from a configuration naming the hub's `/mcp` address with the token in an `Authorization: Bearer` header. It called `overview` and summed up the empty hub correctly.
+- **Claude Code** through `pan mcp`, started as a subprocess with `PAN_URL` and `PAN_TOKEN` in its environment. It called `overview` and read `panoptes://facts`; pan wrote no profile.
+- **Codex** over HTTP, with the address and `bearer_token_env_var` set for the session. It called `overview` and summed it up correctly.
+
+The hub's record held exactly those four calls, each answered `ok`: three `overview`, of 226 bytes each, and one read of the facts, of 57 bytes. Signing in through OAuth and registering a client were not tried with a real client, since both wait on a person allowing them in a browser; the tests and the end-to-end run through a proxy cover them.
+
 ### What a client forwards to its model: an estimate
 
-**This is an estimate, not a measurement.** No client's trace has been read yet; a trial with real clients is still to come, and its figures will replace these.
+**This is an estimate, not a measurement.** No client's trace of what it sends its own model has been read; the trial above shows the clients' calls, not their prompts.
 
 What a client sends its model depends on the client. This estimate assumes the common pattern: the server's instruction and every tool's name, description and input schema before the model on every turn. For a tool's result, a client that reads structured results may send the structured result, the summary or both, and may lay the JSON out again, with spaces or indentation, which makes it larger. A token of English or JSON is taken here as 2.5 to 4 bytes, a rule of thumb rather than a count by any model's tokenizer.
 
