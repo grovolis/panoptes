@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import NoReturn, TextIO
 
 import httpx2
+from mcp.server.stdio import stdio_server
 
 from pan.commands import TABLE, Output
 from pan.errors import AUTHENTICATION, OK, REFUSED, UNEXPECTED, USAGE, PanError
-from pan.hub import checked_url, connect, pan_version, revoke
+from pan.hub import FAILED, checked_url, connect, pan_version, revoke
 from pan.profiles import Credentials, Profiles, Vault, chosen_profile, default_vault
 from pan.render import clean
+from pan.stdio import Stdio, serve
 
 # Panoptes's own token shapes, kept out of anything pan prints.
 _TOKEN = re.compile(r"pn[oarc]_[A-Za-z0-9_-]+")
@@ -29,9 +31,6 @@ _MOST_TOKEN = 512
 _TOKEN_TEXT = re.compile(rf"[!-~]{{1,{_MOST_TOKEN}}}")
 ON_WINDOWS = (
     "pan runs on Linux and macOS. On Windows, run it inside WSL, the Windows Subsystem for Linux."
-)
-UNEXPECTED_FAILURE = (
-    "pan failed unexpectedly ({kind}). Run it again; if it fails the same way, report it."
 )
 FROM_STANDARD_INPUT = (
     "pan reads a token from standard input only, so that it is kept out of the shell's history "
@@ -50,6 +49,9 @@ class Io:
     config_dir: Path
     vault: Vault | None = None
     transport: httpx2.AsyncBaseTransport | None = None
+    # Where `pan mcp` serves; by default the process's own standard input and output, which the
+    # SDK claims so that nothing else can write to the protocol's channel.
+    stdio: Stdio | None = None
 
     @classmethod
     def of_process(cls) -> Io:
@@ -88,6 +90,15 @@ def _parser() -> _Parser:
     )
     commands.add_parser(
         "logout", parents=[common], help="revoke the token on the hub, then forget it"
+    )
+    commands.add_parser(
+        "mcp",
+        parents=[common],
+        help="serve a local MCP client on standard input and output",
+        description=(
+            "Serve a local MCP client on standard input and output, forwarding to the profile's "
+            "hub with the profile's token."
+        ),
     )
     for command in TABLE:
         command.configure(commands.add_parser(command.name, parents=[common], help=command.help))
@@ -182,8 +193,12 @@ async def _command(args: argparse.Namespace, io: Io) -> int:
         return await _login(args, io, profiles, profile)
     if args.command == "logout":
         return await _logout(io, profiles, profile)
-    command = next(command for command in TABLE if command.name == args.command)
     url, token = _hub_for(io, profiles, profile)
+    if args.command == "mcp":
+        async with connect(url, token, transport=io.transport) as session:
+            await serve(session, io.stdio or stdio_server)
+        return OK
+    command = next(command for command in TABLE if command.name == args.command)
     output = Output(io.stdout, io.stderr, getattr(args, "json", False), io.stdin)
     async with connect(url, token, transport=io.transport) as session:
         return await command.run(session, args, output)
@@ -207,7 +222,7 @@ async def run(argv: Sequence[str], io: Io) -> int:
         return error.exit_code
     except Exception as error:
         # Its message may quote a hub, a file or a token; its kind alone is enough to report.
-        io.stderr.write(UNEXPECTED_FAILURE.format(kind=error.__class__.__name__) + "\n")
+        io.stderr.write(FAILED.format(kind=error.__class__.__name__) + "\n")
         return UNEXPECTED
 
 

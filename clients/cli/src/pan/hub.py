@@ -17,7 +17,15 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, Implementation, TextContent, Tool
 from pydantic import BaseModel, ValidationError
 
-from pan.errors import AUTHENTICATION, REFUSED, UNREACHABLE, USAGE, PanError, exit_for
+from pan.errors import (
+    AUTHENTICATION,
+    REFUSED,
+    UNEXPECTED,
+    UNREACHABLE,
+    USAGE,
+    PanError,
+    exit_for,
+)
 from pan.models import Refusal
 from pan.render import clean
 
@@ -36,6 +44,7 @@ NO_SUCH_NAME = (
     "The hub has no such tool or resource, or could not read the arguments: pan tools lists "
     "what this token may call."
 )
+FAILED = "pan failed unexpectedly ({kind}). Run it again; if it fails the same way, report it."
 SIGN_IN_AGAIN = (
     "The hub refused the token: it is not valid, or has expired or been revoked. Sign in again "
     "with pan login --token."
@@ -128,9 +137,31 @@ def _readable(url: str) -> Iterator[None]:
 
 
 class Session:
-    def __init__(self, client: Client, url: str) -> None:
+    def __init__(self, client: Client, url: str, info: Implementation, statuses: _Statuses) -> None:
         self._client = client
         self._url = url
+        # Who the hub said it is, once the version check has passed it.
+        self.info = info
+        self.statuses = statuses
+
+    @property
+    def client(self) -> Client:
+        """The connected client, for `pan mcp`, which forwards requests to the hub as they came."""
+        return self._client
+
+    def explained(self, error: BaseException) -> PanError:
+        """What pan says, in its own words, of a request to the hub that failed other than by the
+        hub's own JSON-RPC error."""
+        leaves = list(_leaves(error))
+        for leaf in leaves:
+            if isinstance(leaf, PanError):
+                return leaf
+        meant = _meaning(self._url, leaves, self.statuses, connected=True)
+        if meant is not None:
+            return meant
+        if any(isinstance(leaf, _UNREADABLE) for leaf in leaves):
+            return PanError(UNREADABLE.format(url=self._url), REFUSED)
+        return PanError(FAILED.format(kind=error.__class__.__name__), UNEXPECTED)
 
     async def call(self, tool: str, arguments: Mapping[str, Any]) -> Answer:
         with _readable(self._url):
@@ -183,8 +214,9 @@ def _refusal_of(error: MCPError) -> Refusal | None:
 
 
 class _Statuses:
-    """The status of the hub's last HTTP answer, and whether a refusal carried a JSON-RPC error,
-    since the client reports any other refusal as a protocol error without its status."""
+    """The status of the hub's last HTTP answer, and whether it carried a JSON-RPC error, since
+    the client reports any other refusal, and an answer it could not read, as a protocol error
+    of its own making."""
 
     def __init__(self) -> None:
         self.last: int | None = None
@@ -193,9 +225,8 @@ class _Statuses:
     async def __call__(self, response: httpx2.Response) -> None:
         self.last = response.status_code
         self.rpc_error = False
-        if response.status_code < 400:
-            return
-        # Read here only for a refusal, which the client reads whole anyway; never a stream.
+        # Read here only for a JSON answer, which the client reads whole anyway; never a stream.
+        # A hub's error in a successful answer is its own too, which `pan mcp` passes on as given.
         if response.headers.get("content-type", "").lower().startswith("application/json"):
             try:
                 body = json.loads(await response.aread())
@@ -228,7 +259,7 @@ async def connect(
                 if refused is not None:
                     raise PanError(refused, REFUSED)
                 connected.append(True)
-                yield Session(client, url)
+                yield Session(client, url, info, statuses)
 
 
 def _leaves(error: BaseException) -> Iterator[BaseException]:

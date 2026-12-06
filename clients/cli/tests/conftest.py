@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import KEY, SECRET_KEY, Clock
 from pan.main import Io, run
 from pan.profiles import FileVault, Vault
+from pan.stdio import Stdio
 from panoptes.api.app import create_app
 from panoptes.auth.grants import Scope
 from panoptes.config import Settings, load_settings
@@ -37,11 +38,11 @@ class Hub:
     def seed(self) -> Seed:
         return Seed(self.engine, self.clock.now_ms)
 
-    async def token(self, *scopes: Scope, privacy: str = "standard") -> str:
+    async def token(self, *scopes: Scope, privacy: str = "standard", name: str = "pan") -> str:
         async with self.engine.begin() as conn:
             _, token = await create_token_grant(
                 conn,
-                name="pan",
+                name=name,
                 scopes=frozenset(scopes),
                 privacy="strict" if privacy == "strict" else "standard",
                 audience="lan",
@@ -68,6 +69,8 @@ class Pan:
     env: dict[str, str] = field(default_factory=dict)
     # Off, pan picks the vault as it does when run, through `default_vault`.
     chooses_vault: bool = True
+    # What `pan mcp` serves on in place of the process's standard input and output.
+    stdio: Stdio | None = None
 
     async def __call__(self, *argv: str, stdin: str = "", tty: bool = False) -> Ran:
         out, err = io.StringIO(), io.StringIO()
@@ -82,6 +85,7 @@ class Pan:
                 config_dir=self.config_dir,
                 vault=self.vault if self.chooses_vault else None,
                 transport=self.transport,
+                stdio=self.stdio,
             ),
         )
         return Ran(code, out.getvalue(), err.getvalue())

@@ -120,6 +120,7 @@ Plain HTTP on your own network is fine for trying it out. For everyday use, put 
 | Watch another Docker host through an agent | [docs/agents.md](docs/agents.md) |
 | Watch Home Assistant, with a dedicated user and token | [docs/home-assistant.md](docs/home-assistant.md) |
 | Ask an assistant such as Claude Code what is wrong, with a token you make | [docs/mcp.md](docs/mcp.md) |
+| Ask from a terminal or a script with `pan`, the command-line client attached to each release, or give a local assistant the hub through `pan mcp` | [docs/mcp.md](docs/mcp.md#pan-from-a-terminal) |
 | Choose a model provider, and see what a pass costs | [docs/providers.md](docs/providers.md) |
 | See exactly what is sent to the model, and what Strict hides | [docs/privacy.md](docs/privacy.md) |
 | Set up email, Pushover and other channels | [docs/notifications.md](docs/notifications.md) |

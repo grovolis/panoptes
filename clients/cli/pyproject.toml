@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "pan, a command-line client of a Panoptes hub's MCP server"
 requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"
+# A copy of the repository's, since a wheel carries only files of its own project.
+license-files = ["LICENSE"]
 dependencies = [
     # The client the hub's own server is built with, pinned as the hub pins it.
     "mcp==2.3.0",

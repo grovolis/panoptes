@@ -19,3 +19,10 @@ def test_pan_is_versioned_with_the_hub() -> None:
     pan = tomllib.loads((ROOT / "clients" / "cli" / "pyproject.toml").read_text())
     assert pan["project"]["version"] == hub
     assert pan["project"]["license"] == "AGPL-3.0-only"
+
+
+def test_pan_carries_the_hubs_licence_in_its_wheel() -> None:
+    # A wheel holds files from its own project only, so pan keeps a copy of the licence.
+    assert (ROOT / "clients" / "cli" / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    pan = tomllib.loads((ROOT / "clients" / "cli" / "pyproject.toml").read_text())
+    assert pan["project"]["license-files"] == ["LICENSE"]
