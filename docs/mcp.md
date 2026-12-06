@@ -292,7 +292,7 @@ A profile is one hub and what `pan` holds for it: a token you made, or the grant
 
 For cron and CI, where nothing is signed in, set `PAN_TOKEN` to a token and `PAN_URL` to the hub's address. They stand in for a profile and nothing is written.
 
-What a profile holds is kept with the address it was issued by, and `pan` sends it, renews it and revokes it there and nowhere else, whatever the address is spelt like. `PAN_URL` without `PAN_TOKEN`, or a profile's address changed by hand, naming another address is refused before anything is sent, with exit 3: sign in at that address, or give a token there with `PAN_TOKEN` as well. Credentials an earlier `pan` kept without their address are bound to the profile's address, and kept with it at their next renewal.
+What a profile holds is kept with the address it was issued by, and `pan` sends it, renews it and revokes it there and nowhere else, whatever the address is spelt like. `PAN_URL` without `PAN_TOKEN`, or a profile's address changed by hand, naming another address is refused before anything is sent, with exit 3: sign in at that address, or give a token there with `PAN_TOKEN` as well. A `pan mcp` or other command still running when you sign the profile in to another hub ends at its next request, saying so, rather than send either hub the other's token. Credentials an earlier `pan` kept without their address are bound to the profile's address, and kept with it at their next renewal.
 
 ### Commands
 

@@ -266,7 +266,7 @@ class _Renewing:
     async def _refresh(self, old: Credentials) -> Credentials:
         return await oauth.refresh(old, transport=self._io.transport)
 
-    async def token(self, *, strict: bool = False) -> str:
+    async def token(self, *, strict: bool = False) -> tuple[str, str]:
         if not self._ended and (self._kept is None or oauth.due(self._kept)):
             try:
                 self._kept = await self._profiles.refreshed(self._profile, oauth.due, self._refresh)
@@ -275,9 +275,9 @@ class _Renewing:
                 # Mid-session the hub's own refusal of the old token says to sign in again.
                 if strict or self._kept is None:
                     raise
-        if self._kept is None:
+        if self._kept is None or self._kept.origin is None:
             raise PanError(oauth.ENDED, AUTHENTICATION)
-        return self._kept.token
+        return self._kept.token, self._kept.origin
 
 
 async def _command(args: argparse.Namespace, io: Io) -> int:

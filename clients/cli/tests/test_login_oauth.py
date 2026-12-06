@@ -3,23 +3,29 @@ the hub, checks what comes back, and keeps the tokens as it keeps an owner-made 
 them under the profile's lock, and says to sign in again once the hub has ended the grant."""
 
 import asyncio
+import contextlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
+import anyio
 import httpx
 import httpx2
 import pytest
 import sqlalchemy as sa
 from argon2 import PasswordHasher
+from mcp.client import Client
+from mcp.shared.memory import create_client_server_memory_streams
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Owner, csrf_headers, sign_in
 from pan import oauth
 from pan.errors import PanError
+from pan.hub import MOVED
 from pan.profiles import Credentials
 from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
@@ -734,3 +740,64 @@ def test_a_wait_for_the_lock_outlasts_a_renewal() -> None:
         )
     )
     assert worst < profiles.LOCK_WAIT_S
+
+
+async def test_a_session_whose_profile_moves_to_another_hub_sends_neither_hub_the_others_token(
+    hub: Hub, pan: Pan, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (await pan("login", HUB)).code == 0
+    ours = kept(pan)
+    sent: list[tuple[str, str]] = []
+    inner = pan.transport
+
+    class Watching(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            sent.append((str(request.url.host), request.headers.get("authorization", "")))
+            return await inner.handle_async_request(request)
+
+    pan.transport = Watching()
+    later = oauth.now_ms() + 2 * 3_600_000
+    theirs = Credentials(
+        "pna_" + "t" * 43,
+        "pnr_" + "t" * 43,
+        expires_ms=later + 3_600_000,
+        origin="https://other.example.test",
+    )
+    ran: list[Any] = []
+    async with create_client_server_memory_streams() as (client_side, pan_side):
+
+        @asynccontextmanager
+        async def stdio() -> AsyncIterator[Any]:
+            yield pan_side
+
+        @asynccontextmanager
+        async def pipe() -> AsyncIterator[Any]:
+            yield client_side
+
+        pan.stdio = stdio
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as tasks:
+
+                async def serve() -> None:
+                    ran.append(await pan("mcp"))
+
+                tasks.start_soon(serve)
+                with contextlib.suppress(Exception):
+                    async with Client(pipe(), mode="legacy", cache=None) as local:
+                        assert not (await local.call_tool("overview", {})).is_error
+                        # Another pan signs the same profile in to another hub meanwhile, and
+                        # this one's access comes due.
+                        pan.vault.write("default", theirs.dumps())
+                        set_address(pan, "https://other.example.test")
+                        monkeypatch.setattr(oauth, "now_ms", lambda: later)
+                        await local.call_tool("overview", {})
+                await client_side[1].aclose()
+    # pan mcp ended, in its own words, rather than present the other hub's token here.
+    ((code, err),) = [(r.code, r.err) for r in ran]
+    assert code == 3 and MOVED in err
+    for host, header in sent:
+        if host == "hub.example.test":
+            assert theirs.token not in header and str(theirs.refresh_token) not in header
+        else:
+            assert ours.token not in header
+    assert all(host == "hub.example.test" for host, _ in sent)

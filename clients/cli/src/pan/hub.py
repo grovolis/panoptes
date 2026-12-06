@@ -59,8 +59,10 @@ SIGN_IN_AGAIN = (
     "with pan login."
 )
 ELSEWHERE = "pan sends a token only to the address it was issued by."
-# A token, or what gives the token to present now, which may renew it first.
-type Token = str | Callable[[], Awaitable[str]]
+MOVED = "The profile was signed in to another hub; start pan again."
+# A token, or what gives the token to present now with the origin it was issued by: it may be
+# renewed first, or replaced by another pan signing the profile in elsewhere meanwhile.
+type Token = str | Callable[[], Awaitable[tuple[str, str]]]
 
 
 def origin_of(url: str) -> str:
@@ -280,9 +282,16 @@ class _Bearer(httpx2.Auth):
     async def async_auth_flow(
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
-        if origin_of(str(request.url)) != self._origin:
+        going = origin_of(str(request.url))
+        if going != self._origin:
             raise PanError(ELSEWHERE, AUTHENTICATION)
-        token = self._token if isinstance(self._token, str) else await self._token()
+        if isinstance(self._token, str):
+            token = self._token
+        else:
+            # Judged by the credential about to be presented, as it is attached.
+            token, issued_by = await self._token()
+            if issued_by != going:
+                raise PanError(MOVED, AUTHENTICATION)
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
 
