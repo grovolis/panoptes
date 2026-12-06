@@ -977,6 +977,10 @@ async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Samp
         return _Outcome.UNSENT
 
 
+# What a preview may bring the month's spend to, of each cap: the rest is kept for the passes.
+PREVIEW_SHARE = (4, 5)
+
+
 class _Unusable(Exception):
     """The answer is not a valid set of verdicts, or the model stopped before giving one."""
 
@@ -1004,6 +1008,7 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
                 stream_id=stream_id,
                 run_id=sender.run_id,
                 now_ms=sender.now_ms,
+                share=PREVIEW_SHARE if sender.preview else (1, 1),
             )
     except OperationalError:
         sender.stop("busy", BUSY)

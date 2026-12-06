@@ -552,8 +552,12 @@ def build_mcp(
         if type(answer) not in (*results, Refusal):
             raise TypeError(f"{name} answered with {type(answer).__name__}.")
         under = call.presentation
-        if call.names:
-            under = dataclasses.replace(under, known_names=(*under.known_names, *call.names))
+        if call.names or call.stream_names:
+            under = dataclasses.replace(
+                under,
+                known_names=(*under.known_names, *call.names),
+                stream_names=(*under.stream_names, *call.stream_names),
+            )
         return await _presented(answer, under)
 
     async def made(grant: Grant, arguments: Any, budget: int, now_ms: int) -> ToolCall:

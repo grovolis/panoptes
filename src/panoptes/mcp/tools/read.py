@@ -76,7 +76,7 @@ from panoptes.store.views import (
     read_hub_summary,
 )
 
-__all__ = ["READ_TOOLS", "digest"]
+__all__ = ["READ_TOOLS", "Id", "digest", "known"]
 
 TOP = 3
 DEFAULT_LIMIT = 10
@@ -107,7 +107,7 @@ def _not_found(what: str) -> Refusal:
     return Refusal(code="not_found", detail=f"There is no {what}.")
 
 
-def _known(value: Any, choices: Any) -> Any:
+def known(value: Any, choices: Any) -> Any:
     """`value` when it is one of the contract's `choices` (a `Literal`, or one or None), else
     None: a stored value written by an older or newer Panoptes may be none of them."""
     allowed = {arg for part in get_args(choices) for arg in (get_args(part) or (part,))}
@@ -122,7 +122,7 @@ class OverviewArguments(_Arguments):
 
 
 def _need_line(need: Need, stories: Mapping[int, Any]) -> NeedLine | None:
-    reason = _known(need.reason, _choice(NeedLine, "reason"))
+    reason = known(need.reason, _choice(NeedLine, "reason"))
     if reason is None:
         return None
     story = None if need.issue_id is None else stories.get(need.issue_id)
@@ -205,7 +205,7 @@ class ListArguments(_Arguments):
 
 
 def _issue_line(row: IssueRow) -> IssueLine | None:
-    kind, status = _known(row.kind, _choice(IssueLine, "kind")), _known(row.status, IssueStatus)
+    kind, status = known(row.kind, _choice(IssueLine, "kind")), known(row.status, IssueStatus)
     # Stored by a Panoptes that knew more kinds or states than this one: left out, never sent.
     if kind is None or status is None:
         return None
@@ -214,7 +214,7 @@ def _issue_line(row: IssueRow) -> IssueLine | None:
         host_id=row.source.id,
         stream_id=None if row.stream is None else row.stream.id,
         kind=kind,
-        severity=_known(row.severity, _choice(IssueLine, "severity")),
+        severity=known(row.severity, _choice(IssueLine, "severity")),
         status=status,
         first_seen_ms=row.first_seen_ms,
         last_seen_ms=row.last_seen_ms,
@@ -328,23 +328,23 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         id=row.id,
         host_id=row.source.id,
         stream_id=None if row.stream is None else row.stream.id,
-        issue_kind=_known(row.kind, _choice(IssueDetail, "issue_kind")),
-        status=_known(row.status, IssueStatus),
-        severity=_known(row.severity, severities),
+        issue_kind=known(row.kind, _choice(IssueDetail, "issue_kind")),
+        status=known(row.status, IssueStatus),
+        severity=known(row.severity, severities),
         level=row.level,
         hard_rule=row.hard_rule,
         muted=row.muted,
-        pin=_known(row.pin, severities),
+        pin=known(row.pin, severities),
         count=row.count,
         first_seen_ms=row.first_seen_ms,
         last_seen_ms=row.last_seen_ms,
         story_id=None if row.story is None else row.story["id"],
-        action=_known(row.action, IssueDetail.model_fields["action"].annotation),
+        action=known(row.action, IssueDetail.model_fields["action"].annotation),
         last_day=list(row.last_day),
         events=[
             IssueEvent(at_ms=event.at_ms, type=event_type)
             for event in _newest(detail.events)
-            if (event_type := _known(event.type, EventType)) is not None
+            if (event_type := known(event.type, EventType)) is not None
         ],
         samples=samples,
         untrusted=IssueDetailText(
@@ -374,7 +374,7 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> tuple[
             joined_by=joined_by,
             onset_ms=member.onset_ms,
             last_seen_ms=member.last_seen_ms,
-            group=_known(member.bucket, groups),
+            group=known(member.bucket, groups),
             untrusted=MemberText(
                 title=member.title,
                 host=member.source["name"],
@@ -382,13 +382,13 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> tuple[
             ),
         )
         for member in view.members[:MAX_MEMBERS]
-        if (joined_by := _known(member.joined_by, joined)) is not None
+        if (joined_by := known(member.joined_by, joined)) is not None
     ]
     detail = StoryDetail(
         id=view.id,
         began_ms=view.began_ms,
         resolved_ms=view.resolved_ms,
-        group=_known(view.group, groups),
+        group=known(view.group, groups),
         members=members,
         omitted=len(view.members) - len(members),
         untrusted=StoryText(
@@ -400,7 +400,7 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> tuple[
 
 def _digest_entry(item: Mapping[str, Any]) -> DigestEntry | None:
     issue_id, count = item.get("issue_id"), item.get("count")
-    category = _known(item.get("category"), DigestEntry.model_fields["category"].annotation)
+    category = known(item.get("category"), DigestEntry.model_fields["category"].annotation)
     title, host = _text(item.get("title")), _text(item.get("source"))
     # Written by an older or newer Panoptes, an entry that does not read as one is left out.
     if type(issue_id) is not int or category is None or title is None or host is None:
@@ -408,7 +408,7 @@ def _digest_entry(item: Mapping[str, Any]) -> DigestEntry | None:
     return DigestEntry(
         issue_id=issue_id,
         category=category,
-        severity=_known(item.get("severity"), DigestEntry.model_fields["severity"].annotation),
+        severity=known(item.get("severity"), DigestEntry.model_fields["severity"].annotation),
         count=count if type(count) is int else 0,
         untrusted=DigestEntryText(
             # The model's name for the problem first, as the digest itself names it.
@@ -420,21 +420,19 @@ def _digest_entry(item: Mapping[str, Any]) -> DigestEntry | None:
     )
 
 
-def _stored_names(items: Sequence[Any]) -> list[str]:
-    """Every host's and stream's name the digest's items hold, those left out or unreadable too,
-    so that Strict hides them in the text of those shown."""
+def _stored_names(items: Sequence[Any], key: str) -> list[str]:
+    """Every name under `key` (`source` or `stream`) the digest's items hold, those left out or
+    unreadable too, so that Strict hides them in the text of those shown."""
     return [
         name
         for item in items
-        if isinstance(item, Mapping)
-        for name in (item.get("source"), item.get("stream"))
-        if isinstance(name, str) and name
+        if isinstance(item, Mapping) and isinstance(name := item.get(key), str) and name
     ]
 
 
-async def digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list[str]]:
-    """The digest by id, `latest` or the day it is dated, and every host's and stream's name it
-    stores, for Strict to hide."""
+async def digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list[str], list[str]]:
+    """The digest by id, `latest` or the day it is dated, and every host's and every stream's
+    name it stores, for Strict to hide."""
     if isinstance(wanted, int):
         found = await store_digests.get_digest(conn, wanted)
     elif wanted == "latest":
@@ -444,38 +442,43 @@ async def digest(conn: AsyncConnection, wanted: int | str) -> tuple[Result, list
         day = _day(wanted)
         found = None if day is None else await store_digests.digest_on(conn, day, zone)
     if found is None:
-        return _not_found("such digest" if wanted == "latest" else f"digest {wanted}"), []
+        return _not_found("such digest" if wanted == "latest" else f"digest {wanted}"), [], []
     read = [_digest_entry(item) for item in found.items[:MAX_DIGEST_ITEMS]]
     entries = [entry for entry in read if entry is not None]
     summary = found.summary or {}
-    return DigestDetail(
-        id=found.row.id,
-        period_start_ms=found.row.period_start_ms,
-        period_end_ms=found.row.period_end_ms,
-        created_ms=found.row.created_ms,
-        digest_kind=_known(found.row.kind, _choice(DigestDetail, "digest_kind")),
-        delivered=found.row.delivered,
-        items=entries,
-        omitted=len(found.items) - len(entries),
-        untrusted=(
-            DigestText(
-                origin="model",
-                broke=_text(summary.get("broke")),
-                still_broken=_text(summary.get("still_broken")),
-                can_wait=_text(summary.get("can_wait")),
-            )
-            if summary
-            else None
+    return (
+        DigestDetail(
+            id=found.row.id,
+            period_start_ms=found.row.period_start_ms,
+            period_end_ms=found.row.period_end_ms,
+            created_ms=found.row.created_ms,
+            digest_kind=known(found.row.kind, _choice(DigestDetail, "digest_kind")),
+            delivered=found.row.delivered,
+            items=entries,
+            omitted=len(found.items) - len(entries),
+            untrusted=(
+                DigestText(
+                    origin="model",
+                    broke=_text(summary.get("broke")),
+                    still_broken=_text(summary.get("still_broken")),
+                    can_wait=_text(summary.get("can_wait")),
+                )
+                if summary
+                else None
+            ),
         ),
-    ), _stored_names(found.items)
+        _stored_names(found.items, "source"),
+        _stored_names(found.items, "stream"),
+    )
 
 
 async def get(call: ToolCall) -> Result:
     args = cast(GetArguments, call.arguments)
     async with call.state.engine.connect() as conn:
         if args.kind == "digest":
-            result, names = await digest(conn, args.id)
-            call.names.extend(names)
+            result, hosts, streams = await digest(conn, args.id)
+            call.names.extend(hosts)
+            call.stream_names.extend(streams)
             return result
         # The validator holds an issue's and a story's id to a whole number.
         wanted = cast(int, args.id)

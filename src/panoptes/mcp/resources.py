@@ -43,16 +43,18 @@ PROMPT = WHAT_NEEDS_ATTENTION
 
 async def latest_digest(call: ToolCall) -> Result:
     async with call.state.engine.connect() as conn:
-        found, names = await digest(conn, "latest")
-    call.names.extend(names)
+        found, hosts, streams = await digest(conn, "latest")
+    call.names.extend(hosts)
+    call.stream_names.extend(streams)
     return found
 
 
 async def dated_digest(call: ToolCall) -> Result:
     groups = cast(Mapping[str, str], call.arguments)
     async with call.state.engine.connect() as conn:
-        found, names = await digest(conn, groups["date"])
-    call.names.extend(names)
+        found, hosts, streams = await digest(conn, groups["date"])
+    call.names.extend(hosts)
+    call.stream_names.extend(streams)
     return found
 
 

@@ -70,6 +70,7 @@ async def reserve(
     *,
     request_bytes: int = 0,
     max_tokens: int = 0,
+    share: tuple[int, int] = (1, 1),
 ) -> int | None:
     async with engine.connect() as conn:
         return await budget.reserve(
@@ -81,6 +82,7 @@ async def reserve(
             stream_id=None,
             run_id=None,
             now_ms=now_ms,
+            share=share,
         )
 
 
@@ -213,6 +215,29 @@ async def test_reservation_refused_past_the_cap(
     assert await reserve(engine, budget, g, now, max_tokens=20_000) is not None
     assert (await spent(engine, now))[0] == DOLLAR
     assert len(await events(engine)) == 2
+
+
+async def test_a_share_of_the_cap_refuses_past_its_line_and_records_nothing(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine, monthly_cap_usd="1.00")
+    await add_key(engine, box)
+    await spend(engine, box, now, "0.78")
+    g = await gate(engine, box, now)
+    budget = Budget()
+    # $0.02 would bring the month to 80 %, which is the line; $0.025 would pass it.
+    assert await reserve(engine, budget, g, now, max_tokens=50_000, share=(4, 5)) is None
+    assert await events(engine) == []
+    assert (await spent(engine, now))[0] == 780_000
+    assert await reserve(engine, budget, g, now, max_tokens=40_000, share=(4, 5)) is not None
+    # Counted spend reaching 80 % is told as ever; a share refused at the line adds nothing.
+    reached = await events(engine)
+    assert reached == [("2027-01", "warning", DOLLAR, 800_000)]
+    assert await reserve(engine, budget, g, now, max_tokens=2, share=(4, 5)) is None
+    assert await events(engine) == reached
+    # The whole cap is still open to the passes.
+    assert await reserve(engine, budget, g, now, max_tokens=40_000) is not None
 
 
 async def test_an_oversized_request_far_below_the_cap_leaves_the_month_open(

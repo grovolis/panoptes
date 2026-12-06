@@ -2,6 +2,8 @@
 saved. It shares the web assessment's claim, gate, budget and privacy level, records its cost and
 writes nothing else, and its answer is presented under the grant's own privacy level."""
 
+import asyncio
+import contextlib
 import json
 from decimal import Decimal
 from typing import Any
@@ -16,7 +18,7 @@ from test_note_ack import call, parts, refusal, token_for
 from accounts import Clock
 from fakes.anthropic import FakeAnthropic
 from fakes.mcp_client import connect
-from fakes.server import Status, Verdicts
+from fakes.server import Delay, Status, Verdicts
 from panoptes.auth.grants import Privacy, Scope
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
@@ -28,7 +30,12 @@ from panoptes.store.model import LAST_ERROR, key_name, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
 from panoptes.triage import assess, phase
-from panoptes.triage.assess import ALREADY_ASSESSING, Assessed, assess_issue
+from panoptes.triage.assess import (
+    ALREADY_ASSESSING,
+    PREVIEWS_PER_HOUR,
+    Assessed,
+    assess_issue,
+)
 from seed import DAY, MIN, Seed
 
 KEY = "synthetic-provider-key-0123456789abcdef"
@@ -84,6 +91,44 @@ async def an_issue(engine: AsyncEngine, clock: Clock, **values: Any) -> int:
         text=f"ERROR db down at {HOST}",
     )
     return issue
+
+
+async def many_issues(engine: AsyncEngine, clock: Clock, count: int) -> list[int]:
+    """Issues of one stream with no private value in them, so that Strict has nothing to number."""
+    seed = Seed(engine, clock.now_ms)
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "app", image="example/app:1")
+    found = []
+    for n in range(count):
+        issue = await seed.issue(source, stream, f"ERROR job {n} failed", status="open")
+        await seed.insert(
+            schema.issue_samples,
+            issue_id=issue,
+            at_ms=clock.now_ms - MIN,
+            slot="latest",
+            text=f"ERROR job {n} failed",
+        )
+        found.append(issue)
+    return found
+
+
+async def spent(engine: AsyncEngine, clock: Clock, micro: int, tokens: int = 110) -> int:
+    """A settled call of this month costing `micro` with `tokens` in all."""
+    return await Seed(engine, clock.now_ms).insert(
+        schema.model_calls,
+        at_ms=clock.now_ms - MIN,
+        job="digest",
+        preset="anthropic",
+        model="test-model",
+        run_id=None,
+        outcome="ok",
+        input_tokens=tokens - 10,
+        output_tokens=10,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        cost_micro=micro,
+        cost_source="provider",
+    )
 
 
 async def assessor(engine: AsyncEngine, clock: Clock, privacy: Privacy = "standard") -> str:
@@ -181,6 +226,12 @@ async def test_a_preview_writes_nothing_but_its_cost(
             stream_id=None,
             now_ms=clock.now_ms - DAY,
         )
+    pending = await Seed(engine, clock.now_ms).issue(
+        (await rows(engine, schema.sources))[0].id, None, "ERROR disk full", status="new"
+    )
+    await Seed(engine, clock.now_ms).insert(
+        schema.alert_queue, issue_id=pending, queued_ms=clock.now_ms
+    )
     model.script(verdict(summary="From the owner."))
     state = mcp_app.state
     web = await assess_issue(
@@ -203,13 +254,21 @@ async def test_a_preview_writes_nothing_but_its_cost(
     assert (await refused(mcp_app, token, issue))[0] == "busy"
     model.script(Verdicts([]), Verdicts([]))
     assert await refused(mcp_app, token, issue) == ("busy", assess.UNUSABLE)
+    model.script(verdict(severity="ignore"))
+    await preview(mcp_app, token, pending)
 
-    assert await snapshot(engine) == before
-    spent = (await rows(engine, schema.model_calls))[calls:]
-    assert len(spent) == 4
-    assert all(row.job == "triage" and row.run_id is None for row in spent)
-    assert all(row.request_body is None for row in spent)
-    assert len(await rows(engine, schema.mcp_audit)) == audited + 3
+    after = await snapshot(engine)
+    assert after == before
+    # Spelled out, though the snapshot holds them: the pending issue waits for its pass, and its
+    # alert for the courier.
+    [still] = [row for row in after["issues"] if row.id == pending]
+    assert still.status == "new" and still.verdict is None
+    assert [row.issue_id for row in after["alert_queue"]] == [pending]
+    added = (await rows(engine, schema.model_calls))[calls:]
+    assert len(added) == 5
+    assert all(row.job == "triage" and row.run_id is None for row in added)
+    assert all(row.request_body is None for row in added)
+    assert len(await rows(engine, schema.mcp_audit)) == audited + 4
 
 
 async def test_a_strict_hub_sends_placeholders_and_the_preview_is_in_the_grant_s_aliases(
@@ -274,7 +333,7 @@ async def test_it_counts_against_the_cap_and_is_refused_once_it_is_spent(
     [counted] = await rows(engine, schema.model_calls)
     assert counted.outcome == "ok" and counted.cost_micro > 0
     await Seed(engine, clock.now_ms).call(clock.now_ms, None, "reported", cost_micro=2_000_000)
-    assert await refused(mcp_app, token, issue) == ("budget_spent", assess.REFUSED["capped"])
+    assert await refused(mcp_app, token, issue) == ("budget_spent", assess.KEPT_FOR_TRIAGE)
     assert len(model.requests) == 1
 
 
@@ -364,3 +423,195 @@ async def test_every_call_is_recorded(
         # Refused before its arguments are read, so about nothing in particular.
         ("assess_issue", None, "refused", "scope", True),
     ]
+
+
+async def test_past_ten_previews_an_hour_it_is_busy_until_the_first_is_an_hour_old(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    # No cap is set, so the hourly allowance alone holds.
+    await configure(engine, box)
+    [issue] = await many_issues(engine, clock, 1)
+    token = await assessor(engine, clock)
+    first = clock.now_ms
+    for _ in range(PREVIEWS_PER_HOUR):
+        model.script(verdict())
+        await preview(mcp_app, token, issue)
+        clock.advance(MIN)
+    assert await refused(mcp_app, token, issue) == ("busy", assess.TOO_MANY_PREVIEWS)
+    assert len(model.requests) == PREVIEWS_PER_HOUR
+    clock.now_ms = first + 60 * MIN
+    model.script(verdict())
+    await preview(mcp_app, token, issue)
+    assert len(model.requests) == PREVIEWS_PER_HOUR + 1
+
+
+async def test_of_eleven_previews_at_once_ten_are_sent(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    found = await many_issues(engine, clock, PREVIEWS_PER_HOUR + 1)
+    token = await assessor(engine, clock)
+    model.script(*[verdict()] * (PREVIEWS_PER_HOUR + 1))
+    results = await asyncio.gather(
+        *(call(mcp_app, token, "assess_issue", id=issue) for issue in found)
+    )
+    refusals = [parts(result)[0] for result in results if result.is_error]
+    assert [r["detail"] for r in refusals] == [assess.TOO_MANY_PREVIEWS]
+    assert len(model.requests) == PREVIEWS_PER_HOUR
+
+
+async def test_a_refusal_that_sends_nothing_costs_no_preview(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, monthly_cap_usd=Decimal("1"))
+    [issue] = await many_issues(engine, clock, 1)
+    token = await assessor(engine, clock)
+    # Just under 80 % of the cap: the gate lets it by, and the reservation would cross the line.
+    below = await spent(engine, clock, 799_999)
+    events = await rows(engine, schema.spend_events)
+    for _ in range(PREVIEWS_PER_HOUR + 1):
+        assert await refused(mcp_app, token, issue) == ("budget_spent", assess.KEPT_FOR_TRIAGE)
+        assert await refused(mcp_app, token, issue + 100) == (
+            "not_found",
+            f"There is no issue {issue + 100}.",
+        )
+    assert model.requests == []
+    # Refused inside the reservation, as a reservation past the cap is, but recording nothing:
+    # the month has not reached the line the owner is told of.
+    assert await rows(engine, schema.spend_events) == events
+    assert [row.id for row in await rows(engine, schema.model_calls)] == [below]
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.model_calls))
+    for _ in range(PREVIEWS_PER_HOUR):
+        model.script(verdict())
+        await preview(mcp_app, token, issue)
+
+
+@pytest.mark.parametrize(
+    ("changes", "micro", "tokens"),
+    [
+        ({"monthly_cap_usd": Decimal("1")}, 800_000, 110),
+        ({"monthly_token_cap": 1_000}, 0, 800),
+    ],
+    ids=["dollars", "tokens"],
+)
+async def test_from_80_percent_of_a_cap_the_rest_is_kept_for_triage(
+    mcp_app: FastAPI,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    model: FakeAnthropic,
+    changes: dict[str, Any],
+    micro: int,
+    tokens: int,
+) -> None:
+    await configure(engine, box, **changes)
+    [issue] = await many_issues(engine, clock, 1)
+    await spent(engine, clock, micro, tokens)
+    token = await assessor(engine, clock)
+    assert await refused(mcp_app, token, issue) == ("budget_spent", assess.KEPT_FOR_TRIAGE)
+    assert model.requests == []
+
+
+async def test_the_owner_s_assessment_is_held_by_neither_limit(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, monthly_cap_usd=Decimal("10"))
+    [issue] = await many_issues(engine, clock, 1)
+    token = await assessor(engine, clock)
+    for _ in range(PREVIEWS_PER_HOUR):
+        model.script(verdict())
+        await preview(mcp_app, token, issue)
+    state = mcp_app.state
+
+    async def web() -> Assessed:
+        return await assess_issue(
+            engine, box, issue, clock.now_ms, redactor=state.redactor, assessing=state.assessing
+        )
+
+    model.script(verdict())
+    assert await web() == Assessed(None)
+    await spent(engine, clock, 8_500_000)
+    assert await refused(mcp_app, token, issue) == ("budget_spent", assess.KEPT_FOR_TRIAGE)
+    model.script(verdict())
+    assert await web() == Assessed(None)
+    assert len(model.requests) == PREVIEWS_PER_HOUR + 2
+
+
+@pytest.mark.parametrize(("status", "kind"), [(401, "auth"), (400, "refused_request")])
+async def test_a_provider_that_refuses_the_key_or_the_request_is_not_found(
+    mcp_app: FastAPI,
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Clock,
+    model: FakeAnthropic,
+    status: int,
+    kind: str,
+) -> None:
+    await configure(engine, box)
+    [issue] = await many_issues(engine, clock, 1)
+    model.script(Status(status))
+    assert await refused(mcp_app, token := await assessor(engine, clock), issue) == (
+        "not_found",
+        assess.provider_refused(kind),
+    )
+    # A failure retrying may get past stays busy.
+    model.script(Status(503))
+    assert (await refused(mcp_app, token, issue))[0] == "busy"
+
+
+async def test_an_action_the_issue_s_page_would_not_offer_is_left_out_with_its_reason(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    issue = await an_issue(engine, clock, hard_rule=True)
+    [said] = verdict().verdicts
+    model.script(
+        Verdicts([{**said, "action": "pin_ignore", "action_reason": "Ignore it for good."}])
+    )
+    structured, _ = await preview(mcp_app, await assessor(engine, clock), issue)
+    assert "action" not in structured
+    assert "action_reason" not in structured["untrusted"]
+
+
+async def test_a_stream_s_name_is_hidden_only_as_a_word_of_its_own(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    issue = await an_issue(engine, clock)
+    model.script(verdict(summary="The application in app stopped."))
+    structured, _ = await preview(mcp_app, await assessor(engine, clock, "strict"), issue)
+    said = structured["untrusted"]["summary"]
+    assert said.startswith("The application in host-") and " app " not in said
+
+
+async def test_a_program_that_hangs_up_leaves_the_claim_and_the_reservation_bounded(
+    mcp_app: FastAPI, engine: AsyncEngine, box: SecretBox, clock: Clock, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    [issue] = await many_issues(engine, clock, 1)
+    token = await assessor(engine, clock)
+    model.script(Delay(5, verdict()))
+    asked = asyncio.create_task(call(mcp_app, token, "assess_issue", id=issue))
+    for _ in range(500):
+        if model.requests:
+            break
+        await asyncio.sleep(0.01)
+    asked.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asked
+    state = mcp_app.state
+    for _ in range(500):
+        if state.assessing.claim(issue):
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("the claim was never given back")
+    state.assessing.release(issue)
+    # The hub stops waiting for the provider when the program hangs up, so the call stays
+    # counted at its worst case, as a call cut off is, and the preview at one of the ten: what an
+    # assistant that hangs up can spend is bounded as one that waits is.
+    [row] = await rows(engine, schema.model_calls)
+    assert (row.outcome, row.cost_source) == ("reserved", "reservation")
+    assert row.cost_micro > 0
+    assert state.previews.admitted(clock.now_ms) == 1

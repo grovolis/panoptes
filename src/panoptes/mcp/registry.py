@@ -32,8 +32,10 @@ class NoArguments(BaseModel):
 class ToolCall:
     """One call of a tool, a resource or a prompt: whose it is, what it was given once its model
     read it, the hub it runs in, the hub's time when it was made and what its answer will be
-    presented under, read when the call began. A handler adds to `names` the hosts' and streams'
-    names it read that its result does not mark, so that Strict hides them in its text too."""
+    presented under, read when the call began. A handler adds to `names` the hosts' names, and to
+    `stream_names` the streams' names, that it read and its result does not mark, so that Strict
+    hides them in its text too: a host's wherever it runs into other words, a stream's only as a
+    word of its own, as a stream is often called `app` or `db`."""
 
     grant: Grant
     arguments: Any
@@ -41,6 +43,7 @@ class ToolCall:
     now_ms: int
     presentation: Presentation
     names: list[str] = field(default_factory=list)
+    stream_names: list[str] = field(default_factory=list)
 
 
 Handler = Callable[[ToolCall], Awaitable[Result]]

@@ -257,8 +257,10 @@ class Budget:
         stream_id: int | None,
         run_id: int | None,
         now_ms: int,
+        share: tuple[int, int] = (1, 1),
     ) -> int | None:
-        """The call's id in `model_calls`, or None when the call could pass a cap. `conn` must
+        """The call's id in `model_calls`, or None when the call could pass a cap, or, with a
+        `share` of (numerator, denominator) below one, that share of a cap. `conn` must
         have no transaction open: the reservation commits in a transaction of its own. It waits
         up to the busy timeout for SQLite's writer lock, then raises `OperationalError`, which
         is best treated as a refusal; holding a write transaction on another connection of the
@@ -275,6 +277,14 @@ class Budget:
                 ("", spent, reserved, cap_micro(settings)),
                 ("token_", tokens, estimated, settings.monthly_token_cap),
             ):
+                # Short of the cap itself, so it records no event: the owner is told of the month
+                # reaching its caps, not of a share kept back.
+                if (
+                    cap is not None
+                    and share != (1, 1)
+                    and (used + adding) * share[1] > cap * share[0]
+                ):
+                    return None
                 if cap is not None and (used >= cap or used + adding > cap):
                     # A refused call is never counted, so spend that climbs in the ordinary
                     # way stops short of the cap and would never record its event. From 80 %

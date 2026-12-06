@@ -789,6 +789,36 @@ async def test_a_digest_s_stored_names_are_hidden_though_no_source_holds_them(
     assert structured["untrusted"]["broke"] == entry["title"]
 
 
+async def test_a_digest_s_stored_stream_name_is_hidden_only_as_a_word_of_its_own(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    # A stream no source holds now, so that only the digest's own items name it.
+    told = "The application in app broke"
+    item = {
+        "issue_id": 1,
+        "title": told,
+        "source": "goneboxzq",
+        "stream": "app",
+        "category": "new",
+        "count": 1,
+        "summary": told,
+    }
+    await Seed(engine, clock.now_ms).insert(
+        schema.digests,
+        period_start_ms=clock.now_ms - DAY,
+        period_end_ms=clock.now_ms,
+        created_ms=clock.now_ms,
+        kind="summary",
+        summary={"broke": told, "still_broken": "", "can_wait": ""},
+        items=[item],
+        counts={},
+    )
+    async with connect(mcp_app, await token_for(engine, clock, privacy="strict")) as client:
+        structured, _ = await answer(client, "get", kind="digest", id="latest")
+    said = structured["untrusted"]["broke"]
+    assert said.startswith("The application in ") and " app " not in said
+
+
 async def test_every_stream_s_name_is_hidden_however_many_the_hub_has(
     mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
 ) -> None:

@@ -33,6 +33,7 @@ from panoptes.mcp.aliases import Aliases
 from panoptes.mcp.models import (
     Acknowledged,
     AssessmentPreview,
+    ErrorCode,
     NoteKept,
     PassAsked,
     PreviewText,
@@ -41,7 +42,7 @@ from panoptes.mcp.models import (
 )
 from panoptes.mcp.present import ACT_BYTES, Presentation, strip_controls
 from panoptes.mcp.registry import NoArguments, ToolCall, ToolSpec
-from panoptes.mcp.tools.read import Id, _known
+from panoptes.mcp.tools.read import Id, known
 from panoptes.pipeline.scheduler import Admission
 from panoptes.store import actions
 from panoptes.triage import assess
@@ -78,20 +79,14 @@ _BUSY: dict[str, str] = {
 _ASK = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
-# An assessment this hub cannot make, as asked, however soon it is asked again; refusals that a
-# retry may get past are `busy`.
-_CANNOT = frozenset(
-    {
-        assess.TOO_LARGE,
-        assess.TOO_MANY_PLACEHOLDERS,
-        assess.UNPREPARED,
-        *(
-            sentence
-            for reason, sentence in assess.REFUSED.items()
-            if reason not in ("capped", "busy")
-        ),
-    }
-)
+# An assessment this hub cannot make as things stand is `not_found`, as a pass asked of a hub not
+# watching is, since asking again cannot help.
+_CODES: dict[assess.PreviewRefusal, ErrorCode] = {
+    "no_issue": "not_found",
+    "cannot": "not_found",
+    "spent": "budget_spent",
+    "busy": "busy",
+}
 
 
 def _has_words(text: str) -> str:
@@ -203,25 +198,25 @@ async def assess_issue(call: ToolCall) -> Result:
         call.now_ms,
         redactor=state.redactor,
         assessing=state.assessing,
+        previews=state.previews,
     )
     verdict = found.verdict
     if verdict is None:
-        refused = found.refused or assess.UNEXPECTED
-        if refused == assess.NO_SUCH_ISSUE:
+        if found.code == "no_issue":
             return _not_found(args.id)
-        if refused == assess.REFUSED["capped"]:
-            return Refusal(code="budget_spent", detail=refused)
-        return Refusal(code="not_found" if refused in _CANNOT else "busy", detail=refused)
+        return Refusal(code=_CODES[found.code or "busy"], detail=found.refused or assess.UNEXPECTED)
     call.names.extend(found.names)
+    # Left out with its reason when the issue's page would not offer it.
+    action = verdict.action if found.action_fits else None
     severities = AssessmentPreview.model_fields["model_severity"].annotation
     return AssessmentPreview(
         issue_id=args.id,
-        severity=_known(str(verdict.severity), severities),
-        model_severity=_known(
+        severity=known(str(verdict.severity), severities),
+        model_severity=known(
             None if verdict.model_severity is None else str(verdict.model_severity), severities
         ),
-        action=_known(
-            None if verdict.action is None else str(verdict.action),
+        action=known(
+            None if action is None else str(action),
             AssessmentPreview.model_fields["action"].annotation,
         ),
         untrusted=PreviewText(
@@ -229,7 +224,7 @@ async def assess_issue(call: ToolCall) -> Result:
             summary=verdict.summary,
             cause=_text(verdict.cause),
             next_step=_text(verdict.next_step),
-            action_reason=_text(verdict.action_reason),
+            action_reason=_text(verdict.action_reason) if action is not None else None,
             topic=_text(verdict.topic),
         ),
     )

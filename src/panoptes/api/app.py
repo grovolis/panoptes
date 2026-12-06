@@ -74,7 +74,7 @@ from panoptes.sources.local import LiveSources, LocalRuns
 from panoptes.store.grants import EPOCH_FILE, check_epoch
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
-from panoptes.triage.assess import Assessing
+from panoptes.triage.assess import Assessing, Previews
 from panoptes.triage.dryrun import DryRunLog
 
 logger = logging.getLogger(__name__)
@@ -250,6 +250,8 @@ def create_app(
     # None while sign-in through a proxy is off, whether it was never set or set up wrongly.
     app.state.proxy, app.state.proxy_problem = proxy_settings(settings)
     app.state.assessing = Assessing()
+    # Programs' previews of assessments in the last hour, across every grant.
+    app.state.previews = Previews()
     app.state.redactor = Redactor()
     # Where the nightly copy is made from and kept beside.
     app.state.database_path = settings.database_path
