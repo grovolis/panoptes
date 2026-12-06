@@ -115,6 +115,7 @@ src/panoptes/           the hub
                         tokens of programs (access.py); also the health endpoint, static file
                         serving and public_app.py, the app of the public listener
   oauth/                OAuth with the hub as its own authorisation server: the discovery documents
+                        and the allowlist of clients
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   model/                the provider presets, as data (see providers.md), the adapters
                         that call Anthropic and OpenAI-compatible APIs, spend and the caps, the cost

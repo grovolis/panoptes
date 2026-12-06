@@ -46,6 +46,7 @@ type Ended = Grant & { ended: "revoked" | "expired"; ended_ms: number };
 type Listed = {
   grants: Grant[];
   ended: Ended[];
+  clients: Connector[];
   privacy: Privacy;
   expiries: number[];
 };
@@ -59,7 +60,18 @@ type Call = {
   at_ms: number;
 };
 
+// A client a cloud assistant signs in through; public, so its id is shown.
+type Connector = {
+  client_id: string;
+  name: string;
+  redirect_uris: string[];
+  created_ms: number;
+  last_used_ms: number | null;
+};
+
 type Session = { via: Via; passkey: boolean };
+
+const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 
 const PRIVACY_WORDS: Record<Privacy, string> = {
   standard: "Standard",
@@ -474,6 +486,243 @@ function EndedRow(props: { grant: Ended }) {
   );
 }
 
+function MakeConnector(props: {
+  session: Session;
+  onMade: (client: Connector) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [callback, setCallback] = useState<"claude" | "other">("claude");
+  const [address, setAddress] = useState("");
+  const confirmation = useConfirmation(props.session);
+  const { busy, error, run } = useAction();
+
+  function submit(event: Event) {
+    event.preventDefault();
+    if (busy) return;
+    void run(async () => {
+      const confirmed = await confirmation.confirmed();
+      if (confirmed === null) return;
+      const made = await api<{ client: Connector }>(
+        "POST",
+        "/api/access/clients",
+        {
+          name,
+          callback,
+          ...(callback === "other" ? { redirect_uri: address } : {}),
+          ...confirmed,
+        },
+      );
+      props.onMade(made.client);
+    });
+  }
+
+  return (
+    <ConfirmBox title="Add a connector" onCancel={props.onCancel}>
+      <form class="stack" onSubmit={submit}>
+        <TextField
+          label="Name"
+          value={name}
+          onInput={setName}
+          hint="Shown when you allow it, and with each grant made through it."
+          required
+        />
+        <SelectField
+          label="Signs in from"
+          value={callback}
+          options={[
+            ["claude", "Claude: claude.ai and Claude Desktop"],
+            ["other", "Another client, by its callback"],
+          ]}
+          onChange={(value) => {
+            setCallback(value === "other" ? "other" : "claude");
+          }}
+          hint={
+            callback === "claude"
+              ? `Claude sends you back to ${CLAUDE_CALLBACK}, and Panoptes to nowhere else.`
+              : "The https:// address the client's own documentation gives for its callback."
+          }
+        />
+        {callback === "other" && (
+          <TextField
+            label="Callback"
+            value={address}
+            onInput={setAddress}
+            placeholder="https://"
+            required
+          />
+        )}
+        {confirmation.fields("Add connector")}
+        <ErrorAlert message={error} />
+        <div class="actions">
+          <Button type="submit" primary disabled={busy}>
+            Add connector
+          </Button>
+          <Button onClick={props.onCancel}>Cancel</Button>
+        </div>
+      </form>
+    </ConfirmBox>
+  );
+}
+
+function ConnectorRow(props: {
+  client: Connector;
+  onRemoved: () => Promise<void>;
+}) {
+  const { client } = props;
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { busy, error, run } = useAction();
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  function remove() {
+    if (busy) return;
+    void run(async () => {
+      await api("DELETE", `/api/access/clients/${client.client_id}`);
+      await props.onRemoved();
+    });
+  }
+
+  return (
+    <li class="channel">
+      <div class="channel-head">
+        <span class="channel-name">{client.name}</span>
+      </div>
+      <p class="channel-meta muted">
+        <span>
+          Client ID <span class="mono client-id">{client.client_id}</span>
+        </span>
+        {client.redirect_uris.map((uri) => (
+          <span key={uri}>
+            Sends you back to <span class="mono client-id">{uri}</span>
+          </span>
+        ))}
+        <span>Made {dateOf(client.created_ms)}</span>
+        <span>
+          {client.last_used_ms === null
+            ? "Never used"
+            : `Last used ${clock(client.last_used_ms)}`}
+        </span>
+      </p>
+      <div class="actions">
+        <CopyButton text={client.client_id} label="Copy client ID" />
+        <RowButton
+          label={`Remove ${client.name}`}
+          expanded={open}
+          buttonRef={trigger}
+          onClick={() => {
+            if (open) close();
+            else setOpen(true);
+          }}
+        >
+          Remove
+        </RowButton>
+      </div>
+      {open && (
+        <ConfirmBox title={`Remove ${client.name}?`} onCancel={close}>
+          <p>
+            Every assistant signed in through it is refused from its next call,
+            and its client ID stops working. Add a new connector to connect
+            again.
+          </p>
+          <ErrorAlert message={error} />
+          <div class="actions">
+            <Button primary disabled={busy} onClick={remove}>
+              Remove connector
+            </Button>
+            <Button onClick={close}>Cancel</Button>
+          </div>
+        </ConfirmBox>
+      )}
+    </li>
+  );
+}
+
+function Connectors(props: {
+  session: Session;
+  clients: Connector[];
+  onMade: (client: Connector) => void;
+  onRemoved: () => Promise<void>;
+  listPlace: RefObject<HTMLElement | null>;
+}) {
+  const [making, setMaking] = useState(false);
+  const [made, setMade] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  return (
+    <Panel title="Connectors">
+      <div class="body stack">
+        <p class="muted">
+          A connector client lets claude.ai, Claude Desktop or another cloud
+          assistant sign in through the public port. Paste its client ID into
+          the connector's settings, as your own OAuth client, with no secret.
+        </p>
+        {props.clients.length === 0 ? (
+          <p
+            class="muted"
+            tabIndex={-1}
+            ref={props.listPlace as Ref<HTMLParagraphElement>}
+          >
+            No connector clients yet.
+          </p>
+        ) : (
+          <ul
+            class="channels"
+            aria-label="Your connector clients"
+            tabIndex={-1}
+            ref={props.listPlace as Ref<HTMLUListElement>}
+          >
+            {props.clients.map((client) => (
+              <ConnectorRow
+                key={client.client_id}
+                client={client}
+                onRemoved={props.onRemoved}
+              />
+            ))}
+          </ul>
+        )}
+        <div class="actions">
+          <RowButton
+            label="Add a connector"
+            expanded={making}
+            buttonRef={addButton}
+            onClick={() => {
+              setMade(false);
+              setMaking(!making);
+            }}
+          >
+            Add a connector
+          </RowButton>
+        </div>
+        {making && (
+          <MakeConnector
+            session={props.session}
+            onMade={(client) => {
+              props.onMade(client);
+              setMaking(false);
+              setMade(true);
+              addButton.current?.focus();
+            }}
+            onCancel={() => {
+              setMaking(false);
+              addButton.current?.focus();
+            }}
+          />
+        )}
+        <p role="status" aria-live="polite" class="result notice ok">
+          {made
+            ? "Added. Copy its client ID into the connector's settings, then connect."
+            : null}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 function RevokeAll(props: {
   session: Session;
   onRevoked: () => Promise<void>;
@@ -571,9 +820,13 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   const tokenField = useRef<HTMLInputElement>(null);
   const makeButton = useRef<HTMLButtonElement>(null);
   const listPlace = useRef<HTMLElement>(null);
+  const connectorPlace = useRef<HTMLElement>(null);
   // Where focus goes once the page has drawn what replaced the control that
   // held it: a row gone with its token, or the token's field gone on Done.
-  const [focus, setFocus] = useState<{ to: "make" | "list"; n: number }>({
+  const [focus, setFocus] = useState<{
+    to: "make" | "list" | "connectors";
+    n: number;
+  }>({
     to: "list",
     n: 0,
   });
@@ -581,6 +834,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   useEffect(() => {
     if (focus.n === 0) return;
     if (focus.to === "make") makeButton.current?.focus();
+    else if (focus.to === "connectors") connectorPlace.current?.focus();
     else listPlace.current?.focus();
   }, [focus]);
 
@@ -596,7 +850,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     );
   }
 
-  function moveFocus(to: "make" | "list") {
+  function moveFocus(to: "make" | "list" | "connectors") {
     setFocus((was) => ({ to, n: was.n + 1 }));
   }
 
@@ -714,6 +968,29 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
           )}
         </div>
       </Panel>
+      {listed !== null && (
+        <Connectors
+          session={session}
+          clients={listed.clients}
+          listPlace={connectorPlace}
+          onMade={(client) => {
+            setListed((was) =>
+              was === null
+                ? was
+                : { ...was, clients: [...was.clients, client] },
+            );
+          }}
+          onRemoved={async () => {
+            // Its grants ended with it, so the tokens' list is read again too.
+            try {
+              setListed(await api<Listed>("GET", "/api/access"));
+            } catch {
+              // Left as it was; the next visit reads it again.
+            }
+            moveFocus("connectors");
+          }}
+        />
+      )}
       <RevokeAll
         session={session}
         onRevoked={async () => {

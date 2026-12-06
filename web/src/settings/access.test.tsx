@@ -49,8 +49,35 @@ function grant(overrides: Partial<Grant> = {}): Grant {
 
 type Ended = Grant & { ended: "revoked" | "expired"; ended_ms: number };
 
-function listed(grants: Grant[], privacy = "standard", ended: Ended[] = []) {
-  return { body: { grants, ended, privacy, expiries: [30, 90, 365] } };
+type Connector = {
+  client_id: string;
+  name: string;
+  redirect_uris: string[];
+  created_ms: number;
+  last_used_ms: number | null;
+};
+
+const CLIENT_ID = `connector-${"0123456789abcdef".repeat(2)}`;
+const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+
+function connector(overrides: Partial<Connector> = {}): Connector {
+  return {
+    client_id: CLIENT_ID,
+    name: "Claude",
+    redirect_uris: [CLAUDE_CALLBACK],
+    created_ms: MADE_AT,
+    last_used_ms: null,
+    ...overrides,
+  };
+}
+
+function listed(
+  grants: Grant[],
+  privacy = "standard",
+  ended: Ended[] = [],
+  clients: Connector[] = [],
+) {
+  return { body: { grants, ended, clients, privacy, expiries: [30, 90, 365] } };
 }
 
 // Dates read with the year only outside the current one, so the clock is held.
@@ -417,6 +444,163 @@ test("its styles keep a phone's width and a touch screen's targets", () => {
   expect(rule(".ended summary")).toContain("min-height: 44px;");
   expect(rule(".activity li")).toContain("overflow-wrap: anywhere;");
   expect(rule(".activity li")).toContain("min-width: 0;");
+  // A client ID or a callback, each one long word, wraps on a phone.
+  expect(rule(".client-id")).toContain("overflow-wrap: anywhere;");
   // Buttons, fields and boxes to tick are 44 px on a touch screen already.
   expect(rule(".check")).toContain("min-height: 44px;");
+});
+
+function connectors() {
+  return screen.getByRole("region", { name: "Connectors" });
+}
+
+test("connector clients are listed with their client ID and callback, as text", async () => {
+  await openPage({
+    "GET /api/access": listed(
+      [],
+      "standard",
+      [],
+      [
+        connector(),
+        connector({
+          client_id: `connector-${"f".repeat(32)}`,
+          name: "<i>Other</i>",
+          redirect_uris: ["https://assistant.example.test/cb"],
+          last_used_ms: MADE_AT + DAY,
+        }),
+      ],
+    ),
+  });
+  const rows = within(connectors()).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent("Claude");
+  expect(rows[0]).toHaveTextContent(CLIENT_ID);
+  expect(rows[0]).toHaveTextContent(CLAUDE_CALLBACK);
+  expect(rows[0]).toHaveTextContent("Never used");
+  expect(rows[1]).toHaveTextContent("<i>Other</i>");
+  expect(rows[1]?.querySelector("i")).toBeNull();
+  expect(rows[1]).toHaveTextContent("https://assistant.example.test/cb");
+  expect(rows[1]).toHaveTextContent(/Last used 2 Nov 09:00/);
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  fireEvent.click(
+    within(rows[0] as HTMLElement).getByRole("button", {
+      name: "Copy client ID",
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(CLIENT_ID);
+  });
+});
+
+test("with no connector clients the panel says what one is for", async () => {
+  await openPage({ "GET /api/access": listed([]) });
+  expect(
+    within(connectors()).getByText(/No connector clients yet/),
+  ).toBeInTheDocument();
+  expect(within(connectors()).getByText(/claude\.ai/)).toBeInTheDocument();
+});
+
+test("a connector client for Claude is made with the password, its callback fixed", async () => {
+  const api = await openPage({
+    "GET /api/access": listed([]),
+    "POST /api/access/clients": { body: { client: connector() } },
+  });
+  press("Add a connector");
+  expect(screen.queryByLabelText("Callback")).toBeNull();
+  within(connectors()).getByText(CLAUDE_CALLBACK, { exact: false });
+  fill("Name", "Claude");
+  const password =
+    within(connectors()).getByLabelText<HTMLInputElement>("Password");
+  fireEvent.input(password, { target: { value: "the owner's password" } });
+  press("Add connector");
+  const rows = await within(connectors()).findAllByRole("listitem");
+  expect(api.to("POST /api/access/clients")[0]?.body).toEqual({
+    name: "Claude",
+    callback: "claude",
+    password: "the owner's password",
+  });
+  expect(password.value).toBe("");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveTextContent(CLIENT_ID);
+  expect(
+    within(connectors()).getByText(/Copy its client ID into/),
+  ).toBeInTheDocument();
+});
+
+test("another client's connector takes the callback it documents", async () => {
+  const api = await openPage({
+    "GET /api/access": listed([]),
+    "POST /api/access/clients": {
+      body: {
+        client: connector({
+          name: "Other",
+          redirect_uris: ["https://assistant.example.test/cb"],
+        }),
+      },
+    },
+  });
+  press("Add a connector");
+  fill("Name", "Other");
+  fireEvent.change(screen.getByLabelText("Signs in from"), {
+    target: { value: "other" },
+  });
+  fill("Callback", "https://assistant.example.test/cb");
+  fireEvent.input(within(connectors()).getByLabelText("Password"), {
+    target: { value: "the owner's password" },
+  });
+  press("Add connector");
+  await within(connectors()).findAllByRole("listitem");
+  expect(api.to("POST /api/access/clients")[0]?.body).toEqual({
+    name: "Other",
+    callback: "other",
+    redirect_uri: "https://assistant.example.test/cb",
+    password: "the owner's password",
+  });
+});
+
+test("a session the proxy opened adds a connector with a code", async () => {
+  const api = await openPage(
+    {
+      "GET /api/access": listed([]),
+      "POST /api/access/clients": { body: { client: connector() } },
+    },
+    "proxy",
+  );
+  press("Add a connector");
+  fill("Name", "Claude");
+  fireEvent.input(within(connectors()).getByLabelText(FACTOR), {
+    target: { value: "123456" },
+  });
+  press("Add connector");
+  await within(connectors()).findAllByRole("listitem");
+  expect(api.to("POST /api/access/clients")[0]?.body).toMatchObject({
+    code: "123456",
+  });
+});
+
+test("removing a connector client asks first, and Cancel keeps it", async () => {
+  const path = `DELETE /api/access/clients/${CLIENT_ID}`;
+  const api = await openPage({
+    "GET /api/access": [listed([], "standard", [], [connector()]), listed([])],
+    [path]: { status: 204 },
+  });
+  press("Remove Claude");
+  expect(
+    within(connectors()).getByText(/refused from its next call/),
+  ).toBeInTheDocument();
+  press("Cancel");
+  expect(api.to(path)).toHaveLength(0);
+  press("Remove Claude");
+  press("Remove connector");
+  const empty = await within(connectors()).findByText(
+    /No connector clients yet/,
+  );
+  expect(api.to(path)).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(empty).toHaveFocus();
+  });
 });

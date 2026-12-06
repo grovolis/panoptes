@@ -7673,8 +7673,8 @@ button.wh-cell.mnt {
 }
 
 /* Settings, Access: a token shown once in a field of its own, a token's recent calls, each a
-   line that wraps on a phone, and the ended tokens folded away under a line that is a 44 px
-   target like any control. */
+   line that wraps on a phone, the ended tokens folded away under a line that is a 44 px
+   target like any control, and a connector's client ID and callback, each one long word. */
 .scopes {
   display: grid;
   min-width: 0;
@@ -7713,6 +7713,10 @@ button.wh-cell.mnt {
   flex-wrap: wrap;
   gap: var(--s1) var(--s3);
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.client-id {
   overflow-wrap: anywhere;
 }
 

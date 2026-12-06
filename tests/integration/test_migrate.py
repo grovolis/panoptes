@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -825,7 +825,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -881,7 +881,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -925,7 +925,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1140,7 +1140,7 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert "outages" not in tables
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
@@ -1221,7 +1221,7 @@ def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
             "SELECT key FROM settings WHERE key = 'stories:first_pass'"
         ).fetchall()
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
@@ -1323,7 +1323,7 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
         pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
         assert "routines" not in pending
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_removes_them(
@@ -1397,7 +1397,7 @@ def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_r
         assert "grant_id" not in kept
         assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("fact",)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
 
 
 def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_proposals(
@@ -1444,4 +1444,80 @@ def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_p
             ("fact", "open", None),
         ]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0029"
+    assert current_revision(db) == "0030"
+
+
+def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_grants(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        clients = [row[1] for row in conn.execute("PRAGMA table_info(oauth_clients)")]
+        assert clients == [
+            "client_id",
+            "kind",
+            "name",
+            "redirect_uris",
+            "created_ms",
+            "last_used_ms",
+        ]
+        codes = [row[1] for row in conn.execute("PRAGMA table_info(oauth_codes)")]
+        assert codes == [
+            "hash",
+            "client_id",
+            "redirect_uri",
+            "challenge",
+            "resource",
+            "scopes",
+            "privacy",
+            "grant_id",
+            "created_ms",
+            "expires_ms",
+            "consumed_ms",
+        ]
+        conn.execute(
+            "INSERT INTO oauth_clients (client_id, kind, name, redirect_uris, created_ms)"
+            " VALUES ('connector-1', 'connector', 'Claude', '[\"https://x.example.test/cb\"]', 1)"
+        )
+        for kind, client_id in (("oauth", "connector-1"), ("token", None)):
+            conn.execute(
+                "INSERT INTO grants (kind, client_id, name, scopes, privacy, audience, created_ms,"
+                " expires_ms) VALUES (?, ?, 'Agent', '[\"read\"]', 'standard', 'public', 1, 99)",
+                (kind, client_id),
+            )
+        conn.execute(
+            "INSERT INTO grant_tokens (hash, grant_id, type, expires_ms) VALUES"
+            " ('h-oauth', 1, 'access', 99), ('h-owner', 2, 'owner', 99)"
+        )
+        conn.execute(
+            "INSERT INTO oauth_codes (hash, client_id, redirect_uri, challenge, resource, scopes,"
+            " privacy, grant_id, created_ms, expires_ms) VALUES ('c', 'connector-1',"
+            " 'https://x.example.test/cb', 'ch', 'https://p.example.test/mcp', '[\"read\"]',"
+            " 'standard', 1, 1, 61)"
+        )
+        # A code outlives the grant it made, without it, so that its replay is still known.
+        conn.execute("DELETE FROM grant_tokens WHERE grant_id = 1")
+        conn.execute("DELETE FROM grants WHERE id = 1")
+        assert conn.execute("SELECT grant_id FROM oauth_codes").fetchall() == [(None,)]
+        conn.execute(
+            "INSERT INTO grants (kind, client_id, name, scopes, privacy, audience, created_ms,"
+            " expires_ms) VALUES ('oauth', 'connector-1', 'Agent', '[\"read\"]', 'standard',"
+            " 'public', 1, 99)"
+        )
+        conn.execute(
+            "INSERT INTO grant_tokens (hash, grant_id, type, expires_ms) VALUES ('h2', 3, 'access',"
+            " 99)"
+        )
+    command.downgrade(_config(db, KEY), "0029")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"oauth_clients", "oauth_codes"} & tables
+        # The version before knows no client to let a program in through, so its grants end.
+        assert conn.execute(
+            "SELECT id, revoked_ms IS NOT NULL FROM grants ORDER BY id"
+        ).fetchall() == [(2, 0), (3, 1)]
+        assert conn.execute("SELECT hash FROM grant_tokens").fetchall() == [("h-owner",)]
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0030"

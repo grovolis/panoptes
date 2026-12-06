@@ -945,3 +945,43 @@ proposal_submissions = Table(
     Index("ix_proposal_submissions_grant_id", "grant_id"),
     sqlite_autoincrement=True,
 )
+
+# The OAuth clients the owner makes, by their `client_id`, which is public: `kind` is `connector`
+# for one the owner makes in Settings, Access, with fixed `redirect_uris`. The clients the hub
+# knows by the address of their metadata document are in `oauth/clients.py`, not here, so that
+# no row can widen what a client may do; `document` and `registered` are kept for rows that only
+# note a client's use, and for clients that register themselves, once the owner allows it.
+oauth_clients = Table(
+    "oauth_clients",
+    metadata,
+    Column("client_id", Text, primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("redirect_uris", JSON, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("last_used_ms", BigInteger),
+)
+
+# Authorisation codes, by the hash of each, bound to what the owner allowed: the client, the exact
+# redirect, the PKCE challenge, the resource, the scopes and the privacy level. A code is used once,
+# within a minute; a used one keeps `consumed_ms` and the grant it made until it expires, so that a
+# replay is recognised and that grant ended. `client_id` is not a foreign key, since a client known
+# by its document has no row.
+oauth_codes = Table(
+    "oauth_codes",
+    metadata,
+    Column("hash", Text, primary_key=True),
+    Column("client_id", Text, nullable=False),
+    Column("redirect_uri", Text, nullable=False),
+    Column("challenge", Text, nullable=False),
+    Column("resource", Text, nullable=False),
+    Column("scopes", JSON, nullable=False),
+    Column("privacy", Text, nullable=False),
+    Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("expires_ms", BigInteger, nullable=False),
+    Column("consumed_ms", BigInteger),
+    Index("ix_oauth_codes_client_id", "client_id"),
+    Index("ix_oauth_codes_expires_ms", "expires_ms"),
+    Index("ix_oauth_codes_grant_id", "grant_id"),
+)

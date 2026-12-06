@@ -64,6 +64,8 @@ TABLES = [
     "grant_tokens",
     "mcp_audit",
     "proposal_submissions",
+    "oauth_clients",
+    "oauth_codes",
 ]
 
 
@@ -857,6 +859,9 @@ SEEDED = [
         "grant_tokens",
         "mcp_audit",
         "proposal_submissions",
+        # So are the clients it is made through, and their codes.
+        "oauth_clients",
+        "oauth_codes",
     )
 ]
 

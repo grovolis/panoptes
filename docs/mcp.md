@@ -156,6 +156,37 @@ Both are the same for everyone, carry nothing about your hub beyond where to sig
 
 `panoptes doctor` warns when the public port is set without `PANOPTES_TRUSTED_PROXIES`, when `PANOPTES_PUBLIC_URL` is set without the port, and when `PANOPTES_LAN_URL` names a host that `PANOPTES_ALLOWED_HOSTS` leaves out.
 
+### The clients Panoptes knows
+
+An OAuth client names itself with a client ID, and Panoptes deals only with clients it already knows. It looks a client up without a request to anywhere, never fetching a client's document or anything else on a stranger's behalf, since the hub holds the Docker socket. A request from any other client is refused before anything else is done for it, and nothing is sent back to the address it gave. Signing in through OAuth, with the page where you allow a client, is not there yet, so for now a known client can be named but not let in.
+
+Panoptes knows two kinds of client.
+
+- **Assistants that run on your machine, known by their document.** Each publishes a client metadata document, and its address is the client ID. Panoptes ships knowing these addresses and what each document says, and sends the browser back only to the assistant's own address on your machine, `http://` with the host and path below, on whichever port it listens on that time. You set nothing up for them.
+
+  | Client | Client ID | Sent back to |
+  | --- | --- | --- |
+  | Claude Code | `https://claude.ai/oauth/claude-code-client-metadata` | `http://localhost:PORT/callback` or `http://127.0.0.1:PORT/callback` |
+  | Codex | `https://chatgpt.com/oauth/codex/client.json` | `http://127.0.0.1:PORT/callback` or `http://localhost:PORT/callback` |
+  | pan | `https://grovolis.github.io/panoptes/clients/pan.json` | `http://127.0.0.1:PORT/callback` |
+
+  Codex presents its shared document only to a server that says it names itself in each answer to a sign-in (RFC 9207), and otherwise one for each server, at an address Panoptes cannot know beforehand. Until signing in through OAuth is there, Codex reaches Panoptes with a token from the Access page, as in [Connecting an assistant](#connecting-an-assistant), read from the environment variable its `bearer_token_env_var` setting names.
+
+- **Connector clients, which you make.** A cloud assistant, such as claude.ai or Claude Desktop, signs in from the internet and is sent back to its own fixed address, so you make a connector client for it in Settings, Access, under **Connectors**, and paste its client ID into the connector.
+
+### Making a connector client
+
+In Settings, Access, under **Connectors**, choose **Add a connector**, give it a name, and choose where it signs in from:
+
+- **Claude: claude.ai and Claude Desktop.** Claude sends the browser back to `https://claude.ai/api/mcp/auth_callback`, and Panoptes to nowhere else. claude.ai, Claude Desktop and Claude's other apps share this one address, so one connector client serves them all.
+- **Another client, by its callback.** For another cloud assistant whose documentation gives a fixed address to send the browser back to, enter that address. It must be `https://`, with a host name and a path, and no query, user or fragment; an address by number, such as one on this machine, is refused, since only an assistant on your machine listens there, and those are known by their documents.
+
+The name is shown when you allow the connector and with each grant made through it: 1 to 60 characters, holding no token or password. Adding a connector asks for your password, or on a session your proxy opened a code or a passkey. Its client ID, such as `connector-` followed by 32 hexadecimal digits, is public: it is listed with the connector, with a button to copy it, and there is no secret to keep.
+
+In claude.ai, add a custom connector with the address `PANOPTES_PUBLIC_URL` followed by `/mcp`, such as `https://panoptes.example.test/mcp`. Under **OAuth client**, choose your own OAuth client, which the dialog calls **Your own OAuth client** or **Use your own OAuth client**, paste the client ID, and leave the secret blank. The other choices do not work with Panoptes: Claude's published identity is a metadata document Panoptes does not know, and Panoptes does not let clients register themselves.
+
+**Remove** a connector client to end it. Every grant made through it ends at its next call, every code it has not yet exchanged is deleted, and its client ID stops working; to connect again, add a new one and paste its new client ID into the connector.
+
 ## pan, from a terminal
 
 `pan` is a command-line client of the same server: each tool and resource has a command, for you at a terminal and for scripts and cron. `pan mcp` also lets an assistant that starts its servers as programs on your machine reach the hub through it, with the token `pan` keeps (see [pan mcp, for a local assistant](#pan-mcp-for-a-local-assistant)). It reaches the hub only through `/mcp` and a token you made, so it can do no more than the token allows, and it does not replace the commands you run in the hub's container.

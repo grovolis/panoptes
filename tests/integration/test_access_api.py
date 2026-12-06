@@ -128,6 +128,7 @@ async def test_a_new_hub_lists_no_grants_and_offers_its_own_privacy(
     assert r.json() == {
         "grants": [],
         "ended": [],
+        "clients": [],
         "privacy": "standard",
         "expiries": [30, 90, 365],
     }

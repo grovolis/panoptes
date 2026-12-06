@@ -1,5 +1,6 @@
 """Settings, Access: the tokens the owner makes for programs on the LAN, what each has done, and
-revoking them, by the owner or by a program ending its own."""
+revoking them, by the owner or by a program ending its own; and the connector clients the owner
+makes for cloud assistants to sign in through."""
 
 from typing import Annotated, Any, Literal
 
@@ -11,6 +12,7 @@ from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confi
 from panoptes.api.params import path_id
 from panoptes.auth.grants import Scope
 from panoptes.mcp.audit import READS
+from panoptes.oauth.clients import CLAUDE_CALLBACK, connector_callback
 from panoptes.store.audit import Entry, recent, record
 from panoptes.store.grants import (
     MAX_NAME,
@@ -25,6 +27,12 @@ from panoptes.store.grants import (
     revoking,
 )
 from panoptes.store.model import get_model_settings
+from panoptes.store.oauth_clients import (
+    StoredClient,
+    create_connector,
+    list_connectors,
+    remove_connector,
+)
 
 router = APIRouter()
 
@@ -33,6 +41,16 @@ ACTIVITY_SHOWN = 50
 _DAY_MS = 86_400_000
 NAME_RULE = f"A token's name is 1 to {MAX_NAME} characters, and holds no token or password."
 NO_SUCH_GRANT = "There is no such token."
+CONNECTOR_NAME_RULE = (
+    f"A connector's name is 1 to {MAX_NAME} characters, and holds no token or password."
+)
+CALLBACK_RULE = (
+    "A callback is an https:// address with a host name and a path, and no query, as the client "
+    "documents it."
+)
+NO_SUCH_CONNECTOR = "There is no such connector."
+# Where each kind of connector sends the browser back to; another client's is the owner's to enter.
+FIXED_CALLBACKS = {"claude": (CLAUDE_CALLBACK,)}
 
 
 class NewToken(BaseModel):
@@ -47,6 +65,37 @@ class NewToken(BaseModel):
 
     def confirmation(self) -> Confirmation:
         return Confirmation(password=self.password, code=self.code, passkey=self.passkey)
+
+
+class NewConnector(BaseModel):
+    name: Annotated[str, StringConstraints(max_length=256)]
+    callback: Literal["claude", "other"]
+    redirect_uri: Annotated[str, StringConstraints(max_length=2048)] | None = None
+    password: Password | None = None
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+    def confirmation(self) -> Confirmation:
+        return Confirmation(password=self.password, code=self.code, passkey=self.passkey)
+
+
+def _shown_client(client: StoredClient) -> dict[str, Any]:
+    # A connector client is public, with no secret: its id is what the owner pastes.
+    return {
+        "client_id": client.client_id,
+        "name": client.name,
+        "redirect_uris": list(client.redirect_uris),
+        "created_ms": client.created_ms,
+        "last_used_ms": client.last_used_ms,
+    }
+
+
+def _callbacks(body: NewConnector) -> tuple[str, ...] | None:
+    if body.callback == "other":
+        entered = None if body.redirect_uri is None else connector_callback(body.redirect_uri)
+        return None if entered is None else (entered,)
+    # Claude's callbacks are fixed; one sent with them is refused rather than dropped unseen.
+    return None if body.redirect_uri is not None else FIXED_CALLBACKS[body.callback]
 
 
 def _shown(grant: Grant) -> dict[str, Any]:
@@ -81,12 +130,14 @@ async def read_access(request: Request) -> JSONResponse:
         now_ms: int = state.clock()
         found = await live_grants(conn, now_ms)
         ended = await ended_grants(conn, now_ms)
+        clients = await list_connectors(conn)
         privacy = (await get_model_settings(conn)).privacy
     shown_ended = sorted((_ended(g) for g in ended), key=lambda g: (-g["ended_ms"], -g["id"]))
     return JSONResponse(
         {
             "grants": [_shown(g) for g in found],
             "ended": shown_ended,
+            "clients": [_shown_client(c) for c in clients],
             "privacy": privacy,
             "expiries": list(EXPIRIES),
         }
@@ -114,6 +165,34 @@ async def make_token(body: NewToken, request: Request) -> JSONResponse:
             now_ms=now_ms,
         )
     return JSONResponse({"grant": _shown(grant), "token": token})
+
+
+@router.post("/api/access/clients")
+async def make_connector(body: NewConnector, request: Request) -> JSONResponse:
+    session = session_of(request)
+    name = grant_name(body.name)
+    callbacks = _callbacks(body)
+    # Before the owner is asked to prove anything, as for a token.
+    if name is None:
+        raise HTTPException(status_code=422, detail=CONNECTOR_NAME_RULE)
+    if callbacks is None:
+        raise HTTPException(status_code=422, detail=CALLBACK_RULE)
+    _account, now_ms = await confirm_owner(request, session, body.confirmation())
+    async with request.app.state.engine.begin() as conn:
+        client = await create_connector(conn, name=name, redirect_uris=callbacks, now_ms=now_ms)
+    return JSONResponse({"client": _shown_client(client)})
+
+
+@router.delete("/api/access/clients/{client_id}", status_code=204)
+async def remove_connector_client(client_id: str, request: Request) -> Response:
+    session_of(request)
+    state = request.app.state
+    # Its grants end with the epoch turned, as any revocation's do.
+    async with revoking(state.engine, state.data_dir) as (conn, rotation):
+        removed = await remove_connector(conn, client_id, state.clock(), rotation=rotation)
+    if not removed:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CONNECTOR)
+    return Response(status_code=204)
 
 
 @router.delete("/api/access/{grant_id}", status_code=204)

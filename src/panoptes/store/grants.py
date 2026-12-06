@@ -417,6 +417,13 @@ async def revoke(conn: AsyncConnection, grant_id: int, now_ms: int, *, rotation:
     return bool(await _end(conn, grants.c.id == grant_id, now_ms, rotation))
 
 
+async def revoke_client(
+    conn: AsyncConnection, client_id: str, now_ms: int, *, rotation: Rotation
+) -> int:
+    """End every grant made through one OAuth client, and say how many it ended."""
+    return len(await _end(conn, grants.c.client_id == client_id, now_ms, rotation))
+
+
 async def revoke_all(conn: AsyncConnection, now_ms: int, *, rotation: Rotation) -> int:
     """End every grant and its tokens, and say how many were still live: one already expired is
     ended too, for its tokens to go, but let no program in before."""
