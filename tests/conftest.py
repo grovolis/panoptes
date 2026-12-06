@@ -44,7 +44,7 @@ async def _close_at_once(_connection: AsyncAdapt_aiosqlite_connection) -> None:
     raise OSError("Closed at once in the tests.")
 
 
-AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _close_at_once  # type: ignore[method-assign]
+AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _close_at_once  # type: ignore[method-assign,assignment]
 
 # The generated tests run on every `make test`, so the default is small and the same each time;
 # `HYPOTHESIS_PROFILE=deep` searches far wider, at random, when looking for gaps.
