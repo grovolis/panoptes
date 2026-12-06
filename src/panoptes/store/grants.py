@@ -8,6 +8,7 @@ import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,9 +16,23 @@ from sqlalchemy import ColumnElement, delete, func, select, true, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.auth.grants import Audience, Privacy, Scope, new_owner_token
+from panoptes.auth.grants import (
+    Audience,
+    Privacy,
+    Scope,
+    new_access_token,
+    new_owner_token,
+    new_refresh_token,
+)
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
-from panoptes.db.schema import grant_tokens, grants, mcp_audit, settings, suggestions
+from panoptes.db.schema import (
+    grant_tokens,
+    grants,
+    mcp_audit,
+    oauth_codes,
+    settings,
+    suggestions,
+)
 from panoptes.pipeline.redact import Redactor
 
 logger = logging.getLogger(__name__)
@@ -26,6 +41,11 @@ GrantKind = Literal["token", "oauth"]
 MAX_NAME = 60
 # A refresh token is only ever exchanged at the token endpoint, never presented to `/mcp`.
 _BEARER_TYPES = ("owner", "access")
+_DAY_MS = 86_400_000
+# A grant made through OAuth lasts a year at most, and ends after 90 days without a refresh.
+OAUTH_EXPIRY_MS = 365 * _DAY_MS
+OAUTH_IDLE_MS = 90 * _DAY_MS
+ACCESS_LIFETIME_MS = 3_600_000
 
 
 @dataclass(frozen=True)
@@ -425,8 +445,170 @@ async def revoke_client(
 
 
 async def revoke_all(conn: AsyncConnection, now_ms: int, *, rotation: Rotation) -> int:
-    """End every grant and its tokens, and say how many were still live: one already expired is
-    ended too, for its tokens to go, but let no program in before."""
+    """End every grant and its tokens, and every authorisation code not yet exchanged, and say how
+    many grants were still live: one already expired is ended too, for its tokens to go, but let
+    no program in before."""
     live = (await conn.execute(select(func.count()).where(_live(now_ms)))).scalar_one()
     await _end(conn, true(), now_ms, rotation)
+    # A code would otherwise make a grant after everything was ended, as after a reset.
+    await conn.execute(delete(oauth_codes))
     return int(live)
+
+
+@dataclass(frozen=True)
+class Issued:
+    """What the token endpoint answers: the grant, and its new tokens, given here and never
+    again."""
+
+    grant: Grant
+    access_token: str
+    refresh_token: str
+    expires_in_s: int
+
+
+async def create_oauth_grant(
+    conn: AsyncConnection,
+    *,
+    client_id: str,
+    name: str,
+    scopes: frozenset[Scope],
+    privacy: Privacy,
+    audience: Audience,
+    now_ms: int,
+) -> Issued:
+    """A grant for an OAuth client the owner allowed, with the first tokens of its one family."""
+    row = (
+        await conn.execute(
+            grants.insert()
+            .values(
+                kind="oauth",
+                client_id=client_id,
+                name=name,
+                scopes=sorted(scopes | {Scope.READ}),
+                privacy=privacy,
+                audience=audience,
+                created_ms=now_ms,
+                expires_ms=now_ms + OAUTH_EXPIRY_MS,
+                idle_expires_ms=now_ms + OAUTH_IDLE_MS,
+            )
+            .returning(*_COLUMNS)
+        )
+    ).one()
+    grant = _grant(row)
+    return await _issue(conn, grant, secrets.token_hex(16), now_ms)
+
+
+async def _issue(conn: AsyncConnection, grant: Grant, family: str, now_ms: int) -> Issued:
+    # Neither outlives the grant, so that a token never says more than the grant allows.
+    idle = grant.idle_expires_ms if grant.idle_expires_ms is not None else grant.expires_ms
+    access_expires_ms = min(now_ms + ACCESS_LIFETIME_MS, grant.expires_ms, idle)
+    access, refresh = new_access_token(), new_refresh_token()
+    await conn.execute(
+        grant_tokens.insert(),
+        [
+            {
+                "hash": token_hash(access),
+                "grant_id": grant.id,
+                "type": "access",
+                "family": family,
+                "expires_ms": access_expires_ms,
+            },
+            {
+                "hash": token_hash(refresh),
+                "grant_id": grant.id,
+                "type": "refresh",
+                "family": family,
+                "expires_ms": min(grant.expires_ms, idle),
+            },
+        ],
+    )
+    return Issued(grant, access, refresh, max(0, (access_expires_ms - now_ms) // 1000))
+
+
+class RefreshRefused(StrEnum):
+    # The first two are answered alike, `invalid_grant`, so that a client learns nothing it could
+    # use; a scope wider than the grant's is `invalid_scope`, and spends nothing.
+    UNKNOWN = "unknown"
+    # A spent one presented again: its family, and so its grant, has just been ended.
+    REUSED = "reused"
+    WIDER = "wider"
+
+
+async def refresh_grant(
+    conn: AsyncConnection,
+    token: str,
+    *,
+    client_id: str,
+    audience: Audience,
+    scopes: frozenset[Scope] | None,
+    now_ms: int,
+    rotation: Rotation,
+) -> Issued | RefreshRefused:
+    """Spend a refresh token for the next pair of its family, sliding the grant's idle expiry.
+
+    A spent token is kept until its family ends, so that presenting it again, by a thief or by a
+    client racing itself, ends the family; one presented by another client or on another listener
+    is unknown, and neither spent nor taken for a reuse.
+    """
+    found = token_hash(token)
+    # A write that changes nothing, first, so that what is read next is serialised with every
+    # other use and revocation of the token: two refreshes at once cannot both find it unspent.
+    await conn.execute(
+        update(grant_tokens)
+        .where(grant_tokens.c.hash == found, grant_tokens.c.type == "refresh")
+        .values(hash=grant_tokens.c.hash)
+    )
+    row = (
+        await conn.execute(
+            select(
+                *_COLUMNS,
+                grant_tokens.c.family,
+                grant_tokens.c.spent_ms,
+                grant_tokens.c.expires_ms.label("token_expires_ms"),
+            )
+            .join(grant_tokens, grant_tokens.c.grant_id == grants.c.id)
+            .where(grant_tokens.c.hash == found, grant_tokens.c.type == "refresh")
+        )
+    ).first()
+    if row is None:
+        return RefreshRefused.UNKNOWN
+    grant = _grant(row)
+    if grant.kind != "oauth" or grant.client_id != client_id or grant.audience != audience:
+        return RefreshRefused.UNKNOWN
+    # Past its expiry a token is unknown, spent or not, as it is once housekeeping deletes it.
+    if row.token_expires_ms <= now_ms:
+        return RefreshRefused.UNKNOWN
+    if row.spent_ms is not None:
+        await _end(conn, grants.c.id == grant.id, now_ms, rotation)
+        return RefreshRefused.REUSED
+    live = grant.revoked_ms is None and grant.expires_ms > now_ms
+    idle_ok = grant.idle_expires_ms is None or grant.idle_expires_ms > now_ms
+    if not (live and idle_ok):
+        return RefreshRefused.UNKNOWN
+    if scopes is not None and not scopes <= grant.scopes:
+        return RefreshRefused.WIDER
+    await conn.execute(
+        update(grant_tokens).where(grant_tokens.c.hash == found).values(spent_ms=now_ms)
+    )
+    idle_expires_ms = min(now_ms + OAUTH_IDLE_MS, grant.expires_ms)
+    await conn.execute(
+        update(grants).where(grants.c.id == grant.id).values(idle_expires_ms=idle_expires_ms)
+    )
+    grant = replace(grant, idle_expires_ms=idle_expires_ms)
+    return await _issue(conn, grant, row.family, now_ms)
+
+
+async def oauth_grant_of(conn: AsyncConnection, token: str) -> Grant | None:
+    """The OAuth grant an access or refresh token belongs to, spent or not, live or not."""
+    row = (
+        await conn.execute(
+            select(*_COLUMNS)
+            .join(grant_tokens, grant_tokens.c.grant_id == grants.c.id)
+            .where(
+                grant_tokens.c.hash == token_hash(token),
+                grant_tokens.c.type.in_(("access", "refresh")),
+                grants.c.kind == "oauth",
+            )
+        )
+    ).first()
+    return None if row is None else _grant(row)

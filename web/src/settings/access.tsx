@@ -38,6 +38,8 @@ type Grant = {
   last_used_ms: number | null;
   last_address: string | null;
   expires_ms: number;
+  // For a grant made through OAuth, the client it was made for.
+  client_id: string | null;
 };
 
 // Revoked or expired, listed while the record still holds its calls.
@@ -103,7 +105,7 @@ function outcomeWords(call: Call): string {
 
 // What confirms the owner: the password, or on a session the proxy opened a
 // code or a passkey, read from its field as the request goes.
-function useConfirmation(session: Session) {
+export function useConfirmation(session: Session) {
   const proxy = session.via === "proxy";
   const password = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
@@ -366,6 +368,18 @@ function Activity(props: { grant: Grant }) {
   );
 }
 
+// A client names itself, so its id goes beside the name it chose.
+function GrantName(props: { grant: Grant }) {
+  return (
+    <div class="channel-head">
+      <span class="channel-name">{props.grant.name}</span>
+      {props.grant.client_id !== null && (
+        <span class="client-id mono muted">{props.grant.client_id}</span>
+      )}
+    </div>
+  );
+}
+
 function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
   const { grant } = props;
   const [open, setOpen] = useState<"activity" | "revoke" | null>(null);
@@ -396,9 +410,7 @@ function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
 
   return (
     <li class="channel">
-      <div class="channel-head">
-        <span class="channel-name">{grant.name}</span>
-      </div>
+      <GrantName grant={grant} />
       <p class="channel-meta muted">
         <span>{scopeWords(grant.scopes)}</span>
         <span>{PRIVACY_WORDS[grant.privacy]}</span>
@@ -459,9 +471,7 @@ function EndedRow(props: { grant: Ended }) {
   const [open, setOpen] = useState(false);
   return (
     <li class="channel">
-      <div class="channel-head">
-        <span class="channel-name">{grant.name}</span>
-      </div>
+      <GrantName grant={grant} />
       <p class="channel-meta muted">
         <span>
           {grant.ended === "revoked" ? "Revoked" : "Expired"}{" "}

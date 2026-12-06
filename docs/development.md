@@ -112,10 +112,13 @@ src/panoptes/           the hub
                         wizard and restore, and one module for each page's routes: the dashboard,
                         issues, logs, maintenance, digests, learning, sources and hosts, settings,
                         the model, notifications, the heartbeat, the export, diagnostics, and the
-                        tokens of programs (access.py); also the health endpoint, static file
-                        serving and public_app.py, the app of the public listener
-  oauth/                OAuth with the hub as its own authorisation server: the discovery documents
-                        and the allowlist of clients
+                        tokens of programs (access.py), the authorisation server's endpoints
+                        (oauth.py, behind oauth_gate.py) and the consent page's (consent.py); also
+                        the health endpoint, static file serving and public_app.py, the app of the
+                        public listener
+  oauth/                OAuth with the hub as its own authorisation server: the discovery documents,
+                        the allowlist of clients, the requests waiting for consent and the
+                        provider that issues codes and tokens
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   model/                the provider presets, as data (see providers.md), the adapters
                         that call Anthropic and OpenAI-compatible APIs, spend and the caps, the cost

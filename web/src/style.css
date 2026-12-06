@@ -7716,6 +7716,39 @@ button.wh-cell.mnt {
   overflow-wrap: anywhere;
 }
 
+/* The consent page: what a client says of itself, each value one long word that wraps, in two
+   columns and, on a phone, one. */
+.auth-card div.connect {
+  padding: var(--s5);
+}
+
+.connect-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  font-size: var(--t-14);
+}
+
+.connect-facts dt {
+  color: var(--ink2);
+}
+
+.connect-facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 479px) {
+  .connect-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connect-facts dd {
+    margin-bottom: var(--s2);
+  }
+}
+
 .client-id {
   overflow-wrap: anywhere;
 }

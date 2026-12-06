@@ -47,6 +47,9 @@ def server_document(origin: str) -> dict[str, Any]:
         "revocation_endpoint_auth_methods_supported": ["none"],
         # Known by the URL of their document, which the hub recognises without fetching it.
         "client_id_metadata_document_supported": True,
+        # Every answer sent back to a client names the hub (RFC 9207), so that a client talking
+        # to several servers can tell whose it is; Codex presents its shared document only then.
+        "authorization_response_iss_parameter_supported": True,
     }
 
 

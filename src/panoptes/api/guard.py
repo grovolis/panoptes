@@ -3,8 +3,9 @@
 The guard is middleware rather than a dependency on each route, so that a route is protected by
 being registered at all: one added without a thought for sign-in still needs a session. Every path
 finds its gate in `ROUTES`, or none, which refuses it: the web app's session under /api/, a
-program's bearer token at /mcp, nothing at all (`open`) for the discovery documents, and the web
-app's own files everywhere else.
+program's bearer token at /mcp, nothing at all (`open`) for the discovery documents, OAuth's own
+checks behind a throttle (`oauth`) for the authorisation server's endpoints, and the web app's own
+files everywhere else.
 
 The same guard stands in front of both listeners. The public one, which a reverse proxy publishes
 for connectors, serves only the rows that name it: the documents and `/mcp` a connector needs, and
@@ -49,7 +50,7 @@ from panoptes.store.auth import (
 )
 
 Match = Literal["exact", "prefix"]
-Gate = Literal["session", "grant", "open", "web"]
+Gate = Literal["session", "grant", "open", "oauth", "web"]
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class RouteRow:
 _LISTENERS: frozenset[Audience] = frozenset({"lan", "public"})
 _LAN: frozenset[Audience] = frozenset({"lan"})
 _GET = frozenset({"GET"})
+_POST = frozenset({"POST"})
 
 # The documents OAuth clients read first (RFC 9728 and RFC 8414), on whichever listener has its
 # address configured; see `oauth/metadata.py`.
@@ -98,6 +100,10 @@ ROUTES: tuple[RouteRow, ...] = (
     RouteRow("exact", f"{RESOURCE_DOCUMENT}/mcp", _GET, "open", _LISTENERS),
     RouteRow("exact", RESOURCE_DOCUMENT, _GET, "open", _LISTENERS),
     RouteRow("exact", SERVER_DOCUMENT, _GET, "open", _LISTENERS),
+    # The authorisation server, on whichever listener has its address set (`api/oauth.py`).
+    RouteRow("exact", "/oauth/authorize", _GET, "oauth", _LISTENERS),
+    RouteRow("exact", "/oauth/token", _POST, "oauth", _LISTENERS),
+    RouteRow("exact", "/oauth/revoke", _POST, "oauth", _LISTENERS),
     # Signing in, as the consent page needs on the public listener, and the consent itself. Any
     # method, as under /api/, so that the hub's port answers exactly as before.
     RouteRow("exact", "/api/auth/state", None, "session", _LISTENERS),
@@ -404,10 +410,12 @@ class Guard:
     def __init__(self, app: ASGIApp, *, listener: Audience = "lan") -> None:
         # Here rather than at the top, since the grant gate is built from this module's pieces.
         from panoptes.api.grant_gate import GrantGate
+        from panoptes.api.oauth_gate import OAuthGate
 
         self.app = app
         self._listener: Audience = listener
         self._grant_gate = GrantGate(app)
+        self._oauth_gate = OAuthGate(app)
         # Each explanation is logged once, so that a page retrying cannot flood the log.
         self._explained: set[str] = set()
         self._ignored_ms: int | None = None
@@ -451,6 +459,9 @@ class Guard:
             return
         if row.gate == "grant":
             await self._grant_gate(scope, receive, send)
+            return
+        if row.gate == "oauth":
+            await self._oauth_gate(scope, receive, send)
             return
         if row.gate == "open":
             # Fixed documents anyone may read; nothing a request carries changes them.

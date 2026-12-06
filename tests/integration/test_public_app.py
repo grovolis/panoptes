@@ -71,7 +71,8 @@ NOT_SERVED = (
     "/api/setup/account",
     "/api/setup/restore",
     "/api/nope",
-    "/oauth/authorize",
+    "/oauth/register",
+    "/oauth/authorize/",
     "/.well-known/openid-configuration",
     "/mcpx",
 )

@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
+import { Connect } from "./auth/connect";
 import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
@@ -484,7 +485,14 @@ function Screens() {
     load();
   }, []);
 
-  useAttention(screen.kind === "home", setNeeds, setSuggestions, setRun);
+  // The consent page stands alone, on a listener that serves nothing else.
+  const connecting = match("/connect", path) !== null;
+  useAttention(
+    screen.kind === "home" && !connecting,
+    setNeeds,
+    setSuggestions,
+    setRun,
+  );
 
   // What the overview said belongs to the session that read it.
   useEffect(() => {
@@ -543,6 +551,7 @@ function Screens() {
         />
       );
     case "home": {
+      if (connecting) return <Connect session={screen.session} />;
       const page = pageFor(
         path,
         screen.session,

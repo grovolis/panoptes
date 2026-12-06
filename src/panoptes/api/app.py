@@ -17,6 +17,7 @@ from panoptes.api import (
     access,
     attention,
     auth,
+    consent,
     dashboard,
     diagnostics,
     digests,
@@ -32,6 +33,7 @@ from panoptes.api import (
     maintenance,
     model,
     notifications,
+    oauth,
     passkeys,
     quiet_hours,
     rebuild,
@@ -47,6 +49,7 @@ from panoptes.api.forwarded import Forwarded
 from panoptes.api.grant_gate import GrantRates
 from panoptes.api.guard import Guard
 from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
+from panoptes.api.oauth_gate import OAuthRates
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
@@ -71,6 +74,7 @@ from panoptes.notify.heartbeat import Heartbeat
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
 from panoptes.oauth import metadata
+from panoptes.oauth.consent import Consents
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
@@ -288,6 +292,9 @@ def create_app(
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     app.state.grant_rates = GrantRates()
+    # The authorisation server's own limits, and the requests waiting for the owner's consent.
+    app.state.oauth_rates = OAuthRates()
+    app.state.consents = Consents()
     app.state.confirm_failures = SessionFailures()
     # Its own, so that sign-in failures from anyone cannot use up the confirmations of a
     # signed-in owner, and only signed-in sessions can use up this one.
@@ -338,6 +345,8 @@ def create_app(
     app.include_router(streams.router)
     app.include_router(suggestions.router)
     app.include_router(metadata.router)
+    app.include_router(oauth.router)
+    app.include_router(consent.router)
     # Made once for the hub, so that however many programs ask, the checks probe sources and
     # providers at most once in a while.
     app.state.doctor = DoctorSnapshot(lambda now_ms: run_checks(settings, now_ms=now_ms))

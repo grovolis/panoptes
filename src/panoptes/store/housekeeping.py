@@ -29,6 +29,9 @@ What is kept, each period a pipeline setting:
 
 Programs' calls are kept for `store/audit.py`'s fixed `KEEP_MS`, not a setting: they are pruned as
 each is recorded, and here as well, so that a hub no program calls any more still lets them go.
+Programs' tokens go once they expire, a spent refresh token among them, since one past its expiry
+is refused before it could be taken for a reuse; authorisation codes go once unused past their
+minute, or a day after they were made, which is as long as a redeemed one is kept to tell a replay.
 """
 
 import json
@@ -58,6 +61,7 @@ from panoptes.db.schema import (
     bursts,
     deliveries,
     digests,
+    grant_tokens,
     issue_events,
     issue_hours,
     issue_samples,
@@ -66,6 +70,7 @@ from panoptes.db.schema import (
     mcp_audit,
     model_calls,
     notifications,
+    oauth_codes,
     outages,
     placeholders,
     routine_runs,
@@ -80,6 +85,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.audit import KEEP_MS as AUDIT_KEEP_MS
 from panoptes.store.model import UNPRICED, call_tokens
+from panoptes.store.oauth_codes import prunable as prunable_codes
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.stories import over_before
@@ -117,6 +123,11 @@ class Pruned:
     bursts: int = 0
     routine_runs: int = 0
     mcp_audit: int = 0
+    # Programs' tokens past their expiry, an access token's being an hour; a spent refresh
+    # token stays while it may still be presented, to be known for a reuse.
+    grant_tokens: int = 0
+    # Authorisation codes no longer of use, a redeemed one kept a day to be known for a replay.
+    oauth_codes: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -339,6 +350,18 @@ async def housekeep(
     pruned_audit = await prune(
         delete(mcp_audit).where(_by_id(a.id, select(a.id).where(a.at_ms < now_ms - AUDIT_KEEP_MS)))
     )
+    tokens_rowid = _rowid("grant_tokens")
+    pruned_tokens = await prune(
+        delete(grant_tokens).where(
+            _by_id(tokens_rowid, select(tokens_rowid).where(grant_tokens.c.expires_ms <= now_ms))
+        )
+    )
+    codes_rowid = _rowid("oauth_codes")
+    pruned_codes = await prune(
+        delete(oauth_codes).where(
+            _by_id(codes_rowid, select(codes_rowid).where(prunable_codes(now_ms)))
+        )
+    )
 
     result = Pruned(
         runs=pruned_runs,
@@ -356,12 +379,15 @@ async def housekeep(
         bursts=pruned_bursts,
         routine_runs=pruned_routine_runs,
         mcp_audit=pruned_audit,
+        grant_tokens=pruned_tokens,
+        oauth_codes=pruned_codes,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
-        "%d stories, %d bursts, %d judged slots of routines and %d calls by programs.",
+        "%d stories, %d bursts, %d judged slots of routines, %d calls by programs, %d expired "
+        "tokens of programs and %d authorisation codes.",
         *astuple(result),
     )
     return result

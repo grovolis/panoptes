@@ -104,6 +104,8 @@ def _shown(grant: Grant) -> dict[str, Any]:
         "id": grant.id,
         "name": grant.name,
         "kind": grant.kind,
+        # An OAuth grant's client, shown beside its name, which the client chose for itself.
+        "client_id": grant.client_id,
         "scopes": sorted(grant.scopes),
         "privacy": grant.privacy,
         "audience": grant.audience,

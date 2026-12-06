@@ -204,6 +204,11 @@ def _clear(incoming: Path, rotation: Rotation, now_ms: int) -> int:
                 "DELETE FROM suggestions WHERE status = 'open' AND grant_id IS NOT NULL"
             )
             connection.execute("DELETE FROM grant_tokens")
+            # Codes first, which refer to grants; connectors too, so that one removed after the
+            # copy was made does not come back with it.
+            for table in ("oauth_codes", "oauth_clients"):
+                if table in tables:
+                    connection.execute(f"DELETE FROM {table}")  # noqa: S608  (a fixed name)
             connection.execute("DELETE FROM grants")
         # Taken by a pass running as the copy was made, which is not running now.
         connection.execute("DELETE FROM settings WHERE key = ?", (LEASE_KEY,))

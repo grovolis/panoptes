@@ -533,8 +533,8 @@ async def web_client(
     "path",
     [
         "/oauth",
-        "/oauth/authorize",
-        "/oauth/token",
+        "/oauth/authorize/",
+        "/oauth/register",
         "/OAuth/token",
         "/.well-known/oauth-protected-resource/",
         "/.well-known/oauth-authorization-server/x",

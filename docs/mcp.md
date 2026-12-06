@@ -134,12 +134,13 @@ A cloud connector, such as claude.ai's, reaches the hub from the internet, so it
 The public port serves, and answers everything else with 404:
 
 - `/mcp` and `/mcp/revoke`, behind the same gate as on the hub's own port;
-- `/connect`, the page where you will sign in and allow a connector, with the scripts, styles, fonts and icons it loads, and the sign-in requests it makes under `/api/auth/`;
+- `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, for a connector to sign in (see [Signing in through OAuth](#signing-in-through-oauth));
+- `/connect`, the page where you sign in and allow a connector, with the scripts, styles, fonts and icons it loads, the sign-in requests it makes under `/api/auth/`, and `/api/oauth/consent`, which it reads the request from and sends your answer to;
 - the discovery documents below.
 
 None of the rest of the web app is served there: not the dashboard, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
 
-A credential belongs to the port it was made for, whatever name a request gives in its `Host` header: a token from the Access page is refused on the public port, and one made for the public port would be refused on the hub's own. Nothing can make a credential for the public port yet, so for now it answers every call to `/mcp` with 401.
+A credential belongs to the port it was made for, whatever name a request gives in its `Host` header: a token from the Access page is refused on the public port, and a grant a connector signed in for there is refused on the hub's own.
 
 A proxy that signs you in to Panoptes (see [docs/sign-in.md](sign-in.md#signing-in-through-a-proxy)) does not sign anyone in on the public port: a request there that carries the proxy's user header is refused with 400, whatever the path, and a session the proxy opened on the hub's own port counts for nothing there.
 
@@ -150,7 +151,7 @@ An OAuth client first reads two documents from the address it was given: the res
 | Path | What it says |
 | --- | --- |
 | `/.well-known/oauth-protected-resource/mcp`, and the same at `/.well-known/oauth-protected-resource` | The resource, the address followed by `/mcp`, the hub as the server that grants access to it, and the scopes `read`, `logs` and `act` |
-| `/.well-known/oauth-authorization-server` | The hub, at that address, as an authorisation server: the code flow with PKCE (`S256`) alone, for public clients without a secret, refresh tokens, clients known by the address of their metadata document, and no registration |
+| `/.well-known/oauth-authorization-server` | The hub, at that address, as an authorisation server: the code flow with PKCE (`S256`) alone, for public clients without a secret, refresh tokens, clients known by the address of their metadata document, no registration, and the hub's own address sent back with every answer to a sign-in ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) |
 
 Both are the same for everyone, carry nothing about your hub beyond where to sign in, and are sent with `Cache-Control: no-store`. A 401 from `/mcp` on a port with its address set names the resource's document in its `WWW-Authenticate` header, which is how a client that has no token yet finds it. `/mcp` answers only POST, so a client starts from the 401 to its first POST, as MCP's clients do.
 
@@ -158,7 +159,7 @@ Both are the same for everyone, carry nothing about your hub beyond where to sig
 
 ### The clients Panoptes knows
 
-An OAuth client names itself with a client ID, and Panoptes deals only with clients it already knows. It looks a client up without a request to anywhere, never fetching a client's document or anything else on a stranger's behalf, since the hub holds the Docker socket. A request from any other client is refused before anything else is done for it, and nothing is sent back to the address it gave. Signing in through OAuth, with the page where you allow a client, is not there yet, so for now a known client can be named but not let in.
+An OAuth client names itself with a client ID, and Panoptes deals only with clients it already knows. It looks a client up without a request to anywhere, never fetching a client's document or anything else on a stranger's behalf, since the hub holds the Docker socket. A request from any other client is refused before anything else is done for it, and nothing is sent back to the address it gave.
 
 Panoptes knows two kinds of client.
 
@@ -170,7 +171,7 @@ Panoptes knows two kinds of client.
   | Codex | `https://chatgpt.com/oauth/codex/client.json` | `http://127.0.0.1:PORT/callback` or `http://localhost:PORT/callback` |
   | pan | `https://grovolis.github.io/panoptes/clients/pan.json` | `http://127.0.0.1:PORT/callback` |
 
-  Codex presents its shared document only to a server that says it names itself in each answer to a sign-in (RFC 9207), and otherwise one for each server, at an address Panoptes cannot know beforehand. Until signing in through OAuth is there, Codex reaches Panoptes with a token from the Access page, as in [Connecting an assistant](#connecting-an-assistant), read from the environment variable its `bearer_token_env_var` setting names.
+  Codex presents its shared document only to a server that says it names itself in each answer to a sign-in (RFC 9207), as Panoptes does, and otherwise one for each server, at an address Panoptes cannot know beforehand. A Codex that presents the second kind is refused; give it a token from the Access page instead, as in [Connecting an assistant](#connecting-an-assistant), read from the environment variable its `bearer_token_env_var` setting names.
 
 - **Connector clients, which you make.** A cloud assistant, such as claude.ai or Claude Desktop, signs in from the internet and is sent back to its own fixed address, so you make a connector client for it in Settings, Access, under **Connectors**, and paste its client ID into the connector.
 
@@ -185,7 +186,28 @@ The name is shown when you allow the connector and with each grant made through 
 
 In claude.ai, add a custom connector with the address `PANOPTES_PUBLIC_URL` followed by `/mcp`, such as `https://panoptes.example.test/mcp`. Under **OAuth client**, choose your own OAuth client, which the dialog calls **Your own OAuth client** or **Use your own OAuth client**, paste the client ID, and leave the secret blank. The other choices do not work with Panoptes: Claude's published identity is a metadata document Panoptes does not know, and Panoptes does not let clients register themselves.
 
-**Remove** a connector client to end it. Every grant made through it ends at its next call, every code it has not yet exchanged is deleted, and its client ID stops working; to connect again, add a new one and paste its new client ID into the connector.
+**Remove** a connector client to end it. Every grant made through it ends at its next call, every code it has not yet exchanged is deleted, and its client ID stops working, even for a sign-in you are part way through; to connect again, add a new one and paste its new client ID into the connector.
+
+### Signing in through OAuth
+
+A client signs in on the port whose address it was given, the public one for a cloud connector, or the hub's own where `PANOPTES_LAN_URL` is set, and its grant works only on that port.
+
+1. The client sends your browser to `/oauth/authorize` with its client ID, where to send you back, the scopes it asks for and a PKCE challenge. Panoptes looks the client and that address up first: an unknown client, or an address it may not use, gets a page saying so and nothing else, and is not sent back to. The resource it names must be this port's address followed by `/mcp`.
+2. Panoptes keeps the request for ten minutes, at most 20 at once, the oldest giving way, and sends your browser to `/connect`. The request's handle is in a cookie only that browser holds, never in an address, so a link to the page grants nothing.
+3. Sign in if you are not signed in. On the public port that means your password and a code from your authenticator, or a recovery code: a passkey belongs to the host name it was made at (see [docs/sign-in.md](sign-in.md#where-passkeys-work)), so one made at the hub's own address is not offered at `PANOPTES_PUBLIC_URL`'s, and a session your proxy opened counts for nothing there.
+4. The page shows the name the client gives itself, as its own words, since any client may call itself anything; its client ID and how Panoptes knows it; the exact address you will be sent back to; each scope it asked for, with **Logs** and **Act** unticked; and the privacy level, the hub's by default. Only what it asked for can be allowed, and **Read** always is.
+5. **Allow** asks for your password, or on a session your proxy opened on the hub's own port a code or a passkey. **Deny** sends you back with `access_denied`. Either way the request is used up.
+6. The client exchanges the code it is sent back with at `/oauth/token`, with the PKCE verifier only it holds. A code works once, within a minute, and only with the client, the address, the resource and the verifier it was made for. A code presented again, even by its own client retrying an answer it lost, is refused, and the grant made with it ends: the client signs in again from the start.
+
+The grant is listed on the Access page under the client's name, with its client ID beside it, and can be revoked there like a token. Its access tokens last an hour. Its refresh token is used once: each refresh gives a new pair, and one already used, presented again, ends the grant, since either it was stolen or the client lost track of what it holds. A grant ends after 90 days without a refresh, and a year after it was made in any case, when the client signs in again. A client may end its own grant at `/oauth/revoke` with either of its tokens; Panoptes answers the same whether or not the token was one.
+
+`/oauth/token` and `/oauth/revoke` take a form of at most 4 KiB. All three endpoints are limited to 10 requests a minute from one address and 60 for the hub, answering 429 past that, and take no session or page token. Their answers carry `Cache-Control: no-store`, and no code, token or verifier is written to the hub's log at any level, so keep your proxy's own access log from recording query strings on `/oauth/`, where the code comes back.
+
+To connect:
+
+- **claude.ai and Claude Desktop**: make a connector client and add the custom connector as in [Making a connector client](#making-a-connector-client).
+- **Claude Code**: `claude mcp add --transport http panoptes https://panoptes.example.test/mcp`, then `/mcp` in Claude Code to sign in. Claude Code presents its own document, so there is nothing to make first.
+- **Codex**: add the server by its address in Codex's settings and sign in with `codex mcp login panoptes`; Codex presents its shared document, which Panoptes knows.
 
 ## pan, from a terminal
 
@@ -427,6 +449,8 @@ Before the MCP server reads a request, `/mcp`:
 - needs a token made for this port, live and unexpired, and refuses the web app's session cookie, so that a page in your browser cannot call it as you, and a request carrying both;
 - refuses an `Origin` other than the port's address, `PANOPTES_LAN_URL` or `PANOPTES_PUBLIC_URL` where it is set and the hub's own scheme and host where not, a proxy's user header when sign-in through a proxy is set up, and a body over 64 KiB;
 - lets each token make 120 calls a minute, answering 429 past that.
+
+`/oauth/authorize`, `/oauth/token` and `/oauth/revoke` are public, since a client signs in through them, and are held to what [Signing in through OAuth](#signing-in-through-oauth) says.
 
 ## Text from your logs can steer an assistant
 

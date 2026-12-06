@@ -172,6 +172,7 @@ async def test_a_token_is_answered_once_and_its_grant_listed_without_it(
         "id": grant["id"],
         "name": "Laptop agent",
         "kind": "token",
+        "client_id": None,
         "scopes": ["logs", "read"],
         "privacy": "strict",
         "audience": "lan",

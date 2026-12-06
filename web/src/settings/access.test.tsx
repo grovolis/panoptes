@@ -29,6 +29,7 @@ type Grant = {
   last_used_ms: number | null;
   last_address: string | null;
   expires_ms: number;
+  client_id: string | null;
 };
 
 function grant(overrides: Partial<Grant> = {}): Grant {
@@ -43,6 +44,7 @@ function grant(overrides: Partial<Grant> = {}): Grant {
     last_used_ms: null,
     last_address: null,
     expires_ms: MADE_AT + 90 * DAY,
+    client_id: null,
     ...overrides,
   };
 }
@@ -164,6 +166,26 @@ test("each token is listed with its scopes, level, last use and expiry, its name
   expect(rows[1]).toHaveTextContent("Reads summaries and logs, and acts");
   expect(rows[1]).toHaveTextContent("Strict");
   expect(rows[1]).toHaveTextContent(/Last used 2 Nov 09:00 from 192\.0\.2\.10/);
+});
+
+test("a grant made through OAuth shows its client id beside the name it chose", async () => {
+  await openPage({
+    "GET /api/access": listed([
+      grant({
+        kind: "oauth",
+        name: "Claude Code",
+        client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+        audience: "public",
+      }),
+    ]),
+  });
+  const [row] = within(tokens()).getAllByRole("listitem");
+  expect(row).toHaveTextContent("Claude Code");
+  expect(
+    within(row as HTMLElement).getByText(
+      "https://claude.ai/oauth/claude-code-client-metadata",
+    ),
+  ).toHaveClass("client-id");
 });
 
 test("with no tokens the page says how to make one", async () => {

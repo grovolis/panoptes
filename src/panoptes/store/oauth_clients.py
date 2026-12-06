@@ -5,7 +5,7 @@ import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import delete, literal_column, select
+from sqlalchemy import delete, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import oauth_clients, oauth_codes
@@ -107,3 +107,13 @@ async def remove_connector(
     await conn.execute(delete(oauth_codes).where(oauth_codes.c.client_id == client_id))
     await conn.execute(delete(oauth_clients).where(oauth_clients.c.client_id == client_id))
     return True
+
+
+async def touch_client(conn: AsyncConnection, client_id: str, now_ms: int) -> None:
+    """Note a connector client's use, for the Access page; a client known by its document has no
+    row to note it in."""
+    await conn.execute(
+        update(oauth_clients)
+        .where(oauth_clients.c.client_id == client_id)
+        .values(last_used_ms=now_ms)
+    )

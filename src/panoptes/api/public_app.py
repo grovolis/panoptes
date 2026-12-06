@@ -15,7 +15,7 @@ from starlette.datastructures import State
 from starlette.routing import Route
 
 import panoptes
-from panoptes.api import access, auth, passkeys
+from panoptes.api import access, auth, consent, oauth, passkeys
 from panoptes.api.app import invalid_request
 from panoptes.api.forwarded import Forwarded
 from panoptes.api.guard import Guard, served_on
@@ -52,7 +52,7 @@ def create_public_app(state: State, settings: Settings) -> FastAPI:
         app.add_middleware(HostCheck, allowed=hosts)
     app.add_middleware(SecurityHeaders)
     app.add_exception_handler(RequestValidationError, invalid_request)
-    for router in (auth.router, passkeys.router):
+    for router in (auth.router, passkeys.router, consent.router, oauth.router):
         for route in router.routes:
             if isinstance(route, APIRoute) and served_on(route.path, "public"):
                 app.router.routes.append(route)
