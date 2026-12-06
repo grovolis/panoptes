@@ -1,5 +1,5 @@
 """Settings, Access: the tokens the owner makes for programs on the LAN, what each has done, and
-revoking them."""
+revoking them, by the owner or by a program ending its own."""
 
 from typing import Annotated, Any, Literal
 
@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confirm_owner, session_of
 from panoptes.api.params import path_id
 from panoptes.auth.grants import Scope
+from panoptes.mcp.audit import audit
 from panoptes.store.audit import recent
 from panoptes.store.grants import (
     MAX_NAME,
@@ -161,3 +162,20 @@ async def read_activity(grant_id: str, request: Request) -> JSONResponse:
             ]
         }
     )
+
+
+# For the audit: a program ending its own grant, which no tool does.
+REVOKE_IN_AUDIT = "revoke"
+
+
+async def revoke_own_grant(request: Request) -> Response:
+    """A program's way to end the grant whose token it holds, as `pan logout` does, so that
+    signing out leaves no token in force. The grant gate has found the grant already, so this
+    revokes that one and no other, as the owner's Revoke would."""
+    grant: Grant = request.scope["state"]["grant"]
+    state = request.app.state
+    now_ms: int = state.clock()
+    async with revoking(state.engine, state.data_dir) as (conn, rotation):
+        await revoke(conn, grant.id, now_ms, rotation=rotation)
+    await audit(state.engine, grant=grant, tool=REVOKE_IN_AUDIT, outcome="ok", now_ms=now_ms)
+    return Response(status_code=204)

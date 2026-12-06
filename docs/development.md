@@ -33,8 +33,8 @@ make compare
 - `make setup` installs the locked Python and web dependencies (`uv sync --frozen` and `npm ci`).
 - `make check` runs `make lint`, `make typecheck` and `make test`.
   - `make lint` runs Ruff's checks and format check, then ESLint and Prettier's check over `web`.
-  - `make typecheck` runs mypy in strict mode over `src` and `tests`, and `tsc` over `web`.
-  - `make test` runs the Python tests with coverage, which fails below 90 %, then the web tests.
+  - `make typecheck` runs mypy in strict mode over `src`, `tests` and `clients/cli`, and `tsc` over `web`.
+  - `make test` runs the Python tests with coverage, which fails below 90 %, then the tests of `pan`, the command-line client in `clients/cli`, with their own coverage, then the web tests.
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
 - `make image` builds the container image as `panoptes:dev` for the host platform, with that tag as the `IMAGE` build argument, which is the image an agent's snippet names. `make image IMAGE=<tag> PLATFORM=<platform>` builds another tag for another platform, and `make smoke` and `make e2e` take the same variables.

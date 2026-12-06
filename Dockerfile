@@ -27,10 +27,13 @@ ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_COMPILE_BYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-editable --no-install-project
+# uv reads the lock through every member of the workspace, so pan's manifest comes too; only the
+# hub is installed, so the image holds nothing of pan.
+COPY clients/cli/pyproject.toml clients/cli/
+RUN uv sync --frozen --no-dev --no-editable --no-install-project --package panoptes
 COPY README.md LICENSE ./
 COPY src/ src/
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable --package panoptes
 
 
 FROM python AS runtime

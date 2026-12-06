@@ -1,0 +1,245 @@
+"""pan's side of a conversation with a hub: the connection, the version check that comes before
+any call, the results read by the contract's models, and what each failure ends pan with."""
+
+import contextlib
+import json
+import re
+from collections.abc import AsyncIterator, Iterator, Mapping
+from dataclasses import dataclass
+from importlib.metadata import version
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS, Implementation, TextContent, Tool
+from pydantic import BaseModel, ValidationError
+
+from pan.errors import AUTHENTICATION, REFUSED, UNREACHABLE, USAGE, PanError, exit_for
+from pan.models import Refusal
+from pan.render import clean
+
+TIMEOUT = httpx2.Timeout(30.0)
+_VERSION = re.compile(r"(\d+)\.(\d+)")
+SIGN_IN_AGAIN = (
+    "The hub refused the token: it is not valid, or has expired or been revoked. Sign in again "
+    "with pan login --token."
+)
+
+
+def pan_version() -> str:
+    return version("panoptes-cli")
+
+
+def checked_url(url: str) -> str:
+    """A hub's address as pan keeps it: scheme, host and port, and a path if the hub is served
+    under one, without `/mcp` or a trailing slash."""
+    parts = urlsplit(url.strip())
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
+        raise PanError(
+            "A hub's address is a URL such as http://hub.example.test:7266, with no user name, "
+            "password, query or fragment.",
+            USAGE,
+        )
+    path = parts.path.rstrip("/").removesuffix("/mcp").rstrip("/")
+    return f"{parts.scheme}://{parts.netloc}{path}"
+
+
+def compatible(hub: str, mine: str) -> str | None:
+    """None when pan can talk to a hub of version `hub`, else the sentence saying which side to
+    upgrade. They are released together, so their major and minor versions must be the same; a
+    patch release on one side alone is allowed."""
+    theirs, ours = _VERSION.match(hub), _VERSION.match(mine)
+    if theirs is None or ours is None:
+        return f"pan {mine} cannot tell whether it can talk to a hub that says it is {hub!r}."
+    hub_release = (int(theirs[1]), int(theirs[2]))
+    pan_release = (int(ours[1]), int(ours[2]))
+    if hub_release == pan_release:
+        return None
+    said = f"This hub runs Panoptes {hub} and pan is {mine}"
+    if hub_release > pan_release:
+        return f"{said}: upgrade pan to {theirs[1]}.{theirs[2]}."
+    return f"{said}: upgrade the hub to {ours[1]}.{ours[2]}, or use pan {theirs[1]}.{theirs[2]}."
+
+
+def parsed[M: BaseModel](model: type[M], structured: Any) -> M:
+    """`structured` read by the contract's `model`. Fields pan does not know are passed over: a
+    patch release of the hub may add one, which a pan of the same minor version must take. The
+    hub's own models forbid them, so that the hub never sends a field it did not mean to."""
+    try:
+        return model.model_validate(structured, extra="ignore")
+    except ValidationError as error:
+        raise PanError(
+            "The hub's answer does not match what this pan knows: upgrade pan to the hub's "
+            "version.",
+            REFUSED,
+        ) from error
+
+
+@dataclass(frozen=True)
+class Answer:
+    """A tool's answer: the structured result, the hub's short summary of it and, when the hub
+    refused, the refusal."""
+
+    structured: dict[str, Any]
+    summary: str
+    refusal: Refusal | None = None
+
+
+class Session:
+    def __init__(self, client: Client) -> None:
+        self._client = client
+
+    async def call(self, tool: str, arguments: Mapping[str, Any]) -> Answer:
+        result = await self._client.call_tool(tool, dict(arguments))
+        structured = result.structured_content or {}
+        summary = "".join(part.text for part in result.content if isinstance(part, TextContent))
+        refusal = parsed(Refusal, structured) if result.is_error else None
+        return Answer(structured, summary, refusal)
+
+    async def read(self, uri: str) -> dict[str, Any]:
+        """A resource's structured result, which the hub sends as one JSON text."""
+        result = await self._client.read_resource(uri)
+        texts = [part.text for part in result.contents if hasattr(part, "text")]
+        try:
+            structured = json.loads("".join(texts))
+        except ValueError as error:
+            raise PanError("The hub's answer was not JSON: upgrade pan.", REFUSED) from error
+        if not isinstance(structured, dict):
+            raise PanError("The hub's answer was not an object: upgrade pan.", REFUSED)
+        return structured
+
+    async def tools(self) -> list[Tool]:
+        listed: list[Tool] = []
+        cursor: str | None = None
+        while True:
+            page = await self._client.list_tools(cursor=cursor)
+            listed.extend(page.tools)
+            cursor = page.next_cursor
+            if cursor is None:
+                return listed
+
+
+class _Statuses:
+    """The status of the hub's last HTTP answer, and whether a refusal carried a JSON-RPC error,
+    since the client reports any other refusal as a protocol error without its status."""
+
+    def __init__(self) -> None:
+        self.last: int | None = None
+        self.rpc_error = False
+
+    async def __call__(self, response: httpx2.Response) -> None:
+        self.last = response.status_code
+        self.rpc_error = False
+        if response.status_code < 400:
+            return
+        # Read here only for a refusal, which the client reads whole anyway; never a stream.
+        if response.headers.get("content-type", "").lower().startswith("application/json"):
+            try:
+                body = json.loads(await response.aread())
+            except ValueError:
+                return
+            self.rpc_error = isinstance(body, dict) and "jsonrpc" in body and "error" in body
+
+
+@contextlib.asynccontextmanager
+async def connect(
+    url: str, token: str, *, transport: httpx2.AsyncBaseTransport | None = None
+) -> AsyncIterator[Session]:
+    """A session with the hub at `url`, once it has said it is a Panoptes hub of a version pan
+    can talk to: nothing is called before that."""
+    statuses = _Statuses()
+    with _translated(url, statuses):
+        async with httpx2.AsyncClient(
+            transport=transport,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=TIMEOUT,
+            event_hooks={"response": [statuses]},
+        ) as http:
+            stream = streamable_http_client(f"{url}/mcp", http_client=http)
+            me = Implementation(name="pan", version=pan_version())
+            async with Client(stream, mode="auto", cache=None, client_info=me) as client:
+                info = client.server_info
+                if info is None or info.name != "panoptes":
+                    raise PanError(f"The server at {url} is not a Panoptes hub.", REFUSED)
+                refused = compatible(info.version, pan_version())
+                if refused is not None:
+                    raise PanError(refused, REFUSED)
+                yield Session(client)
+
+
+def _leaves(error: BaseException) -> Iterator[BaseException]:
+    if isinstance(error, BaseExceptionGroup):
+        for inner in error.exceptions:
+            yield from _leaves(inner)
+    else:
+        yield error
+
+
+@contextlib.contextmanager
+def _translated(url: str, statuses: _Statuses) -> Iterator[None]:
+    """Whatever went wrong reaching the hub, as a PanError with its exit code. The client's task
+    groups wrap what they raise in groups, so the first error that says something is used."""
+    try:
+        yield
+    except PanError:
+        raise
+    except Exception as error:
+        leaves = list(_leaves(error))
+        for leaf in leaves:
+            if isinstance(leaf, PanError):
+                raise leaf from None
+        meant = _meaning(url, leaves, statuses)
+        if meant is None:
+            raise
+        raise meant from None
+
+
+def _meaning(url: str, leaves: list[BaseException], statuses: _Statuses) -> PanError | None:
+    for leaf in leaves:
+        if isinstance(leaf, httpx2.TransportError):
+            return PanError(f"pan could not reach the hub at {url}.", UNREACHABLE)
+    # A refusal in the hub's JSON-RPC words says more than its HTTP status.
+    status = None if statuses.rpc_error else statuses.last
+    if status == 401:
+        return PanError(SIGN_IN_AGAIN, AUTHENTICATION)
+    if status is not None and status >= 500:
+        return PanError(f"The hub at {url} could not answer (HTTP {status}).", UNREACHABLE)
+    if status is not None and status >= 400:
+        return PanError(f"The hub at {url} refused the request (HTTP {status}).", REFUSED)
+    for leaf in leaves:
+        if isinstance(leaf, MCPError):
+            code = leaf.error.data.get("code") if isinstance(leaf.error.data, dict) else None
+            # A refusal of a resource carries the code a tool's refusal would; a name the hub
+            # does not know, or arguments it could not read, carry none and are pan's usage.
+            if code is None and leaf.error.code == INVALID_PARAMS:
+                return PanError(clean(leaf.error.message), USAGE)
+            return PanError(clean(leaf.error.message), exit_for(code))
+    return None
+
+
+async def revoke(
+    url: str, token: str, *, transport: httpx2.AsyncBaseTransport | None = None
+) -> Literal["revoked", "ended", "failed"]:
+    """Ask the hub to end the grant `token` belongs to: `ended` if it had ended already."""
+    try:
+        async with httpx2.AsyncClient(transport=transport, timeout=TIMEOUT) as http:
+            response = await http.post(
+                f"{url}/mcp/revoke", headers={"Authorization": f"Bearer {token}"}
+            )
+    except httpx2.HTTPError:
+        return "failed"
+    if response.status_code == 204:
+        return "revoked"
+    if response.status_code == 401:
+        return "ended"
+    return "failed"

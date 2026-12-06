@@ -42,6 +42,8 @@ Each token is listed with its scopes, its privacy level, when it was made, when 
 
 Choose **Revoke** beside it and confirm. An assistant using it is refused from its next call, with a 401. Revoking cannot be undone; make a new token to let the assistant in again. What it did stays readable under **Ended tokens**.
 
+A program can also end its own token: a `POST` to `/mcp/revoke` with the token as its bearer revokes it as **Revoke** does, and is recorded as `revoke`. It passes the same gate as `/mcp` and ends that token alone. `pan logout` signs out this way.
+
 **Revoke all**, below the list, ends every token at once and asks for your password first, or on a session your proxy opened a code or a passkey. Use it when you are not sure which token went where, and after restoring a copy of the whole data volume (see [docs/backups.md](backups.md)).
 
 Every token also ends:
@@ -249,7 +251,7 @@ The Access page shows each token's latest 50 rows under **Activity**, and the re
 
 Before the MCP server reads a request, `/mcp`:
 
-- answers only POST, and is exactly `/mcp`: `/mcp/` and other spellings are not found;
+- answers only POST, and is exactly `/mcp`: `/mcp/` and other spellings are not found, as for `/mcp/revoke`, which passes the same gate;
 - needs a token made for this port, live and unexpired, and refuses the web app's session cookie, so that a page in your browser cannot call it as you, and a request carrying both;
 - refuses an `Origin` other than the hub's own, a proxy's user header when sign-in through a proxy is set up, and a body over 64 KiB;
 - lets each token make 120 calls a minute, answering 429 past that.

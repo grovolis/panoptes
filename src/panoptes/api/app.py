@@ -342,6 +342,9 @@ def create_app(
     app.router.routes.append(
         Route("/mcp", app.state.mcp.asgi, methods=["POST"], include_in_schema=False)
     )
+    app.router.routes.append(
+        Route("/mcp/revoke", access.revoke_own_grant, methods=["POST"], include_in_schema=False)
+    )
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

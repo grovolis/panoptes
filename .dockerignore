@@ -4,6 +4,7 @@
 !.python-version
 !README.md
 !LICENSE
+!clients/cli/pyproject.toml
 !src/
 !web/
 web/node_modules

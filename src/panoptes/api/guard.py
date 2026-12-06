@@ -65,6 +65,8 @@ ROUTES: tuple[RouteRow, ...] = (
     # POST alone: the server is stateless, so there is no session to end with DELETE, and a GET
     # would open a stream that nothing writes to.
     RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", _LISTENERS),
+    # A program ending its own grant with the token it holds; see `api/access.py`.
+    RouteRow("exact", "/mcp/revoke", frozenset({"POST"}), "grant", _LISTENERS),
     RouteRow("prefix", "/api/", None, "session", _LAN),
     RouteRow("prefix", "/", None, "web", _LAN),
 )

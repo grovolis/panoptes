@@ -455,6 +455,13 @@ def test_every_path_has_the_gate_intended() -> None:
             "grant",
             frozenset({"lan", "public"}),
         ),
+        RouteRow(
+            "exact",
+            "/mcp/revoke",
+            frozenset({"POST"}),
+            "grant",
+            frozenset({"lan", "public"}),
+        ),
         RouteRow("prefix", "/api/", None, "session", frozenset({"lan"})),
         RouteRow("prefix", "/", None, "web", frozenset({"lan"})),
     ) == ROUTES
@@ -464,6 +471,7 @@ def test_every_path_has_the_gate_intended() -> None:
     ("path", "gate"),
     [
         ("/mcp", "grant"),
+        ("/mcp/revoke", "grant"),
         ("/api/", "session"),
         ("/api/health", "session"),
         ("/api/nope/deeper", "session"),
