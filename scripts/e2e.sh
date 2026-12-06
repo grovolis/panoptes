@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs a built Panoptes image against this machine's Docker the way the Compose example does, with
 # a container that crashes in a loop beside it, and checks what the hub makes of it, read directly
-# and through an agent; then a hub whose public listener is published through Caddy. Works on macOS's bash 3.2 and on Linux. It starts only containers, volumes
-# and a network of its own, with names unique to the run, and removes them however it ends.
+# and through an agent; then a hub whose public listener is published through Caddy. Works on
+# macOS's bash 3.2 and on Linux. It starts only containers, volumes and a network of its own, with
+# names unique to the run, and removes them however it ends.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -18,7 +19,9 @@ CRASHER_IMAGE=docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930
 CRASHER_LINE='ERROR: cannot open device /dev/ttyUSB0: code 17'
 # The template Panoptes keeps: a number after a letter is part of a name and stays.
 CRASHER_TITLE='ERROR: cannot open device /dev/ttyUSB0: code <n>'
-# The reverse proxy docs/mcp.md shows, in front of a hub's public listener.
+# The reverse proxy docs/mcp.md shows, in front of a hub's public listener, and the secret it sends
+# the hub, made up for the run.
+PROXY_SECRET=e2e-proxy-secret-not-real-0123456789abcdef
 CADDY_IMAGE=docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 # The whole script stops after this many seconds, whatever it is waiting for.
 TIME_LIMIT=${E2E_TIME_LIMIT:-600}
@@ -481,10 +484,11 @@ lan_token = made.json().get("token", "")
 check(mcp(direct, lan_token).status_code == 200, "a LAN token reaches /mcp on the hub port")
 check(mcp(outside, lan_token).status_code == 401,
       "a LAN token is refused at the public address, through Caddy")
-refused = mcp(outside, None, **{"remote-user": "owner", "x-forwarded-user": "owner"})
-check(refused.status_code == 401
-      and "resource_metadata" in refused.headers.get("www-authenticate", ""),
-      "a proxy identity header on /mcp through Caddy signs no one in")
+# Sign-in through a proxy is set up, and Caddy passes a client'"'"'s own header on: the public
+# port refuses it rather than let the proxy'"'"'s word sign anyone in.
+refused = mcp(outside, None, **{"remote-user": "owner"})
+check(refused.status_code == 400 and "proxy_identity" in refused.text,
+      "a proxy identity header on /mcp through Caddy is refused with 400")
 for path in ("/", "/index.html", "/settings", "/issues", "/setup", "/api/health",
              "/api/dashboard", "/api/access", "/api/settings/pipeline", "/oauth/register"):
     answered = outside.get(path).status_code
@@ -541,7 +545,8 @@ check(mcp(outside, renewed.get("access_token", "")).status_code == 401,
 ended = [g for g in hub.get("/api/access").json()["ended"] if g["client_id"] == PAN]
 seen_from = ended[0]["last_address"] if ended else None
 check(bool(seen_from) and seen_from != os.environ["PROXY_ADDRESS"],
-      "with Caddy named a trusted proxy, the grant was last used from the program, not Caddy")
+      "with Caddy trusted and sending the secret, the grant was last used from the program")
+print("done", flush=True)
 '
 }
 
@@ -554,20 +559,24 @@ fi
 # by name only when a request comes.
 docker run -d --name "$proxy" --network "$network" --network-alias panoptes.example.test \
     "$CADDY_IMAGE" caddy reverse-proxy --from panoptes.example.test --to "$proxied:7268" \
-    --internal-certs --disable-redirects >/dev/null
+    --header-up "X-Panoptes-Proxy-Secret: $PROXY_SECRET" --internal-certs --disable-redirects \
+    >/dev/null
 proxy_address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$proxy")
 docker run -d --name "$proxied" ${platform:+--platform="$platform"} "${compose_style[@]}" \
     --network "$network" -e PANOPTES_DOCKER_HOST=none -e PANOPTES_PUBLIC_PORT=7268 \
     -e PANOPTES_PUBLIC_URL=https://panoptes.example.test \
-    -e PANOPTES_TRUSTED_PROXIES="$proxy_address" -v "$proxied_volume:/data" "$image" >/dev/null
+    -e PANOPTES_TRUSTED_PROXIES="$proxy_address" -e PANOPTES_PROXY_SECRET="$PROXY_SECRET" \
+    -e PANOPTES_PROXY_USER_HEADER=Remote-User -v "$proxied_volume:/data" "$image" >/dev/null
 wait_healthy "$proxied"
 proxied_code=$(docker logs "$proxied" 2>&1 | sed -n 's/.*enter the setup code \(.*\)\.$/\1/p' | tail -1)
 checked=$(proxied_checks "$proxied_code" "$proxy_address" 2>&1 || true)
-if ! echo "$checked" | grep -q '^ok '; then
-    fail "the checks through Caddy did not run: $checked"
+# The program prints "done" last, so that one stopped part-way is a failure, not fewer checks.
+if [ "$(echo "$checked" | tail -1)" != done ]; then
+    fail "the checks through Caddy did not all run: $(echo "$checked" | tail -5)"
 fi
 while IFS= read -r line; do
     case "$line" in
+        done) ;;
         "ok "*) pass "${line#ok }" ;;
         "fail "*) fail "${line#fail }" ;;
         *) if [ -n "$line" ]; then fail "through Caddy: $line"; fi ;;

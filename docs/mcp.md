@@ -150,11 +150,13 @@ Publish `PANOPTES_PUBLIC_URL`'s name and send everything under it to the public 
 
 ```caddyfile
 panoptes.example.test {
-	reverse_proxy panoptes:7268
+	reverse_proxy panoptes:7268 {
+		header_up X-Panoptes-Proxy-Secret {env.PANOPTES_PROXY_SECRET}
+	}
 }
 ```
 
-Caddy passes the request's `Host` on unchanged, which the public port needs, since it answers only that name. Keep the site that publishes the web app, if you have one, on another name, and keep it on your network or behind your VPN: it forwards to 7266, the hub's own port, which never belongs on the internet.
+Caddy passes the request's `Host` on unchanged, which the public port needs, since it answers only that name. The `header_up` line is for a hub with `PANOPTES_PROXY_SECRET` set, as sign-in through a proxy needs (see [docs/sign-in.md](sign-in.md#signing-in-through-a-proxy)): the hub then believes the address the proxy names only from a request that carries the secret, so the site publishing the public port must send it as well as the one publishing the web app, with the secret in Caddy's environment. Without that setting, leave the line out. `header_up` replaces any value a client sent. Keep the site that publishes the web app, if you have one, on another name, and keep it on your network or behind your VPN: it forwards to 7266, the hub's own port, which never belongs on the internet.
 
 If you would rather the proxy published only what the port serves, these are its paths, and nothing under them but what the list says:
 
@@ -268,7 +270,7 @@ Where the hub offers OAuth at the address you give, sign in through your browser
 pan login https://hub.example.test
 ```
 
-Give the address set as `PANOPTES_LAN_URL`, or `PANOPTES_PUBLIC_URL` if `pan` runs outside your network (see [Signing in through OAuth](#signing-in-through-oauth)). `pan` checks that the hub's documents name that very address, and refuses a hub that says it signs in as another. It then listens on a port of `127.0.0.1` that the system picks, prints the address of the hub's consent page and opens it in your browser; on a machine without one, open the printed address in a browser on the same machine. Sign in there if you are not signed in, choose what `pan` may do and allow it. Your browser brings the answer back to `pan`, which takes it only if it carries the `state` `pan` sent and names the hub it asked (RFC 9207), and exchanges the code with the verifier only it holds. The page then says you can close it. Nothing `pan` prints holds a code or a token.
+Give the address set as `PANOPTES_LAN_URL`, or `PANOPTES_PUBLIC_URL` if `pan` runs outside your network (see [Signing in through OAuth](#signing-in-through-oauth)). It must be `https://`, or an address of the machine `pan` runs on. `pan` checks that the hub's documents name that very address, and refuses a hub that says it signs in as another. It then listens on a port of `127.0.0.1` that the system picks, prints the address of the hub's consent page and opens it in your browser; on a machine without one, open the printed address in a browser on the same machine. Sign in there if you are not signed in, choose what `pan` may do and allow it. Your browser brings the answer back to `pan`. An answer without the `state` `pan` sent is not for this sign-in, from a page or another program that reached the port, and `pan` passes it over and keeps waiting; one with it must name the hub `pan` asked (RFC 9207), or `pan` stops. `pan` then exchanges the code with the verifier only it holds. If the hub's answer to the exchange is lost on the way, `pan` presents the code once more, which the hub takes for a replay and so ends the grant it made, and says to sign in again. The page then says you can close it. Nothing `pan` prints holds a code or a token.
 
 `pan` renews its access itself, an hour at a time, before a command needs it. Two commands renewing at once renew once: the second waits for the first and uses what it kept, since the hub ends the grant when one refresh token is used twice. Once the hub has ended the grant, because you revoked it, 90 days passed without a command, or it saw a refresh token used twice, `pan` says to sign in again and exits 3.
 
@@ -286,9 +288,11 @@ Either way, `pan` keeps what it was given in the system's keychain when `keyring
 
 ### Profiles
 
-A profile is one hub and its token. The first is called `default`; give `--profile` to sign in to another, such as `pan login https://other.example.test --token --profile lab`, and to use it, or set `PAN_PROFILE`. Without either, `pan` uses the first profile you made.
+A profile is one hub and what `pan` holds for it: a token you made, or the grant you allowed it. The first is called `default`; give `--profile` to sign in to another, such as `pan login https://other.example.test --token --profile lab`, and to use it, or set `PAN_PROFILE`. Without either, `pan` uses the first profile you made.
 
 For cron and CI, where nothing is signed in, set `PAN_TOKEN` to a token and `PAN_URL` to the hub's address. They stand in for a profile and nothing is written.
+
+What a profile holds is kept with the address it was issued by, and `pan` sends it, renews it and revokes it there and nowhere else, whatever the address is spelt like. `PAN_URL` without `PAN_TOKEN`, or a profile's address changed by hand, naming another address is refused before anything is sent, with exit 3: sign in at that address, or give a token there with `PAN_TOKEN` as well. Credentials an earlier `pan` kept without their address are bound to the profile's address, and kept with it at their next renewal.
 
 ### Commands
 

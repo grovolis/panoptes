@@ -139,9 +139,9 @@ async def test_login_on_a_terminal_asks_without_echoing(
     assert asked == ["Token: "]
 
 
-async def test_login_without_token_at_a_hub_offering_no_oauth_says_to_use_one(pan: Pan) -> None:
+async def test_login_without_token_at_a_plain_http_address_says_to_use_one(pan: Pan) -> None:
     ran = await pan("login", URL)
-    assert ran.code == 1
+    assert ran.code == 2
     assert "--token" in ran.err
 
 

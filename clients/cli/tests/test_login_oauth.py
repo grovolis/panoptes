@@ -4,6 +4,7 @@ them under the profile's lock, and says to sign in again once the hub has ended 
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from pan.errors import PanError
 from pan.profiles import Credentials
 from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
+from panoptes.auth.grants import Scope
 from panoptes.config import Settings, load_settings
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import grants, mcp_audit
@@ -84,6 +86,9 @@ class Browser:
         self.opened: list[str] = []
         self.sent: dict[str, str] = {}
         self.page: httpx.Response | None = None
+        # Whether the hub's own answer follows the changed one, as a second request.
+        self.then_untouched = False
+        self.pages: list[httpx.Response] = []
 
     async def __call__(self, address: str) -> None:
         self.opened.append(address)
@@ -113,6 +118,9 @@ class Browser:
         changed = urlunsplit(redirect._replace(query=urlencode(self.tamper(dict(given)))))
         async with httpx.AsyncClient() as real:
             self.page = await real.get(changed)
+            if self.then_untouched:
+                self.pages.append(self.page)
+                self.page = await real.get(urlunsplit(redirect))
 
 
 @pytest.fixture
@@ -191,8 +199,6 @@ async def test_pan_refuses_a_hub_that_signs_in_as_another_address(
 @pytest.mark.parametrize(
     "tamper",
     [
-        pytest.param(lambda given: given | {"state": "another-sign-in"}, id="another state"),
-        pytest.param(lambda given: {k: v for k, v in given.items() if k != "state"}, id="no state"),
         pytest.param(lambda given: {k: v for k, v in given.items() if k != "iss"}, id="no iss"),
         pytest.param(lambda given: given | {"iss": "https://other.example.test"}, id="another iss"),
     ],
@@ -211,6 +217,52 @@ async def test_pan_takes_only_an_answer_for_its_own_sign_in_from_this_hub(
     # The code was never exchanged, so the hub made no grant.
     assert await oauth_grants(hub.engine) == []
     assert browser.page is not None and browser.page.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        pytest.param(lambda given: given | {"state": "another-sign-in"}, id="another state"),
+        pytest.param(lambda given: {k: v for k, v in given.items() if k != "state"}, id="no state"),
+        pytest.param(
+            lambda given: given | {"state": given["state"] + "x", "iss": "x"}, id="near state"
+        ),
+    ],
+)
+async def test_pan_passes_over_an_answer_for_another_sign_in_and_waits_for_its_own(
+    hub: Hub,
+    pan: Pan,
+    browser: Browser,
+    tamper: Callable[[dict[str, str]], dict[str, str]],
+) -> None:
+    # Any page or local program can reach the port; what it sends cannot end the sign-in.
+    browser.tamper = tamper
+    browser.then_untouched = True
+    ran = await pan("login", HUB)
+    assert ran.code == 0, ran.err
+    (passed_over,) = browser.pages
+    assert passed_over.status_code == 404
+    assert browser.page is not None and browser.page.status_code == 200
+
+
+async def test_an_idle_connection_to_the_callback_holds_nothing_up(
+    hub: Hub, pan: Pan, account: Owner
+) -> None:
+    held: list[asyncio.StreamWriter] = []
+
+    async def idle_first(address: str) -> None:
+        port = urlsplit(parse_qs(urlsplit(address).query)["redirect_uri"][0]).port
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET /callback?state=")
+        held.append(writer)
+        await Browser(hub, account)(address)
+
+    pan.browse = idle_first
+    started = time.monotonic()
+    ran = await pan("login", HUB)
+    assert ran.code == 0, ran.err
+    assert time.monotonic() - started < 2
+    held[0].close()
 
 
 async def test_pan_says_so_when_the_owner_denies_it(hub: Hub, pan: Pan, browser: Browser) -> None:
@@ -304,6 +356,10 @@ def test_pans_published_document_is_the_one_the_hub_knows() -> None:
     assert document["token_endpoint_auth_method"] == "none"  # noqa: S105  (a method's name)
     assert document["grant_types"] == ["authorization_code", "refresh_token"]
     assert known.accepts("http://127.0.0.1:49152/callback")
+    assert document["scope"] == oauth.SCOPES
+    assert document["response_types"] == ["code"]
+    # pan listens on the address by number alone, so the hub sends it nowhere else.
+    assert not known.accepts("http://localhost:49152/callback")
 
 
 def documents(server: dict[str, Any], resource: dict[str, Any]) -> httpx2.MockTransport:
@@ -400,3 +456,281 @@ async def test_pan_stops_waiting_when_no_answer_comes(hub: Hub) -> None:
     assert refused.value.exit_code == 3
     assert refused.value.message == oauth.NO_ANSWER
     assert said and "/oauth/authorize?" in said[0]
+
+
+# The address credentials belong to
+
+
+class Recording(httpx2.AsyncBaseTransport):
+    """pan's transport, noting the address of every request it sends."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.sent: list[str] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        self.sent.append(f"{request.url.scheme}://{request.url.host}{request.url.path}")
+        return await self.inner.handle_async_request(request)
+
+
+def recording(pan: Pan) -> Recording:
+    watched = Recording(pan.transport)
+    pan.transport = watched
+    return watched
+
+
+def set_address(pan: Pan, address: str, profile: str = "default") -> None:
+    path = pan.config_dir / "config.json"
+    config = json.loads(path.read_text())
+    config["profiles"][profile]["url"] = address
+    path.write_text(json.dumps(config))
+
+
+def stored_blob(pan: Pan, profile: str = "default") -> dict[str, Any]:
+    text = pan.vault.read(profile)
+    assert text is not None
+    found: dict[str, Any] = json.loads(text)
+    return found
+
+
+async def token_login(hub: Hub, pan: Pan) -> Any:
+    token = await hub.token(Scope.READ)
+    return await pan("login", HUB, "--token", stdin=token + "\n")
+
+
+async def signed_in(hub: Hub, pan: Pan, how: str) -> None:
+    if how == "oauth":
+        assert (await pan("login", HUB)).code == 0
+    else:
+        token = await hub.token(Scope.READ)
+        assert (await pan("login", HUB, "--token", stdin=token + "\n")).code == 0
+
+
+@pytest.mark.parametrize("how", ["oauth", "token"])
+async def test_credentials_are_never_sent_to_another_pan_url(
+    hub: Hub, pan: Pan, browser: Browser, how: str
+) -> None:
+    await signed_in(hub, pan, how)
+    if how == "oauth":
+        # Due, so that a pan that renewed first would post the refresh token there.
+        old = kept(pan)
+        pan.vault.write(
+            "default",
+            Credentials(old.token, old.refresh_token, expires_ms=0, origin=HUB).dumps(),
+        )
+    watched = recording(pan)
+    pan.env["PAN_URL"] = "https://elsewhere.example.test"
+    for argv in (["status"], ["mcp"]):
+        ran = await pan(*argv)
+        assert ran.code == 3
+        assert "PAN_TOKEN" in ran.err and "elsewhere.example.test" in ran.err
+    assert watched.sent == []
+
+
+@pytest.mark.parametrize("how", ["oauth", "token"])
+async def test_credentials_are_never_sent_to_an_address_changed_beside_them(
+    hub: Hub, pan: Pan, browser: Browser, how: str
+) -> None:
+    await signed_in(hub, pan, how)
+    set_address(pan, "https://elsewhere.example.test")
+    watched = recording(pan)
+    assert (await pan("status")).code == 3
+    assert watched.sent == []
+
+
+async def test_the_same_address_in_another_spelling_is_the_same(
+    hub: Hub, pan: Pan, browser: Browser
+) -> None:
+    await signed_in(hub, pan, "oauth")
+    pan.env["PAN_URL"] = "HTTPS://Hub.Example.Test:443"
+    assert (await pan("status")).code == 0
+
+
+async def test_pan_token_goes_where_pan_url_says(hub: Hub, pan: Pan, browser: Browser) -> None:
+    await signed_in(hub, pan, "oauth")
+    watched = recording(pan)
+    pan.env.update(
+        {"PAN_TOKEN": await hub.token(Scope.READ), "PAN_URL": "https://other.example.test"}
+    )
+    assert (await pan("status")).code == 0
+    assert all(sent.startswith("https://other.example.test/") for sent in watched.sent)
+
+
+async def test_a_renewal_goes_to_the_credentials_own_address_and_keeps_it(
+    hub: Hub, pan: Pan, browser: Browser
+) -> None:
+    await signed_in(hub, pan, "oauth")
+    old = kept(pan)
+    pan.vault.write(
+        "default", Credentials(old.token, old.refresh_token, expires_ms=0, origin=HUB).dumps()
+    )
+    watched = recording(pan)
+    assert (await pan("status")).code == 0
+    assert f"{HUB}/oauth/token" in watched.sent
+    assert all(sent.startswith(f"{HUB}/") for sent in watched.sent)
+    assert stored_blob(pan)["origin"] == HUB
+
+
+@pytest.mark.parametrize("how", ["oauth", "token"])
+async def test_logout_revokes_only_where_the_credentials_came_from(
+    hub: Hub, pan: Pan, browser: Browser, how: str
+) -> None:
+    await signed_in(hub, pan, how)
+    set_address(pan, "https://elsewhere.example.test")
+    watched = recording(pan)
+    ran = await pan("logout")
+    assert ran.code == 0
+    assert watched.sent and all(sent.startswith(f"{HUB}/") for sent in watched.sent)
+    async with hub.engine.connect() as conn:
+        ended = await conn.execute(sa.select(grants.c.revoked_ms))
+        assert all(row.revoked_ms is not None for row in ended)
+
+
+async def test_credentials_kept_before_their_address_was_are_bound_to_it(
+    hub: Hub, pan: Pan, browser: Browser
+) -> None:
+    await signed_in(hub, pan, "oauth")
+    old = kept(pan)
+    # As an earlier pan kept them: no address of their own, and due.
+    legacy = {"token": old.token, "refresh_token": old.refresh_token, "expires_ms": 0}
+    pan.vault.write("default", json.dumps(legacy))
+    watched = recording(pan)
+    assert (await pan("status")).code == 0
+    assert all(sent.startswith(f"{HUB}/") for sent in watched.sent)
+    # Written again with the address they were bound to.
+    assert stored_blob(pan)["origin"] == HUB
+
+
+async def test_credentials_kept_without_any_address_are_not_sent(hub: Hub, pan: Pan) -> None:
+    token = await hub.token(Scope.READ)
+    pan.vault.write("default", json.dumps({"token": token}))
+    pan.env["PAN_URL"] = HUB
+    watched = recording(pan)
+    ran = await pan("status")
+    assert ran.code == 3 and "pan login" in ran.err
+    assert watched.sent == []
+
+
+@pytest.mark.parametrize("how", ["oauth", "token"])
+async def test_signing_in_keeps_the_address_with_the_credentials_first(
+    hub: Hub, pan: Pan, browser: Browser, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await signed_in(hub, pan, how)
+    assert stored_blob(pan)["origin"] == HUB
+    # Signing in elsewhere is cut short after the credentials are kept and before the address
+    # is: the new credentials are then refused at the old address, never sent there.
+    set_address(pan, "https://old.example.test")
+
+    from pan.profiles import Profiles
+
+    def stopped(self: Profiles, profile: str, url: str) -> None:
+        raise PanError("stopped", 5)
+
+    monkeypatch.setattr(Profiles, "set_url", stopped)
+    # A code of the next step, since the first sign-in spent this one.
+    hub.clock.advance(30_000)
+    assert (await pan("login", HUB) if how == "oauth" else await token_login(hub, pan)).code == 5
+    monkeypatch.undo()
+    watched = recording(pan)
+    assert (await pan("status")).code == 3
+    assert watched.sent == []
+
+
+async def test_pan_mcp_renews_its_access_in_the_middle_of_a_session(
+    hub: Hub, pan: Pan, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .test_stdio import through_pan
+
+    assert (await pan("login", HUB)).code == 0
+    before = kept(pan)
+    async with through_pan(pan) as local:
+        assert not (await local.call_tool("overview", {})).is_error
+        assert await audited(hub.engine, "oauth/refresh") == []
+        # Two hours on, by pan's clock: the access token it started with is due.
+        later = oauth.now_ms() + 2 * 3_600_000
+        monkeypatch.setattr(oauth, "now_ms", lambda: later)
+        assert not (await local.call_tool("overview", {})).is_error
+    assert await audited(hub.engine, "oauth/refresh") == [("ok", None)]
+    assert kept(pan).token != before.token
+
+
+async def test_a_grant_pan_cannot_use_is_ended_not_left_in_force(
+    hub: Hub, pan: Pan, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pan import hub as pan_hub
+
+    monkeypatch.setattr(pan_hub, "pan_version", lambda: "0.99.0")
+    ran = await pan("login", HUB)
+    assert ran.code == 1 and "upgrade" in ran.err
+    assert pan.vault.read("default") is None
+    (grant,) = await oauth_grants(hub.engine)
+    assert grant.revoked_ms is not None
+
+
+async def test_signing_in_again_ends_the_grant_it_replaces(
+    hub: Hub, pan: Pan, browser: Browser
+) -> None:
+    assert (await pan("login", HUB)).code == 0
+    hub.clock.advance(30_000)
+    ran = await pan("login", HUB)
+    assert ran.code == 0 and ran.err.count("Open this address") == 1
+    first, second = sorted(await oauth_grants(hub.engine), key=lambda g: g.id)
+    assert first.revoked_ms is not None and second.revoked_ms is None
+
+
+class LosingAnswer(httpx2.AsyncBaseTransport):
+    """Delivers the first exchange to the hub, then loses the hub's answer on the way back."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.exchanges = 0
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self.inner.handle_async_request(request)
+        if request.url.path == "/oauth/token":
+            self.exchanges += 1
+            if self.exchanges == 1:
+                raise httpx2.ReadError("the answer was lost")
+        return response
+
+
+async def test_a_lost_answer_to_the_exchange_leaves_no_grant_in_force(
+    hub: Hub, pan: Pan, browser: Browser
+) -> None:
+    losing = LosingAnswer(pan.transport)
+    pan.transport = losing
+    ran = await pan("login", HUB)
+    assert ran.code == 3 and "pan login" in ran.err
+    # The code presented once more, as a replay, ends the grant its lost answer carried.
+    assert losing.exchanges == 2
+    (grant,) = await oauth_grants(hub.engine)
+    assert grant.revoked_ms is not None
+    assert pan.vault.read("default") is None
+
+
+async def test_the_browser_sign_in_needs_https_or_this_machine(pan: Pan) -> None:
+    opened: list[str] = []
+
+    async def browse(address: str) -> None:
+        opened.append(address)
+
+    pan.browse = browse
+    pan.transport = documents(FITTING, RESOURCE)
+    ran = await pan("login", "http://hub.example.test:7266")
+    assert ran.code == 2 and "https" in ran.err
+    assert opened == []
+
+
+def test_a_wait_for_the_lock_outlasts_a_renewal() -> None:
+    from pan import profiles
+
+    worst = sum(
+        value or 0
+        for value in (
+            oauth.RENEWAL_TIMEOUT.connect,
+            oauth.RENEWAL_TIMEOUT.write,
+            oauth.RENEWAL_TIMEOUT.read,
+            oauth.RENEWAL_TIMEOUT.pool,
+        )
+    )
+    assert worst < profiles.LOCK_WAIT_S

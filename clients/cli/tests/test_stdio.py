@@ -68,7 +68,9 @@ async def through_pan(pan: Pan, *argv: str, mode: Mode = "legacy") -> AsyncItera
 
 @asynccontextmanager
 async def straight_to(hub: Hub, token: str) -> AsyncIterator[Session]:
-    async with connect(URL, token, transport=httpx2.ASGITransport(app=hub.app)) as session:
+    async with connect(
+        URL, token, origin=URL, transport=httpx2.ASGITransport(app=hub.app)
+    ) as session:
         yield session
 
 

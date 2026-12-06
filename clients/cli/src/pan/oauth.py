@@ -18,13 +18,14 @@ import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx2
 
 from pan.errors import AUTHENTICATION, REFUSED, UNREACHABLE, USAGE, PanError
+from pan.hub import origin_of
 from pan.profiles import Credentials
 from pan.render import clean
 
@@ -39,9 +40,14 @@ WAIT_S = 600.0
 # Renewed this long before it ends, so that an access token never ends half-way through a command.
 EARLY_MS = 60_000
 TIMEOUT = httpx2.Timeout(30.0)
+# A renewal runs under the profile's lock, which other pans wait on for `LOCK_WAIT_S`.
+RENEWAL_TIMEOUT = httpx2.Timeout(10.0)
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 # Far above any token's length; a token is visible ASCII, as a header value must be.
 _TOKEN_TEXT = re.compile(r"[!-~]{1,512}")
 _ERROR_CODE = re.compile(r"[a-z_]{1,64}")
+# How long one request to the callback may take, from connecting to the last header.
+_REQUEST_S = 10.0
 # A browser's request line and headers are far below this; anything longer is not a browser's.
 _MOST_LINE = 8_192
 _MOST_HEADERS = 100
@@ -73,6 +79,14 @@ DENIED = "The owner did not allow pan on the hub's consent page."
 REFUSED_BY_HUB = "The hub refused to sign pan in ({error}). Run pan login again."
 NO_ANSWER = "No answer reached pan's callback within ten minutes. Run pan login again."
 CODE_REFUSED = "The hub did not take the sign-in code. Run pan login again."
+LOST = (
+    "The hub's answer to the sign-in did not reach pan, so pan has asked the hub to end what it "
+    "made. Run pan login again."
+)
+UNBOUND = (
+    "pan holds credentials that name no hub, so it will not send them anywhere. Sign in again "
+    "with pan login."
+)
 ENDED = (
     "The hub has ended this sign-in: it was revoked, it expired, or its refresh token was used "
     "twice. Sign in again with pan login."
@@ -80,6 +94,7 @@ ENDED = (
 OPEN_THIS = "Open this address in a browser to let pan reach the hub:\n{address}\n"
 PAGE_DONE = "pan has the hub's answer. You can close this page and go back to the terminal."
 PAGE_REFUSED = "pan did not take this answer. The terminal says why."
+PAGE_NOT_THIS = "This answer is not for the sign-in pan is waiting for."
 
 
 @dataclass(frozen=True)
@@ -103,17 +118,6 @@ class Server:
     @property
     def revocation_endpoint(self) -> str:
         return f"{self.issuer}/oauth/revoke"
-
-
-def origin_of(url: str) -> str:
-    """`url` as an issuer is written: the scheme and host in lower case, no default port."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    default = {"http": 80, "https": 443}.get(parts.scheme)
-    port = "" if parts.port in (None, default) else f":{parts.port}"
-    return f"{parts.scheme.lower()}://{host}{port}"
 
 
 def _shown(text: object) -> str:
@@ -143,9 +147,18 @@ async def _document(http: httpx2.AsyncClient, address: str, url: str) -> dict[st
 async def discover(http: httpx2.AsyncClient, url: str) -> Server:
     """The hub at `url`'s authorisation server, which must be the hub itself at that very
     address, offering what pan needs: S256, and `iss` on every answer."""
-    if urlsplit(url).path:
+    parts = urlsplit(url)
+    if parts.path:
         raise PanError(
             "The hub signs in at its own address, without a path: give pan that address.", USAGE
+        )
+    if parts.scheme != "https" and parts.hostname not in _LOOPBACK:
+        # The hub offers OAuth only there too: over plain http elsewhere the code and tokens
+        # would cross the network in clear.
+        raise PanError(
+            "pan signs in through a browser only at an https:// address, or at one of this "
+            "machine's; use pan login URL --token for this one.",
+            USAGE,
         )
     expected = origin_of(url)
     server = await _document(http, f"{url}/.well-known/oauth-authorization-server", url)
@@ -179,8 +192,9 @@ def _challenge(verifier: str) -> str:
 class _Asked:
     server: Server
     redirect_uri: str
-    state: str
-    verifier: str
+    # Never in a representation, so that no traceback can show them.
+    state: str = field(repr=False)
+    verifier: str = field(repr=False)
 
     def address(self) -> str:
         query = {
@@ -197,14 +211,15 @@ class _Asked:
 
     def code_from(self, given: dict[str, list[str]]) -> str:
         """The code in the answer the browser brought, or the reason pan will not use it: the
-        `state` first, since an answer for another sign-in says nothing pan should read; then
-        `iss`, whether or not the answer is an error (RFC 9207)."""
+        `state` first, since an answer for another sign-in says nothing pan should read, and is
+        passed over while pan waits for its own; then `iss`, whether or not the answer is an
+        error (RFC 9207)."""
+        states = given.get("state", [])
+        if len(states) != 1 or not hmac.compare_digest(states[0].encode(), self.state.encode()):
+            raise _NotThisSignIn
         if any(len(values) != 1 for values in given.values()):
             raise PanError(NOT_YOURS, AUTHENTICATION)
         values = {key: found[0] for key, found in given.items()}
-        state = values.get("state", "")
-        if not hmac.compare_digest(state.encode(), self.state.encode()):
-            raise PanError(NOT_YOURS, AUTHENTICATION)
         if values.get("iss") != self.server.issuer:
             raise PanError(NOT_THE_HUB, AUTHENTICATION)
         error = values.get("error")
@@ -219,6 +234,10 @@ class _Asked:
         return code
 
 
+class _NotThisSignIn(Exception):
+    """An answer without this sign-in's `state`: any page or local program could send one."""
+
+
 class _Callback:
     """pan's side of the loopback redirect: the one answer it waits for, judged as it arrives
     so that the browser's page can say whether pan took it."""
@@ -229,43 +248,52 @@ class _Callback:
         self.answer: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
     async def __call__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        outcome: str | PanError | None = None
         try:
-            status, page = await self._handle(reader)
-            body = page.encode()
-            writer.write(
-                f"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n"
-                f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
-                "Connection: close\r\n\r\n".encode()
-                + body
-            )
-            await writer.drain()
+            # One deadline for the whole request, so that a connection left idle, or trickling a
+            # header at a time, cannot hold pan.
+            async with asyncio.timeout(_REQUEST_S):
+                status, page, outcome = await self._handle(reader)
+                body = page.encode()
+                writer.write(
+                    f"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                    f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
+                    "Connection: close\r\n\r\n".encode()
+                    + body
+                )
+                await writer.drain()
         except OSError, TimeoutError, asyncio.IncompleteReadError, ValueError:
             pass
         finally:
             writer.close()
-            with contextlib.suppress(OSError):
-                await writer.wait_closed()
+            # Only now, so that the page is written before pan stops listening; a browser that
+            # went away first does not make the answer it brought worth less.
+            if outcome is not None and not self.answer.done():
+                if isinstance(outcome, PanError):
+                    self.answer.set_exception(outcome)
+                else:
+                    self.answer.set_result(outcome)
 
-    async def _handle(self, reader: asyncio.StreamReader) -> tuple[str, str]:
-        line = await asyncio.wait_for(reader.readline(), 10)
+    async def _handle(self, reader: asyncio.StreamReader) -> tuple[str, str, str | PanError | None]:
+        line = await reader.readline()
         for _ in range(_MOST_HEADERS):
-            header = await asyncio.wait_for(reader.readline(), 10)
+            header = await reader.readline()
             if header in (b"\r\n", b"\n", b""):
                 break
         words = line.decode("ascii", errors="replace").split()
         target = urlsplit(words[1]) if len(words) == 3 else None
         # A browser's other requests, such as for an icon, are not the answer.
         if target is None or words[0] != "GET" or target.path != CALLBACK_PATH:
-            return "404 Not Found", "Not found."
+            return "404 Not Found", "Not found.", None
         if self.answer.done() or self.judge is None:
-            return "404 Not Found", "pan is not waiting for an answer."
+            return "404 Not Found", "pan is not waiting for an answer.", None
         try:
             code = self.judge(parse_qs(target.query, keep_blank_values=True))
+        except _NotThisSignIn:
+            return "404 Not Found", PAGE_NOT_THIS, None
         except PanError as refused:
-            self.answer.set_exception(refused)
-            return "400 Bad Request", PAGE_REFUSED
-        self.answer.set_result(code)
-        return "200 OK", PAGE_DONE
+            return "400 Bad Request", PAGE_REFUSED, refused
+        return "200 OK", PAGE_DONE, code
 
 
 @contextlib.asynccontextmanager
@@ -279,10 +307,12 @@ async def _listening() -> AsyncIterator[tuple[_Callback, int]]:
         yield callback, server.sockets[0].getsockname()[1]
     finally:
         server.close()
+        # Connections still open, idle or not, are dropped rather than waited for.
+        server.abort_clients()
         await server.wait_closed()
 
 
-def _issued(response: httpx2.Response, now_ms: int) -> Credentials | None:
+def _issued(response: httpx2.Response, now_ms: int, origin: str) -> Credentials | None:
     try:
         body = response.json()
     except ValueError:
@@ -304,7 +334,7 @@ def _issued(response: httpx2.Response, now_ms: int) -> Credentials | None:
         or not 0 < lifetime <= 86_400
     ):
         return None
-    return Credentials(access, refresh, expires_ms=now_ms + lifetime * 1000)
+    return Credentials(access, refresh, expires_ms=now_ms + lifetime * 1000, origin=origin)
 
 
 def _error_of(response: httpx2.Response) -> str | None:
@@ -353,8 +383,17 @@ async def sign_in(
             "code_verifier": verifier,
             "resource": server.resource,
         }
-        response = await _post(http, server.token_endpoint, form, url)
-        issued = _issued(response, now_ms())
+        try:
+            response = await http.post(server.token_endpoint, data=form)
+        except httpx2.HTTPError as error:
+            # The hub may have made a grant whose tokens never arrived. The same code presented
+            # once more is a replay, which ends that grant rather than leaving it unseen.
+            with contextlib.suppress(httpx2.HTTPError):
+                await http.post(server.token_endpoint, data=form)
+            raise PanError(LOST, AUTHENTICATION) from error
+        if response.status_code >= 500:
+            raise PanError(CODE_REFUSED, AUTHENTICATION)
+        issued = _issued(response, now_ms(), server.issuer)
         if issued is None:
             raise PanError(CODE_REFUSED, AUTHENTICATION)
         return server.issuer, issued
@@ -383,21 +422,29 @@ def due(credentials: Credentials) -> bool:
     )
 
 
+def _origin(credentials: Credentials) -> str:
+    if credentials.origin is None:
+        raise PanError(UNBOUND, AUTHENTICATION)
+    return credentials.origin
+
+
 async def refresh(
-    url: str, credentials: Credentials, *, transport: httpx2.AsyncBaseTransport | None = None
+    credentials: Credentials, *, transport: httpx2.AsyncBaseTransport | None = None
 ) -> Credentials:
-    """The next access and refresh token for `credentials`, which the hub rotates on each use.
-    Called under the profile's lock, so that two pans never present the same refresh token: the
-    hub takes a second use for a stolen copy and ends the grant."""
+    """The next access and refresh token for `credentials`, which the hub rotates on each use,
+    asked of the origin they were issued by and of no other. Called under the profile's lock, so
+    that two pans never present the same refresh token: the hub takes a second use for a stolen
+    copy and ends the grant."""
+    url = _origin(credentials)
     form = {
         "grant_type": "refresh_token",
         "refresh_token": str(credentials.refresh_token),
         "client_id": CLIENT_ID,
         "resource": f"{url}/mcp",
     }
-    async with httpx2.AsyncClient(transport=transport, timeout=TIMEOUT) as http:
+    async with httpx2.AsyncClient(transport=transport, timeout=RENEWAL_TIMEOUT) as http:
         response = await _post(http, f"{url}/oauth/token", form, url)
-    issued = _issued(response, now_ms())
+    issued = _issued(response, now_ms(), url)
     if issued is not None:
         return issued
     if response.status_code in (400, 401) and _error_of(response) in (
@@ -409,11 +456,15 @@ async def refresh(
 
 
 async def revoke(
-    url: str, credentials: Credentials, *, transport: httpx2.AsyncBaseTransport | None = None
+    credentials: Credentials, *, transport: httpx2.AsyncBaseTransport | None = None
 ) -> Literal["revoked", "failed"]:
-    """End the grant `credentials` belong to, by its refresh token, which lasts as long as the
-    grant does: the access token may have expired. The hub answers the same whether or not the
-    token was in force (RFC 7009), so a grant already ended counts as revoked."""
+    """End the grant `credentials` belong to, at the origin they were issued by, by its refresh
+    token, which lasts as long as the grant does: the access token may have expired. The hub
+    answers the same whether or not the token was in force (RFC 7009), so a grant already ended
+    counts as revoked."""
+    if credentials.origin is None:
+        return "failed"
+    url = credentials.origin
     form = {"token": str(credentials.refresh_token), "client_id": CLIENT_ID}
     try:
         async with httpx2.AsyncClient(transport=transport, timeout=TIMEOUT) as http:

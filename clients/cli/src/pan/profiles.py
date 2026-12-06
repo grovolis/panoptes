@@ -16,11 +16,12 @@ import sys
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 from pan.errors import AUTHENTICATION, REFUSED, UNEXPECTED, USAGE, PanError
+from pan.hub import origin_of
 
 # `pan.main` refuses to run on Windows, saying so, before anything here is used.
 if sys.platform != "win32":
@@ -32,21 +33,23 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 DEFAULT_PROFILE = "default"
 # The keychain's service, under which each profile's credentials are kept by its name.
 SERVICE = "panoptes-cli"
-# Another pan refreshing holds the lock for one request to the hub, so this is long enough for
-# that and short enough to say so rather than hang.
-LOCK_WAIT_S = 30.0
+# Another pan refreshing holds the lock for one request to the hub, which `oauth.RENEWAL_TIMEOUT`
+# bounds at 40 s in all, so this outlasts that and is short enough to say so rather than hang.
+LOCK_WAIT_S = 60.0
 _LOCK_POLL_S = 0.05
 
 
 @dataclass(frozen=True)
 class Credentials:
     """What pan presents to a hub: an owner-made token, or an access token with the refresh token
-    that renews it and when it expires."""
+    that renews it and when it expires; and the origin they were issued by, the only one pan ever
+    sends them to."""
 
     # Never in a representation, so that no traceback or log record can show them.
     token: str = field(repr=False)
     refresh_token: str | None = field(default=None, repr=False)
     expires_ms: int | None = None
+    origin: str | None = None
 
     def dumps(self) -> str:
         return json.dumps(asdict(self))
@@ -55,13 +58,20 @@ class Credentials:
     def loads(cls, text: str) -> Credentials | None:
         try:
             kept = json.loads(text)
-            return cls(
-                token=str(kept["token"]),
-                refresh_token=kept.get("refresh_token"),
-                expires_ms=kept.get("expires_ms"),
-            )
-        except ValueError, KeyError, TypeError:
+        except ValueError:
             return None
+        if not isinstance(kept, dict):
+            return None
+        token, refresh = kept.get("token"), kept.get("refresh_token")
+        expires, origin = kept.get("expires_ms"), kept.get("origin")
+        if (
+            not isinstance(token, str)
+            or not (refresh is None or isinstance(refresh, str))
+            or not (expires is None or (isinstance(expires, int) and not isinstance(expires, bool)))
+            or not (origin is None or isinstance(origin, str))
+        ):
+            return None
+        return cls(token, refresh, expires, None if origin is None else origin_of(origin))
 
 
 def checked_name(name: str) -> str:
@@ -331,8 +341,16 @@ class Profiles:
         return self.vault
 
     def credentials(self, profile: str) -> Credentials | None:
-        kept = self._vault_of(profile).read(profile)
-        return None if kept is None else Credentials.loads(kept)
+        """The profile's credentials, bound to their origin. Those an earlier pan kept without one
+        are bound to the profile's address, which they were checked against when kept, and are
+        written with it at their next renewal; without an address they are bound to nothing,
+        and pan never sends them."""
+        text = self._vault_of(profile).read(profile)
+        kept = None if text is None else Credentials.loads(text)
+        if kept is None or kept.origin is not None:
+            return kept
+        address = self.url(profile)
+        return kept if address is None else replace(kept, origin=origin_of(address))
 
     def _put(self, profile: str, credentials: Credentials) -> None:
         old = self._vault_of(profile)

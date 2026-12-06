@@ -58,8 +58,20 @@ SIGN_IN_AGAIN = (
     "The hub refused the token: it is not valid, or has expired or been revoked. Sign in again "
     "with pan login."
 )
+ELSEWHERE = "pan sends a token only to the address it was issued by."
 # A token, or what gives the token to present now, which may renew it first.
 type Token = str | Callable[[], Awaitable[str]]
+
+
+def origin_of(url: str) -> str:
+    """`url` as an issuer is written: the scheme and host in lower case, no default port."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    default = {"http": 80, "https": 443}.get(parts.scheme)
+    port = "" if parts.port in (None, default) else f":{parts.port}"
+    return f"{parts.scheme.lower()}://{host}{port}"
 
 
 def pan_version() -> str:
@@ -258,14 +270,18 @@ class _Statuses:
 
 class _Bearer(httpx2.Auth):
     """The token on every request, asked for each time, so that a long `pan mcp` session
-    presents a renewed access token once the one it started with is due."""
+    presents a renewed access token once the one it started with is due; and only to the origin
+    it belongs to, whatever the request was addressed to."""
 
-    def __init__(self, token: Token) -> None:
+    def __init__(self, token: Token, origin: str) -> None:
         self._token = token
+        self._origin = origin
 
     async def async_auth_flow(
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        if origin_of(str(request.url)) != self._origin:
+            raise PanError(ELSEWHERE, AUTHENTICATION)
         token = self._token if isinstance(self._token, str) else await self._token()
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
@@ -273,15 +289,20 @@ class _Bearer(httpx2.Auth):
 
 @contextlib.asynccontextmanager
 async def connect(
-    url: str, token: Token, *, transport: httpx2.AsyncBaseTransport | None = None
+    url: str,
+    token: Token,
+    *,
+    origin: str,
+    transport: httpx2.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[Session]:
     """A session with the hub at `url`, once it has said it is a Panoptes hub of a version pan
-    can talk to: nothing is called before that."""
+    can talk to: nothing is called before that. `token` is sent only to `origin`, the one it
+    was issued by."""
     statuses = _Statuses()
     with _translated(url, statuses) as connected:
         async with httpx2.AsyncClient(
             transport=transport,
-            auth=_Bearer(token),
+            auth=_Bearer(token, origin),
             timeout=TIMEOUT,
             event_hooks={"response": [statuses]},
         ) as http:
