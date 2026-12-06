@@ -259,13 +259,18 @@ async def test_a_second_ctrl_c_forces_both(unused_tcp_port_factory: Callable[[],
     assert forced == [True, True]
 
 
+def listening(port: int) -> socket.socket:
+    """The port taken as another server takes it. Listening, since Linux lets two sockets that
+    reuse addresses bind one port while neither listens."""
+    taken = bind_port("127.0.0.1", port, "X")
+    taken.listen()
+    return taken
+
+
 def test_a_taken_public_port_is_refused_naming_its_setting(
     unused_tcp_port: int,
 ) -> None:
-    with (
-        bind_port("127.0.0.1", unused_tcp_port, "PANOPTES_PUBLIC_PORT"),
-        pytest.raises(StartupError) as error,
-    ):
+    with listening(unused_tcp_port), pytest.raises(StartupError) as error:
         bind_port("127.0.0.1", unused_tcp_port, "PANOPTES_PUBLIC_PORT")
     assert str(error.value) == (
         f"Port {unused_tcp_port} is already in use. Set PANOPTES_PUBLIC_PORT to a free port."
@@ -315,7 +320,7 @@ def test_a_taken_public_port_stops_the_hub_before_it_touches_the_database(
 ) -> None:
     data_dir, public_port = hub_env
     monkeypatch.setattr("panoptes.serving.run_both", lambda *args: None)
-    with bind_port("127.0.0.1", public_port, "PANOPTES_PUBLIC_PORT"):
+    with listening(public_port):
         assert main(["hub"]) == 1
     assert "Set PANOPTES_PUBLIC_PORT to a free port." in capsys.readouterr().err
     assert not (data_dir / "panoptes.db").exists()
