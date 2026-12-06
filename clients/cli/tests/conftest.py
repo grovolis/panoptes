@@ -66,6 +66,8 @@ class Pan:
     transport: httpx2.AsyncBaseTransport
     vault: Vault
     env: dict[str, str] = field(default_factory=dict)
+    # Off, pan picks the vault as it does when run, through `default_vault`.
+    chooses_vault: bool = True
 
     async def __call__(self, *argv: str, stdin: str = "", tty: bool = False) -> Ran:
         out, err = io.StringIO(), io.StringIO()
@@ -78,7 +80,7 @@ class Pan:
                 stderr=err,
                 env=self.env,
                 config_dir=self.config_dir,
-                vault=self.vault,
+                vault=self.vault if self.chooses_vault else None,
                 transport=self.transport,
             ),
         )

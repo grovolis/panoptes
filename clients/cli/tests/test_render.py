@@ -38,11 +38,6 @@ def test_cleaned_reaches_keys_and_nested_values() -> None:
     }
 
 
-def test_a_long_cell_is_cut() -> None:
-    shown = render.table(["A"], [["x" * 100]])
-    assert shown.splitlines()[1] == "x" * (render.CELL - 1) + "…"
-
-
 def test_when_is_dash_for_no_time() -> None:
     assert render.when(None) == "-"
 
@@ -185,3 +180,38 @@ def test_an_overview_shows_what_needs_attention_and_the_hosts() -> None:
     )
     shown = render.overview(overview)
     assert "hard_rule" in shown and "db down" in shown and "attention" in shown
+
+
+def test_the_last_column_is_never_cut() -> None:
+    line = "ERROR " + "x" * 400
+    shown = render.table(["A", "LINE"], [["y" * 100, line]])
+    assert line in shown
+    assert "y" * (render.CELL - 1) + "…" in shown
+
+
+def test_an_assessment_shows_its_verdict() -> None:
+    preview = models.AssessmentPreview(
+        issue_id=9,
+        severity="alert",
+        model_severity="digest",
+        action="fix",
+        untrusted=models.PreviewText(
+            summary="The disk is full." + "\x1b[2J",
+            cause="Logs were never rotated.",
+            next_step="Rotate the logs.",
+            action_reason="It will fill again.",
+            topic="disk",
+        ),
+    )
+    shown = render.assessment(preview)
+    for said in (
+        "alert",
+        "digest",
+        "fix",
+        "The disk is full.",
+        "Logs were never rotated.",
+        "Rotate the logs.",
+        "It will fill again.",
+    ):
+        assert said in shown
+    assert "\x1b" not in shown

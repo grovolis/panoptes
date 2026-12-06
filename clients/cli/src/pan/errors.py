@@ -9,6 +9,8 @@ REFUSED: Final = 1
 USAGE: Final = 2
 AUTHENTICATION: Final = 3
 UNREACHABLE: Final = 4
+# pan itself failed, or this machine kept it from working: a script can tell it from a refusal.
+UNEXPECTED: Final = 5
 
 # The hub's refusal codes, by the exit code each ends pan with.
 _BY_CODE: Final = {"invalid": USAGE}

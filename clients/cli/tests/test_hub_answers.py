@@ -202,3 +202,63 @@ def test_a_version_pan_cannot_read_is_refused() -> None:
     said = pan_hub.compatible("dev", "0.1.0")
     assert said is not None and "cannot tell" in said
     assert pan_hub.compatible("0.1.0rc2", "0.1.3") is None
+
+
+async def test_assess_shows_the_previews_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pan_hub, "pan_version", lambda: "0.1.0")
+    preview = {
+        "issue_id": 9,
+        "severity": "alert",
+        "untrusted": {"origin": "model", "summary": "The disk is full.", "cause": "No rotation."},
+    }
+    async with standing_in(StandIn("0.1.0", preview)) as transport:
+        ran = await pan_for(tmp_path, transport)("assess", "9")
+    assert ran.code == 0, ran.err
+    assert "The disk is full." in ran.out and "No rotation." in ran.out
+
+
+async def test_a_long_log_line_is_shown_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pan_hub, "pan_version", lambda: "0.1.0")
+    text = "2027-01-15T10:00:00Z ERROR " + "connection reset by peer; " * 30
+    logs = {
+        "stream_id": 1,
+        "host_id": 1,
+        "from_ms": 1_800_000_000_000,
+        "to_ms": 1_800_000_000_000,
+        "matched": 1,
+        "lines": [
+            {
+                "pattern": "pattern-0000abcd",
+                "count": 1,
+                "first_ms": 1_800_000_000_000,
+                "last_ms": 1_800_000_000_000,
+                "became": "new",
+                "untrusted": {"text": text},
+            }
+        ],
+    }
+    async with standing_in(StandIn("0.1.0", logs)) as transport:
+        ran = await pan_for(tmp_path, transport)("logs", "1")
+    assert ran.code == 0, ran.err
+    assert text.strip() in ran.out
+
+
+async def test_doctor_exits_1_when_a_check_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pan_hub, "pan_version", lambda: "0.1.0")
+    doctor = {
+        "ok": False,
+        "failed": 1,
+        "warned": 0,
+        "checked_ms": 1_800_000_000_000,
+        "checks": [{"status": "fail", "untrusted": {"name": "Docker", "summary": "Unreachable."}}],
+    }
+    async with standing_in(StandIn("0.1.0", doctor)) as transport:
+        ran = await pan_for(tmp_path, transport)("doctor")
+    assert ran.code == 1
+    assert "Docker" in ran.out and "Unreachable." in ran.out

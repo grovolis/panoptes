@@ -150,10 +150,12 @@ def resource_command[R: models.Result](
     shown: Callable[[R], str],
 ) -> Command:
     async def run(session: Session, args: Namespace, output: Output) -> int:
-        structured = await session.read(uri(args))
-        result = parsed(model, structured)
+        answer = await session.read(uri(args))
+        if answer.refusal is not None:
+            return refused(output, answer, answer.refusal)
+        result = parsed(model, answer.structured)
         if output.as_json:
-            output.json(structured)
+            output.json(answer.structured)
         else:
             output.say(shown(result))
             output.say(clean(result.summary()))
@@ -426,7 +428,7 @@ TABLE: tuple[Command, ...] = (
         _issue_id,
         _issue_arguments,
         models.AssessmentPreview,
-        render.nothing,
+        render.assessment,
     ),
     tool_command(
         "propose",

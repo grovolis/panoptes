@@ -165,3 +165,35 @@ def test_pan_reads_its_configuration_from_the_users_directory(
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert Io.of_process().config_dir == tmp_path / "pan"
+
+
+async def test_logout_warns_when_the_hub_says_401_without_ending_the_token(
+    hub: Hub, pan: Pan
+) -> None:
+    await pan.signed_in(await hub.token(Scope.READ))
+
+    class NoTokenSeen(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(401, headers={"www-authenticate": "Bearer"})
+
+    pan.transport = NoTokenSeen()
+    ran = await pan("logout")
+    assert ran.code == 0
+    assert "Access page" in ran.err
+
+
+async def test_signing_in_again_revokes_the_token_it_replaces(hub: Hub, pan: Pan) -> None:
+    first, second = await hub.token(Scope.READ), await hub.token(Scope.READ)
+    await pan.signed_in(first)
+    await pan.signed_in(second)
+    async with hub.engine.connect() as conn:
+        ended = (
+            (await conn.execute(sa.select(grants.c.revoked_ms).order_by(grants.c.id)))
+            .scalars()
+            .all()
+        )
+    assert [value is not None for value in ended] == [True, False]
+    # The same token again replaces nothing.
+    await pan.signed_in(second)
+    pan.env.update({"PAN_TOKEN": second, "PAN_URL": URL})
+    assert (await pan("status")).code == 0

@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field, StringConstraints
 from panoptes.api.auth import Code, Confirmation, PasskeyAnswer, Password, confirm_owner, session_of
 from panoptes.api.params import path_id
 from panoptes.auth.grants import Scope
-from panoptes.mcp.audit import audit
-from panoptes.store.audit import recent
+from panoptes.mcp.audit import READS
+from panoptes.store.audit import Entry, recent, record
 from panoptes.store.grants import (
     MAX_NAME,
     Grant,
@@ -176,6 +176,20 @@ async def revoke_own_grant(request: Request) -> Response:
     state = request.app.state
     now_ms: int = state.clock()
     async with revoking(state.engine, state.data_dir) as (conn, rotation):
-        await revoke(conn, grant.id, now_ms, rotation=rotation)
-    await audit(state.engine, grant=grant, tool=REVOKE_IN_AUDIT, outcome="ok", now_ms=now_ms)
+        # Recorded with the revocation it records, and only when this call ended the grant: one
+        # that raced it to the end leaves no row claiming this call did.
+        if await revoke(conn, grant.id, now_ms, rotation=rotation):
+            await record(
+                conn,
+                Entry(
+                    grant_id=grant.id,
+                    tool=REVOKE_IN_AUDIT,
+                    target=None,
+                    result_bytes=None,
+                    outcome="ok",
+                    error_code=None,
+                    at_ms=now_ms,
+                ),
+                reads=READS,
+            )
     return Response(status_code=204)

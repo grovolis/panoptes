@@ -9,22 +9,26 @@ two pans refreshing at once refresh once: the second waits, then finds the first
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from pan.errors import AUTHENTICATION, USAGE, PanError
+from pan.errors import AUTHENTICATION, REFUSED, UNEXPECTED, USAGE, PanError
 
-# Lower case and digits first, so that a name is also a file's name on every system, and cannot
-# be `.`, `..` or hidden.
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+# `pan.main` refuses to run on Windows, saying so, before anything here is used.
+if sys.platform != "win32":
+    import fcntl
+
+# Lower case only, so that two names never share a file where case is not told apart, and a
+# letter or digit first, so that a name cannot be `.`, `..` or hidden.
+_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 DEFAULT_PROFILE = "default"
 # The keychain's service, under which each profile's credentials are kept by its name.
 SERVICE = "panoptes-cli"
@@ -39,8 +43,9 @@ class Credentials:
     """What pan presents to a hub: an owner-made token, or an access token with the refresh token
     that renews it and when it expires."""
 
-    token: str
-    refresh_token: str | None = None
+    # Never in a representation, so that no traceback or log record can show them.
+    token: str = field(repr=False)
+    refresh_token: str | None = field(default=None, repr=False)
     expires_ms: int | None = None
 
     def dumps(self) -> str:
@@ -62,8 +67,8 @@ class Credentials:
 def checked_name(name: str) -> str:
     if not _NAME.fullmatch(name) or not name.isascii():
         raise PanError(
-            "A profile's name is 1 to 64 letters, digits, dots, dashes and underscores, starting "
-            "with a letter or a digit.",
+            "A profile's name is 1 to 64 lower-case letters, digits, dots, dashes and "
+            "underscores, starting with a letter or a digit.",
             USAGE,
         )
     return name
@@ -77,9 +82,29 @@ def chosen_profile(flag: str | None, env: Mapping[str, str], default: str | None
     return checked_name(default or DEFAULT_PROFILE)
 
 
+@contextlib.contextmanager
+def _local(path: Path) -> Iterator[None]:
+    """A failure of this machine's files as pan's sentence, naming where it was."""
+    try:
+        yield
+    except OSError as error:
+        reason = error.strerror or error.__class__.__name__
+        raise PanError(f"pan could not use {path}: {reason}.", UNEXPECTED) from error
+
+
 def _write_whole(path: Path, text: str) -> None:
-    """`text` in `path`, readable by the user alone, replacing what was there in one rename."""
+    """`text` in `path`, readable by the user alone, replacing what was there in one rename. It
+    is called under the lock for that file, so a file staged beside it can only be left over from
+    a pan that stopped half-way, and is swept."""
+    with _local(path):
+        _write(path, text)
+
+
+def _write(path: Path, text: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for left in path.parent.glob(f".{path.name}.*"):
+        with contextlib.suppress(FileNotFoundError):
+            left.unlink()
     descriptor, staged = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         # mkstemp makes it 0600 already, so nothing else can open it while it is written.
@@ -119,22 +144,27 @@ class FileVault:
         return self.directory / f"{checked_name(profile)}.json"
 
     def read(self, profile: str) -> str | None:
-        try:
-            return self._path(profile).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return None
+        path = self._path(profile)
+        with _local(path):
+            try:
+                return path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return None
 
     def write(self, profile: str, secret: str) -> None:
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # mkdir leaves a directory made earlier, under another umask, as it was.
-        self.directory.chmod(0o700)
+        with _local(self.directory):
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # mkdir leaves a directory made earlier, under another umask, as it was.
+            self.directory.chmod(0o700)
         _write_whole(self._path(profile), secret)
 
     def delete(self, profile: str) -> bool:
-        try:
-            self._path(profile).unlink()
-        except FileNotFoundError:
-            return False
+        path = self._path(profile)
+        with _local(path):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return False
         return True
 
 
@@ -147,20 +177,40 @@ class KeyringVault:
         self.backend = backend
 
     def read(self, profile: str) -> str | None:
-        found: str | None = self.backend.get_password(SERVICE, profile)
+        with _keychain():
+            found: str | None = self.backend.get_password(SERVICE, profile)
         return found
 
     def write(self, profile: str, secret: str) -> None:
-        self.backend.set_password(SERVICE, profile, secret)
+        with _keychain():
+            self.backend.set_password(SERVICE, profile, secret)
 
     def delete(self, profile: str) -> bool:
         from keyring.errors import PasswordDeleteError
 
-        try:
-            self.backend.delete_password(SERVICE, profile)
-        except PasswordDeleteError:
-            return False
+        with _keychain():
+            try:
+                self.backend.delete_password(SERVICE, profile)
+            except PasswordDeleteError:
+                return False
         return True
+
+
+@contextlib.contextmanager
+def _keychain() -> Iterator[None]:
+    from keyring.errors import KeyringError, PasswordDeleteError
+
+    try:
+        yield
+    except PasswordDeleteError:
+        raise
+    except (KeyringError, OSError) as error:
+        # The backend's own message may hold anything; its kind is enough to look it up.
+        raise PanError(
+            f"pan could not use the system's keychain ({error.__class__.__name__}). Unlock it, "
+            "or uninstall keyring to keep credentials in a file only you can read.",
+            UNEXPECTED,
+        ) from error
 
 
 def default_vault(config_dir: Path, backend: Any = None) -> Vault:
@@ -180,20 +230,31 @@ def default_vault(config_dir: Path, backend: Any = None) -> Vault:
 
 
 class Profiles:
-    def __init__(self, config_dir: Path, vault: Vault) -> None:
+    def __init__(self, config_dir: Path, vault: Vault | Callable[[], Vault]) -> None:
+        """`vault` is where new credentials go, or what finds it when it is first needed, so that
+        a command that needs no stored credentials never opens the keychain."""
         self.config_dir = config_dir
-        self.vault = vault
+        self._vault = vault
         self.files = (
             vault if isinstance(vault, FileVault) else FileVault(config_dir / "credentials")
         )
 
+    @property
+    def vault(self) -> Vault:
+        if callable(self._vault):
+            self._vault = self._vault()
+        return self._vault
+
     # --- the addresses, in config.json ---
 
     def _config(self) -> dict[str, Any]:
+        path = self.config_dir / "config.json"
         try:
-            kept = json.loads((self.config_dir / "config.json").read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {"profiles": {}}
+            with _local(path):
+                try:
+                    kept = json.loads(path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    return {"profiles": {}}
         except ValueError as error:
             raise PanError(
                 f"{self.config_dir / 'config.json'} is not valid JSON.", USAGE
@@ -202,8 +263,31 @@ class Profiles:
             return {"profiles": {}}
         return kept
 
-    def _save(self, config: Mapping[str, Any]) -> None:
-        _write_whole(self.config_dir / "config.json", json.dumps(config, indent=2) + "\n")
+    def _update(self, change: Callable[[dict[str, Any]], None]) -> None:
+        """Change config.json under its own lock, so that two pans changing different profiles
+        keep both changes, and leave it untouched when nothing changed."""
+        with self._config_locked():
+            config = self._config()
+            before = json.dumps(config, sort_keys=True)
+            change(config)
+            if json.dumps(config, sort_keys=True) != before:
+                _write_whole(self.config_dir / "config.json", json.dumps(config, indent=2) + "\n")
+
+    @contextlib.contextmanager
+    def _config_locked(self) -> Iterator[None]:
+        locks = self.config_dir / "locks"
+        with _local(locks):
+            locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor = os.open(locks / "config.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            # Held only while a small file is read and written, so waiting is brief.
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
 
     def default(self) -> str | None:
         name = self._config().get("default")
@@ -218,26 +302,33 @@ class Profiles:
         return url if isinstance(url, str) else None
 
     def set_url(self, profile: str, url: str) -> None:
-        config = self._config()
-        config["profiles"].setdefault(profile, {})["url"] = url
-        config.setdefault("default", profile)
-        self._save(config)
+        def change(config: dict[str, Any]) -> None:
+            config["profiles"].setdefault(profile, {})["url"] = url
+            config.setdefault("default", profile)
+
+        self._update(change)
 
     def _set_vault(self, profile: str, kind: str | None) -> None:
-        config = self._config()
-        entry = config["profiles"].setdefault(profile, {})
-        if kind is None:
-            entry.pop("vault", None)
-        else:
-            entry["vault"] = kind
-        self._save(config)
+        def change(config: dict[str, Any]) -> None:
+            entry = config["profiles"].setdefault(profile, {})
+            if kind is None:
+                entry.pop("vault", None)
+            else:
+                entry["vault"] = kind
+
+        self._update(change)
 
     # --- the credentials ---
 
     def _vault_of(self, profile: str) -> Vault:
         # Where they were put, which may not be where new ones would go.
         kind = self._entry(profile).get("vault")
-        return self.files if kind == FileVault.kind else self.vault
+        if kind == FileVault.kind or (kind is None and isinstance(self._vault, FileVault)):
+            return self.files
+        if kind is None:
+            # Nothing was ever kept for it: there is nothing to read, so no keychain to open.
+            return self.files
+        return self.vault
 
     def credentials(self, profile: str) -> Credentials | None:
         kept = self._vault_of(profile).read(profile)
@@ -286,8 +377,11 @@ class Profiles:
     async def locked(self, profile: str) -> AsyncIterator[None]:
         """The profile's lock, held across processes, while its credentials are rewritten."""
         locks = self.config_dir / "locks"
-        locks.mkdir(mode=0o700, parents=True, exist_ok=True)
-        descriptor = os.open(locks / f"{checked_name(profile)}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        with _local(locks):
+            locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor = os.open(
+                locks / f"{checked_name(profile)}.lock", os.O_RDWR | os.O_CREAT, 0o600
+            )
         try:
             deadline = time.monotonic() + LOCK_WAIT_S
             while not _try_lock(descriptor):
@@ -295,7 +389,7 @@ class Profiles:
                     raise PanError(
                         f"Another pan has held the profile {profile} for {LOCK_WAIT_S:.0f} "
                         "seconds; try again once it ends.",
-                        AUTHENTICATION,
+                        REFUSED,
                     )
                 await asyncio.sleep(_LOCK_POLL_S)
             try:

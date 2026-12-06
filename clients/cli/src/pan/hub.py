@@ -23,6 +23,19 @@ from pan.render import clean
 
 TIMEOUT = httpx2.Timeout(30.0)
 _VERSION = re.compile(r"(\d+)\.(\d+)")
+# A hub's version is printed in a sentence, cleaned and cut to this, since it is the server's text.
+_VERSION_SHOWN = 32
+# A resource's refusal is the hub's own presented sentence, which it keeps within 512 bytes.
+_REFUSAL_SHOWN = 512
+UNREADABLE = (
+    "The server at {url} answered in a way pan cannot read: check the address, or upgrade pan "
+    "to the hub's version."
+)
+HUB_FAILED = "The hub at {url} could not answer that; the hub's log says why."
+NO_SUCH_NAME = (
+    "The hub has no such tool or resource, or could not read the arguments: pan tools lists "
+    "what this token may call."
+)
 SIGN_IN_AGAIN = (
     "The hub refused the token: it is not valid, or has expired or been revoked. Sign in again "
     "with pan login --token."
@@ -36,7 +49,12 @@ def pan_version() -> str:
 def checked_url(url: str) -> str:
     """A hub's address as pan keeps it: scheme, host and port, and a path if the hub is served
     under one, without `/mcp` or a trailing slash."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        # Read here, since urlsplit leaves a port that is not a number for this to refuse.
+        parts.port  # noqa: B018
+    except ValueError:
+        parts = urlsplit("")
     if (
         parts.scheme not in ("http", "https")
         or not parts.hostname
@@ -58,6 +76,7 @@ def compatible(hub: str, mine: str) -> str | None:
     """None when pan can talk to a hub of version `hub`, else the sentence saying which side to
     upgrade. They are released together, so their major and minor versions must be the same; a
     patch release on one side alone is allowed."""
+    hub = clean(hub)[:_VERSION_SHOWN]
     theirs, ours = _VERSION.match(hub), _VERSION.match(mine)
     if theirs is None or ours is None:
         return f"pan {mine} cannot tell whether it can talk to a hub that says it is {hub!r}."
@@ -95,38 +114,72 @@ class Answer:
     refusal: Refusal | None = None
 
 
+# What the client raises for an answer it could not read: of a shape it does not take, or not
+# JSON at all. Its message quotes the answer, so only that the answer was unreadable is said.
+_UNREADABLE = (ValidationError, ValueError, TypeError, KeyError, AttributeError)
+
+
+@contextlib.contextmanager
+def _readable(url: str) -> Iterator[None]:
+    try:
+        yield
+    except _UNREADABLE as error:
+        raise PanError(UNREADABLE.format(url=url), REFUSED) from error
+
+
 class Session:
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: Client, url: str) -> None:
         self._client = client
+        self._url = url
 
     async def call(self, tool: str, arguments: Mapping[str, Any]) -> Answer:
-        result = await self._client.call_tool(tool, dict(arguments))
-        structured = result.structured_content or {}
-        summary = "".join(part.text for part in result.content if isinstance(part, TextContent))
+        with _readable(self._url):
+            result = await self._client.call_tool(tool, dict(arguments))
+            structured = result.structured_content or {}
+            summary = "".join(part.text for part in result.content if isinstance(part, TextContent))
         refusal = parsed(Refusal, structured) if result.is_error else None
         return Answer(structured, summary, refusal)
 
-    async def read(self, uri: str) -> dict[str, Any]:
-        """A resource's structured result, which the hub sends as one JSON text."""
-        result = await self._client.read_resource(uri)
-        texts = [part.text for part in result.contents if hasattr(part, "text")]
+    async def read(self, uri: str) -> Answer:
+        """A resource's structured result, which the hub sends as one JSON text, or its refusal,
+        which the hub sends as a protocol error carrying the refusal's code."""
         try:
-            structured = json.loads("".join(texts))
-        except ValueError as error:
-            raise PanError("The hub's answer was not JSON: upgrade pan.", REFUSED) from error
+            with _readable(self._url):
+                result = await self._client.read_resource(uri)
+                texts = [part.text for part in result.contents if hasattr(part, "text")]
+                structured = json.loads("".join(texts))
+        except MCPError as error:
+            refusal = _refusal_of(error)
+            if refusal is None:
+                raise
+            return Answer(refusal.model_dump(exclude_defaults=True), "", refusal)
         if not isinstance(structured, dict):
-            raise PanError("The hub's answer was not an object: upgrade pan.", REFUSED)
-        return structured
+            raise PanError(UNREADABLE.format(url=self._url), REFUSED)
+        return Answer(structured, "")
 
     async def tools(self) -> list[Tool]:
         listed: list[Tool] = []
         cursor: str | None = None
-        while True:
-            page = await self._client.list_tools(cursor=cursor)
-            listed.extend(page.tools)
-            cursor = page.next_cursor
-            if cursor is None:
-                return listed
+        with _readable(self._url):
+            while True:
+                page = await self._client.list_tools(cursor=cursor)
+                listed.extend(page.tools)
+                cursor = page.next_cursor
+                if cursor is None:
+                    return listed
+
+
+def _refusal_of(error: MCPError) -> Refusal | None:
+    """A refusal the hub sent as a protocol error, with a code pan knows, or None."""
+    data = error.error.data
+    code = data.get("code") if isinstance(data, dict) else None
+    if error.error.code != INVALID_PARAMS or code is None:
+        return None
+    detail = clean(error.error.message)[:_REFUSAL_SHOWN]
+    try:
+        return Refusal.model_validate({"code": code, "detail": detail}, extra="ignore")
+    except ValidationError:
+        return None
 
 
 class _Statuses:
@@ -158,7 +211,7 @@ async def connect(
     """A session with the hub at `url`, once it has said it is a Panoptes hub of a version pan
     can talk to: nothing is called before that."""
     statuses = _Statuses()
-    with _translated(url, statuses):
+    with _translated(url, statuses) as connected:
         async with httpx2.AsyncClient(
             transport=transport,
             headers={"Authorization": f"Bearer {token}"},
@@ -171,10 +224,11 @@ async def connect(
                 info = client.server_info
                 if info is None or info.name != "panoptes":
                     raise PanError(f"The server at {url} is not a Panoptes hub.", REFUSED)
-                refused = compatible(info.version, pan_version())
+                refused = compatible(str(info.version), pan_version())
                 if refused is not None:
                     raise PanError(refused, REFUSED)
-                yield Session(client)
+                connected.append(True)
+                yield Session(client, url)
 
 
 def _leaves(error: BaseException) -> Iterator[BaseException]:
@@ -186,11 +240,15 @@ def _leaves(error: BaseException) -> Iterator[BaseException]:
 
 
 @contextlib.contextmanager
-def _translated(url: str, statuses: _Statuses) -> Iterator[None]:
-    """Whatever went wrong reaching the hub, as a PanError with its exit code. The client's task
-    groups wrap what they raise in groups, so the first error that says something is used."""
+def _translated(url: str, statuses: _Statuses) -> Iterator[list[bool]]:
+    """Whatever went wrong reaching the hub, as a PanError with its exit code and a sentence of
+    pan's own: the client's messages quote what the server sent, so none is printed. The client's
+    task groups wrap what they raise in groups, so the first error that says something is used.
+    Before the handshake ends, anything else means the server answered what pan cannot read;
+    after it, anything else is pan's own failure, which `run` reports."""
+    connected: list[bool] = []
     try:
-        yield
+        yield connected
     except PanError:
         raise
     except Exception as error:
@@ -198,13 +256,15 @@ def _translated(url: str, statuses: _Statuses) -> Iterator[None]:
         for leaf in leaves:
             if isinstance(leaf, PanError):
                 raise leaf from None
-        meant = _meaning(url, leaves, statuses)
+        meant = _meaning(url, leaves, statuses, connected=bool(connected))
         if meant is None:
             raise
         raise meant from None
 
 
-def _meaning(url: str, leaves: list[BaseException], statuses: _Statuses) -> PanError | None:
+def _meaning(
+    url: str, leaves: list[BaseException], statuses: _Statuses, *, connected: bool
+) -> PanError | None:
     for leaf in leaves:
         if isinstance(leaf, httpx2.TransportError):
             return PanError(f"pan could not reach the hub at {url}.", UNREACHABLE)
@@ -218,12 +278,14 @@ def _meaning(url: str, leaves: list[BaseException], statuses: _Statuses) -> PanE
         return PanError(f"The hub at {url} refused the request (HTTP {status}).", REFUSED)
     for leaf in leaves:
         if isinstance(leaf, MCPError):
-            code = leaf.error.data.get("code") if isinstance(leaf.error.data, dict) else None
-            # A refusal of a resource carries the code a tool's refusal would; a name the hub
-            # does not know, or arguments it could not read, carry none and are pan's usage.
-            if code is None and leaf.error.code == INVALID_PARAMS:
-                return PanError(clean(leaf.error.message), USAGE)
-            return PanError(clean(leaf.error.message), exit_for(code))
+            refusal = _refusal_of(leaf)
+            if refusal is not None:
+                return PanError(refusal.detail, exit_for(refusal.code))
+            if connected and leaf.error.code == INVALID_PARAMS:
+                return PanError(NO_SUCH_NAME, USAGE)
+            return PanError((HUB_FAILED if connected else UNREADABLE).format(url=url), REFUSED)
+    if not connected:
+        return PanError(UNREADABLE.format(url=url), REFUSED)
     return None
 
 
@@ -240,6 +302,10 @@ async def revoke(
         return "failed"
     if response.status_code == 204:
         return "revoked"
-    if response.status_code == 401:
+    # Only a token the hub looked up and refused has ended; a 401 for a request it could not
+    # read, or from something in front of it, says nothing of the token.
+    if response.status_code == 401 and "invalid_token" in response.headers.get(
+        "www-authenticate", ""
+    ):
         return "ended"
     return "failed"

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import getpass
+import logging
 import os
 import re
 import sys
@@ -15,7 +16,7 @@ from typing import NoReturn, TextIO
 import httpx2
 
 from pan.commands import TABLE, Output
-from pan.errors import AUTHENTICATION, OK, REFUSED, USAGE, PanError
+from pan.errors import AUTHENTICATION, OK, REFUSED, UNEXPECTED, USAGE, PanError
 from pan.hub import checked_url, connect, pan_version, revoke
 from pan.profiles import Credentials, Profiles, Vault, chosen_profile, default_vault
 from pan.render import clean
@@ -24,6 +25,14 @@ from pan.render import clean
 _TOKEN = re.compile(r"pn[oarc]_[A-Za-z0-9_-]+")
 # Far above any token's length, so that a file sent by mistake is not read whole.
 _MOST_TOKEN = 512
+# A token is visible ASCII, as a header value must be, and nothing else.
+_TOKEN_TEXT = re.compile(rf"[!-~]{{1,{_MOST_TOKEN}}}")
+ON_WINDOWS = (
+    "pan runs on Linux and macOS. On Windows, run it inside WSL, the Windows Subsystem for Linux."
+)
+UNEXPECTED_FAILURE = (
+    "pan failed unexpectedly ({kind}). Run it again; if it fails the same way, report it."
+)
 FROM_STANDARD_INPUT = (
     "pan reads a token from standard input only, so that it is kept out of the shell's history "
     "and the process list: run pan login URL --token, then paste it."
@@ -91,7 +100,7 @@ def _read_token(io: Io) -> str:
     else:
         given = io.stdin.read(_MOST_TOKEN + 1)
     words = given.split()
-    if len(words) != 1 or len(words[0]) > _MOST_TOKEN or not words[0].isprintable():
+    if len(words) != 1 or not _TOKEN_TEXT.fullmatch(words[0]):
         raise PanError("Standard input held no token: give the token alone, on one line.", USAGE)
     return words[0]
 
@@ -110,9 +119,18 @@ async def _login(args: argparse.Namespace, io: Io, profiles: Profiles, profile: 
     # Kept only once the hub has taken it, so that a mistyped token is not saved.
     async with connect(url, token, transport=io.transport):
         pass
+    replaced, replaced_url = profiles.credentials(profile), profiles.url(profile)
     profiles.set_url(profile, url)
     await profiles.store(profile, Credentials(token))
     io.stdout.write(f"Signed in to {clean(url)} as the profile {profile}.\n")
+    # The token this one replaces would otherwise stay in force, kept nowhere pan can reach.
+    if replaced is not None and replaced.token != token and replaced_url is not None:
+        ended = await revoke(replaced_url, replaced.token, transport=io.transport)
+        if ended == "failed":
+            io.stderr.write(
+                "pan could not revoke the token this one replaces, so it stays in force until "
+                "it expires: revoke it on the hub's Access page.\n"
+            )
     return OK
 
 
@@ -138,7 +156,12 @@ def _hub_for(io: Io, profiles: Profiles, profile: str) -> tuple[str, str]:
     """The hub's address and the token to present to it: `PAN_TOKEN` and `PAN_URL` first, for
     cron and CI, then the profile's."""
     token = io.env.get("PAN_TOKEN")
-    if token is None:
+    if token is not None:
+        # A trailing newline from `$(cat file)` or a CI secret is no part of it.
+        token = token.strip()
+        if not _TOKEN_TEXT.fullmatch(token):
+            raise PanError("PAN_TOKEN holds something other than one token.", USAGE)
+    else:
         kept = profiles.credentials(profile)
         token = None if kept is None else kept.token
     if token is None:
@@ -153,7 +176,7 @@ def _hub_for(io: Io, profiles: Profiles, profile: str) -> tuple[str, str]:
 
 
 async def _command(args: argparse.Namespace, io: Io) -> int:
-    profiles = Profiles(io.config_dir, io.vault or default_vault(io.config_dir))
+    profiles = Profiles(io.config_dir, io.vault or (lambda: default_vault(io.config_dir)))
     profile = chosen_profile(getattr(args, "profile", None), io.env, profiles.default())
     if args.command == "login":
         return await _login(args, io, profiles, profile)
@@ -166,19 +189,38 @@ async def _command(args: argparse.Namespace, io: Io) -> int:
         return await command.run(session, args, output)
 
 
+def _quiet_libraries() -> None:
+    """The libraries pan uses log what they cannot read, quoting it, and with no handler of pan's
+    Python would print that on the terminal as it came. pan says what went wrong itself."""
+    root = logging.getLogger()
+    if not any(isinstance(handler, logging.NullHandler) for handler in root.handlers):
+        root.addHandler(logging.NullHandler())
+
+
 async def run(argv: Sequence[str], io: Io) -> int:
     """pan run with `argv`, returning its exit code."""
+    _quiet_libraries()
     try:
-        with contextlib.redirect_stdout(io.stdout), contextlib.redirect_stderr(io.stderr):
-            try:
-                args = _parser().parse_args(argv)
-            except SystemExit as done:
-                # --help and --version end here, having printed.
-                return done.code if isinstance(done.code, int) else USAGE
-        return await _command(args, io)
+        return await _run(argv, io)
     except PanError as error:
         io.stderr.write(clean(_TOKEN.sub("[a token]", error.message)) + "\n")
         return error.exit_code
+    except Exception as error:
+        # Its message may quote a hub, a file or a token; its kind alone is enough to report.
+        io.stderr.write(UNEXPECTED_FAILURE.format(kind=error.__class__.__name__) + "\n")
+        return UNEXPECTED
+
+
+async def _run(argv: Sequence[str], io: Io) -> int:
+    if sys.platform == "win32":
+        raise PanError(ON_WINDOWS, UNEXPECTED)
+    with contextlib.redirect_stdout(io.stdout), contextlib.redirect_stderr(io.stderr):
+        try:
+            args = _parser().parse_args(argv)
+        except SystemExit as done:
+            # --help and --version end here, having printed.
+            return done.code if isinstance(done.code, int) else USAGE
+    return await _command(args, io)
 
 
 def main() -> None:

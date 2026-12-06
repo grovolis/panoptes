@@ -56,7 +56,7 @@ def test_the_profile_is_the_flag_then_the_environment_then_the_default() -> None
     assert chosen_profile("lab", {"PAN_PROFILE": "work"}, "home") == "lab"
 
 
-@pytest.mark.parametrize("name", ["", ".hidden", "a/b", "../up", "x" * 65, "sp ace", "é"])
+@pytest.mark.parametrize("name", ["", ".hidden", "a/b", "../up", "x" * 65, "sp ace", "\u00e9"])
 def test_a_profile_name_cannot_reach_outside_its_directory(name: str) -> None:
     with pytest.raises(PanError) as refused:
         chosen_profile(name, {}, None)
@@ -82,8 +82,9 @@ async def test_rewriting_the_file_replaces_it_whole_or_not_at_all(
         raise OSError("the disk went away")
 
     monkeypatch.setattr(os, "replace", interrupted)
-    with pytest.raises(OSError, match="went away"):
+    with pytest.raises(PanError) as failed:
         await profiles.store("home", Credentials(OTHER))
+    assert failed.value.exit_code == 5
     monkeypatch.undo()
     assert profiles.credentials("home") == Credentials(TOKEN)
     # Nothing half-written is left beside it.

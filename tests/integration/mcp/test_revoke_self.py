@@ -86,3 +86,36 @@ async def test_revoking_needs_a_token_and_takes_post_alone(
     assert (await program.post("/mcp/revoke/", headers=bearer(mine))).status_code == 404
     assert (await program.post("/MCP/revoke", headers=bearer(mine))).status_code == 404
     assert await reaches_mcp(program, mine)
+
+
+async def test_revoking_passes_the_same_gate_as_mcp(
+    program: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    mine = await token(engine, clock)
+    with_cookie = bearer(mine) | {"Cookie": "panoptes_session=x"}
+    assert (await program.post("/mcp/revoke", headers=with_cookie)).status_code == 401
+    foreign = bearer(mine) | {"Origin": "http://198.51.100.7"}
+    assert (await program.post("/mcp/revoke", headers=foreign)).status_code == 403
+    assert (await program.post("/mcp/revoke", headers=bearer("pno_" + "x" * 43))).status_code == 401
+    big = await program.post("/mcp/revoke", headers=bearer(mine), content=b"x" * 70_000)
+    assert big.status_code == 413
+    assert await reaches_mcp(program, mine)
+    async with engine.connect() as conn:
+        audited = (await conn.execute(sa.select(mcp_audit.c.tool))).scalars().all()
+    assert "revoke" not in audited
+
+
+async def test_a_public_grant_cannot_revoke_through_the_lan(
+    program: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    async with engine.begin() as conn:
+        _, public = await create_token_grant(
+            conn,
+            name="connector",
+            scopes=frozenset({Scope.READ}),
+            privacy="standard",
+            audience="public",
+            expires_ms=clock.now_ms + DAY,
+            now_ms=clock.now_ms,
+        )
+    assert (await program.post("/mcp/revoke", headers=bearer(public))).status_code == 401

@@ -21,7 +21,8 @@ _ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\)
 # the invisible joiners and marks) and lone surrogates.
 _DROPPED = frozenset({"Cc", "Cf", "Cs"})
 _BREAKS = frozenset({"Zl", "Zp"})
-# A table's cell is cut here, so that one long title does not push every row off the screen.
+# A table's cell is cut here, so that one long host name does not push every row off the
+# screen. The last column, a title or a log line, is left whole, since it is what was asked for.
 CELL = 60
 
 
@@ -55,7 +56,11 @@ def when(ms: int | None) -> str:
     """A time the hub gave in milliseconds, in this machine's time zone, to the minute."""
     if ms is None:
         return "-"
-    return datetime.fromtimestamp(ms / 1000).astimezone().strftime("%Y-%m-%d %H:%M")
+    try:
+        return datetime.fromtimestamp(ms / 1000).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError, OverflowError, OSError:
+        # Outside the years a date can hold: only a hub that is wrong sends one.
+        return "-"
 
 
 def cell(value: object) -> str:
@@ -64,8 +69,11 @@ def cell(value: object) -> str:
 
 
 def table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
-    """Rows under their headers in columns, the last one left ragged."""
-    cells = [[cell(value) for value in row] for row in rows]
+    """Rows under their headers in columns, the last one left ragged and whole."""
+    cells = [
+        [cell(value) for value in row[:-1]] + ["-" if row[-1] is None else clean(str(row[-1]))]
+        for row in rows
+    ]
     widths = [
         max([len(header), *(len(row[i]) for row in cells)]) for i, header in enumerate(headers)
     ]
@@ -240,6 +248,25 @@ def rules(result: models.Rules) -> str:
         for rule in result.rules
     ]
     return table(["ID", "KIND", "STREAM", "VALUE", "NOTE"], rows) if rows else ""
+
+
+def assessment(result: models.AssessmentPreview) -> str:
+    text = result.untrusted
+    said = [f"Severity: {result.severity}"]
+    if result.model_severity is not None and result.model_severity != result.severity:
+        said[0] += f" (the model said {result.model_severity}, before the owner's pins)"
+    said.append(f"Summary: {clean(text.summary)}")
+    for label, value in (
+        ("Topic", text.topic),
+        ("Cause", text.cause),
+        ("Next step", text.next_step),
+    ):
+        if value:
+            said.append(f"{label}: {clean(value)}")
+    if result.action is not None:
+        reason = f": {clean(text.action_reason)}" if text.action_reason else ""
+        said.append(f"Suggested: {result.action}{reason}")
+    return "\n".join(said)
 
 
 def nothing(_result: models.Result) -> str:

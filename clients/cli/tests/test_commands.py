@@ -96,7 +96,10 @@ async def test_each_command_calls_its_tool(
     await pan.signed_in(await hub.token(*EVERY))
     filled = [part.format(issue=issue, stream=stream) for part in argv]
     ran = await pan(*filled)
-    assert ran.code in (0, 1), ran.err
+    # This hub reads no source, runs no schedule, has no model and has sent no digest, so those
+    # are refused; the call still reached its tool, which is what this holds.
+    refused = tool in ("read_logs", "run_pass", "assess_issue") or argv[0] == "digest"
+    assert ran.code == (1 if refused else 0), ran.err
     expected = None if target is None else target.format(issue=issue, stream=stream)
     called, aimed = await last_call(hub)
     assert called == tool
@@ -244,5 +247,5 @@ async def test_propose_a_fact_and_quiet_hours(hub: Hub, pan: Pan) -> None:
 async def test_doctor_prints_each_check(hub: Hub, pan: Pan) -> None:
     await pan.signed_in(await hub.token(Scope.READ))
     ran = await pan("doctor")
-    assert ran.code in (0, 1)
+    assert ran.code == 0, ran.err
     assert "ok" in ran.out or "warn" in ran.out or "fail" in ran.out
