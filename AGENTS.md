@@ -36,7 +36,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 | `docs/sign-in.md` | the owner: passkeys, HTTPS, an authenticating proxy | `api/passkeys.py`, `auth/passkeys.py`, `api/forwarded.py`, `api/guard.py` |
 | `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `triage/story_request.py`, `learning/decisions_request.py`, `learning/upgrades_request.py`, `learning/reflection_request.py`, `store/facts.py`, `mcp/present.py`, `mcp/aliases.py` |
 | `docs/providers.md` | where each model preset's values came from | `model/presets.py` |
-| `docs/mcp.md` | the owner connecting an assistant or a script: tokens, scopes, the tools, what is recorded | `api/access.py`, `mcp/`, `api/grant_gate.py`, `store/grants.py`, `store/audit.py` |
+| `docs/mcp.md` | the owner connecting an assistant or a script: tokens, scopes, the tools, what is recorded | `api/access.py`, `mcp/`, `api/grant_gate.py`, `store/grants.py`, `store/audit.py`, `store/actions.py` |
 | `docs/development.md` | a contributor setting up a working copy | the tooling |
 
 ### Hub (`src/panoptes/`)

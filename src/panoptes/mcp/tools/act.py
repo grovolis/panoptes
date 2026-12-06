@@ -9,37 +9,50 @@ retrying after a lost answer adds nothing.
 """
 
 import hashlib
+import hmac
+import re
 from typing import Annotated, cast
 
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr
 
 from panoptes.auth.grants import Scope
-from panoptes.mcp.models import Acknowledged, NoteKept, NoteText, Refusal, Result
-from panoptes.mcp.present import ACT_BYTES, strip_controls
+from panoptes.mcp.aliases import Aliases
+from panoptes.mcp.models import Acknowledged, NoteKept, Refusal, Result
+from panoptes.mcp.present import ACT_BYTES, Presentation, strip_controls
 from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.tools.read import Id
 from panoptes.store import actions
 
 __all__ = ["ACT_TOOLS"]
 
+# As sent, before controls are taken out and the note is redacted.
 MAX_NOTE_CHARS = 2_000
-_MAX_ID = 2**53
 # A program's own name for a note, so that sending it again is recognised; never shown.
 _KEY = r"^[A-Za-z0-9._:-]{1,64}$"
-_EMPTY = "The note has nothing left once control characters are taken out."
-_FULL = f"Issue {{id}} already holds {actions.MAX_NOTES} notes from this grant."
+# What keys a note sent without a key of its own, apart from every other use of the secret key.
+NOTES_LABEL = "mcp-notes"
+_FULL = f"Issue {{id}} already holds {actions.MAX_NOTES} notes from this grant since it began."
+# A name's alias, as `Aliases.name` makes it for a grant under Strict.
+_NAME_ALIAS = re.compile(r"(?<![A-Za-z0-9])host-[0-9a-f]{8}(?![A-Za-z0-9])")
 _ACTS = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
 
-Id = Annotated[StrictInt, Field(ge=1, le=_MAX_ID)]
+
+def _has_words(text: str) -> str:
+    if not strip_controls(text).strip():
+        raise ValueError("A note needs words, not only control or invisible characters.")
+    return text
 
 
 class NoteArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     id: Id
-    text: Annotated[StrictStr, Field(min_length=1, max_length=MAX_NOTE_CHARS)]
+    text: Annotated[
+        StrictStr, Field(min_length=1, max_length=MAX_NOTE_CHARS), AfterValidator(_has_words)
+    ]
     key: Annotated[StrictStr, Field(pattern=_KEY)] | None = None
 
 
@@ -53,17 +66,39 @@ def _not_found(issue_id: int) -> Refusal:
     return Refusal(code="not_found", detail=f"There is no issue {issue_id}.")
 
 
+def _named(text: str, call: ToolCall) -> str:
+    """Under Strict, `text` with this grant's aliases of the names the hub knows turned back into
+    the names, so that the owner can read a note the assistant wrote from what it was shown.
+    Nothing else is turned back: an address's alias, another grant's or a look-alike stays."""
+    shown: Presentation = call.presentation
+    if shown.privacy != "strict" or not _NAME_ALIAS.search(text):
+        return text
+    # A fresh instance, so that what this one makes is not taken for aliases given in the answer.
+    aliases = Aliases(call.state.box, call.grant.id, call.grant.created_ms)
+    names: dict[str, str] = {}
+    for name in (*shown.known_names, *shown.stream_names):
+        if stripped := strip_controls(name):
+            names.setdefault(aliases.name(stripped), stripped)
+    return _NAME_ALIAS.sub(lambda match: names.get(match.group(), match.group()), text)
+
+
+def _key(call: ToolCall, stripped: str) -> str:
+    """The key of a note sent without one: its words as sent, keyed for the grant, so that the
+    same words on an issue are one note. Taken before redaction, since two guesses that redact
+    alike would otherwise be one note, and the answer would say so."""
+    secret = call.state.box.derive(NOTES_LABEL)
+    message = f"{call.grant.id}:{call.grant.created_ms}:{stripped}".encode()
+    return "text:" + hmac.new(secret, message, hashlib.sha256).hexdigest()[:32]
+
+
 async def note_issue(call: ToolCall) -> Result:
     args = cast(NoteArguments, call.arguments)
     # Kept as a log line is stored: controls out first, since one inside a secret would hide it
     # from the redactor, then redacted with the hub's own secrets. Hiding under Strict is for
     # each answer, by the grant that reads it, so it is not done here.
-    text = call.presentation.redactor.redact(strip_controls(args.text)).strip()
-    if not text:
-        return Refusal(code="invalid", detail=_EMPTY)
-    # Without a key of its own, the same words on the same issue are the same note, so that a
-    # retry is still kept once.
-    key = args.key or "text:" + hashlib.sha256(text.encode()).hexdigest()[:32]
+    stripped = strip_controls(args.text).strip()
+    text = call.presentation.redactor.redact(_named(stripped, call))
+    key = args.key or _key(call, stripped)
     async with call.state.engine.begin() as conn:
         kept = await actions.add_assistant_note(
             conn, args.id, call.grant.id, key, text, name=call.grant.name, now_ms=call.now_ms
@@ -72,12 +107,7 @@ async def note_issue(call: ToolCall) -> Result:
         return _not_found(args.id)
     if kept is actions.NoteRefused.FULL:
         return Refusal(code="over_cap", detail=_FULL.format(id=args.id))
-    return NoteKept(
-        issue_id=args.id,
-        at_ms=kept.at_ms,
-        again=kept.again,
-        untrusted=NoteText(origin="assistant", text=kept.text),
-    )
+    return NoteKept(issue_id=args.id, at_ms=kept.at_ms, again=kept.again)
 
 
 async def acknowledge_issue(call: ToolCall) -> Result:

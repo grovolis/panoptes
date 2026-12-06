@@ -27,16 +27,14 @@ from panoptes.pipeline import patterns
 from panoptes.pipeline.lifecycle import Status, reopen_by_owner, resolve_by_owner
 from panoptes.store import pipeline as store
 from panoptes.store.triage import refresh_severity
-from panoptes.store.views import Ref
+from panoptes.store.views import ASSISTANT_EVENTS, Ref
 
 MAX_LISTED_RULES = 500
 BY_OWNER = {"by": "owner"}
-# What an assistant adds to an issue through a grant: events of their own, which nothing an alert,
-# a pass, learning or the owner's reasons reads.
-ASSISTANT_EVENTS = ("noted", "acknowledged")
 BY_ASSISTANT = "assistant"
-# A grant's notes on one issue, since the issue's page shows only its latest events and an
-# assistant must not be able to push the owner's own history off it.
+# A grant's notes on one issue in one episode, so that no assistant can grow an issue's history
+# without bound; the issue's page reads assistants' events apart from the hub's, so none can push
+# the owner's own history off it either way.
 MAX_NOTES = 10
 # A stream holds up to `max_patterns_per_stream` issues (5 000 by default) and each keeps up to
 # 200 samples, so a rule that read them all could read a million rows in one request. A rule's
@@ -254,8 +252,7 @@ class NoteRefused(Enum):
 @dataclass(frozen=True)
 class Noted:
     at_ms: int
-    text: str
-    # Kept already under its key: what was kept then is what is answered.
+    # Kept already under its key, at `at_ms`.
     again: bool
 
 
@@ -268,8 +265,15 @@ class Acknowledgement:
 
 
 def _assistant(grant_id: int, name: str) -> dict[str, Any]:
-    # The grant's name as it was, since a restore deletes grants while the history stays.
+    # The grant's id alone tells its events apart: grants are numbered without reuse
+    # (AUTOINCREMENT), and a restore brings back the counter with the events it numbered. Its name
+    # is kept as it was, since a restore deletes grants while the history stays.
     return {"by": BY_ASSISTANT, "grant": grant_id, "name": name}
+
+
+async def _episode(conn: AsyncConnection, issue_id: int) -> int:
+    found = await conn.execute(select(issues.c.episode_started_ms).where(issues.c.id == issue_id))
+    return int(found.scalar_one())
 
 
 async def add_assistant_note(
@@ -293,23 +297,25 @@ async def add_assistant_note(
         e.type == "noted",
         func.json_extract(e.detail, "$.grant") == grant_id,
     )
-    kept = (
-        await conn.execute(
-            select(e.at_ms, e.detail)
-            .where(*mine, func.json_extract(e.detail, "$.key") == key)
-            .order_by(e.id)
-            .limit(1)
-        )
-    ).first()
+    kept = await conn.scalar(
+        select(e.at_ms)
+        .where(*mine, func.json_extract(e.detail, "$.key") == key)
+        .order_by(e.id)
+        .limit(1)
+    )
     if kept is not None:
-        said = kept.detail.get("text") if isinstance(kept.detail, dict) else None
-        return Noted(kept.at_ms, said if isinstance(said, str) else "", again=True)
-    held = await conn.scalar(select(func.count()).select_from(issue_events).where(*mine))
+        return Noted(int(kept), again=True)
+    episode = await _episode(conn, issue_id)
+    held = await conn.scalar(
+        select(func.count())
+        .select_from(issue_events)
+        .where(*mine, func.json_extract(e.detail, "$.episode") == episode)
+    )
     if (held or 0) >= MAX_NOTES:
         return NoteRefused.FULL
-    detail = _assistant(grant_id, name) | {"key": key, "text": text}
+    detail = _assistant(grant_id, name) | {"key": key, "episode": episode, "text": text}
     await _event(conn, issue_id, now_ms, "noted", detail)
-    return Noted(now_ms, text, again=False)
+    return Noted(now_ms, again=False)
 
 
 async def acknowledge(
@@ -319,11 +325,7 @@ async def acknowledge(
     new one, which is news again. None when there is no such issue."""
     if not await _lock(conn, issue_id):
         return None
-    episode = int(
-        (
-            await conn.execute(select(issues.c.episode_started_ms).where(issues.c.id == issue_id))
-        ).scalar_one()
-    )
+    episode = await _episode(conn, issue_id)
     e = issue_events.c
     kept = await conn.scalar(
         select(e.at_ms)

@@ -538,23 +538,19 @@ class Logs(Result):
 # --- the acts ----------------------------------------------------------------------------------
 
 
-class NoteText(Untrusted):
-    text: str
-
-
 class NoteKept(Result):
-    """An assistant's note on an issue as it was kept, redacted: the grant's own words, which
-    change nothing about the issue."""
+    """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
+    as kept they are redacted, so repeating them would tell which guesses are secrets the hub
+    holds, or under Strict which are names it knows."""
 
     issue_id: int
     at_ms: int
-    # Kept already under the same key, so nothing was added.
+    # Kept already, under the same key or as the same words, so nothing was added.
     again: bool = Field(default=False, exclude_if=_unset)
-    untrusted: NoteText
 
     def summary(self) -> str:
         if self.again:
-            return f"Already noted on issue {self.issue_id} with this key; nothing was added."
+            return f"Issue {self.issue_id} already holds this note; nothing was added."
         return f"Noted on issue {self.issue_id}; its status, severity and alerts are unchanged."
 
 

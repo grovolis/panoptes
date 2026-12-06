@@ -243,7 +243,7 @@ async def test_activity_is_text_not_markup(signed_in: AsyncClient, seed: Seed) -
     assert r.headers["content-type"] == "application/json"
 
 
-async def test_an_assistant_s_note_and_acknowledgement_say_whose_they_are(
+async def test_an_assistant_s_note_and_acknowledgement_are_not_the_hub_s_activity(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     source = await seed.source()
@@ -257,10 +257,8 @@ async def test_an_assistant_s_note_and_acknowledgement_say_whose_they_are(
             detail={"by": "assistant", "grant": 1, "name": "Laptop agent"},
         )
     activity = (await signed_in.get("/api/dashboard")).json()["activity"]
-    assert [a["text"] for a in activity[:2]] == [
-        'app: "ERROR a" was acknowledged by an assistant',
-        'app: "ERROR a" was noted by an assistant',
-    ]
+    # They belong to the issue's history, where they say whose they are, not to what the hub did.
+    assert not [a for a in activity if '"ERROR a"' in a["text"]]
 
 
 class Stand:

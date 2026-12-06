@@ -129,7 +129,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, only with `logs` | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
 | `read_logs(stream, since?, grep?, limit?)` | `logs` | A stream's recent lines, read from its source as you call it (see below) | 16 KiB |
-| `note_issue(id, text, key?)` | `act` | Adds a note to the issue's history, and answers with the note as it was kept (see below) | 2 KiB |
+| `note_issue(id, text, key?)` | `act` | Adds a note to the issue's history, and answers with when it was kept, never with its words (see below) | 2 KiB |
 | `acknowledge_issue(id)` | `act` | Records in the issue's history that the assistant has seen it, and answers with when the issue's current episode began (see below) | 2 KiB |
 
 A result over its budget is cut at whole items and says how many were left out (`omitted`); an item that is too long alone is cut and marked `truncated`. A refusal is a result of its own, within 512 bytes, with a code an assistant can act on. A token past 120 calls a minute is answered 429 before any tool runs.
@@ -138,7 +138,7 @@ A result over its budget is cut at whole items and says how many were left out (
 | --- | --- |
 | `invalid` | An argument the tool cannot take; the sentence names it, so the assistant can correct the call |
 | `not_found` | No such issue, story, digest or stream, or a stream whose logs are not read |
-| `over_cap` | The token has already left as many notes on the issue as it may |
+| `over_cap` | The token has already left as many notes on the issue as it may since the issue began |
 | `scope` | The token's scopes do not allow it |
 | `busy` | Try again shortly: the logs are being read by others, or the source did not answer in time |
 
@@ -158,10 +158,11 @@ Every `read_logs` call is recorded, and when the record is full it is among the 
 
 Both add an event to the issue's history and nothing else. Neither changes the issue's status, severity, mute or pin, its place in the queue of alerts waiting to be sent, or anything a pass reads, so an alert that is due is sent whatever an assistant notes or acknowledges.
 
-- **A note** is the assistant's own words, at most 2,000 characters. Control and invisible characters are taken out and it is redacted with your hub's secrets before it is kept, as a log line is. The issue's page shows it under **History** as "Noted through" the token's name, with the note quoted beneath, both as plain text. A note sent again with the same `key` (letters, digits and `._:-`, at most 64), or without a key in the same words, is kept once and answered as it was kept, so an assistant that retries after a lost answer adds nothing. Each token may leave at most 10 notes on an issue; past that it is refused `over_cap`, so that an assistant cannot push the rest of the history off the page, which shows the latest 50 events.
+- **A note** is the assistant's own words, at most 2,000 characters as sent. Control and invisible characters are taken out and it is redacted with your hub's secrets before it is kept, as a log line is. A token under Strict writes from what it was shown, so its own aliases of your hosts' and streams' names are turned back into the names before the note is kept; nothing else it was shown as an alias is. The issue's page shows the note under **History** as "Noted through" the token's name, quoted beneath, both as plain text. The answer says only when the note was kept, never its words, so that an assistant cannot learn from it which of its guesses were secrets or names your hub holds. A note sent again with the same `key` (letters, digits and `._:-`, at most 64), or without a key in the same words, is kept once and answered as already kept, so an assistant that retries after a lost answer adds nothing. Each token may leave at most 10 notes on an issue each time it begins; past that it is refused `over_cap`.
+- **The history keeps your own events in view.** The issue's page shows the latest 50 events of Panoptes's and yours and, apart from them, the latest 10 of assistants', so no number of tokens can push your history off it; `get` gives the latest 20 and 10 in the same way.
 - **An acknowledgement** says that the assistant has seen the issue, and is shown as "Acknowledged through" the token's name. It is kept once for each episode: an issue that resolves and comes back can be acknowledged again, since its return is news.
 
-The history keeps the token's name as it was, so it still reads after the token has ended. Your reason for resolving, muting or ignoring an issue still goes with your own action when an assistant has noted the issue since, and the nightly learning step never reads what an assistant wrote. `get` lists notes and acknowledgements among an issue's events by their type, without a note's words, so one assistant does not read another's notes.
+The history keeps the token's name as it was, so it still reads after the token has ended. Your reason for resolving, muting or ignoring an issue still goes with your own action when an assistant has noted the issue since, and the nightly learning step never reads what an assistant wrote. `get` lists notes and acknowledgements among an issue's events by their type, without a note's words or whose it is, so no assistant reads any note's words.
 
 ### Resources and the prompt
 

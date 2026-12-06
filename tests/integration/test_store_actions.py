@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes.db import schema
 from panoptes.store import actions
 from panoptes.store.actions import MAX_NOTES, Acknowledgement, Noted, NoteRefused
+from panoptes.store.views import MAX_ASSISTANT_EVENTS, MAX_EVENTS, issue_detail
 from seed import MIN, H, Seed
 
 T = 1_800_000_000_000
@@ -55,8 +56,8 @@ async def acknowledge(
 
 async def test_a_note_is_an_event_of_the_assistant_s_own(engine: AsyncEngine) -> None:
     seed = Seed(engine, T)
-    found = await issue(seed)
-    assert await note(engine, found) == Noted(at_ms=T, text="Looked at the disk.", again=False)
+    found = await issue(seed, episode_started_ms=T - H)
+    assert await note(engine, found) == Noted(at_ms=T, again=False)
     assert await events(engine, found) == [
         (
             "noted",
@@ -65,6 +66,7 @@ async def test_a_note_is_an_event_of_the_assistant_s_own(engine: AsyncEngine) ->
                 "grant": 1,
                 "name": "Laptop agent",
                 "key": "k1",
+                "episode": T - H,
                 "text": "Looked at the disk.",
             },
         )
@@ -76,7 +78,7 @@ async def test_a_note_sent_again_with_its_key_is_kept_once(engine: AsyncEngine) 
     found = await issue(seed)
     await note(engine, found)
     again = await note(engine, found, "Sent again, worded otherwise.", now_ms=T + MIN)
-    assert again == Noted(at_ms=T, text="Looked at the disk.", again=True)
+    assert again == Noted(at_ms=T, again=True)
     assert len(await events(engine, found)) == 1
     # A key is the grant's own, and each issue's.
     await note(engine, found, grant_id=2)
@@ -84,16 +86,43 @@ async def test_a_note_sent_again_with_its_key_is_kept_once(engine: AsyncEngine) 
     assert len(await events(engine, found)) == 2
 
 
-async def test_a_grant_s_notes_on_an_issue_are_bounded(engine: AsyncEngine) -> None:
+async def test_a_grant_s_notes_in_an_episode_are_bounded(engine: AsyncEngine) -> None:
     seed = Seed(engine, T)
-    found = await issue(seed)
+    found = await issue(seed, episode_started_ms=T - H)
     for n in range(MAX_NOTES):
         assert isinstance(await note(engine, found, key=f"k{n}"), Noted)
     assert await note(engine, found, key="one-more") is NoteRefused.FULL
     # A retry is still answered, and another grant still has room.
-    assert await note(engine, found, key="k0") == Noted(T, "Looked at the disk.", again=True)
+    assert await note(engine, found, key="k0") == Noted(T, again=True)
     assert isinstance(await note(engine, found, key="k0", grant_id=2), Noted)
     assert len(await events(engine, found)) == MAX_NOTES + 1
+    # The issue came back: the new episode has room of its own.
+    await seed.update(schema.issues, found, episode_started_ms=T + H, status="returned")
+    assert await note(engine, found, key="back", now_ms=T + 2 * H) == Noted(T + 2 * H, again=False)
+
+
+async def test_the_issue_page_keeps_the_hub_s_events_whatever_assistants_add(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, T)
+    found = await issue(seed)
+    for n in range(60):
+        await seed.insert(
+            schema.issue_events, issue_id=found, at_ms=T - (100 - n) * MIN, type="pinned", detail={}
+        )
+    for grant_id in range(1, 5):
+        for n in range(MAX_NOTES):
+            await note(engine, found, grant_id=grant_id, key=f"k{n}", now_ms=T + n)
+        await acknowledge(engine, found, grant_id=grant_id, now_ms=T + MIN)
+    async with engine.connect() as conn:
+        detail = await issue_detail(conn, found, now_ms=T + H)
+    assert detail is not None
+    kinds = [event.type for event in detail.events]
+    assert kinds.count("pinned") == MAX_EVENTS
+    assert len(kinds) - kinds.count("pinned") == MAX_ASSISTANT_EVENTS
+    # Newest first, as one history.
+    times = [event.at_ms for event in detail.events]
+    assert times == sorted(times, reverse=True)
 
 
 async def test_a_note_on_no_issue_is_refused(engine: AsyncEngine) -> None:

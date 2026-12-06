@@ -90,6 +90,12 @@ MAX_ACTIVITY = 10
 MAX_LIST = 200
 MAX_SAMPLES = 100
 MAX_EVENTS = 50
+# An assistant's events on an issue, read apart from the hub's and the owner's, so that no number
+# of grants can push those off the page.
+MAX_ASSISTANT_EVENTS = 10
+# What an assistant adds to an issue through a grant (`store/actions.py`): events of its own, which
+# nothing an alert, a pass, learning or the owner's reasons reads.
+ASSISTANT_EVENTS = ("noted", "acknowledged")
 MAX_CHANGES = 10
 DETAIL_HOURS = 24
 CHANGES_BEFORE_MS = 7 * 86_400_000
@@ -114,8 +120,6 @@ _ISSUE_VERBS = {
     "ignored": "was ignored",
     "verdict": "was assessed",
     "alert_sent": "was alerted",
-    "noted": "was noted by an assistant",
-    "acknowledged": "was acknowledged by an assistant",
 }
 _CHANGE_TEXTS = {
     "created": "{} was started as a new container",
@@ -1211,7 +1215,8 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
         .join(sources, sources.c.id == issues.c.source_id)
         .outerjoin(streams, streams.c.id == issues.c.stream_id)
         # An alert is one line however many issues it covered, which `_notification_items` has.
-        .where(e.type != "alert_sent")
+        # An assistant's note says nothing of what the hub saw; the issue's history names it.
+        .where(e.type != "alert_sent", e.type.not_in(ASSISTANT_EVENTS))
         .order_by(e.at_ms.desc(), e.id.desc())
         .limit(MAX_ACTIVITY)
     )
@@ -2761,14 +2766,24 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         HourCount(hour, counted.get(hour, 0)) for hour in range(first_hour, last_hour + 1, _HOUR_MS)
     ]
     e = issue_events.c
-    events = [
-        IssueEvent(at_ms, type_, dict(detail))
-        for at_ms, type_, detail in await conn.execute(
-            select(e.at_ms, e.type, e.detail)
-            .where(e.issue_id == issue_id)
-            .order_by(e.at_ms.desc(), e.id.desc())
+    newest = (e.at_ms.desc(), e.id.desc())
+    found = [
+        *await conn.execute(
+            select(e.id, e.at_ms, e.type, e.detail)
+            .where(e.issue_id == issue_id, e.type.not_in(ASSISTANT_EVENTS))
+            .order_by(*newest)
             .limit(MAX_EVENTS)
-        )
+        ),
+        *await conn.execute(
+            select(e.id, e.at_ms, e.type, e.detail)
+            .where(e.issue_id == issue_id, e.type.in_(ASSISTANT_EVENTS))
+            .order_by(*newest)
+            .limit(MAX_ASSISTANT_EVENTS)
+        ),
+    ]
+    events = [
+        IssueEvent(row.at_ms, row.type, dict(row.detail))
+        for row in sorted(found, key=lambda row: (row.at_ms, row.id), reverse=True)
     ]
     changes: list[StreamChange] = []
     if row.stream_id is not None:

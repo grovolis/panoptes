@@ -66,6 +66,8 @@ from panoptes.store import digests as store_digests
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.stories import read_story, story_refs
 from panoptes.store.views import (
+    ASSISTANT_EVENTS,
+    MAX_ASSISTANT_EVENTS,
     IssueRow,
     Need,
     count_issues,
@@ -291,6 +293,23 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _newest(events: Sequence[Any]) -> list[Any]:
+    """The newest `MAX_EVENTS` of the hub's and the owner's events and the newest
+    `MAX_ASSISTANT_EVENTS` of assistants', in the detail's order, newest first: counted apart, so
+    that no number of grants can crowd the issue's own history out."""
+    kept: list[Any] = []
+    hub = assistants = 0
+    for event in events:
+        if event.type in ASSISTANT_EVENTS:
+            if assistants < MAX_ASSISTANT_EVENTS:
+                kept.append(event)
+                assistants += 1
+        elif hub < MAX_EVENTS:
+            kept.append(event)
+            hub += 1
+    return kept
+
+
 async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result:
     detail = await issue_detail(conn, issue_id, now_ms=call.now_ms)
     if detail is None:
@@ -323,7 +342,7 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         last_day=list(row.last_day),
         events=[
             IssueEvent(at_ms=event.at_ms, type=event_type)
-            for event in detail.events[:MAX_EVENTS]
+            for event in _newest(detail.events)
             if (event_type := _known(event.type, EventType)) is not None
         ],
         samples=samples,
