@@ -29,6 +29,7 @@ from panoptes.db.schema import (
     settings,
     sources,
     streams,
+    suggestions,
 )
 from panoptes.learning.calibration import _by_owner
 from panoptes.learning.calls import (
@@ -70,6 +71,7 @@ from panoptes.store.suggestions import (
     DAY_MS,
     NotApplicable,
     Proposed,
+    Status,
     Suggestion,
     offer_counted,
     room,
@@ -120,7 +122,7 @@ _ACTIONS = ("resolved", "muted", "ignored")
 
 WHY = (
     "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue. If you accept, triage can be told it when it assesses problems of {scope}."
+    "issue."
 )
 NO_MODEL = (
     "Learning from your reasons needs a model that Panoptes can call. Check the Model providers "
@@ -241,6 +243,19 @@ async def _reasons(
                 )
             )
     return found
+
+
+async def _waiting_scopes(conn: AsyncConnection) -> set[tuple[int | None, int | None]]:
+    """(source, stream) of every fact this producer offered that still waits for the owner.
+
+    The model words a lesson afresh each night, so a check of the words alone lets the same lesson
+    about one stream be offered again on another night while the first still waits."""
+    rows = await conn.execute(
+        select(suggestions.c.source_id, suggestions.c.stream_id).where(
+            suggestions.c.kind == KIND, suggestions.c.status == Status.OPEN
+        )
+    )
+    return {(row.source_id, row.stream_id) for row in rows}
 
 
 def _stream_open() -> ColumnElement[bool]:
@@ -449,11 +464,15 @@ class _Night:
                 )
             )
             already_open = await open_additions(conn)
+            # Read before tonight's are offered, so that one answer may still give several.
+            waiting = await _waiting_scopes(conn)
             for raw, stream_id in found:
                 text = checked_fact(raw, placeholders, self.redactor, refused)
                 if text is None:
                     continue
                 if stream_id is not None and stream_id not in open_streams:
+                    continue
+                if (source_id, stream_id) in waiting:
                     continue
                 same = (normalised(text), stream_id)
                 if (
@@ -489,15 +508,13 @@ def _proposed(
 ) -> Proposed:
     digest = hashlib.sha256(normalised(text).encode()).hexdigest()[:16]
     if stream_id is None:
-        scope_key, name, scope = f"source:{source_id}", host, _cut(host)
+        scope_key, name = f"source:{source_id}", host
     else:
-        stream = listed[stream_id].name
-        scope_key, name = f"stream:{stream_id}", stream
-        scope = f"{_cut(stream)} on {_cut(host)}"
+        scope_key, name = f"stream:{stream_id}", listed[stream_id].name
     return Proposed(
         dedupe_key=f"{scope_key}:{digest}",
         title=f"Remember a fact about {_cut(name)}",
-        why=WHY.format(count=_count(len(event_ids)), host=_cut(host), scope=scope),
+        why=WHY.format(count=_count(len(event_ids)), host=_cut(host)),
         # The fact is only ever in the proposal; the title and why are Panoptes's own words.
         proposal={"text": text, "source_id": source_id, "stream_id": stream_id},
         evidence={

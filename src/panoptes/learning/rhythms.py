@@ -47,11 +47,6 @@ _DAY_HOURS = 24
 _WEEK_HOURS = 7 * _DAY_HOURS
 _PLURALS = ("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays")
 
-HELD = (
-    "Its alerts in those hours would wait until they end, and a problem not seen in their last "
-    "quarter of an hour would be resolved without one if its logs can be read then. Crashes, "
-    "running out of memory, failing health checks and losing contact would still alert at once."
-)
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
     "days on the Watching page."
@@ -352,7 +347,7 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm)
         title = f"Quiet hours for {name}, {title_days} {start}–{end}"
         why = (
             f"Problems in bursts on {days} between {a} and {b} in {n} of the last 4 weeks, and "
-            f"little at other times. {HELD}"
+            "little at other times."
         )
         evidence |= {"weekday": rhythm.weekday, "weeks": n}
         strength = n / WEEKLY_MIN
@@ -360,7 +355,7 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm)
         title = f"Quiet hours for {name}, every day {start}–{end}"
         why = (
             f"Problems in bursts between {a} and {b} on {n} of the last 7 days, and little at "
-            f"other times. {HELD}"
+            "other times."
         )
         evidence["days"] = n
         strength = n / DAILY_MIN

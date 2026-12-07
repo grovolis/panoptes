@@ -64,7 +64,7 @@ from seed import DAY, MIN, H, Seed
 KEY = "synthetic-provider-key-0123456789abcdef"
 WHY = (
     "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue. If you accept, triage can be told it when it assesses problems of {scope}."
+    "issue."
 )
 
 
@@ -579,10 +579,16 @@ async def test_a_fact_already_known_or_already_offered_is_dropped(
         stream_id=ids["stream"],
         now_ms=now,
     )
+    # Offered by the weekly review: the same words are not offered twice, whatever offered them.
     await seed.suggestion(
-        KIND,
+        "reflection",
         f"source:{ids['source']}:0000000000000000",
-        proposal={"text": "The host  REBOOTS on Sundays.", "source_id": ids["source"]},
+        proposal={
+            "action": "add",
+            "text": "The host  REBOOTS on Sundays.",
+            "source_id": ids["source"],
+            "stream_id": None,
+        },
     )
     provider.script(
         facts_reply(
@@ -596,6 +602,42 @@ async def test_a_fact_already_known_or_already_offered_is_dropped(
     assert [(p.proposal["text"], p.proposal["stream_id"]) for p in produced.proposed] == [
         ("Backups run nightly.", None)
     ]
+
+
+async def test_no_second_fact_is_offered_for_a_scope_while_one_waits(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    ids = await setup_one(seed, now)
+    provider.script(facts_reply(("Backups run nightly.", "s1")))
+    [first] = (await night(engine, box, now)).proposed
+    # The next night the model words the same lesson another way, which no check of the words
+    # would catch, so the scope that still has a card waiting is not offered another.
+    later = now + DAY
+    await reason(seed, ids["issue"], "Again the nightly backup.", later - H)
+    provider.script(
+        facts_reply(("Backups start at 02:00 every night.", "s1"), ("The host sleeps.", ""))
+    )
+    produced = await night(engine, box, later)
+    assert [(p.proposal["text"], p.proposal["stream_id"]) for p in produced.proposed] == [
+        ("The host sleeps.", None)
+    ]
+    # Once the waiting card is decided, or lapses, the scope may be offered a fact again.
+    for status, at in (
+        (SuggestionStatus.DISMISSED, later + DAY),
+        (SuggestionStatus.EXPIRED, later + 2 * DAY),
+    ):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.update(schema.suggestions)
+                .where(schema.suggestions.c.stream_id == ids["stream"])
+                .where(schema.suggestions.c.status == SuggestionStatus.OPEN)
+                .values(status=status)
+            )
+        await reason(seed, ids["issue"], f"Seen on {at}.", at - H)
+        provider.script(facts_reply((f"A lesson learnt on {at}.", "s1")))
+        [again] = (await night(engine, box, at)).proposed
+        assert (again.proposal["stream_id"], again.id != first.id) == (ids["stream"], True)
 
 
 async def test_a_fact_an_open_upgrade_card_would_add_is_not_offered_again(

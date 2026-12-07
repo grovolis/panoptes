@@ -116,12 +116,11 @@ JOB = "learning"
 UPGRADES_SECONDS = 1800.0
 
 ADD_WHY = (
-    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
-    "after. If you accept, triage can be told it when it assesses problems of {stream} on {host}."
+    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day after."
 )
 REMOVE_WHY = (
     "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
-    "after, as a fact that may no longer hold. If you accept, triage is no longer told it."
+    "after, as a fact that may no longer hold."
 )
 NO_MODEL = (
     "Relearning after upgrades needs a model that Panoptes can call. Check the Model providers "

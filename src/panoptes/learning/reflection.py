@@ -130,7 +130,7 @@ CAPS[KIND] = MAX_IDEAS
 DIGEST_WHY = (
     "In the week of {week}, {alerts} alerts came from {stream} on {host}; after {quieted} of them "
     "you muted or ignored the issue, or lowered its pin. The model suggests the pin from that "
-    "week. " + calibration.STILL_ALERT
+    "week."
 )
 ALERT_WHY = (
     "In the week of {week} you pinned {issues} of {stream} on {host} to alert. The model suggests "
@@ -138,16 +138,12 @@ ALERT_WHY = (
 )
 STREAM_ADD_WHY = (
     "Suggested by the model from what you did with {issues} of {stream} on {host} in the week of "
-    "{week}. If you accept, triage can be told it when it assesses problems of {stream} on {host}."
+    "{week}."
 )
 HOST_ADD_WHY = (
-    "Suggested by the model from what you did with {issues} on {host} in the week of {week}. If "
-    "you accept, triage can be told it when it assesses problems of {host}."
+    "Suggested by the model from what you did with {issues} on {host} in the week of {week}."
 )
-REMOVE_WHY = (
-    "Suggested by the model from the week of {week}, as a fact that may no longer hold. If you "
-    "accept, triage is no longer told it."
-)
+REMOVE_WHY = "Suggested by the model from the week of {week}, as a fact that may no longer hold."
 NO_MODEL = (
     "The weekly reflection needs a model that Panoptes can call. Check the Model providers page."
 )

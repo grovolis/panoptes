@@ -18,10 +18,7 @@ from panoptes.store import pipeline as store
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
 from seed import DAY, H, Seed
 
-QUIET_WHY = (
-    "No log line has needed this ignore rule in {days} days. If what it ignored happens again, "
-    "it will show as an issue unless another rule ignores it."
-)
+QUIET_WHY = "No log line has needed this ignore rule in {days} days."
 
 
 @pytest.fixture

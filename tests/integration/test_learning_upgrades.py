@@ -692,12 +692,11 @@ async def test_new_patterns_are_heaviest_first_and_counted_in_full(seed: Seed, n
 
 KEY = "synthetic-provider-key-0123456789abcdef"
 ADD_WHY = (
-    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
-    "after. If you accept, triage can be told it when it assesses problems of {stream} on {host}."
+    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day after."
 )
 REMOVE_WHY = (
     "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
-    "after, as a fact that may no longer hold. If you accept, triage is no longer told it."
+    "after, as a fact that may no longer hold."
 )
 
 

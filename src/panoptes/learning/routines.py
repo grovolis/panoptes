@@ -380,8 +380,7 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, found: Found) ->
     usual = found.usual_minutes
     why = (
         f"{when}, and logged little at other times. A run usually takes {usual} "
-        f"{'minute' if usual == 1 else 'minutes'}. Once accepted, a run that does not come is told "
-        "in the digest, and one that runs far longer than usual is looked at like any other issue."
+        f"{'minute' if usual == 1 else 'minutes'}."
     )
     return Proposed(
         dedupe_key=f"stream:{stream_id}",
