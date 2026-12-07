@@ -307,7 +307,7 @@ test("a custom value that waits for a restart is announced", async () => {
   // The region is there before the note, so that a screen reader hears it.
   const note = within(form)
     .getAllByRole("status")
-    .find((region) => region.classList.contains("notice"));
+    .find((region) => region.classList.contains("set-said"));
   expect(note).toBeDefined();
   expect(note?.textContent).toBe("");
   fill("Sample lines sent with each issue", "5");

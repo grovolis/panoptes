@@ -1,44 +1,41 @@
-import { render, screen, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import css from "../style.css?raw";
-import { signedInRoutes, stubApi } from "../test-helpers";
-import { PAGES } from "./index";
+import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
+import { GROUPS, PAGES, pagesOf } from "./index";
 import { SettingsLayout } from "./layout";
 
-// Every block that opens with this media query, joined.
-function withinMedia(media: string): string {
-  const opening = `@media ${media} {`;
-  const blocks: string[] = [];
-  for (
-    let start = css.indexOf(opening);
-    start >= 0;
-    start = css.indexOf(opening, start + 1)
-  ) {
-    const body = start + opening.length;
-    let depth = 1;
-    for (let i = body; i < css.length; i += 1) {
-      if (css[i] === "{") depth += 1;
-      if (css[i] === "}") depth -= 1;
-      if (depth === 0) {
-        blocks.push(css.slice(body, i));
-        break;
-      }
-    }
-  }
-  return blocks.join("\n");
-}
-
-function rule(selector: string, media?: string): string {
-  const text = media === undefined ? css : withinMedia(media);
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return (
-    new RegExp(`(?:^|[{}])\\s*${escaped} \\{([^}]*)\\}`).exec(text)?.[1] ?? ""
+// A window as narrow as a phone's, or not.
+function stubPhone(phone = true) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: phone && query === "(max-width: 820px)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })),
   );
 }
 
-test("lists every settings page at the side, the current one marked", () => {
+test("the pages keep their titles and addresses", () => {
+  expect(PAGES.map((page) => [page.title, page.href])).toEqual([
+    ["Model providers", "/settings/model"],
+    ["Volume and privacy", "/settings/volume"],
+    ["Spending", "/settings/spending"],
+    ["Dry run", "/settings/dry-run"],
+    ["Notifications", "/settings/notifications"],
+    ["Heartbeat", "/settings/heartbeat"],
+    ["Watching", "/settings/watching"],
+    ["Account and security", "/settings/account"],
+    ["Access", "/settings/access"],
+    ["Diagnostics", "/settings/diagnostics"],
+    ["Rebuild", "/settings/rebuild"],
+  ]);
+});
+
+test("the side list groups the pages under Status, the current one marked", () => {
   window.history.replaceState(null, "", "/settings/watching");
   render(
     <SettingsLayout title="Watching">
@@ -47,9 +44,30 @@ test("lists every settings page at the side, the current one marked", () => {
   );
   const nav = screen.getByRole("navigation", { name: "Settings" });
   const links = within(nav).getAllByRole("link");
-  expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual(
-    PAGES.map((page) => [page.title, page.href]),
-  );
+  expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+    ["Status", "/settings"],
+    ...PAGES.map((page) => [page.title, page.href]),
+  ]);
+  expect(GROUPS).toEqual([
+    "The model",
+    "Telling you",
+    "Watching",
+    "Access",
+    "The hub",
+  ]);
+  for (const group of GROUPS) {
+    const list = within(nav).getByRole("list", { name: group });
+    expect(
+      within(list)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(pagesOf(group).map((page) => page.title));
+  }
+  expect(
+    within(within(nav).getByRole("list", { name: "The model" }))
+      .getAllByRole("link")
+      .map((l) => l.textContent),
+  ).toEqual(["Model providers", "Volume and privacy", "Spending", "Dry run"]);
   expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(
     "Watching",
   );
@@ -59,39 +77,76 @@ test("lists every settings page at the side, the current one marked", () => {
   expect(screen.getByText("The form")).toBeInTheDocument();
 });
 
-test("keeps the crumbs and the title, the list before them", () => {
+test("a page is headed by its title and its sentence, after the list", () => {
   window.history.replaceState(null, "", "/settings/watching");
   render(
     <SettingsLayout title="Watching">
       <p>The form</p>
     </SettingsLayout>,
   );
-  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(
-    within(crumbs).getByRole("link", { name: "Settings" }),
-  ).toHaveAttribute("href", "/settings");
-  expect(crumbs).toHaveTextContent("Settings/Watching");
   const title = screen.getByRole("heading", { level: 1, name: "Watching" });
+  expect(
+    screen.getByText("How logs are read and when a problem becomes an issue."),
+  ).toBeInTheDocument();
   const nav = screen.getByRole("navigation", { name: "Settings" });
   expect(
     nav.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(document.title).toBe("Watching · Panoptes");
+  expect(
+    screen.queryByRole("navigation", { name: "Breadcrumb" }),
+  ).not.toBeInTheDocument();
 });
 
-test("the list is hidden on a phone, where the index page serves", () => {
-  expect(rule(".settings-nav", "(max-width: 879px)")).toMatch(
-    /display:\s*none/,
+test("a page that words its own heading is given none", () => {
+  window.history.replaceState(null, "", "/settings/spending");
+  render(
+    <SettingsLayout title="Spending" head={false}>
+      <h1>A sentence</h1>
+    </SettingsLayout>,
   );
-  expect(rule(".settings-layout", "(min-width: 880px)")).toMatch(
-    /grid-template-columns/,
-  );
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 });
 
-test("fields stand in two columns from 720 px on a settings page", () => {
-  expect(rule(".settings-layout .fields", "(min-width: 720px)")).toMatch(
-    /repeat\(2, minmax\(0, 1fr\)\)/,
+test("on a phone the list is a picker that goes to the page chosen", () => {
+  stubPhone();
+  window.history.replaceState(null, "", "/settings/watching");
+  render(
+    <SettingsLayout title="Watching">
+      <p>The form</p>
+    </SettingsLayout>,
   );
+  expect(
+    screen.queryByRole("navigation", { name: "Settings" }),
+  ).not.toBeInTheDocument();
+  const picker = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Settings page",
+  });
+  expect(picker.value).toBe("/settings/watching");
+  expect(picker).toHaveClass("select");
+  expect([...picker.options].map((o) => [o.textContent, o.value])).toEqual([
+    ["Status", "/settings"],
+    ...PAGES.map((page) => [page.title, page.href]),
+  ]);
+  expect([...picker.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(
+    GROUPS,
+  );
+  fireEvent.change(picker, { target: { value: "/settings/spending" } });
+  expect(window.location.pathname).toBe("/settings/spending");
+});
+
+test("a wide window has the list and no picker", () => {
+  stubPhone(false);
+  window.history.replaceState(null, "", "/settings/watching");
+  render(
+    <SettingsLayout title="Watching">
+      <p>The form</p>
+    </SettingsLayout>,
+  );
+  expect(screen.getByRole("navigation", { name: "Settings" })).toBeVisible();
+  expect(
+    screen.queryByRole("combobox", { name: "Settings page" }),
+  ).not.toBeInTheDocument();
 });
 
 test("every settings page renders inside the layout", async () => {
@@ -103,14 +158,18 @@ test("every settings page renders inside the layout", async () => {
   expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(
     "Dry run",
   );
+  expect(
+    screen.getByRole("link", { name: "Settings", current: "page" }),
+  ).toBeInTheDocument();
+  expect(deletedClassesIn()).toEqual([]);
 });
 
-test("the index page has no side list", async () => {
+test("an unknown settings address keeps Settings current", async () => {
   stubApi(signedInRoutes({}));
-  window.history.replaceState(null, "", "/settings");
+  window.history.replaceState(null, "", "/settings/nowhere");
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  await screen.findByRole("heading", { level: 1, name: "No such page" });
   expect(
-    screen.queryByRole("navigation", { name: "Settings" }),
-  ).not.toBeInTheDocument();
+    screen.getByRole("link", { name: "Settings", current: "page" }),
+  ).toBeInTheDocument();
 });

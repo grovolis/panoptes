@@ -13,8 +13,6 @@ import {
   Button,
   CopyButton,
   ErrorAlert,
-  messageOf,
-  Panel,
   SelectField,
   TextField,
   useAction,
@@ -23,6 +21,7 @@ import type { Via } from "./account";
 import { ConfirmBox, RowButton } from "./channels";
 import { type Connector, ConnectorRow, type Session } from "./clients";
 import { useConfirmation } from "./factor";
+import { Section, Waiting, useRead } from "./parts";
 import { Registration } from "./registration";
 
 type Scope = "read" | "logs" | "act";
@@ -152,7 +151,7 @@ function MakeToken(props: {
 
   return (
     <ConfirmBox title="Make a token" onCancel={props.onCancel}>
-      <form class="stack" onSubmit={submit}>
+      <form class="set-stack" onSubmit={submit}>
         <TextField
           label="Name"
           value={name}
@@ -160,9 +159,9 @@ function MakeToken(props: {
           hint="The program or machine it is for, so that you can tell tokens apart."
           required
         />
-        <fieldset class="scopes">
+        <fieldset class="set-boxes">
           <legend>What it may do</legend>
-          <label class="check">
+          <label class="set-check">
             <input
               type="checkbox"
               checked
@@ -171,11 +170,11 @@ function MakeToken(props: {
             />
             Read
           </label>
-          <p id={`${hint}-read`} class="hint">
+          <p id={`${hint}-read`} class="set-note">
             What needs attention, issues, stories, digests and the doctor's
             checks. Every token may.
           </p>
-          <label class="check">
+          <label class="set-check">
             <input
               type="checkbox"
               checked={logs}
@@ -186,12 +185,12 @@ function MakeToken(props: {
             />
             Logs
           </label>
-          <p id={`${hint}-logs`} class="hint">
+          <p id={`${hint}-logs`} class="set-note">
             Recent log lines and an issue's stored samples, redacted. Text in
             logs can try to steer an assistant, so give this only to one you
             watch.
           </p>
-          <label class="check">
+          <label class="set-check">
             <input
               type="checkbox"
               checked={act}
@@ -202,7 +201,7 @@ function MakeToken(props: {
             />
             Act
           </label>
-          <p id={`${hint}-act`} class="hint">
+          <p id={`${hint}-act`} class="set-note">
             Notes and acknowledgements in an issue's history, a pass asked for
             now and, with Logs, an assessment previewed at the model's cost and
             never saved, none of which can keep an alert from being sent. A pass
@@ -230,7 +229,7 @@ function MakeToken(props: {
         />
         {confirmation.fields("Make token")}
         <ErrorAlert message={error} />
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Make token
           </Button>
@@ -261,14 +260,14 @@ function NewToken(props: {
   }, []);
 
   return (
-    <div class="confirm" role="group" aria-label="The new token">
+    <div class="set-confirm" role="group" aria-label="The new token">
       <div class="field">
         <label for={id}>New token</label>
         <input
           id={id}
           aria-describedby={`${id}-hint`}
           ref={field}
-          class="input token-once"
+          class="input set-token"
           type="text"
           readOnly
           spellcheck={false}
@@ -279,7 +278,7 @@ function NewToken(props: {
           keeps only a hash of it.
         </p>
       </div>
-      <div class="actions">
+      <div class="set-acts">
         <CopyButton
           text={() => field.current?.value ?? ""}
           label="Copy token"
@@ -300,38 +299,36 @@ function NewToken(props: {
 
 function Activity(props: { grant: Grant }) {
   const [calls, setCalls] = useState<Call[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const first = useRead(
+    () =>
+      api<{ calls: Call[] }>(
+        "GET",
+        `/api/access/${String(props.grant.id)}/activity`,
+      ),
+    (body) => {
+      setCalls(body.calls);
+    },
+  );
 
-  useEffect(() => {
-    api<{ calls: Call[] }>(
-      "GET",
-      `/api/access/${String(props.grant.id)}/activity`,
-    ).then(
-      (body) => {
-        setCalls(body.calls);
-      },
-      (failed: unknown) => {
-        setError(messageOf(failed));
-      },
-    );
-  }, [props.grant.id]);
-
-  if (error !== null) return <ErrorAlert message={error} />;
   if (calls === null) {
     return (
-      <p role="status" class="muted">
-        Reading its calls.
-      </p>
+      <Waiting
+        words="Reading its calls."
+        error={first.error}
+        onRetry={first.again}
+      />
     );
   }
-  if (calls.length === 0) return <p class="muted">No calls yet.</p>;
+  if (calls.length === 0) return <p class="set-words">No calls yet.</p>;
   return (
-    <ol class="activity" aria-label={`Recent calls of ${props.grant.name}`}>
+    <ol class="set-activity" aria-label={`Recent calls of ${props.grant.name}`}>
       {calls.map((call, at) => (
         <li key={at}>
-          <span class="muted">{clock(call.at_ms)}</span>
-          <span class="mono">{call.tool}</span>
-          {call.target !== null && <span class="mono">{call.target}</span>}
+          <time dateTime={new Date(call.at_ms).toISOString()}>
+            {clock(call.at_ms)}
+          </time>
+          <span class="set-mono">{call.tool}</span>
+          {call.target !== null && <span class="set-mono">{call.target}</span>}
           <span>{outcomeWords(call)}</span>
         </li>
       ))}
@@ -342,10 +339,10 @@ function Activity(props: { grant: Grant }) {
 // A client names itself, so its id goes beside the name it chose.
 function GrantName(props: { grant: Grant }) {
   return (
-    <div class="channel-head">
-      <span class="channel-name">{props.grant.name}</span>
+    <div class="set-row-head">
+      <span class="set-row-name">{props.grant.name}</span>
       {props.grant.client_id !== null && (
-        <span class="client-id mono muted">{props.grant.client_id}</span>
+        <span class="set-mono set-id">{props.grant.client_id}</span>
       )}
     </div>
   );
@@ -380,9 +377,9 @@ function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
   }
 
   return (
-    <li class="channel">
+    <li class="set-row">
       <GrantName grant={grant} />
-      <p class="channel-meta muted">
+      <p class="set-row-meta">
         <span>{scopeWords(grant.scopes)}</span>
         <span>{PRIVACY_WORDS[grant.privacy]}</span>
         <span>Made {dateOf(grant.created_ms)}</span>
@@ -393,7 +390,7 @@ function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
         </span>
         <span>Expires {dateOf(grant.expires_ms)}</span>
       </p>
-      <div class="actions">
+      <div class="set-acts">
         <RowButton
           label={`Activity of ${grant.name}`}
           expanded={open === "activity"}
@@ -424,7 +421,7 @@ function GrantRow(props: { grant: Grant; onRevoked: () => Promise<void> }) {
             readable under Ended.
           </p>
           <ErrorAlert message={error} />
-          <div class="actions">
+          <div class="set-acts">
             <Button primary disabled={busy} onClick={revoke}>
               Revoke token
             </Button>
@@ -441,9 +438,9 @@ function EndedRow(props: { grant: Ended }) {
   const { grant } = props;
   const [open, setOpen] = useState(false);
   return (
-    <li class="channel">
+    <li class="set-row">
       <GrantName grant={grant} />
-      <p class="channel-meta muted">
+      <p class="set-row-meta">
         <span>
           {grant.ended === "revoked" ? "Revoked" : "Expired"}{" "}
           {dateOf(grant.ended_ms)}
@@ -451,7 +448,7 @@ function EndedRow(props: { grant: Ended }) {
         <span>{scopeWords(grant.scopes)}</span>
         <span>{PRIVACY_WORDS[grant.privacy]}</span>
       </p>
-      <div class="actions">
+      <div class="set-acts">
         <RowButton
           label={`Activity of ${grant.name}`}
           expanded={open}
@@ -501,7 +498,7 @@ function MakeConnector(props: {
 
   return (
     <ConfirmBox title="Add a connector" onCancel={props.onCancel}>
-      <form class="stack" onSubmit={submit}>
+      <form class="set-stack" onSubmit={submit}>
         <TextField
           label="Name"
           value={name}
@@ -536,7 +533,7 @@ function MakeConnector(props: {
         )}
         {confirmation.fields("Add connector")}
         <ErrorAlert message={error} />
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Add connector
           </Button>
@@ -560,16 +557,16 @@ function Connectors(props: {
   const addButton = useRef<HTMLButtonElement>(null);
 
   return (
-    <Panel title="Connectors">
-      <div class="body stack">
-        <p class="muted">
+    <Section title="Connectors">
+      <div class="set-stack">
+        <p class="set-words">
           A connector client lets claude.ai, Claude Desktop or another cloud
           assistant sign in through the public port. Paste its client ID into
           the connector's settings, as your own OAuth client, with no secret.
         </p>
         {props.clients.length === 0 ? (
           <p
-            class="muted"
+            class="set-words"
             tabIndex={-1}
             ref={props.listPlace as Ref<HTMLParagraphElement>}
           >
@@ -577,7 +574,7 @@ function Connectors(props: {
           </p>
         ) : (
           <ul
-            class="channels"
+            class="set-rows"
             aria-label="Your connector clients"
             tabIndex={-1}
             ref={props.listPlace as Ref<HTMLUListElement>}
@@ -591,7 +588,7 @@ function Connectors(props: {
             ))}
           </ul>
         )}
-        <div class="actions">
+        <div class="set-acts">
           <RowButton
             label="Add a connector"
             expanded={making}
@@ -620,13 +617,13 @@ function Connectors(props: {
             }}
           />
         )}
-        <p role="status" aria-live="polite" class="result notice ok">
+        <p role="status" aria-live="polite" class="set-said">
           {made
             ? "Added. Copy its client ID into the connector's settings, then connect."
             : null}
         </p>
       </div>
-    </Panel>
+    </Section>
   );
 }
 
@@ -663,13 +660,13 @@ function RevokeAll(props: {
   }
 
   return (
-    <Panel title="Revoke all">
-      <div class="body stack">
-        <p class="muted">
+    <Section title="Revoke all">
+      <div class="set-stack">
+        <p class="set-words">
           Ends every token and connected assistant at once, as after restoring a
           copy of the whole data volume.
         </p>
-        <div class="actions">
+        <div class="set-acts">
           <RowButton
             label="Revoke all"
             expanded={open}
@@ -687,14 +684,14 @@ function RevokeAll(props: {
         </div>
         {open && (
           <ConfirmBox title="Revoke every token?" onCancel={close}>
-            <form class="stack" onSubmit={submit}>
+            <form class="set-stack" onSubmit={submit}>
               <p>
                 Every program using one is refused from its next call. Panoptes
                 checks it is you first.
               </p>
               {confirmation.fields("Revoke every token")}
               <ErrorAlert message={error} />
-              <div class="actions">
+              <div class="set-acts">
                 <Button type="submit" primary disabled={busy}>
                   Revoke every token
                 </Button>
@@ -704,7 +701,7 @@ function RevokeAll(props: {
           </ConfirmBox>
         )}
         {/* Mounted empty, so that a screen reader announces what fills it. */}
-        <p role="status" aria-live="polite" class="result notice ok">
+        <p role="status" aria-live="polite" class="set-said">
           {ended === null
             ? null
             : ended === 1
@@ -712,14 +709,13 @@ function RevokeAll(props: {
               : `${String(ended)} tokens were revoked.`}
         </p>
       </div>
-    </Panel>
+    </Section>
   );
 }
 
 export function AccessPage(props: { via: Via; passkey: boolean }) {
   const session = { via: props.via, passkey: props.passkey };
   const [listed, setListed] = useState<Listed | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [shown, setShown] = useState(false);
   // Handed from the answer to the field, and emptied there.
@@ -747,11 +743,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     else listPlace.current?.focus();
   }, [focus]);
 
-  useEffect(() => {
-    api<Listed>("GET", "/api/access").then(setListed, (failed: unknown) => {
-      setLoadError(messageOf(failed));
-    });
-  }, []);
+  const first = useRead(() => api<Listed>("GET", "/api/access"), setListed);
 
   function change(next: (grants: Grant[]) => Grant[]) {
     setListed((was) =>
@@ -779,25 +771,23 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
 
   return (
     <>
-      <Panel title="Tokens">
-        <div class="body stack">
-          <p class="muted">
+      <Section title="Tokens">
+        <div class="set-stack">
+          <p class="set-words">
             A token lets an assistant or a script on your network read what
             Panoptes knows through its MCP server at <code>/mcp</code>.
           </p>
           {listed === null ? (
-            loadError === null ? (
-              <p role="status" class="muted">
-                Reading your tokens.
-              </p>
-            ) : (
-              <ErrorAlert message={loadError} />
-            )
+            <Waiting
+              words="Reading your tokens."
+              error={first.error}
+              onRetry={first.again}
+            />
           ) : (
             <>
               {grants.length === 0 ? (
                 <p
-                  class="muted"
+                  class="set-words"
                   tabIndex={-1}
                   ref={listPlace as Ref<HTMLParagraphElement>}
                 >
@@ -806,7 +796,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
                 </p>
               ) : (
                 <ul
-                  class="channels"
+                  class="set-rows"
                   aria-label="Your tokens"
                   tabIndex={-1}
                   ref={listPlace as Ref<HTMLUListElement>}
@@ -823,9 +813,9 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
                 </ul>
               )}
               {listed.ended.length > 0 && (
-                <details class="ended">
+                <details class="set-ended">
                   <summary>{`Ended tokens (${String(listed.ended.length)})`}</summary>
-                  <ul class="channels" aria-label="Ended tokens">
+                  <ul class="set-rows" aria-label="Ended tokens">
                     {listed.ended.map((grant) => (
                       <EndedRow key={grant.id} grant={grant} />
                     ))}
@@ -843,7 +833,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
                 />
               )}
               {!shown && (
-                <div class="actions">
+                <div class="set-acts">
                   <RowButton
                     label="Make a token"
                     expanded={making}
@@ -876,7 +866,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
             </>
           )}
         </div>
-      </Panel>
+      </Section>
       {listed !== null && (
         <Connectors
           session={session}

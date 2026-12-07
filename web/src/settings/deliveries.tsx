@@ -1,10 +1,11 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock, count } from "../format";
 import { ErrorAlert, messageOf, State } from "../ui";
 import { SETTINGS } from "./channels";
+import { Scroll, Section } from "./parts";
 
 const DELIVERIES = `${SETTINGS}/deliveries`;
 
@@ -29,14 +30,14 @@ const DELIVERY_KINDS: Record<Delivery["kind"], string> = {
 
 function StatusWord(props: { delivery: Delivery }) {
   const { status, attempts } = props.delivery;
-  if (status === "sent") return <State mark="done">Sent</State>;
-  if (status === "failed") return <State mark="new">Failed</State>;
-  if (status === "logged") return <State mark="quiet">Logged (dry run)</State>;
-  if (status === "sending") return <State mark="quiet">Sending</State>;
+  if (status === "sent") return <State kind="ok">Sent</State>;
+  if (status === "failed") return <State kind="needs">Failed</State>;
+  if (status === "logged") return <State kind="quiet">Logged (dry run)</State>;
+  if (status === "sending") return <State kind="quiet">Sending</State>;
   return attempts > 0 ? (
-    <State mark="new">Waiting to retry</State>
+    <State kind="needs">Waiting to retry</State>
   ) : (
-    <State mark="quiet">Waiting</State>
+    <State kind="quiet">Waiting</State>
   );
 }
 
@@ -47,70 +48,67 @@ export function Deliveries(props: {
   heading?: string;
   lead?: ComponentChildren;
 }) {
-  const heading = useId();
   const { deliveries } = props;
+  const heading = props.heading ?? "Recent deliveries";
   return (
-    <section class="panel surface" aria-labelledby={heading}>
-      <header>
-        <h2 id={heading}>{props.heading ?? "Recent deliveries"}</h2>
-      </header>
+    <Section title={heading}>
       {props.lead}
       {deliveries === null ? (
-        <div class="body">
+        <>
           {props.error === null && (
-            <p role="status" class="muted">
+            <p role="status" class="set-note">
               Loading the deliveries.
             </p>
           )}
           <ErrorAlert message={props.error} />
-        </div>
+        </>
       ) : deliveries.length === 0 ? (
-        <p class="empty">Nothing has been sent yet.</p>
+        <p class="set-empty">Nothing has been sent yet.</p>
       ) : (
-        <table class="runs deliveries stack-sm" aria-labelledby={heading}>
-          <thead>
-            <tr>
-              <th scope="col">When</th>
-              <th scope="col">What</th>
-              <th scope="col">Channel</th>
-              <th scope="col">Status</th>
-              <th scope="col" class="num">
-                Attempts
-              </th>
-            </tr>
-          </thead>
-          {deliveries.map((d) => (
-            <tbody key={d.id}>
-              <tr class={d.error === null ? undefined : "has-errors"}>
-                <td class="kind">
-                  <time dateTime={new Date(d.created_ms).toISOString()}>
-                    {clock(d.created_ms)}
-                  </time>
-                </td>
-                <td class="what">
-                  {d.title}
-                  <span class="sub">{DELIVERY_KINDS[d.kind]}</span>
-                </td>
-                <td data-label="Channel">{d.channel ?? "A removed channel"}</td>
-                <td>
-                  <StatusWord delivery={d} />
-                </td>
-                <td class="num" data-label="Attempts">
-                  {count(d.attempts)}
-                </td>
+        <Scroll label={`${heading}, a table`}>
+          <table class="set-table set-wide" aria-label={heading}>
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">What</th>
+                <th scope="col">Channel</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="set-num">
+                  Attempts
+                </th>
               </tr>
-              {d.error !== null && (
-                <tr class="run-errors">
-                  <td colSpan={5}>
-                    <p class="muted">{d.error}</p>
+            </thead>
+            {deliveries.map((d) => (
+              <tbody key={d.id}>
+                <tr class={d.error === null ? undefined : "set-told"}>
+                  <td>
+                    <time dateTime={new Date(d.created_ms).toISOString()}>
+                      {clock(d.created_ms)}
+                    </time>
                   </td>
+                  <td class="set-what">
+                    {d.title}
+                    <span>{DELIVERY_KINDS[d.kind]}</span>
+                  </td>
+                  <td>{d.channel ?? "A removed channel"}</td>
+                  <td>
+                    <StatusWord delivery={d} />
+                  </td>
+                  <td class="set-num">{count(d.attempts)}</td>
                 </tr>
-              )}
-            </tbody>
-          ))}
-        </table>
+                {d.error !== null && (
+                  <tr class="set-under">
+                    <td colSpan={5}>
+                      <p>{d.error}</p>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            ))}
+          </table>
+        </Scroll>
       )}
-    </section>
+    </Section>
   );
 }
 

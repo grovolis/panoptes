@@ -2,10 +2,11 @@ import type { Ref, RefObject } from "preact";
 import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { Button, ErrorAlert, Panel, useAction } from "../ui";
+import { Button, ErrorAlert, useAction } from "../ui";
 import { ConfirmBox, RowButton } from "./channels";
 import { type Connector, ConnectorRow, type Session } from "./clients";
 import { useConfirmation } from "./factor";
+import { Section } from "./parts";
 
 export function Registration(props: {
   session: Session;
@@ -43,9 +44,9 @@ export function Registration(props: {
   }
 
   return (
-    <Panel title="Registration">
-      <div class="body stack">
-        <p class="muted">
+    <Section title="Registration">
+      <div class="set-stack">
+        <p class="set-words">
           Lets a program Panoptes does not know register itself as a client, for
           an assistant that cannot use a connector or a token. While it is on,
           any program that can reach either port where OAuth is offered can
@@ -56,7 +57,7 @@ export function Registration(props: {
         <p>{props.on ? "Registration is on." : "Registration is off."}</p>
         {props.clients.length === 0 ? (
           <p
-            class="muted"
+            class="set-words"
             tabIndex={-1}
             ref={props.listPlace as Ref<HTMLParagraphElement>}
           >
@@ -64,7 +65,7 @@ export function Registration(props: {
           </p>
         ) : (
           <ul
-            class="channels"
+            class="set-rows"
             aria-label="Registered clients"
             tabIndex={-1}
             ref={props.listPlace as Ref<HTMLUListElement>}
@@ -79,7 +80,7 @@ export function Registration(props: {
             ))}
           </ul>
         )}
-        <div class="actions">
+        <div class="set-acts">
           <RowButton
             label={next ? "Turn registration on" : "Turn registration off"}
             expanded={open}
@@ -97,7 +98,7 @@ export function Registration(props: {
             title={next ? "Turn registration on?" : "Turn registration off?"}
             onCancel={close}
           >
-            <form class="stack" onSubmit={submit}>
+            <form class="set-stack" onSubmit={submit}>
               <p>
                 {next
                   ? "Programs may then register themselves until you turn it off. Unused registrations go after a day."
@@ -105,7 +106,7 @@ export function Registration(props: {
               </p>
               {confirmation.fields(next ? "Turn on" : "Turn off")}
               <ErrorAlert message={error} />
-              <div class="actions">
+              <div class="set-acts">
                 <Button type="submit" primary disabled={busy}>
                   {next ? "Turn on" : "Turn off"}
                 </Button>
@@ -115,6 +116,6 @@ export function Registration(props: {
           </ConfirmBox>
         )}
       </div>
-    </Panel>
+    </Section>
   );
 }

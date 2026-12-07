@@ -17,6 +17,7 @@ import {
   messageOf,
   useAction,
 } from "../ui";
+import { Tag } from "./parts";
 
 export type Kind = "email" | "pushover" | "apprise";
 
@@ -436,7 +437,7 @@ function AddressFields(props: {
   }
   if (props.kind === "email") {
     return (
-      <div class="fields">
+      <div class="set-fields">
         <TextField
           label="Server"
           value={plain.host}
@@ -522,7 +523,7 @@ function AddressFields(props: {
   }
   if (props.kind === "pushover") {
     return (
-      <div class="fields">
+      <div class="set-fields">
         <SecretField
           label="User key"
           inputRef={props.secrets.user_key}
@@ -576,7 +577,7 @@ export function Leftover(props: {
   );
   if (rest.length === 0) return null;
   return (
-    <ul class="other-errors">
+    <ul class="set-errors">
       {rest.map(([field, sentence]) => (
         <li key={field} class="field-error">
           {sentence}
@@ -599,13 +600,13 @@ function AssignmentFields(props: {
   ];
   return (
     <fieldset
-      class="assignment"
+      class="set-boxes"
       aria-invalid={props.error === undefined ? undefined : true}
       aria-describedby={props.error === undefined ? undefined : `${id}-error`}
     >
       <legend>What it takes</legend>
       {boxes.map(([name, words]) => (
-        <label key={name} class="check">
+        <label key={name} class="set-check">
           <input
             type="checkbox"
             checked={props.value[name]}
@@ -694,7 +695,7 @@ export function ChannelForm(props: {
   const shown = ["name", "assignment", ...addressFields(kind)];
   return (
     <form
-      class="body stack narrow-form"
+      class="set-form"
       aria-label="Add a channel"
       noValidate
       onSubmit={submit}
@@ -706,12 +707,12 @@ export function ChannelForm(props: {
         error={errors.name}
         onInput={setName}
       />
-      <fieldset class="choice">
-        <legend class="sr">Kind</legend>
+      <fieldset class="set-choice">
+        <legend class="set-sr">Kind</legend>
         {KIND_CHOICES.map((choice) => (
           <label
             key={choice.kind}
-            class={kind === choice.kind ? "chosen" : undefined}
+            class={kind === choice.kind ? "picked" : undefined}
           >
             <input
               type="radio"
@@ -749,10 +750,10 @@ export function ChannelForm(props: {
       />
       <ErrorAlert message={error} />
       <Leftover errors={errors} shown={shown} />
-      <p role="status" aria-live="polite" class="result notice ok">
+      <p role="status" aria-live="polite" class="set-said">
         {added}
       </p>
-      <div class="actions">
+      <div class="set-acts">
         <Button type="submit" primary disabled={busy}>
           {props.submitLabel ?? "Add channel"}
         </Button>
@@ -764,15 +765,14 @@ export function ChannelForm(props: {
 export function TestResult(props: { outcome: TestOutcome | null }) {
   const { outcome } = props;
   let text: string | null = null;
-  let tone = "result notice";
+  let tone = "set-said";
   if (outcome?.outcome === "sent") {
     text = "The test was sent.";
-    tone = "result notice ok";
   } else if (outcome?.outcome === "logged") {
     text =
       "Dry run is on, so the test was written to the hub's log instead of being sent.";
-    tone = "result notice neutral";
   } else if (outcome?.outcome === "failed") {
+    tone = "set-said warn";
     text =
       outcome.sentence === null ? "Not sent." : `Not sent: ${outcome.sentence}`;
   }
@@ -795,7 +795,7 @@ export function ConfirmBox(props: {
   }, []);
   return (
     <div
-      class="confirm"
+      class="set-confirm"
       role="group"
       aria-labelledby={id}
       onKeyDown={(event) => {
@@ -845,7 +845,7 @@ export function AddressForm(props: {
   return (
     <>
       <div
-        class="stack"
+        class="set-stack"
         onKeyDown={(event) => {
           if (
             event.key === "Enter" &&
@@ -866,7 +866,7 @@ export function AddressForm(props: {
       </div>
       <ErrorAlert message={error} />
       <Leftover errors={errors} shown={addressFields(props.kind)} />
-      <div class="actions">
+      <div class="set-acts">
         <Button primary disabled={busy} onClick={send}>
           {props.label}
         </Button>
@@ -1025,29 +1025,29 @@ function ChannelRow(props: {
   );
 
   return (
-    <li class="channel">
-      <div class="channel-head">
-        <b class="channel-name">{channel.name}</b>
-        <span class="tag">{KIND_WORDS[channel.kind]}</span>
-        {!channel.enabled && <State mark="quiet">Turned off</State>}
+    <li class="set-row">
+      <div class="set-row-head">
+        <b class="set-row-name">{channel.name}</b>
+        <Tag>{KIND_WORDS[channel.kind]}</Tag>
+        {!channel.enabled && <State kind="aside">Turned off</State>}
       </div>
-      <p class="channel-meta">
+      <p class="set-row-meta">
         <span>{assignmentWords(channel)}</span>
-        {!channel.address_set && <State mark="new">No address</State>}
+        {!channel.address_set && <State kind="needs">No address</State>}
       </p>
       {!channel.enabled && channel.address_set && (
-        <p class="hint">
+        <p class="set-note">
           It takes no new notifications. Turn it on again under Change
           assignment.
         </p>
       )}
       {!channel.address_set && (
-        <p class="hint">
+        <p class="set-note">
           No address is stored. Type one under Replace address to use this
           channel.
         </p>
       )}
-      <div class="actions">
+      <div class="set-acts">
         <RowButton
           label={`Send test to ${channel.name}`}
           disabled={testing.busy}
@@ -1069,12 +1069,12 @@ function ChannelRow(props: {
         {!channel.address_set && removeButton}
       </div>
       {channel.address_set && (
-        <div class="secret-row">
+        <div class="set-secret">
           <p>
             <b>An address is stored.</b>
             <span>It is sealed on the hub and never shown again.</span>
           </p>
-          <div class="actions">
+          <div class="set-acts">
             {replaceButton}
             {removeButton}
           </div>
@@ -1082,7 +1082,7 @@ function ChannelRow(props: {
       )}
       <TestResult outcome={outcome} />
       <ErrorAlert message={testing.error} />
-      <p role="status" aria-live="polite" class="result notice ok">
+      <p role="status" aria-live="polite" class="set-said">
         {done}
       </p>
       {open === "assign" && (
@@ -1092,7 +1092,7 @@ function ChannelRow(props: {
             onChange={setAssignment}
             error={errors.assignment}
           />
-          <label class="check">
+          <label class="set-check">
             <input
               type="checkbox"
               checked={enabled}
@@ -1104,7 +1104,7 @@ function ChannelRow(props: {
           </label>
           <ErrorAlert message={acting.error} />
           <Leftover errors={errors} shown={["assignment"]} />
-          <div class="actions">
+          <div class="set-acts">
             <Button primary disabled={acting.busy} onClick={assign}>
               Save assignment
             </Button>
@@ -1143,7 +1143,7 @@ function ChannelRow(props: {
             is not sent.
           </p>
           <ErrorAlert message={acting.error} />
-          <div class="actions">
+          <div class="set-acts">
             <Button primary disabled={acting.busy} onClick={remove}>
               Remove the channel
             </Button>
@@ -1190,11 +1190,11 @@ export function ChannelList(props: {
     if (removed === null || root === null) return;
     if (props.channels.length >= removed.count) return;
     removedAt.current = null;
-    const rows = root.querySelectorAll<HTMLElement>("li.channel");
+    const rows = root.querySelectorAll<HTMLElement>("li.set-row");
     const row = rows[Math.min(removed.at, rows.length - 1)];
     const target =
       row === undefined
-        ? root.querySelector<HTMLElement>(".empty")
+        ? root.querySelector<HTMLElement>(".set-empty")
         : row.querySelector<HTMLElement>(".btn");
     target?.focus();
   });
@@ -1202,11 +1202,11 @@ export function ChannelList(props: {
   return (
     <div ref={holder}>
       {props.channels.length === 0 ? (
-        <p class="empty" tabIndex={-1}>
+        <p class="set-empty" tabIndex={-1}>
           No channel yet. Add one below.
         </p>
       ) : (
-        <ul class="channels" aria-label="Channels">
+        <ul class="set-rows" aria-label="Channels">
           {props.channels.map((channel) => (
             <ChannelRow
               key={channel.id}

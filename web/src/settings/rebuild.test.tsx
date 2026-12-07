@@ -72,16 +72,14 @@ async function openPage(routes: Parameters<typeof stubApi>[0]) {
   return api;
 }
 
-test("listed in PAGES, after Diagnostics and before the account", () => {
+test("listed in PAGES, after Diagnostics, in the hub's own group", () => {
   const titles = PAGES.map((page) => page.title);
   expect(titles.indexOf("Rebuild")).toBe(titles.indexOf("Diagnostics") + 1);
-  expect(titles.indexOf("Account and security")).toBe(
-    titles.indexOf("Rebuild") + 1,
-  );
   expect(PAGES.find((page) => page.title === "Rebuild")).toEqual({
     title: "Rebuild",
     href: "/settings/rebuild",
     sentence: "Export this hub's configuration, to set up a new hub from it.",
+    group: "The hub",
   });
 });
 

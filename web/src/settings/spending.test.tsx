@@ -3,7 +3,9 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import {
+  deletedClassesIn,
   fill,
+  pinClock,
   press,
   saveSentence,
   signedInRoutes,
@@ -36,6 +38,7 @@ function spend(overrides: Record<string, unknown> = {}) {
     priced: true,
     model: model(),
     months: [],
+    days: [],
     ...overrides,
   };
 }
@@ -49,7 +52,6 @@ async function openSpending(
   );
   window.history.replaceState(null, "", "/settings/spending");
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Spending" });
   await screen.findByText("Spent this month");
   return fetched;
 }
@@ -58,25 +60,160 @@ test("shows the month's spend and state from the hub", async () => {
   await openSpending(
     spend({ cap_usd: "5.000000", token_cap: 15000, state: "warning" }),
   );
-  expect(screen.getByText("November 2026")).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", {
+      level: 2,
+      name: "Cost by day, November 2026",
+    }),
+  ).toBeInTheDocument();
   expect(screen.getByText("$0.0042")).toBeInTheDocument();
   expect(screen.getByText("12,345")).toBeInTheDocument();
-  expect(screen.getByText("Near a cap")).toHaveClass("state", "new");
+  expect(screen.getByText("Near a cap")).toHaveClass("state", "s-needs");
   expect(screen.getByText("$0.0042 of $5.00")).toBeInTheDocument();
   expect(screen.getByText("12,345 of 15,000 tokens")).toBeInTheDocument();
 });
 
 test.each([
-  ["ok", "Within the caps", "quiet"],
-  ["capped", "Cap reached", "new"],
-] as const)("words the %s state", async (state, word, mark) => {
+  ["ok", "Within the caps", "s-ok"],
+  ["capped", "Cap reached", "s-needs"],
+] as const)("words the %s state", async (state, word, kind) => {
   await openSpending(spend({ cap_usd: "5", state }));
-  expect(screen.getByText(word)).toHaveClass("state", mark);
+  expect(screen.getByText(word)).toHaveClass("state", kind);
+});
+
+test("the month's spend against its cap is the page's heading", async () => {
+  await openSpending(spend({ cap_usd: "10.000000", spent_usd: "2.310000" }));
+  expect(
+    screen.getByRole("heading", {
+      level: 1,
+      name: "$2.31 spent of $10.00 this month.",
+    }),
+  ).toBeInTheDocument();
+  expect(document.title).toBe("Spending · Panoptes");
+  const nav = screen.getByRole("navigation", { name: "Settings" });
+  expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(
+    "Spending",
+  );
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test("with no cap the heading is the spend alone, and what is known when a cost is not", async () => {
+  await openSpending(spend({ spent_usd: "2.310000" }));
+  expect(
+    screen.getByRole("heading", { level: 1, name: "$2.31 spent this month." }),
+  ).toBeInTheDocument();
+});
+
+test("draws the month's cost by day, and says each day in words", async () => {
+  await openSpending(
+    spend({
+      spent_usd: "0.470000",
+      days: [
+        {
+          day: "2026-11-01",
+          cost_usd: "0.120000",
+          cost_known: true,
+          tokens: 900,
+        },
+        {
+          day: "2026-11-03",
+          cost_usd: "0.350000",
+          cost_known: false,
+          tokens: 2100,
+        },
+      ],
+    }),
+  );
+  const chart = screen.getByRole("img", {
+    name: "Cost by day in November 2026: 1 Nov $0.12, 3 Nov cost unknown for some calls ($0.35 known)",
+  });
+  // A bar for each day that cost anything, in a month of thirty.
+  const bars = [...chart.querySelectorAll("rect")];
+  expect(bars).toHaveLength(2);
+  // The dearest day stands the chart's full height, however small the sums.
+  const heights = bars.map((bar) => Number(bar.getAttribute("height")));
+  expect(heights[1]).toBe(128);
+  expect(heights[0]).toBeCloseTo((128 * 12) / 35, 0);
+  expect(
+    [...chart.querySelectorAll("text")].map((tick) => tick.textContent),
+  ).toEqual(["1 Nov", "8", "15", "22", "30 Nov"]);
+});
+
+test("says so when no day of the month has cost anything", async () => {
+  await openSpending(
+    spend({
+      spent_usd: "0.000000",
+      days: [
+        {
+          day: "2026-11-02",
+          cost_usd: "0.000000",
+          cost_known: true,
+          tokens: 50,
+        },
+      ],
+    }),
+  );
+  expect(
+    screen.getByText("No day of this month has cost anything yet."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+
+test("says where the month ends at this rate, against the cap", async () => {
+  // Noon on the eleventh, in UTC: a third of the way through November.
+  pinClock(Date.UTC(2026, 10, 11));
+  await openSpending(spend({ spent_usd: "2.000000", cap_usd: "5.000000" }));
+  expect(
+    screen.getByText("At this rate November ends near $6.00, over the cap."),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  [
+    { spent_usd: "1.000000", cap_usd: "5.000000" },
+    "At this rate November ends near $3.00, within the cap.",
+  ],
+  [{ spent_usd: "1.000000" }, "At this rate November ends near $3.00."],
+  [
+    { spent_usd: "1.000000", spent_known: false },
+    "This month's spend and the caps.",
+  ],
+  [{ spent_usd: "0.000000" }, "This month's spend and the caps."],
+] as const)("words the month's end for %o", async (overrides, sentence) => {
+  pinClock(Date.UTC(2026, 10, 11));
+  await openSpending(spend(overrides));
+  expect(screen.getByText(sentence)).toBeInTheDocument();
+});
+
+test("says nothing of the month's end on its first day, or of another month", async () => {
+  pinClock(Date.UTC(2026, 10, 1, 9));
+  await openSpending(spend({ spent_usd: "1.000000" }));
+  expect(screen.queryByText(/At this rate/)).not.toBeInTheDocument();
+});
+
+test("a spend that cannot be read is asked for again", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/settings/spend": [
+        { status: 503, body: { detail: "The hub is busy." } },
+        { body: spend() },
+      ],
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/spending");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Spending" });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The hub is busy.",
+  );
+  press("Try again");
+  await screen.findByText("Spent this month");
+  expect(fetched.to("GET /api/settings/spend")).toHaveLength(2);
 });
 
 test("says when no cap is set", async () => {
   await openSpending();
-  expect(screen.getByText("No cap set")).toHaveClass("state", "quiet");
+  expect(screen.getByText("No cap set")).toHaveClass("state", "s-quiet");
   expect(screen.queryByText(/ of \$/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("");
   expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("");
@@ -258,6 +395,12 @@ test("says when some of the month's calls have no known cost", async () => {
     screen.getByText("cost unknown for some calls ($0.0042 known)"),
   ).toBeInTheDocument();
   expect(screen.getByText("$0.0042 known of $5.00")).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", {
+      level: 1,
+      name: "At least $0.0042 spent of $5.00 this month.",
+    }),
+  ).toBeInTheDocument();
 });
 
 test("lists the earlier months the hub kept, newest first", async () => {

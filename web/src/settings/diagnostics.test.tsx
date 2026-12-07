@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/preact";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -98,7 +98,7 @@ test("lists recent runs with their counts", async () => {
   expect(headers).toEqual([
     "Started",
     "Took",
-    "Events",
+    "Lines read",
     "New issues",
     "Triaged",
     "Cost",
@@ -117,6 +117,66 @@ test("lists recent runs with their counts", async () => {
     "3",
     "1",
   ]);
+});
+
+test("draws how long each run took and how much it read beside the figures", async () => {
+  await openDiagnostics({
+    runs: [
+      run({ id: 3, finished_ms: null }),
+      run({ id: 2, events_read: 617 }),
+      run({
+        id: 1,
+        finished_ms: Date.UTC(2026, 10, 12, 9, 0, 21),
+        events_read: 0,
+      }),
+    ],
+  });
+  const table = panel("Recent runs").getByRole("table");
+  const rows = within(table).getAllByRole("row").slice(1);
+  const widths = rows.map((row) =>
+    [...row.querySelectorAll<HTMLElement>(".set-bar i")].map(
+      (bar) => bar.style.width,
+    ),
+  );
+  // A run still going has no duration to draw; the rest are drawn against
+  // the longest run and the most lines read.
+  expect(widths).toEqual([["100%"], ["100%", "50%"], ["50%", "0%"]]);
+  for (const bar of table.querySelectorAll(".set-bar")) {
+    expect(bar).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
+test("diagnostics that cannot be read are asked for again", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/diagnostics": [
+        { status: 503, body: { detail: "The hub is busy." } },
+        {
+          body: {
+            model: model(),
+            runs: [],
+            deliveries: { failed_24h: 0, latest: [] },
+            heartbeat: {
+              configured: false,
+              last_ms: null,
+              ok: null,
+              failing_since_ms: null,
+            },
+          },
+        },
+      ],
+      "GET /api/settings/presets": { body: { presets: PRESETS } },
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/diagnostics");
+  render(<App />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The hub is busy.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("No run has finished yet.");
+  expect(fetched.to("GET /api/diagnostics")).toHaveLength(2);
 });
 
 test("renders run errors as text", async () => {
@@ -240,8 +300,8 @@ test("diagnostics shows failed deliveries and links to notifications", async () 
     notifications.getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("href", "/settings/notifications");
   const table = notifications.getByRole("table");
-  expect(within(table).getByText("Failed")).toHaveClass("state", "new");
-  expect(within(table).getByText("Sent")).toHaveClass("state", "done");
+  expect(within(table).getByText("Failed")).toHaveClass("state", "s-needs");
+  expect(within(table).getByText("Sent")).toHaveClass("state", "s-ok");
   expect(
     within(table).getByText("The channel did not answer in time."),
   ).toBeInTheDocument();
@@ -369,9 +429,11 @@ test("the noise panel follows the runs and shows what each source raised", async
   window.history.replaceState(null, "", "/settings/diagnostics");
   render(<App />);
   const noise = await screen.findByRole("region", { name: "Noise" });
+  // A table's own scrolling region has no heading and is passed over.
   const titles = screen
     .getAllByRole("region")
-    .map((r) => r.querySelector("h2")?.textContent);
+    .map((r) => r.querySelector("h2")?.textContent)
+    .filter((title) => title !== undefined);
   expect(titles.indexOf("Noise")).toBe(titles.indexOf("Recent runs") + 1);
   const cells = await within(noise).findAllByRole("cell");
   expect(cells.map((c) => c.textContent)).toEqual([

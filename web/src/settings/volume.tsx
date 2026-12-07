@@ -13,14 +13,8 @@ import {
   labelOf,
 } from "./labels";
 import { LevelField, type Pipeline } from "./watching";
-import {
-  ErrorAlert,
-  Panel,
-  SaveBar,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { ErrorAlert, SaveBar, TextField, messageOf, useAction } from "../ui";
+import { Section, Waiting } from "./parts";
 
 export { PRESET_SETTINGS };
 
@@ -106,7 +100,7 @@ function Choice(props: {
   const id = useId();
   const lines = props.lines.map((_, i) => `${id}-line-${String(i)}`);
   return (
-    <label class={props.checked ? "chosen" : undefined}>
+    <label class={props.checked ? "picked" : undefined}>
       <input
         type="radio"
         name={props.name}
@@ -148,10 +142,10 @@ export function VolumeChoice(props: {
       : null;
   const empty = props.preview !== null && preview === null;
   return (
-    <div class="stack">
+    <div class="set-stack">
       {preview !== null && <p>{recordedOf(preview.recorded)}</p>}
-      <fieldset class="choice">
-        <legend class="sr">Volume</legend>
+      <fieldset class="set-choice">
+        <legend class="set-sr">Volume</legend>
         {VOLUMES.filter((v) => props.allowCustom || v.value !== "custom").map(
           (v) => {
             const estimate =
@@ -183,13 +177,13 @@ export function VolumeChoice(props: {
         )}
       </fieldset>
       {preview !== null && (
-        <p class="hint">
+        <p class="set-note">
           An estimate from what the last 24 hours recorded. Estimates leave out
           the one-off triage of what learning found.
         </p>
       )}
       {empty && (
-        <p class="hint">
+        <p class="set-note">
           Nothing recorded yet to estimate from; the estimate appears after the
           first runs.
         </p>
@@ -218,8 +212,8 @@ export function PrivacyChoice(props: {
 }) {
   const name = useId();
   return (
-    <fieldset class="choice">
-      <legend class="sr">Privacy</legend>
+    <fieldset class="set-choice">
+      <legend class="set-sr">Privacy</legend>
       {PRIVACY.map((p) => (
         <Choice
           key={p.value}
@@ -239,7 +233,7 @@ export function PrivacyChoice(props: {
 // docs/privacy.md, "What Strict does not hide", word for word.
 export function StrictDoesNotHide() {
   return (
-    <div class="strict-limits">
+    <div class="set-limits">
       <p>Strict does not hide:</p>
       <ul>
         <li>
@@ -361,84 +355,82 @@ function CustomValues(props: {
   }
 
   return (
-    <Panel title="Custom values">
-      <form onSubmit={submit} noValidate>
-        <div class="body stack">
-          <p class="muted">
-            Editing any of these makes the volume Custom. Each shows the range
-            it accepts and its default.
-          </p>
-          <div class="fields">
-            {PRESET_SETTINGS.filter((name) => name in pipeline.bounds).map(
-              (name) => {
-                const [low, high] = pipeline.bounds[name] ?? [0, 0];
-                const hint = hintOf(
-                  name,
-                  pipeline.defaults[name],
-                  [low, high],
-                  pipeline.after_restart,
-                );
-                const onChange = (value: string) => {
-                  setForm({ ...form, [name]: value });
-                };
-                return LEVEL_FIELDS.has(name) ? (
-                  <LevelField
-                    key={name}
-                    id={`volume-${name}`}
-                    name={name}
-                    value={form[name] ?? ""}
-                    error={fieldErrors[name]}
-                    hint={hint}
-                    onChange={onChange}
-                  />
-                ) : (
-                  <TextField
-                    key={name}
-                    label={labelOf(name)}
-                    type="number"
-                    inputmode={DECIMAL.has(name) ? "decimal" : "numeric"}
-                    step={DECIMAL.has(name) ? "any" : 1}
-                    min={low}
-                    max={high}
-                    value={form[name] ?? ""}
-                    hint={hint}
-                    error={fieldErrors[name]}
-                    onInput={onChange}
-                  />
-                );
-              },
+    <Section title="Custom values">
+      <form class="set-form" onSubmit={submit} noValidate>
+        <p class="set-words">
+          Editing any of these makes the volume Custom. Each shows the range it
+          accepts and its default.
+        </p>
+        <div class="set-fields">
+          {PRESET_SETTINGS.filter((name) => name in pipeline.bounds).map(
+            (name) => {
+              const [low, high] = pipeline.bounds[name] ?? [0, 0];
+              const hint = hintOf(
+                name,
+                pipeline.defaults[name],
+                [low, high],
+                pipeline.after_restart,
+              );
+              const onChange = (value: string) => {
+                setForm({ ...form, [name]: value });
+              };
+              return LEVEL_FIELDS.has(name) ? (
+                <LevelField
+                  key={name}
+                  id={`volume-${name}`}
+                  name={name}
+                  value={form[name] ?? ""}
+                  error={fieldErrors[name]}
+                  hint={hint}
+                  onChange={onChange}
+                />
+              ) : (
+                <TextField
+                  key={name}
+                  label={labelOf(name)}
+                  type="number"
+                  inputmode={DECIMAL.has(name) ? "decimal" : "numeric"}
+                  step={DECIMAL.has(name) ? "any" : 1}
+                  min={low}
+                  max={high}
+                  value={form[name] ?? ""}
+                  hint={hint}
+                  error={fieldErrors[name]}
+                  onInput={onChange}
+                />
+              );
+            },
+          )}
+        </div>
+        {FIRST_SIGHTINGS in pipeline.values && (
+          <div class="field">
+            <label class="set-check">
+              <input
+                type="checkbox"
+                checked={firstSightings}
+                aria-describedby={
+                  fieldErrors[FIRST_SIGHTINGS] === undefined
+                    ? undefined
+                    : `${checkId}-error`
+                }
+                onChange={(event) => {
+                  setFirstSightings(event.currentTarget.checked);
+                }}
+              />
+              {labelOf(FIRST_SIGHTINGS)}
+            </label>
+            {fieldErrors[FIRST_SIGHTINGS] !== undefined && (
+              <p id={`${checkId}-error`} class="field-error">
+                {fieldErrors[FIRST_SIGHTINGS]}
+              </p>
             )}
           </div>
-          {FIRST_SIGHTINGS in pipeline.values && (
-            <div class="field">
-              <label class="check">
-                <input
-                  type="checkbox"
-                  checked={firstSightings}
-                  aria-describedby={
-                    fieldErrors[FIRST_SIGHTINGS] === undefined
-                      ? undefined
-                      : `${checkId}-error`
-                  }
-                  onChange={(event) => {
-                    setFirstSightings(event.currentTarget.checked);
-                  }}
-                />
-                {labelOf(FIRST_SIGHTINGS)}
-              </label>
-              {fieldErrors[FIRST_SIGHTINGS] !== undefined && (
-                <p id={`${checkId}-error`} class="field-error">
-                  {fieldErrors[FIRST_SIGHTINGS]}
-                </p>
-              )}
-            </div>
-          )}
-          <ErrorAlert message={error} />
-          {/* Present before it is filled, so that the note is announced. */}
-          <p role="status" aria-live="polite" class="result notice">
-            {restart}
-          </p>
-        </div>
+        )}
+        <ErrorAlert message={error} />
+        {/* Present before it is filled, so that the note is announced. */}
+        <p role="status" aria-live="polite" class="set-said">
+          {restart}
+        </p>
         <SaveBar
           changed={Object.keys(changes).length > 0}
           busy={busy}
@@ -446,7 +438,7 @@ function CustomValues(props: {
           label="Save values"
         />
       </form>
-    </Panel>
+    </Section>
   );
 }
 
@@ -466,7 +458,10 @@ export function useVolumePrivacy() {
   const choosing = useAction();
   const protecting = useAction();
 
+  const [tries, setTries] = useState(0);
+
   useEffect(() => {
+    setLoadError(null);
     Promise.all([
       api<VolumeBody>("GET", "/api/settings/volume"),
       api<Pipeline>("GET", "/api/settings/pipeline"),
@@ -487,7 +482,13 @@ export function useVolumePrivacy() {
         setPreviewError(messageOf(failed));
       },
     );
-  }, []);
+  }, [tries]);
+
+  // Asked for again, as Try again does when the first read failed.
+  function again() {
+    setPreviewError(null);
+    setTries((n) => n + 1);
+  }
 
   function choose(preset: Preset) {
     if (choosing.busy || pipeline === null) return;
@@ -538,6 +539,7 @@ export function useVolumePrivacy() {
     chosen,
     privacySaved,
     chosenCount,
+    again,
     choose,
     protect,
     valuesSaved,
@@ -552,24 +554,21 @@ export function VolumePrivacy() {
 
   if (volume === null || pipeline === null || privacy === null) {
     return (
-      <Panel title="Volume">
-        <div class="body">
-          {v.loadError === null && (
-            <p role="status" class="muted">
-              Loading the settings.
-            </p>
-          )}
-          <ErrorAlert message={v.loadError} />
-        </div>
-      </Panel>
+      <Section title="Volume">
+        <Waiting
+          words="Loading the settings."
+          error={v.loadError}
+          onRetry={v.again}
+        />
+      </Section>
     );
   }
 
   return (
-    <div class="stack">
-      <Panel title="Volume">
-        <div class="body stack">
-          <p class="muted">
+    <>
+      <Section title="Volume">
+        <div class="set-form">
+          <p class="set-words">
             How much Panoptes sends to the model, and how often.
           </p>
           <VolumeChoice
@@ -579,31 +578,31 @@ export function VolumePrivacy() {
             allowCustom
           />
           {preview === null && v.previewError !== null && (
-            <p class="muted">
+            <p class="set-words">
               The last 24 hours could not be estimated. {v.previewError}
             </p>
           )}
           <ErrorAlert message={v.choosing.error} />
-          <p role="status" aria-live="polite" class="result notice ok">
+          <p role="status" aria-live="polite" class="set-said">
             {v.chosen}
           </p>
         </div>
-      </Panel>
+      </Section>
       <CustomValues
         key={v.chosenCount}
         pipeline={pipeline}
         onSaved={v.valuesSaved}
       />
-      <Panel title="Privacy">
-        <div class="body stack">
+      <Section title="Privacy">
+        <div class="set-form">
           <PrivacyChoice value={privacy} onChoose={v.protect} />
           <ErrorAlert message={v.protecting.error} />
-          <p role="status" aria-live="polite" class="result notice ok">
+          <p role="status" aria-live="polite" class="set-said">
             {v.privacySaved}
           </p>
           <StrictDoesNotHide />
         </div>
-      </Panel>
-    </div>
+      </Section>
+    </>
   );
 }

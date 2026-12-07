@@ -671,6 +671,39 @@ async def month_history(conn: AsyncConnection, now_ms: int, limit: int = 24) -> 
     ]
 
 
+@dataclass(frozen=True)
+class DaySpend:
+    day: str
+    cost_usd: str
+    cost_known: bool
+    tokens: int
+
+
+async def month_days(conn: AsyncConnection, now_ms: int) -> list[DaySpend]:
+    """What the calls of each UTC day of this month cost, oldest first, a day with no call left
+    out. Housekeeping never prunes a call of the current month, so `model_calls` holds them all
+    and the days sum to `month_spend`."""
+    start, end = _month_range(now_ms)
+    c = model_calls.c
+    day = func.strftime("%Y-%m-%d", c.at_ms / 1000, "unixepoch")
+    rows = await conn.execute(
+        select(
+            day,
+            func.sum(c.cost_micro),
+            func.sum(call_tokens()),
+            func.max(c.cost_source == UNPRICED),
+        )
+        .where(c.at_ms >= start)
+        .where(c.at_ms < end)
+        .group_by(day)
+        .order_by(day)
+    )
+    return [
+        DaySpend(name, usd_text(int(cost)), not unpriced, int(tokens))
+        for name, cost, tokens, unpriced in rows
+    ]
+
+
 def unpriced_call(*where: Any) -> Any:
     """Whether a call matching `where` was recorded at nothing because its cost is not known, so
     that a sum over it is not taken for a bill of that amount."""

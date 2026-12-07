@@ -4,8 +4,6 @@ import { ApiError, api } from "../api";
 import {
   Button,
   ErrorAlert,
-  Fact,
-  Panel,
   SaveBar,
   SelectField,
   TextField,
@@ -13,6 +11,7 @@ import {
   useAction,
 } from "../ui";
 import { SecretField, take } from "./channels";
+import { Section, Tag, Waiting, useRead } from "./parts";
 
 type Capability = "json_schema" | "json_object" | "prompt_only";
 
@@ -167,13 +166,13 @@ function PriceFields(props: {
   }
   return (
     <fieldset
-      class="price"
+      class="set-price"
       aria-describedby={
         props.error === undefined ? `${id}-hint` : `${id}-hint ${id}-error`
       }
     >
       <legend>Price, in dollars per million tokens</legend>
-      <div class="price-fields">
+      <div class="set-prices">
         {PRICE_FIELDS.map(([name, label]) => (
           <TextField
             key={name}
@@ -187,7 +186,7 @@ function PriceFields(props: {
           />
         ))}
       </div>
-      <p id={`${id}-hint`} class="hint">
+      <p id={`${id}-hint`} class="set-note">
         {props.known === undefined
           ? NO_PRICE
           : "Leave empty for the preset's price."}
@@ -242,7 +241,7 @@ export function OtherErrors(props: {
   );
   if (rest.length === 0) return null;
   return (
-    <ul class="other-errors">
+    <ul class="set-errors">
       {rest.map(([field, sentence]) => (
         <li key={field} class="field-error">
           {field}: {sentence}
@@ -281,7 +280,7 @@ export function JobFields(props: {
   const priceModel = value.model ?? fallback;
 
   return (
-    <div class="fields">
+    <div class="set-fields">
       <SelectField
         label="Provider"
         value={value.preset ?? ""}
@@ -302,9 +301,9 @@ export function JobFields(props: {
         }}
       >
         {preset !== undefined && (
-          <div class="badges">
-            {preset.tested ? <Fact>Tested</Fact> : <Fact>Community</Fact>}
-            {preset.local && <Fact>Local</Fact>}
+          <div class="set-tags">
+            {preset.tested ? <Tag>Tested</Tag> : <Tag>Community</Tag>}
+            {preset.local && <Tag>Local</Tag>}
           </div>
         )}
       </SelectField>
@@ -378,7 +377,7 @@ function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
   const { saved, form, job } = props;
   if (!saved[job].key_set || !addressMoved(saved, form, job)) return null;
   return (
-    <p class="hint">
+    <p class="set-note">
       Saving the new address removes the stored key, so that it is never sent to
       another server. Type the key again for the new address.
     </p>
@@ -474,7 +473,7 @@ export function KeyField(props: {
   );
 
   if (props.preset.auth === "none") {
-    return <p class="muted">This provider takes no key.</p>;
+    return <p class="set-words">This provider takes no key.</p>;
   }
 
   function save() {
@@ -494,14 +493,14 @@ export function KeyField(props: {
 
   if (props.keySet && !replacing) {
     return (
-      <div class="stack">
-        <div class="secret-row">
+      <div class="set-stack">
+        <div class="set-secret">
           <p>
             <b>A key is stored.</b>
             <span>It is sealed on the hub and never shown again.</span>
           </p>
           {!confirming && (
-            <div class="actions">
+            <div class="set-acts">
               <Button
                 onClick={() => {
                   setError(null);
@@ -522,11 +521,11 @@ export function KeyField(props: {
           )}
         </div>
         {confirming && (
-          <div class="confirm" role="group" aria-labelledby={confirmId}>
+          <div class="set-confirm" role="group" aria-labelledby={confirmId}>
             <p id={confirmId}>
               Remove the key? {stopsSentence(props.usedBy ?? ["triage"])}
             </p>
-            <div class="actions">
+            <div class="set-acts">
               <Button disabled={busy} onClick={remove}>
                 Remove
               </Button>
@@ -548,7 +547,7 @@ export function KeyField(props: {
   return (
     // No form of its own: it sits inside the page's form, so Enter is caught here.
     <div
-      class="key-field stack"
+      class="set-key"
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
           event.preventDefault();
@@ -564,7 +563,7 @@ export function KeyField(props: {
           noteTyped((field.current?.value ?? "") !== "");
         }}
       />
-      <div class="actions">
+      <div class="set-acts">
         <Button disabled={busy} onClick={save}>
           Save key
         </Button>
@@ -724,7 +723,7 @@ function Notes(props: {
           props.onInput(event.currentTarget.value);
         }}
       />
-      <p id={`${id}-count`} class="hint count">
+      <p id={`${id}-count`} class="hint set-count">
         {length(props.value)} / {MAX_ABOUT_SETUP}
       </p>
       <p id={`${id}-hint`} class="hint">
@@ -745,7 +744,7 @@ function CheckField(props: {
   const id = useId();
   return (
     <div class="field">
-      <label class="check">
+      <label class="set-check">
         <input
           type="checkbox"
           checked={props.checked}
@@ -773,7 +772,6 @@ export function ModelProviders() {
   const [keys, setKeys] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
   const triageKey = useRef<(() => Promise<boolean>) | null>(null);
   const digestKey = useRef<(() => Promise<boolean>) | null>(null);
@@ -783,36 +781,29 @@ export function ModelProviders() {
   const [digestKeyStatus, setDigestKeyStatus] = useState<KeyStatus>("none");
   const keySending =
     triageKeyStatus === "sending" || digestKeyStatus === "sending";
-
-  useEffect(() => {
-    Promise.all([
-      api<{ presets: Preset[] }>("GET", "/api/settings/presets"),
-      api<ModelSettings>("GET", "/api/settings/model"),
-    ]).then(
-      ([listed, loaded]) => {
-        setPresets(listed.presets);
-        setSaved(loaded);
-        setForm(formOf(loaded));
-        setKeys(keysOf(loaded));
-      },
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
-  }, []);
+  const first = useRead(
+    () =>
+      Promise.all([
+        api<{ presets: Preset[] }>("GET", "/api/settings/presets"),
+        api<ModelSettings>("GET", "/api/settings/model"),
+      ]),
+    ([listed, loaded]) => {
+      setPresets(listed.presets);
+      setSaved(loaded);
+      setForm(formOf(loaded));
+      setKeys(keysOf(loaded));
+    },
+  );
 
   if (presets === null || saved === null || form === null) {
     return (
-      <Panel title="Triage">
-        <div class="body">
-          {loadError === null && (
-            <p role="status" class="muted">
-              Loading the settings.
-            </p>
-          )}
-          <ErrorAlert message={loadError} />
-        </div>
-      </Panel>
+      <Section title="Triage">
+        <Waiting
+          words="Loading the settings."
+          error={first.error}
+          onRetry={first.again}
+        />
+      </Section>
     );
   }
 
@@ -883,7 +874,7 @@ export function ModelProviders() {
     if (chosen !== saved[job].preset) {
       if (preset.auth === "none") return null;
       return (
-        <p class="muted">
+        <p class="set-words">
           The key for {preset.name} can be set once this change is saved.
         </p>
       );
@@ -911,9 +902,9 @@ export function ModelProviders() {
   }
 
   return (
-    <form class="stack" onSubmit={submit} noValidate>
-      <Panel title="Triage">
-        <div class="body stack">
+    <form class="set-sections" onSubmit={submit} noValidate>
+      <Section title="Triage">
+        <div class="set-form">
           <JobFields
             job="triage"
             presets={presets}
@@ -926,9 +917,9 @@ export function ModelProviders() {
           {keyFor("triage")}
           <KeyMoves job="triage" saved={saved} form={form} />
         </div>
-      </Panel>
-      <Panel title="Digest">
-        <div class="body stack">
+      </Section>
+      <Section title="Digest">
+        <div class="set-form">
           <JobFields
             job="digest"
             presets={presets}
@@ -940,7 +931,7 @@ export function ModelProviders() {
           />
           {keyFor("digest")}
           <KeyMoves job="digest" saved={saved} form={form} />
-          <div class="fields">
+          <div class="set-fields">
             <SelectField
               label="Effort"
               value={form.digest_effort}
@@ -967,9 +958,9 @@ export function ModelProviders() {
             />
           </div>
         </div>
-      </Panel>
-      <Panel title="Requests">
-        <div class="body stack">
+      </Section>
+      <Section title="Requests">
+        <div class="set-form">
           <Notes
             value={form.about_setup}
             error={errors.about_setup}
@@ -977,22 +968,20 @@ export function ModelProviders() {
               setForm({ ...form, about_setup });
             }}
           />
-          <div class="fields">
-            <TextField
-              label="Request time-out, in seconds"
-              type="number"
-              inputmode="numeric"
-              min={5}
-              max={300}
-              step={1}
-              value={form.timeout_seconds}
-              hint="Default 60. From 5 to 300."
-              error={errors.timeout_seconds}
-              onInput={(timeout_seconds) => {
-                setForm({ ...form, timeout_seconds });
-              }}
-            />
-          </div>
+          <TextField
+            label="Request time-out, in seconds"
+            type="number"
+            inputmode="numeric"
+            min={5}
+            max={300}
+            step={1}
+            value={form.timeout_seconds}
+            hint="Default 60. From 5 to 300."
+            error={errors.timeout_seconds}
+            onInput={(timeout_seconds) => {
+              setForm({ ...form, timeout_seconds });
+            }}
+          />
           <CheckField
             label="Keep request bodies"
             hint="Stores each request as it was sent, redacted, for checking. Nothing prunes them yet, so turn it off when done."
@@ -1003,29 +992,31 @@ export function ModelProviders() {
             }}
           />
         </div>
-      </Panel>
-      <ErrorAlert message={error} />
-      <OtherErrors
-        errors={errors}
-        shown={[
-          ...shownFields("triage", presets, form.triage),
-          ...shownFields("digest", presets, form.digest),
-          "about_setup",
-          "timeout_seconds",
-          "keep_request_bodies",
-          "digest_effort",
-          "digest_max_tokens",
-        ]}
-      />
-      <SaveBar
-        changed={
-          Object.keys(changesOf(saved, form)).length > 0 ||
-          triageKeyStatus !== "none" ||
-          digestKeyStatus !== "none"
-        }
-        busy={busy || keySending}
-        saved={done}
-      />
+      </Section>
+      <div class="set-foot">
+        <ErrorAlert message={error} />
+        <OtherErrors
+          errors={errors}
+          shown={[
+            ...shownFields("triage", presets, form.triage),
+            ...shownFields("digest", presets, form.digest),
+            "about_setup",
+            "timeout_seconds",
+            "keep_request_bodies",
+            "digest_effort",
+            "digest_max_tokens",
+          ]}
+        />
+        <SaveBar
+          changed={
+            Object.keys(changesOf(saved, form)).length > 0 ||
+            triageKeyStatus !== "none" ||
+            digestKeyStatus !== "none"
+          }
+          busy={busy || keySending}
+          saved={done}
+        />
+      </div>
     </form>
   );
 }

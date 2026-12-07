@@ -44,18 +44,18 @@ export function ConnectorRow(props: {
   }
 
   return (
-    <li class="channel">
-      <div class="channel-head">
-        <span class="channel-name">{client.name}</span>
+    <li class="set-row">
+      <div class="set-row-head">
+        <span class="set-row-name">{client.name}</span>
       </div>
-      <p class="channel-meta muted">
+      <p class="set-row-meta">
         {registered && <span>It named itself</span>}
         <span>
-          Client ID <span class="mono client-id">{client.client_id}</span>
+          Client ID <span class="set-mono set-id">{client.client_id}</span>
         </span>
         {client.redirect_uris.map((uri) => (
           <span key={uri}>
-            Sends you back to <span class="mono client-id">{uri}</span>
+            Sends you back to <span class="set-mono set-id">{uri}</span>
           </span>
         ))}
         <span>Made {dateOf(client.created_ms)}</span>
@@ -65,7 +65,7 @@ export function ConnectorRow(props: {
             : `Last used ${clock(client.last_used_ms)}`}
         </span>
       </p>
-      <div class="actions">
+      <div class="set-acts">
         {!registered && (
           <CopyButton text={client.client_id} label="Copy client ID" />
         )}
@@ -91,7 +91,7 @@ export function ConnectorRow(props: {
               : "Add a new connector to connect again."}
           </p>
           <ErrorAlert message={error} />
-          <div class="actions">
+          <div class="set-acts">
             <Button primary disabled={busy} onClick={remove}>
               {registered ? "Remove client" : "Remove connector"}
             </Button>

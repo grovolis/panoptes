@@ -13,7 +13,6 @@ import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
-import { SettingsIndex } from "./settings/index";
 import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
@@ -23,6 +22,7 @@ import { Notifications } from "./settings/notifications";
 import { RebuildPage } from "./settings/rebuild";
 import { HostsPage } from "./hosts/page";
 import { Spending } from "./settings/spending";
+import { Status } from "./settings/status";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
@@ -206,10 +206,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Settings" />
-          <SettingsIndex />
-        </>
+        <SettingsLayout title="Settings" head={false}>
+          <Status />
+        </SettingsLayout>
       ),
     };
   }
@@ -237,7 +236,7 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <SettingsLayout title="Spending">
+        <SettingsLayout title="Spending" head={false}>
           <Spending />
         </SettingsLayout>
       ),

@@ -4,16 +4,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { create, get, passkeysWork } from "../auth/webauthn";
 import { clock } from "../format";
-import {
-  Button,
-  ErrorAlert,
-  messageOf,
-  Panel,
-  TextField,
-  useAction,
-} from "../ui";
+import { Button, ErrorAlert, TextField, useAction } from "../ui";
 import { ConfirmBox, RowButton, SecretField, take } from "./channels";
 import { CODE_LABEL, FactorField, takeFactor } from "./factor";
+import { Section, Waiting, useRead } from "./parts";
 
 // The hub's own sentence for a hostname that cannot hold passkeys. The list
 // does not carry it, so it is kept here word for word.
@@ -123,7 +117,7 @@ function AddPasskey(props: {
         title="Name your passkey"
         onCancel={props.onCancel}
       >
-        <form class="stack" onSubmit={save}>
+        <form class="set-stack" onSubmit={save}>
           <TextField
             label="Name"
             value={name}
@@ -131,7 +125,7 @@ function AddPasskey(props: {
             hint="So that you can tell your passkeys apart."
           />
           <ErrorAlert message={error} />
-          <div class="actions">
+          <div class="set-acts">
             <Button type="submit" primary disabled={busy}>
               Save passkey
             </Button>
@@ -143,7 +137,7 @@ function AddPasskey(props: {
   }
   return (
     <ConfirmBox key="password" title="Add a passkey" onCancel={props.onCancel}>
-      <form class="stack" onSubmit={begin}>
+      <form class="set-stack" onSubmit={begin}>
         {props.proxy ? (
           <>
             <FactorField
@@ -155,7 +149,7 @@ function AddPasskey(props: {
                 setWithPasskey(!withPasskey);
               }}
             />
-            <p class="hint">
+            <p class="set-note">
               Your device then asks for the passkey it will keep.
             </p>
           </>
@@ -167,7 +161,7 @@ function AddPasskey(props: {
           />
         )}
         <ErrorAlert message={error} />
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Continue
           </Button>
@@ -203,10 +197,10 @@ function RenameForm(props: {
   }
 
   return (
-    <form class="stack" onSubmit={save}>
+    <form class="set-stack" onSubmit={save}>
       <TextField label="Name" value={name} onInput={setName} />
       <ErrorAlert message={error} />
-      <div class="actions">
+      <div class="set-acts">
         <Button type="submit" primary disabled={busy}>
           Save name
         </Button>
@@ -264,21 +258,21 @@ function RemoveForm(props: {
       title={`Remove ${props.passkey.name}?`}
       onCancel={props.onCancel}
     >
-      <form class="stack" onSubmit={remove}>
+      <form class="set-stack" onSubmit={remove}>
         <p>
           Panoptes checks it is you first. A passkey cannot prove that for
           itself, since it may be the one you have lost.
         </p>
         {!props.proxy && <SecretField label="Password" inputRef={password} />}
         {withPasskey ? (
-          <p class="hint">
+          <p class="set-note">
             Your device asks for another passkey when you press Remove passkey.
           </p>
         ) : (
           <SecretField label={CODE_LABEL} inputRef={code} />
         )}
         <ErrorAlert message={error} />
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Remove passkey
           </Button>
@@ -326,11 +320,11 @@ function PasskeyRow(props: {
   }
 
   return (
-    <li class="channel">
-      <div class="channel-head">
-        <span class="channel-name">{passkey.name}</span>
+    <li class="set-row">
+      <div class="set-row-head">
+        <span class="set-row-name">{passkey.name}</span>
       </div>
-      <p class="channel-meta muted">
+      <p class="set-row-meta">
         <span>Added {clock(passkey.created_ms)}</span>
         <span>
           {passkey.last_used_ms === null
@@ -339,7 +333,7 @@ function PasskeyRow(props: {
         </span>
         {!passkey.here && <span>Made at another address; it works there.</span>}
       </p>
-      <div class="actions">
+      <div class="set-acts">
         <RowButton
           label={`Rename ${passkey.name}`}
           expanded={open === "rename"}
@@ -388,7 +382,6 @@ function PasskeyRow(props: {
 
 export function PasskeysPanel(props: { proxy: boolean }) {
   const [listed, setListed] = useState<Listed | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [lastGone, setLastGone] = useState(false);
   // Where focus goes once the row it was in has gone, or a form has closed.
@@ -401,14 +394,10 @@ export function PasskeysPanel(props: { proxy: boolean }) {
     (addButton.current ?? listPlace.current)?.focus();
   }, [removals]);
 
-  useEffect(() => {
-    api<Listed>("GET", "/api/account/passkeys").then(
-      setListed,
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
-  }, []);
+  const first = useRead(
+    () => api<Listed>("GET", "/api/account/passkeys"),
+    setListed,
+  );
 
   function change(next: (passkeys: Passkey[]) => Passkey[]) {
     setListed((was) =>
@@ -420,27 +409,27 @@ export function PasskeysPanel(props: { proxy: boolean }) {
   const passkeys = listed?.passkeys ?? [];
 
   return (
-    <Panel title="Passkeys">
-      <div class="body stack">
-        <p class="muted">
+    <Section title="Passkeys">
+      <div class="set-stack">
+        <p class="set-words">
           A passkey signs you in with your device's own unlock, in place of a
           code from your authenticator.
         </p>
         {listed === null ? (
-          loadError === null ? (
-            <p role="status" class="muted">
-              Reading your passkeys.
-            </p>
-          ) : (
-            <ErrorAlert message={loadError} />
-          )
+          <Waiting
+            words="Reading your passkeys."
+            error={first.error}
+            onRetry={first.again}
+          />
         ) : (
           <>
-            {!listed.possible && <p class="muted">{PASSKEYS_UNAVAILABLE}</p>}
-            {listed.possible && !works && <p class="muted">{NO_BROWSER}</p>}
+            {!listed.possible && (
+              <p class="set-words">{PASSKEYS_UNAVAILABLE}</p>
+            )}
+            {listed.possible && !works && <p class="set-words">{NO_BROWSER}</p>}
             {passkeys.length === 0 ? (
               <p
-                class="muted"
+                class="set-words"
                 tabIndex={-1}
                 ref={listPlace as Ref<HTMLParagraphElement>}
               >
@@ -448,7 +437,7 @@ export function PasskeysPanel(props: { proxy: boolean }) {
               </p>
             ) : (
               <ul
-                class="channels"
+                class="set-rows"
                 aria-label="Your passkeys"
                 tabIndex={-1}
                 ref={listPlace as Ref<HTMLUListElement>}
@@ -483,11 +472,11 @@ export function PasskeysPanel(props: { proxy: boolean }) {
               </ul>
             )}
             {/* Mounted empty, so that a screen reader announces what fills it. */}
-            <p role="status" aria-live="polite" class="result notice ok">
+            <p role="status" aria-live="polite" class="set-said">
               {lastGone && passkeys.length === 0 ? LAST_ONE : null}
             </p>
             {listed.possible && works && (
-              <div class="actions">
+              <div class="set-acts">
                 <RowButton
                   label="Add a passkey"
                   expanded={adding}
@@ -523,6 +512,6 @@ export function PasskeysPanel(props: { proxy: boolean }) {
           </>
         )}
       </div>
-    </Panel>
+    </Section>
   );
 }

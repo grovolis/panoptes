@@ -75,6 +75,7 @@ async def test_spend_route_with_nothing_set(signed_in: AsyncClient) -> None:
             "last_error": None,
         },
         "months": [],
+        "days": [],
     }
 
 
@@ -111,6 +112,7 @@ async def test_spend_route(
             "last_error": None,
         },
         "months": [],
+        "days": [{"day": "2027-01-15", "cost_usd": "0.500000", "cost_known": True, "tokens": 500}],
     }
 
     await spend(engine, box, clock.now_ms, "0.30")
@@ -203,3 +205,24 @@ async def test_months_lists_earlier_months_newest_first(
         {"month": "2026-11", "cost_usd": "0.001000", "cost_known": False, "tokens": 220},
         {"month": "2026-10", "cost_usd": "0.004000", "cost_known": True, "tokens": 50},
     ]
+
+
+async def test_days_lists_this_months_days_with_spend_oldest_first(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    # The last second of December and the first of January, in UTC, either side of the month.
+    start_of_month = clock.now_ms - 14 * DAY - 8 * 3_600_000
+    await seed.call(start_of_month - 1_000, None, "provider", 7_000)
+    await seed.call(start_of_month, None, "provider", 1_000)
+    await seed.call(start_of_month + 2 * DAY, None, "provider", 2_000)
+    await seed.call(start_of_month + 2 * DAY + 3_600_000, None, "unpriced")
+    await seed.call(clock.now_ms, None, "provider", 9_000)
+    await seed.call(clock.now_ms - 1_000, None, "provider", 500)
+    body = (await signed_in.get("/api/settings/spend")).json()
+    assert body["days"] == [
+        {"day": "2027-01-01", "cost_usd": "0.001000", "cost_known": True, "tokens": 110},
+        {"day": "2027-01-03", "cost_usd": "0.002000", "cost_known": False, "tokens": 220},
+        {"day": "2027-01-15", "cost_usd": "0.009500", "cost_known": True, "tokens": 220},
+    ]
+    assert body["spent_usd"] == "0.012500"
