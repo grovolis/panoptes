@@ -3910,14 +3910,22 @@ button.iss-chip[aria-disabled="true"] {
     width: 100%;
   }
 
-  .issues .iss-wide {
-    display: none;
-  }
-
   .issues th,
   .issues td {
     padding-right: 6px;
     padding-left: 6px;
+  }
+
+  /* A phone's row: the name takes what the day's strip leaves it. */
+  .issues td.iss-strip {
+    width: 92px;
+    min-width: 92px;
+  }
+
+  .issues .iss-st {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
   }
 
   .iss-btn {

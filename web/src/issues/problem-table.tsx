@@ -21,19 +21,27 @@ import {
   stateOf,
 } from "./words";
 
+type Column = [string, SortKey | null, string | undefined];
+
 // The columns, with what a press on the head sorts by where the column is
 // one of the hub's orders, and the class of a column that gives way where
-// the list is narrow.
-const COLUMNS: [string, SortKey | null, string | undefined][] = [
-  ["Issue", "issue", undefined],
+// the list's own column narrows beside the pane.
+const ISSUE: Column = ["Issue", "issue", undefined];
+const DAY: Column = ["Last 24 hours", null, "iss-strip"];
+const WIDE: Column[] = [
+  ISSUE,
   ["State", "state", undefined],
-  ["Since", "began", "iss-wide iss-since"],
-  ["Rate", null, "iss-wide iss-rate"],
-  ["Last 24 hours", null, "iss-wide iss-strip"],
-  ["Suggested", null, "iss-wide iss-sug"],
+  ["Since", "began", "iss-since"],
+  ["Rate", null, "iss-rate"],
+  DAY,
 ];
+const ACTIONS: Column = ["Actions", null, "iss-sug"];
+// A phone keeps what tells one row from the next: its name and its day.
+const NARROW: Column[] = [ISSUE, DAY];
 
-const SPAN = COLUMNS.length + 1;
+// Tabs whose rows can each be in a state of their own; on the others every
+// row's state is the tab's, which the tab already says.
+const MIXED: ReadonlySet<TabName> = new Set(["needs", "aside"]);
 
 function PickAll(props: {
   problems: Problem[];
@@ -114,6 +122,13 @@ export function drawn(
   return rows;
 }
 
+// What a row's chip offers, where it offers one; a copy is offered only for
+// a row of several patterns, by its own button.
+function suggestionOf(problem: Problem) {
+  const suggested = rowSuggestion(problem.lead);
+  return suggested !== null && suggested.run !== "copy" ? suggested : null;
+}
+
 // Why a story's issues belong together: the rule's own sentence, and the
 // model's of the likely cause where it wrote one.
 function storyWhy(story: Story | null, now: number): string {
@@ -129,8 +144,10 @@ function storyWhy(story: Story | null, now: number): string {
 }
 
 // One row for each problem: its name and where, its state, since when and
-// when last, its rate against the usual one, its day as cells and what
-// Panoptes suggests. A row's name is the link that opens its pane.
+// when last, its rate against the usual one, its day as cells and what can
+// be done to it. On a phone a row is its name, where, its state where the
+// tab's rows can differ, and its day. A row's name is the link that opens
+// its pane.
 export function ProblemTable(props: {
   problems: Problem[];
   tab: TabName;
@@ -153,8 +170,15 @@ export function ProblemTable(props: {
   busy: boolean;
   // A read of other rows is on its way.
   reading: boolean;
+  // The window is a phone's, where a row is laid out for a narrow screen.
+  phone: boolean;
 }) {
-  const { now, tab } = props;
+  const { now, tab, phone } = props;
+  const acting = props.problems.some(
+    (problem) => suggestionOf(problem) !== null || problem.members > 1,
+  );
+  const columns = phone ? NARROW : acting ? [...WIDE, ACTIONS] : WIDE;
+  const span = columns.length + 1;
 
   // Since when a row has needed the owner: the earliest the hub said of its
   // issues, and where it said nothing, for as long as it was seen.
@@ -173,7 +197,7 @@ export function ProblemTable(props: {
       const why = storyWhy(row.story, now);
       body.push(
         <tr key={`story-${String(row.id)}`} class="iss-story">
-          <td colSpan={SPAN}>
+          <td colSpan={span}>
             <b>Began together.</b> {row.story?.title ?? row.title}.
             {why !== "" && <span class="iss-w"> {why}</span>}
           </td>
@@ -188,7 +212,16 @@ export function ProblemTable(props: {
     const [kind, word] = stateOf(lead);
     const day = dayOf(problem);
     const [rateNow, usually] = rateLines(day, tab);
-    const suggested = rowSuggestion(lead);
+    const suggested = suggestionOf(problem);
+    const state = <State kind={kind}>{word}</State>;
+    const strip = (
+      <td class="iss-strip">
+        <Strip
+          cells={dayCells(day, now, since(problem))}
+          label={dayWords(day)}
+        />
+      </td>
+    );
     const classes = ["iss-pick", on ? "sel" : "", row.child ? "child" : ""];
     body.push(
       <tr
@@ -229,54 +262,56 @@ export function ProblemTable(props: {
             {placeOf(lead)}
             {problem.members > 1 && `, ${count(problem.members)} patterns`}
           </span>
+          {phone && MIXED.has(tab) && <span class="iss-st">{state}</span>}
         </td>
-        <td class="iss-nowrap">
-          <State kind={kind}>{word}</State>
-        </td>
-        <td class="iss-nowrap iss-wide iss-since">
-          {sinceWords(problem.first_seen_ms, now)}
-          <span class="iss-w">{`last ${lastWords(problem.last_seen_ms, now)}`}</span>
-        </td>
-        <td class="iss-nowrap iss-wide iss-rate">
-          {rateNow}
-          {usually !== "" && <span class="iss-w">{usually}</span>}
-        </td>
-        <td class="iss-strip iss-wide">
-          <Strip
-            cells={dayCells(day, now, since(problem))}
-            label={dayWords(day)}
-          />
-        </td>
-        <td class="iss-wide iss-sug">
-          <div class="iss-sugs">
-            {suggested !== null && suggested.run !== "copy" && (
-              <button
-                type="button"
-                class="iss-chip"
-                title={lead.action_reason ?? undefined}
-                aria-disabled={props.busy ? "true" : undefined}
-                onClick={() => {
-                  if (!props.busy) props.onSuggested(lead);
-                }}
-              >
-                {suggested.label.replace(/…$/, "")}
-              </button>
+        {phone ? (
+          strip
+        ) : (
+          <>
+            <td class="iss-nowrap">{state}</td>
+            <td class="iss-nowrap iss-since">
+              {sinceWords(problem.first_seen_ms, now)}
+              <span class="iss-w">{`last ${lastWords(problem.last_seen_ms, now)}`}</span>
+            </td>
+            <td class="iss-nowrap iss-rate">
+              {rateNow}
+              {usually !== "" && <span class="iss-w">{usually}</span>}
+            </td>
+            {strip}
+            {acting && (
+              <td class="iss-sug">
+                <div class="iss-sugs">
+                  {suggested !== null && (
+                    <button
+                      type="button"
+                      class="iss-chip"
+                      title={lead.action_reason ?? undefined}
+                      aria-disabled={props.busy ? "true" : undefined}
+                      onClick={() => {
+                        if (!props.busy) props.onSuggested(lead);
+                      }}
+                    >
+                      {suggested.label.replace(/…$/, "")}
+                    </button>
+                  )}
+                  {problem.members > 1 && (
+                    <button
+                      type="button"
+                      class="iss-chip"
+                      aria-label={`${COPY_GROUP}: ${name}, ${count(problem.members)} patterns`}
+                      title="Every issue of this row in one report, to paste into your own AI agent"
+                      onClick={() => {
+                        props.onCopyGroup(problem);
+                      }}
+                    >
+                      {COPY_GROUP}
+                    </button>
+                  )}
+                </div>
+              </td>
             )}
-            {problem.members > 1 && (
-              <button
-                type="button"
-                class="iss-chip"
-                aria-label={`${COPY_GROUP}: ${name}, ${count(problem.members)} patterns`}
-                title="Every issue of this row in one report, to paste into your own AI agent"
-                onClick={() => {
-                  props.onCopyGroup(problem);
-                }}
-              >
-                {COPY_GROUP}
-              </button>
-            )}
-          </div>
-        </td>
+          </>
+        )}
       </tr>,
     );
   }
@@ -293,7 +328,7 @@ export function ProblemTable(props: {
                 onPick={props.onPick}
               />
             </th>
-            {COLUMNS.map(([name, key, narrow]) => {
+            {columns.map(([name, key, narrow]) => {
               const on = key !== null && props.sort.key === key;
               return (
                 <th
