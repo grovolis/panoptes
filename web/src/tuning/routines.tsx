@@ -14,7 +14,7 @@ import {
 import { Link } from "../router";
 import { useToast } from "../toast";
 import { ErrorAlert, messageOf, Select, State } from "../ui";
-import { Empty, Failed, on, Reading, Scroll } from "./parts";
+import { Empty, Failed, on, Reading, Table } from "./parts";
 import { useRead } from "./read";
 
 type Host = {
@@ -161,61 +161,59 @@ export function Routines() {
         </Empty>
       )}
       {kept.length > 0 && (
-        <Scroll label="Routines table">
-          <table class="tu-table">
-            <thead>
-              <tr>
-                <th scope="col">Routine</th>
-                <th scope="col">Schedule</th>
-                <th scope="col">Usually takes</th>
-                <th scope="col">Last 7 days</th>
-                <th scope="col">Latest</th>
-                <th scope="col">If a run is missed</th>
+        <Table label="Routines">
+          <thead>
+            <tr>
+              <th scope="col">Routine</th>
+              <th scope="col">Schedule</th>
+              <th scope="col">Usually takes</th>
+              <th scope="col">Last 7 days</th>
+              <th scope="col">Latest</th>
+              <th scope="col">If a run is missed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {kept.map(({ host, routine }) => (
+              <tr key={routine.id}>
+                <th scope="row">
+                  {routine.name}
+                  <Link class="tu-under" href={`/hosts/${String(host.id)}`}>
+                    {on(routine.stream.name, host.name)}
+                  </Link>
+                </th>
+                <td>{capital(cadence(routine.schedule))}</td>
+                <td class="tu-nowrap">
+                  {plural(routine.usual_minutes, "minute")}
+                </td>
+                <td>
+                  <Week routine={routine} now={now} />
+                </td>
+                <td>
+                  <Latest routine={routine} now={now} />
+                </td>
+                <td class="tu-pick">
+                  <Select
+                    aria-label={`If a run of ${routine.name} is missed`}
+                    value={routine.on_miss}
+                    disabled={busy}
+                    onChange={(event) => {
+                      void choose(
+                        routine,
+                        event.currentTarget.value as Routine["on_miss"],
+                      );
+                    }}
+                  >
+                    {MISS_CHOICES.map(([value, words]) => (
+                      <option key={value} value={value}>
+                        {words}
+                      </option>
+                    ))}
+                  </Select>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {kept.map(({ host, routine }) => (
-                <tr key={routine.id}>
-                  <th scope="row">
-                    {routine.name}
-                    <Link class="tu-under" href={`/hosts/${String(host.id)}`}>
-                      {on(routine.stream.name, host.name)}
-                    </Link>
-                  </th>
-                  <td>{capital(cadence(routine.schedule))}</td>
-                  <td class="tu-nowrap">
-                    {plural(routine.usual_minutes, "minute")}
-                  </td>
-                  <td>
-                    <Week routine={routine} now={now} />
-                  </td>
-                  <td>
-                    <Latest routine={routine} now={now} />
-                  </td>
-                  <td class="tu-pick">
-                    <Select
-                      aria-label={`If a run of ${routine.name} is missed`}
-                      value={routine.on_miss}
-                      disabled={busy}
-                      onChange={(event) => {
-                        void choose(
-                          routine,
-                          event.currentTarget.value as Routine["on_miss"],
-                        );
-                      }}
-                    >
-                      {MISS_CHOICES.map(([value, words]) => (
-                        <option key={value} value={value}>
-                          {words}
-                        </option>
-                      ))}
-                    </Select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Scroll>
+            ))}
+          </tbody>
+        </Table>
       )}
       {offered.length > 0 && (
         <>

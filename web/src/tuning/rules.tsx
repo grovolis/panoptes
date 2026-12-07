@@ -5,7 +5,7 @@ import { api, ApiError } from "../api";
 import { clock, count, dateOf, plural } from "../format";
 import { StreamOptions, useSources } from "../streams";
 import { Button, ErrorAlert, Select, State, TextField, useAction } from "../ui";
-import { Act, Confirm, daysAgo, Empty, Failed, Reading, Scroll } from "./parts";
+import { Act, Confirm, daysAgo, Empty, Failed, Reading, Table } from "./parts";
 import { useRead } from "./read";
 import { describe, kindWords, Matches, type Rule, ruleWhere } from "./rule";
 
@@ -120,97 +120,95 @@ function Rules(props: {
   }
 
   return (
-    <Scroll label="Ignore rules table">
-      <table class="tu-table tu-rules">
-        <thead>
-          <tr>
-            <th scope="col">Ignores</th>
-            <th scope="col">On</th>
-            <th scope="col">Lines ignored</th>
-            <th scope="col">Last matched</th>
-            <th scope="col">Note</th>
-            <th scope="col">
-              <span class="sr">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {props.rules.map((rule) => (
-            <Fragment key={rule.id}>
-              <tr data-rule={rule.id}>
-                <td class="tu-wide">
-                  <span class="tu-tag">{kindWords(rule)}</span>
-                  <span class="tu-what">
-                    <Matches rule={rule} />
+    <Table label="Ignore rules" class="tu-rules">
+      <thead>
+        <tr>
+          <th scope="col">Ignores</th>
+          <th scope="col">On</th>
+          <th scope="col">Lines ignored</th>
+          <th scope="col">Last matched</th>
+          <th scope="col">Note</th>
+          <th scope="col">
+            <span class="sr">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {props.rules.map((rule) => (
+          <Fragment key={rule.id}>
+            <tr data-rule={rule.id}>
+              <td class="tu-wide">
+                <span class="tu-tag">{kindWords(rule)}</span>
+                <span class="tu-what">
+                  <Matches rule={rule} />
+                </span>
+                {rule.problem !== null && (
+                  <span class="tu-problem">
+                    <State kind="needs">Problem</State>
+                    <span>{rule.problem}</span>
                   </span>
-                  {rule.problem !== null && (
-                    <span class="tu-problem">
-                      <State kind="needs">Problem</State>
-                      <span>{rule.problem}</span>
-                    </span>
-                  )}
-                </td>
-                <td>{ruleWhere(rule)}</td>
-                <td>
-                  <div class="tu-meter">
-                    <span>{count(rule.matches)}</span>
-                    <span class="bullet" aria-hidden="true">
-                      <i
-                        style={{
-                          width: `${String((rule.matches / most) * 100)}%`,
-                        }}
-                      />
-                    </span>
-                  </div>
-                </td>
-                <td class="tu-quiet tu-nowrap">
-                  <LastMatched rule={rule} now={props.now} />
-                </td>
-                <td class="tu-quiet">{rule.note}</td>
-                <td class="tu-do">
-                  <Act
-                    label={`Remove the rule ${describe(rule)}`}
-                    expanded={asking === rule.id}
-                    at={(el) => {
-                      if (el === null) buttons.current.delete(rule.id);
-                      else buttons.current.set(rule.id, el);
+                )}
+              </td>
+              <td>{ruleWhere(rule)}</td>
+              <td>
+                <div class="tu-meter">
+                  <span>{count(rule.matches)}</span>
+                  <span class="bullet" aria-hidden="true">
+                    <i
+                      style={{
+                        width: `${String((rule.matches / most) * 100)}%`,
+                      }}
+                    />
+                  </span>
+                </div>
+              </td>
+              <td class="tu-quiet tu-nowrap">
+                <LastMatched rule={rule} now={props.now} />
+              </td>
+              <td class="tu-quiet">{rule.note}</td>
+              <td class="tu-do">
+                <Act
+                  label={`Remove the rule ${describe(rule)}`}
+                  expanded={asking === rule.id}
+                  at={(el) => {
+                    if (el === null) buttons.current.delete(rule.id);
+                    else buttons.current.set(rule.id, el);
+                  }}
+                  onClick={() => {
+                    if (asking === rule.id) {
+                      cancel();
+                    } else {
+                      removal.setError(null);
+                      setAsking(rule.id);
+                    }
+                  }}
+                >
+                  Remove
+                </Act>
+              </td>
+            </tr>
+            {asking === rule.id && (
+              <tr>
+                <td colSpan={6}>
+                  <Confirm
+                    title="Remove this rule?"
+                    action="Remove the rule"
+                    busy={removal.busy}
+                    error={removal.error}
+                    onConfirm={() => {
+                      remove(rule);
                     }}
-                    onClick={() => {
-                      if (asking === rule.id) {
-                        cancel();
-                      } else {
-                        removal.setError(null);
-                        setAsking(rule.id);
-                      }
-                    }}
+                    onCancel={cancel}
                   >
-                    Remove
-                  </Act>
+                    What it ignores can raise issues again from the next run.
+                  </Confirm>
                 </td>
               </tr>
-              {asking === rule.id && (
-                <tr>
-                  <td colSpan={6}>
-                    <Confirm
-                      title="Remove this rule?"
-                      action="Remove the rule"
-                      busy={removal.busy}
-                      error={removal.error}
-                      onConfirm={() => {
-                        remove(rule);
-                      }}
-                      onCancel={cancel}
-                    >
-                      What it ignores can raise issues again from the next run.
-                    </Confirm>
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-    </Scroll>
+            )}
+          </Fragment>
+        ))}
+      </tbody>
+    </Table>
   );
 }
 

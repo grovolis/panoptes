@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { count, plural } from "../format";
 import { messageOf, Seg } from "../ui";
-import { Failed, Reading, Scroll } from "./parts";
+import { Failed, Reading, Table } from "./parts";
 
 export type SourceNoise = {
   source_id: number;
@@ -118,32 +118,30 @@ export function NoiseTable() {
         (shown.sources.length === 0 ? (
           <p class="tu-note">No host is watched yet.</p>
         ) : (
-          <Scroll label="Noise table">
-            <table class="tu-table">
-              <thead>
-                <tr>
-                  <th scope="col">Host</th>
-                  {COLUMNS.map(([key, label]) => (
-                    <th key={key} scope="col" class="tu-num">
-                      {label}
-                    </th>
+          <Table label="Noise">
+            <thead>
+              <tr>
+                <th scope="col">Host</th>
+                {COLUMNS.map(([key, label]) => (
+                  <th key={key} scope="col" class="tu-num">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.sources.map((source) => (
+                <tr key={source.source_id}>
+                  <th scope="row">{source.name}</th>
+                  {COLUMNS.map(([key]) => (
+                    <td key={key} class="tu-num">
+                      {count(source[key] as number)}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {shown.sources.map((source) => (
-                  <tr key={source.source_id}>
-                    <th scope="row">{source.name}</th>
-                    {COLUMNS.map(([key]) => (
-                      <td key={key} class="tu-num">
-                        {count(source[key] as number)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Scroll>
+              ))}
+            </tbody>
+          </Table>
         ))}
     </>
   );

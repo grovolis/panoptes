@@ -7,7 +7,7 @@ import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { ErrorAlert, State, useAction } from "../ui";
 import { NoiseTable } from "./noise";
-import { Act, Confirm, Failed, type Named, on, Reading, Scroll } from "./parts";
+import { Act, Confirm, Failed, type Named, on, Reading, Table } from "./parts";
 import { useRead } from "./read";
 
 type Entry = {
@@ -112,92 +112,88 @@ function Sources(props: { sources: Entry[]; onEnded: (entry: Entry) => void }) {
     return <p class="tu-note">No hosts yet.</p>;
   }
   return (
-    <Scroll label="Hosts table">
-      <table class="tu-table">
-        <thead>
-          <tr>
-            <th scope="col">Host</th>
-            <th scope="col">State</th>
-            <th scope="col">Period</th>
-            <th scope="col">
-              <span class="sr">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {props.sources.map((entry) => (
-            <Fragment key={entry.id}>
-              <tr>
-                <th scope="row">
-                  <span
-                    tabIndex={-1}
-                    ref={(el) => {
-                      if (el === null) names.current.delete(entry.id);
-                      else names.current.set(entry.id, el);
+    <Table label="Hosts">
+      <thead>
+        <tr>
+          <th scope="col">Host</th>
+          <th scope="col">State</th>
+          <th scope="col">Period</th>
+          <th scope="col">
+            <span class="sr">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {props.sources.map((entry) => (
+          <Fragment key={entry.id}>
+            <tr>
+              <th scope="row">
+                <span
+                  tabIndex={-1}
+                  ref={(el) => {
+                    if (el === null) names.current.delete(entry.id);
+                    else names.current.set(entry.id, el);
+                  }}
+                >
+                  {entry.name}
+                </span>
+              </th>
+              <td>
+                <State kind={entry.learning ? "ongoing" : "ok"}>
+                  {entry.learning ? "Learning" : "Finished"}
+                </State>
+              </td>
+              <td>
+                {entry.learning
+                  ? `until ${clock(entry.until_ms)}`
+                  : `ended ${clock(entry.until_ms)}`}
+                <span class="tu-under">started {clock(entry.started_ms)}</span>
+              </td>
+              <td class="tu-do">
+                {entry.learning && (
+                  <Act
+                    label={`End learning now for ${entry.name}`}
+                    expanded={asking === entry.id}
+                    at={(el) => {
+                      if (el === null) buttons.current.delete(entry.id);
+                      else buttons.current.set(entry.id, el);
+                    }}
+                    onClick={() => {
+                      if (asking === entry.id) {
+                        cancel();
+                      } else {
+                        ending.setError(null);
+                        setAsking(entry.id);
+                      }
                     }}
                   >
-                    {entry.name}
-                  </span>
-                </th>
-                <td>
-                  <State kind={entry.learning ? "ongoing" : "ok"}>
-                    {entry.learning ? "Learning" : "Finished"}
-                  </State>
-                </td>
-                <td>
-                  {entry.learning
-                    ? `until ${clock(entry.until_ms)}`
-                    : `ended ${clock(entry.until_ms)}`}
-                  <span class="tu-under">
-                    started {clock(entry.started_ms)}
-                  </span>
-                </td>
-                <td class="tu-do">
-                  {entry.learning && (
-                    <Act
-                      label={`End learning now for ${entry.name}`}
-                      expanded={asking === entry.id}
-                      at={(el) => {
-                        if (el === null) buttons.current.delete(entry.id);
-                        else buttons.current.set(entry.id, el);
-                      }}
-                      onClick={() => {
-                        if (asking === entry.id) {
-                          cancel();
-                        } else {
-                          ending.setError(null);
-                          setAsking(entry.id);
-                        }
-                      }}
-                    >
-                      End learning now
-                    </Act>
-                  )}
+                    End learning now
+                  </Act>
+                )}
+              </td>
+            </tr>
+            {asking === entry.id && (
+              <tr>
+                <td colSpan={4}>
+                  <Confirm
+                    title={`End learning for ${entry.name} now?`}
+                    action="End learning"
+                    busy={ending.busy}
+                    error={ending.error}
+                    onConfirm={() => {
+                      end(entry);
+                    }}
+                    onCancel={cancel}
+                  >
+                    {WHAT_ENDING_DOES}
+                  </Confirm>
                 </td>
               </tr>
-              {asking === entry.id && (
-                <tr>
-                  <td colSpan={4}>
-                    <Confirm
-                      title={`End learning for ${entry.name} now?`}
-                      action="End learning"
-                      busy={ending.busy}
-                      error={ending.error}
-                      onConfirm={() => {
-                        end(entry);
-                      }}
-                      onCancel={cancel}
-                    >
-                      {WHAT_ENDING_DOES}
-                    </Confirm>
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-    </Scroll>
+            )}
+          </Fragment>
+        ))}
+      </tbody>
+    </Table>
   );
 }
 
@@ -243,72 +239,66 @@ function Patterns(props: {
   }
   return (
     <>
-      <Scroll label="Patterns table">
-        <table class="tu-table">
-          <thead>
-            <tr>
-              <th scope="col">Pattern</th>
-              <th scope="col">Where</th>
-              <th scope="col" class="tu-num">
-                Count
-              </th>
-              <th scope="col" class="tu-num">
-                Last seen
-              </th>
-              <th scope="col">
-                <span class="sr">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {props.patterns.map((pattern) => (
-              <tr key={pattern.issue_id}>
-                <td class="tu-wide">
-                  <Link
-                    class="tu-mono"
-                    href={`/issues/${String(pattern.issue_id)}`}
+      <Table label="Patterns seen while learning">
+        <thead>
+          <tr>
+            <th scope="col">Pattern</th>
+            <th scope="col">Where</th>
+            <th scope="col" class="tu-num">
+              Count
+            </th>
+            <th scope="col" class="tu-num">
+              Last seen
+            </th>
+            <th scope="col">
+              <span class="sr">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.patterns.map((pattern) => (
+            <tr key={pattern.issue_id}>
+              <td class="tu-wide">
+                <Link
+                  class="tu-mono"
+                  href={`/issues/${String(pattern.issue_id)}`}
+                >
+                  <Pattern text={pattern.title} />
+                </Link>
+                {pattern.level !== null && (
+                  <span class="tu-under">
+                    {LEVELS[pattern.level] ?? `Level ${String(pattern.level)}`}
+                  </span>
+                )}
+              </td>
+              <td>
+                {pattern.stream === null
+                  ? pattern.source.name
+                  : on(pattern.stream.name, pattern.source.name)}
+              </td>
+              <td class="tu-num">{count(pattern.count)}</td>
+              <td class="tu-num tu-quiet">{ago(pattern.last_seen_ms, now)}</td>
+              <td class="tu-do">
+                {pattern.stream !== null && (
+                  <Act
+                    label={`Ignore ${pattern.title}`}
+                    busy={ignoring.busy}
+                    at={(el) => {
+                      if (el === null) buttons.current.delete(pattern.issue_id);
+                      else buttons.current.set(pattern.issue_id, el);
+                    }}
+                    onClick={() => {
+                      ignore(pattern);
+                    }}
                   >
-                    <Pattern text={pattern.title} />
-                  </Link>
-                  {pattern.level !== null && (
-                    <span class="tu-under">
-                      {LEVELS[pattern.level] ??
-                        `Level ${String(pattern.level)}`}
-                    </span>
-                  )}
-                </td>
-                <td>
-                  {pattern.stream === null
-                    ? pattern.source.name
-                    : on(pattern.stream.name, pattern.source.name)}
-                </td>
-                <td class="tu-num">{count(pattern.count)}</td>
-                <td class="tu-num tu-quiet">
-                  {ago(pattern.last_seen_ms, now)}
-                </td>
-                <td class="tu-do">
-                  {pattern.stream !== null && (
-                    <Act
-                      label={`Ignore ${pattern.title}`}
-                      busy={ignoring.busy}
-                      at={(el) => {
-                        if (el === null)
-                          buttons.current.delete(pattern.issue_id);
-                        else buttons.current.set(pattern.issue_id, el);
-                      }}
-                      onClick={() => {
-                        ignore(pattern);
-                      }}
-                    >
-                      Ignore
-                    </Act>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Scroll>
+                    Ignore
+                  </Act>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
       <ErrorAlert message={ignoring.error} />
     </>
   );

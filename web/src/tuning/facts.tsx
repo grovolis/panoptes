@@ -11,7 +11,7 @@ import { clock, count } from "../format";
 import { useSources } from "../streams";
 import { useToast } from "../toast";
 import { Button, ErrorAlert, messageOf, SelectField } from "../ui";
-import { Act, Empty, Failed, on, originWords, Reading, Scroll } from "./parts";
+import { Act, Empty, Failed, on, originWords, Reading, Table } from "./parts";
 import { useRead } from "./read";
 
 type Fact = {
@@ -355,88 +355,86 @@ export function Facts(props: { onChanged?: () => void }) {
         </Empty>
       )}
       {rows !== null && rows.length > 0 && (
-        <Scroll label="Facts table">
-          <table class="tu-table">
-            <thead>
-              <tr>
-                <th scope="col">About</th>
-                <th scope="col">Fact</th>
-                <th scope="col">From</th>
-                <th scope="col">Last given to triage</th>
-                <th scope="col">
-                  <span class="sr">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((fact) => (
-                <tr key={fact.id}>
-                  <th scope="row">{about(fact)}</th>
-                  {editing?.id === fact.id ? (
-                    <td colSpan={4}>
-                      <EditForm
-                        fact={fact}
-                        text={editing.text}
-                        busy={busy}
-                        area={editor}
-                        onInput={(text) => {
-                          setEditing({ id: fact.id, text });
-                        }}
-                        onSave={() => {
-                          void save(fact, editing.text);
-                        }}
-                        onCancel={() => {
-                          focusAfter.current = { id: fact.id, on: "edit" };
-                          setEditing(null);
-                          setError(null);
-                        }}
-                      />
+        <Table label="Facts">
+          <thead>
+            <tr>
+              <th scope="col">About</th>
+              <th scope="col">Fact</th>
+              <th scope="col">From</th>
+              <th scope="col">Last given to triage</th>
+              <th scope="col">
+                <span class="sr">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((fact) => (
+              <tr key={fact.id}>
+                <th scope="row">{about(fact)}</th>
+                {editing?.id === fact.id ? (
+                  <td colSpan={4}>
+                    <EditForm
+                      fact={fact}
+                      text={editing.text}
+                      busy={busy}
+                      area={editor}
+                      onInput={(text) => {
+                        setEditing({ id: fact.id, text });
+                      }}
+                      onSave={() => {
+                        void save(fact, editing.text);
+                      }}
+                      onCancel={() => {
+                        focusAfter.current = { id: fact.id, on: "edit" };
+                        setEditing(null);
+                        setError(null);
+                      }}
+                    />
+                  </td>
+                ) : (
+                  <>
+                    <td class="tu-wide">{fact.text}</td>
+                    <td class="tu-quiet">{originWords(fact.origin)}</td>
+                    <td class="tu-quiet tu-nowrap">
+                      {fact.last_used_ms === null
+                        ? "Not yet"
+                        : clock(fact.last_used_ms)}
                     </td>
-                  ) : (
-                    <>
-                      <td class="tu-wide">{fact.text}</td>
-                      <td class="tu-quiet">{originWords(fact.origin)}</td>
-                      <td class="tu-quiet tu-nowrap">
-                        {fact.last_used_ms === null
-                          ? "Not yet"
-                          : clock(fact.last_used_ms)}
-                      </td>
-                      <td class="tu-do">
-                        <Act
-                          label={`Edit the fact about ${about(fact)}`}
-                          busy={busy}
-                          at={(el) => {
-                            if (el === null) edits.current.delete(fact.id);
-                            else edits.current.set(fact.id, el);
-                          }}
-                          onClick={() => {
-                            setError(null);
-                            setEditing({ id: fact.id, text: fact.text });
-                          }}
-                        >
-                          Edit
-                        </Act>
-                        <Act
-                          label={`Remove the fact about ${about(fact)}`}
-                          busy={busy}
-                          at={(el) => {
-                            if (el === null) removes.current.delete(fact.id);
-                            else removes.current.set(fact.id, el);
-                          }}
-                          onClick={() => {
-                            void remove(fact, rows);
-                          }}
-                        >
-                          Remove
-                        </Act>
-                      </td>
-                    </>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Scroll>
+                    <td class="tu-do">
+                      <Act
+                        label={`Edit the fact about ${about(fact)}`}
+                        busy={busy}
+                        at={(el) => {
+                          if (el === null) edits.current.delete(fact.id);
+                          else edits.current.set(fact.id, el);
+                        }}
+                        onClick={() => {
+                          setError(null);
+                          setEditing({ id: fact.id, text: fact.text });
+                        }}
+                      >
+                        Edit
+                      </Act>
+                      <Act
+                        label={`Remove the fact about ${about(fact)}`}
+                        busy={busy}
+                        at={(el) => {
+                          if (el === null) removes.current.delete(fact.id);
+                          else removes.current.set(fact.id, el);
+                        }}
+                        onClick={() => {
+                          void remove(fact, rows);
+                        }}
+                      >
+                        Remove
+                      </Act>
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
       )}
       <ErrorAlert message={error} />
       {stale && rows !== null && (

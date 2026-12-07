@@ -1,6 +1,7 @@
 import type { ComponentChildren, Ref } from "preact";
-import { useEffect, useId, useRef } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
+import { midnight } from "../format";
 import { Button, ErrorAlert } from "../ui";
 
 export type Named = { id: number; name: string };
@@ -117,12 +118,47 @@ export function Confirm(props: {
   );
 }
 
-// A table that scrolls sideways within itself on a narrow screen, where the
-// keyboard must be able to reach it to scroll.
-export function Scroll(props: { label: string; children: ComponentChildren }) {
+// A table, named for what it lists. Where it is wider than the page it
+// scrolls sideways within its own box, which the keyboard must then be able
+// to reach; where it fits, the box is no stop of its own.
+export function Table(props: {
+  label: string;
+  class?: string;
+  children: ComponentChildren;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (el === null) return;
+    const measure = () => {
+      setWide(el.scrollWidth > el.clientWidth);
+    };
+    measure();
+    // Not every browser the tests stand in for watches sizes.
+    if (typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+    };
+  }, []);
   return (
-    <div class="tu-scroll" role="region" aria-label={props.label} tabIndex={0}>
-      {props.children}
+    <div
+      ref={box}
+      class="tu-scroll"
+      {...(wide
+        ? { role: "region", "aria-label": `${props.label} table`, tabIndex: 0 }
+        : {})}
+    >
+      <table
+        class={
+          props.class === undefined ? "tu-table" : `tu-table ${props.class}`
+        }
+        aria-label={props.label}
+      >
+        {props.children}
+      </table>
     </div>
   );
 }
@@ -139,9 +175,10 @@ export function on(stream: string, host: string | null): string {
 
 const DAY = 86_400_000;
 
-// How long ago, in whole days: "today", "yesterday", "31 days ago".
+// How long ago by the calendar, as a day is spoken of: "today", "yesterday",
+// "31 days ago". Rounded, since a day the clocks change is not 24 hours.
 export function daysAgo(ms: number, now: number): string {
-  const days = Math.floor((now - ms) / DAY);
+  const days = Math.round((midnight(now) - midnight(ms)) / DAY);
   if (days <= 0) return "today";
   return days === 1 ? "yesterday" : `${String(days)} days ago`;
 }

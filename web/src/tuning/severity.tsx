@@ -22,7 +22,7 @@ import {
   on,
   originWords,
   Reading,
-  Scroll,
+  Table,
 } from "./parts";
 import { useRead } from "./read";
 
@@ -352,87 +352,83 @@ export function Severity(props: { onChanged?: () => void }) {
       {pins !== null && pins.streams.length > 0 && (
         <>
           <h2>Streams</h2>
-          <Scroll label="Pinned streams">
-            <table class="tu-table">
-              <thead>
-                <tr>
-                  <th scope="col">Stream</th>
-                  <th scope="col">Its log issues</th>
-                  <th scope="col">Set by</th>
+          <Table label="Pinned streams">
+            <thead>
+              <tr>
+                <th scope="col">Stream</th>
+                <th scope="col">Its log issues</th>
+                <th scope="col">Set by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pins.streams.map((row) => (
+                <tr key={row.id}>
+                  <th scope="row">
+                    <Link href={`/hosts/${String(row.source.id)}`}>
+                      {on(row.name, row.source.name)}
+                    </Link>
+                  </th>
+                  <td class="tu-pick">
+                    <PinSelect
+                      label={`Log issues of ${on(row.name, row.source.name)}`}
+                      value={row.pin}
+                      busy={busy}
+                      onChange={(pin) => {
+                        void set({ what: "stream", row }, pin);
+                      }}
+                    />
+                  </td>
+                  <td class="tu-quiet">{originWords(row.origin)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {pins.streams.map((row) => (
-                  <tr key={row.id}>
-                    <th scope="row">
-                      <Link href={`/hosts/${String(row.source.id)}`}>
-                        {on(row.name, row.source.name)}
-                      </Link>
-                    </th>
-                    <td class="tu-pick">
-                      <PinSelect
-                        label={`Log issues of ${on(row.name, row.source.name)}`}
-                        value={row.pin}
-                        busy={busy}
-                        onChange={(pin) => {
-                          void set({ what: "stream", row }, pin);
-                        }}
-                      />
-                    </td>
-                    <td class="tu-quiet">{originWords(row.origin)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Scroll>
+              ))}
+            </tbody>
+          </Table>
         </>
       )}
       {pins !== null && pins.issues.length > 0 && (
         <>
           <h2>Issues with a pin of their own</h2>
-          <Scroll label="Pinned issues">
-            <table class="tu-table">
-              <thead>
-                <tr>
-                  <th scope="col">Issue</th>
-                  <th scope="col">On</th>
-                  <th scope="col">Pinned to</th>
-                  <th scope="col">State</th>
-                  <th scope="col">Last seen</th>
+          <Table label="Pinned issues">
+            <thead>
+              <tr>
+                <th scope="col">Issue</th>
+                <th scope="col">On</th>
+                <th scope="col">Pinned to</th>
+                <th scope="col">State</th>
+                <th scope="col">Last seen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pins.issues.map((row) => (
+                <tr key={row.id}>
+                  <th scope="row" class="tu-wide">
+                    <Link class="tu-mono" href={`/issues/${String(row.id)}`}>
+                      <Pattern text={row.title} />
+                    </Link>
+                  </th>
+                  <td>
+                    {row.stream === null
+                      ? row.source.name
+                      : on(row.stream.name, row.source.name)}
+                  </td>
+                  <td class="tu-pick">
+                    <PinSelect
+                      label={`Severity of ${row.title}`}
+                      value={row.pin}
+                      busy={busy}
+                      onChange={(pin) => {
+                        void set({ what: "issue", row }, pin);
+                      }}
+                    />
+                  </td>
+                  <td class="tu-quiet">{statusWord(row.status)}</td>
+                  <td class="tu-quiet tu-nowrap">
+                    {ago(row.last_seen_ms, now)}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {pins.issues.map((row) => (
-                  <tr key={row.id}>
-                    <th scope="row" class="tu-wide">
-                      <Link class="tu-mono" href={`/issues/${String(row.id)}`}>
-                        <Pattern text={row.title} />
-                      </Link>
-                    </th>
-                    <td>
-                      {row.stream === null
-                        ? row.source.name
-                        : on(row.stream.name, row.source.name)}
-                    </td>
-                    <td class="tu-pick">
-                      <PinSelect
-                        label={`Severity of ${row.title}`}
-                        value={row.pin}
-                        busy={busy}
-                        onChange={(pin) => {
-                          void set({ what: "issue", row }, pin);
-                        }}
-                      />
-                    </td>
-                    <td class="tu-quiet">{statusWord(row.status)}</td>
-                    <td class="tu-quiet tu-nowrap">
-                      {ago(row.last_seen_ms, now)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Scroll>
+              ))}
+            </tbody>
+          </Table>
           {more > 0 && (
             <p class="tu-foot">
               and {count(more)} more, seen longer ago; each shows its pin on its

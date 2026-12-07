@@ -4,7 +4,7 @@ import { api } from "../api";
 import { useToast } from "../toast";
 import { ErrorAlert, messageOf } from "../ui";
 import { days, times } from "./hours";
-import { Act, Empty, Failed, on, originWords, Reading, Scroll } from "./parts";
+import { Act, Empty, Failed, on, originWords, Reading, Table } from "./parts";
 import { useRead } from "./read";
 
 type Hours = {
@@ -118,46 +118,44 @@ export function QuietHours(props: { onChanged?: () => void }) {
         </Empty>
       )}
       {rows.length > 0 && (
-        <Scroll label="Quiet hours table">
-          <table class="tu-table">
-            <thead>
-              <tr>
-                <th scope="col">For</th>
-                <th scope="col">Days</th>
-                <th scope="col">Times</th>
-                <th scope="col">From</th>
-                <th scope="col">
-                  <span class="sr">Actions</span>
-                </th>
+        <Table label="Quiet hours">
+          <thead>
+            <tr>
+              <th scope="col">For</th>
+              <th scope="col">Days</th>
+              <th scope="col">Times</th>
+              <th scope="col">From</th>
+              <th scope="col">
+                <span class="sr">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((hours) => (
+              <tr key={hours.id}>
+                <th scope="row">{scopeOf(hours)}</th>
+                <td>{days(hours.weekdays)}</td>
+                <td class="tu-nowrap">{times(hours)}</td>
+                <td class="tu-quiet">{originWords(hours.origin)}</td>
+                <td class="tu-do">
+                  <Act
+                    label={`Remove quiet hours for ${hours.name}`}
+                    busy={busy}
+                    at={(el) => {
+                      if (el === null) removes.current.delete(hours.id);
+                      else removes.current.set(hours.id, el);
+                    }}
+                    onClick={() => {
+                      void remove(hours, rows);
+                    }}
+                  >
+                    Remove
+                  </Act>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((hours) => (
-                <tr key={hours.id}>
-                  <th scope="row">{scopeOf(hours)}</th>
-                  <td>{days(hours.weekdays)}</td>
-                  <td class="tu-nowrap">{times(hours)}</td>
-                  <td class="tu-quiet">{originWords(hours.origin)}</td>
-                  <td class="tu-do">
-                    <Act
-                      label={`Remove quiet hours for ${hours.name}`}
-                      busy={busy}
-                      at={(el) => {
-                        if (el === null) removes.current.delete(hours.id);
-                        else removes.current.set(hours.id, el);
-                      }}
-                      onClick={() => {
-                        void remove(hours, rows);
-                      }}
-                    >
-                      Remove
-                    </Act>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Scroll>
+            ))}
+          </tbody>
+        </Table>
       )}
       <ErrorAlert message={error} />
       {stale && listing !== null && (

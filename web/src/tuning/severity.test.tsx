@@ -73,7 +73,7 @@ async function panel(): Promise<HTMLElement> {
 }
 
 function table(name: string): HTMLElement {
-  return within(screen.getByRole("region", { name })).getByRole("table");
+  return screen.getByRole("table", { name });
 }
 
 test("lists the pinned streams with who set each pin, and the issues with a pin of their own", async () => {
