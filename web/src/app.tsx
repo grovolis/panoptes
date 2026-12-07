@@ -153,6 +153,7 @@ function pageFor(
   onNeeds: (n: number) => void,
   onRun: (t: RunTiming) => void,
   onSuggestions: (n: number) => void,
+  onNeedsChanged: () => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
@@ -171,7 +172,7 @@ function pageFor(
     return {
       current: "issues",
       whole: true,
-      body: <IssuesPage onNeeds={onNeeds} />,
+      body: <IssuesPage onNeedsChanged={onNeedsChanged} />,
     };
   }
   // Before an issue's own address, which would read "review" as its id.
@@ -185,7 +186,7 @@ function pageFor(
     return {
       current: "issues",
       whole: true,
-      body: <IssuesPage id={issue.id ?? ""} onNeeds={onNeeds} />,
+      body: <IssuesPage id={issue.id ?? ""} onNeedsChanged={onNeedsChanged} />,
     };
   }
   if (match("/logs", path) !== null) {
@@ -401,7 +402,9 @@ function SetupAccount(props: { session: Session; onLeave: () => void }) {
 }
 
 type AttentionBody = {
-  needs: number;
+  // What needs the owner, counted as the owner is told it: issues that began
+  // together, or that share a topic on one host, are one thing.
+  things: number;
   suggestions: number;
   last_run_ms: number | null;
   next_run_ms: number | null;
@@ -434,6 +437,8 @@ function useAttention(
   setNeeds: (n: number) => void,
   setSuggestions: (n: number) => void,
   setRun: (t: RunTiming) => void,
+  // Counts up when a page has seen the count change, to read it again at once.
+  asked: number,
 ) {
   useEffect(() => {
     if (!on) return;
@@ -450,7 +455,7 @@ function useAttention(
           undefined,
           controller.signal,
         );
-        setNeeds(body.needs);
+        setNeeds(body.things);
         setSuggestions(body.suggestions);
         setRun({
           lastMs: body.last_run_ms,
@@ -480,7 +485,7 @@ function useAttention(
       window.removeEventListener("focus", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [on]);
+  }, [on, asked]);
 }
 
 function Screens() {
@@ -531,11 +536,13 @@ function Screens() {
 
   // The consent page stands alone, on a listener that serves nothing else.
   const connecting = match("/connect", path) !== null;
+  const [asked, setAsked] = useState(0);
   useAttention(
     screen.kind === "home" && !connecting,
     setNeeds,
     setSuggestions,
     setRun,
+    asked,
   );
 
   // What the overview said belongs to the session that read it.
@@ -600,6 +607,9 @@ function Screens() {
         setNeeds,
         setRun,
         setSuggestions,
+        () => {
+          setAsked((n) => n + 1);
+        },
       );
       return (
         <Shell

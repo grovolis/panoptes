@@ -348,6 +348,41 @@ async function idle(): Promise<void> {
   });
 }
 
+test("the frame's count is the hub's count of things, read again when the list's own count changes", async () => {
+  let byTab = BY_TAB;
+  const things = (n: number) => ({
+    body: {
+      needs: n,
+      things: n,
+      suggestions: 0,
+      last_run_ms: null,
+      next_run_ms: null,
+      interval_seconds: 300,
+    },
+  });
+  const fetched = open("/issues", {
+    "GET /api/attention": [things(1), things(0)],
+    "GET /api/issues/problems": (call) => problemsOf(byTab)(call),
+  });
+  await listed();
+  await waitFor(() => {
+    expect(document.querySelector(".nav .n.hot")).toHaveTextContent("1");
+  });
+  expect(fetched.to("GET /api/attention")).toHaveLength(1);
+  // The same count read again asks nothing of the frame.
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Ongoing/ }));
+  await listed("Failed jobs");
+  expect(fetched.to("GET /api/attention")).toHaveLength(1);
+  byTab = { ...BY_TAB, needs: [] };
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Gone quiet/ }));
+  await waitFor(() => {
+    expect(fetched.to("GET /api/attention")).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".nav .n.hot")).toBeNull();
+  });
+});
+
 test("the tabs say what to do, each with its count, and the first holds what needs the owner", async () => {
   open();
   await listed();
@@ -372,7 +407,7 @@ test("the tabs say what to do, each with its count, and the first holds what nee
   ).toBeInTheDocument();
   expect(names()).toEqual(["Disk nearly full"]);
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Issues");
-  expect(document.title).toBe("(1) Issues · Panoptes");
+  expect(document.title).toBe("Issues · Panoptes");
 });
 
 test("a row is the problem's name and place, its state, since when, its rate, its day and what is suggested", async () => {

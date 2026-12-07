@@ -4,7 +4,7 @@ import { api } from "../api";
 import { midnight } from "../format";
 import type { RunTiming } from "../run";
 import { messageOf } from "../ui";
-import type { DashboardBody, IssueDetail } from "./model";
+import { type DashboardBody, type IssueDetail, thingsOf } from "./model";
 
 export type Loaded = { body: DashboardBody; at: number };
 
@@ -63,7 +63,7 @@ export function useDashboard(
       if (!live.current) return;
       setLoaded({ body, at: Date.now() });
       setError(null);
-      onNeeds(body.verdict.needs);
+      onNeeds(thingsOf(body.verdict));
       onRun({
         lastMs: body.verdict.last_run_ms,
         nextMs: body.verdict.next_run_ms,

@@ -320,7 +320,9 @@ function current(): Filters {
 // chosen issue's pane beside the list. `id` is the issue at `/issues/:id`.
 export function IssuesPage(props: {
   id?: string;
-  onNeeds?: (n: number) => void;
+  // The count of what needs the owner is not what it was at the last read:
+  // the frame's count, which is the hub's count of things, is read again.
+  onNeedsChanged?: () => void;
 }) {
   // The tab is named for the issue in the pane, once it is read.
   const [paneName, setPaneName] = useState<string | null>(null);
@@ -349,6 +351,7 @@ export function IssuesPage(props: {
   const [refresh, setRefresh] = useState(0);
   const undos = useRef<Undo[]>([]);
   const reading = useRef<AbortController | null>(null);
+  const needsSeen = useRef<number | null>(null);
   const loaded = useRef<string | null>(null);
   // Changed behind the pane on a phone, and read again once it closes.
   const stale = useRef(false);
@@ -514,7 +517,11 @@ export function IssuesPage(props: {
       const data = await read(controller.signal, had);
       if (controller.signal.aborted || data === null) return;
       setShown({ kind: "shown", data });
-      if (data.totals !== null) props.onNeeds?.(data.totals.needs);
+      const before = needsSeen.current;
+      needsSeen.current = data.body.tabs.needs;
+      if (before !== null && before !== data.body.tabs.needs) {
+        props.onNeedsChanged?.();
+      }
     } catch (caught) {
       if (controller.signal.aborted) return;
       if (mode === "again" && had !== null) toast(messageOf(caught));

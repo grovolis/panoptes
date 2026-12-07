@@ -482,7 +482,9 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
   for (const [verdict, needs, sentence] of cases) {
     const fetched = open(dashboard({ verdict, needs }));
     await screen.findByRole("heading", { level: 1, name: sentence });
-    const count = typeof verdict.needs === "number" ? verdict.needs : 0;
+    // The tab counts things, as the heading does.
+    const things = verdict.things ?? verdict.needs;
+    const count = typeof things === "number" ? things : 0;
     await vi.waitFor(() => {
       expect(document.title).toBe(
         count > 0 ? `(${String(count)}) Today · Panoptes` : "Today · Panoptes",

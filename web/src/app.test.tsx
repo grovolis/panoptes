@@ -460,10 +460,11 @@ test("the app shows the words of whatever carries a tooltip, on every screen", a
   cell.remove();
 });
 
-function attention(needs: number, suggestions = 0) {
+function attention(things: number, suggestions = 0, needs = things) {
   return {
     body: {
       needs,
+      things,
       suggestions,
       last_run_ms: 1_000,
       next_run_ms: 301_000,
@@ -498,6 +499,17 @@ test("opened on a page that reads no needs, the icon, title and Issues count fol
   });
   expect(document.title.startsWith("(")).toBe(false);
   expect(document.querySelector(".nav .n.hot")).toBeNull();
+});
+
+test("the Issues count is of things, as the verdict counts them, not of issues", async () => {
+  window.history.replaceState(null, "", "/settings");
+  // Three issues that began together are one thing to see to.
+  stubApi(signedInRoutes({ "GET /api/attention": attention(1, 0, 3) }));
+  render(<App />);
+  await waitFor(() => {
+    expect(document.querySelector(".nav .n.hot")).toHaveTextContent("1");
+  });
+  expect(document.title.startsWith("(1) ")).toBe(true);
 });
 
 test("the attention read's suggestions show beside Tuning and leave the Issues count alone", async () => {
