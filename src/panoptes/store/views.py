@@ -222,6 +222,9 @@ class StreamView:
     name: str
     key: str
     state: str
+    # Its container is no longer listed. Said apart from the state, which for a stream that is
+    # ignored or has no logs says that first.
+    gone: bool
     events_per_hour: int
     last_event_ms: int | None
     open_issues: int
@@ -932,6 +935,7 @@ async def _source_views(
                 name=row.name,
                 key=row.key,
                 state=_stream_state(row, open_, needs.streams.get(row.id)),
+                gone=bool(row.gone),
                 events_per_hour=events_last_hour(row.this_hour, row.last_hour, now_ms),
                 last_event_ms=row.last_event_ms,
                 open_issues=0 if open_ is None else open_.count,
@@ -1409,9 +1413,10 @@ async def host_changes(
     conn: AsyncConnection, source_id: int, *, now_ms: int
 ) -> list[HostChange] | None:
     """What changed in what the host runs over the last seven days, newest first; None for no
-    such host."""
+    such host. A service that went is told at the time it was last listed."""
     if await _sources(conn, source_id) == []:
         return None
+    since_ms = now_ms - HOST_CHANGES_MS
     s = stream_changes.c
     rows = await conn.execute(
         select(s.at_ms, s.kind, s.detail, streams.c.id, streams.c.name, streams.c.first_seen_ms)
@@ -1419,12 +1424,12 @@ async def host_changes(
         .where(
             streams.c.source_id == source_id,
             s.kind.in_(_RUN_CHANGES),
-            s.at_ms >= now_ms - HOST_CHANGES_MS,
+            s.at_ms >= since_ms,
         )
         .order_by(s.at_ms.desc(), s.id.desc())
         .limit(MAX_HOST_CHANGES)
     )
-    return [
+    found = [
         HostChange(
             at_ms=row.at_ms,
             kind=row.kind,
@@ -1436,6 +1441,30 @@ async def host_changes(
         )
         for row in rows
     ]
+    c = streams.c
+    gone = await conn.execute(
+        select(c.id, c.name, c.image, c.last_listed_ms)
+        # One the owner chose not to watch is no news when it goes, as in what changed since a
+        # time.
+        .where(c.source_id == source_id, c.gone, ~c.ignored, c.last_listed_ms >= since_ms)
+        .order_by(c.last_listed_ms.desc(), c.id.desc())
+        .limit(MAX_HOST_CHANGES)
+    )
+    found += [
+        HostChange(
+            at_ms=row.last_listed_ms,
+            kind="gone",
+            first=False,
+            stream=Ref(row.id, row.name),
+            image=row.image or None,
+            from_=None,
+            to=None,
+        )
+        for row in gone
+    ]
+    # Stable, so that at one time what went stands after what else was recorded then.
+    found.sort(key=lambda change: change.at_ms, reverse=True)
+    return found[:MAX_HOST_CHANGES]
 
 
 # --- the dashboard -----------------------------------------------------------------------------
