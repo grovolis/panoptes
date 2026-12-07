@@ -1,7 +1,8 @@
 """The made-up hosts' own logs, which the Logs page reads from its source when asked, as it would
 from Docker or Home Assistant. Nothing here is stored: each read writes the lines the stream would
 hold, the same for the same moment, at the stream's lines an hour and with the lines of its
-issues at their times. Every line is synthetic."""
+issues at their times. A service's ordinary lines carry a level as its logger would write one,
+so that the page has levels to show and to filter by. Every line is synthetic."""
 
 import hashlib
 from collections.abc import Callable, Iterator
@@ -17,7 +18,7 @@ from panoptes.sources.base import (
     SourceUnreachable,
     StreamInfo,
 )
-from scene import _ISSUES, _PLACES, Scene, _at, _digest, _Stream
+from scene import Scene, _at, _digest, _Stream, _Told, _told
 from seed import MIN
 
 _NS = 1_000_000
@@ -64,33 +65,33 @@ def _n(key: str, low: int, high: int) -> int:
 _SAYINGS: dict[str, tuple[_Steady, ...]] = {
     "db-1/postgres": (
         _Steady(
-            lambda k: "connection authorized: user=app database=prod application_name=web",
+            lambda k: "INFO: connection authorized: user=app database=prod application_name=web",
             0.955,
         ),
         _Steady(
             lambda k: (
-                f'automatic vacuum of table "prod.public.{_pick(k, _TABLES)}": '
+                f'INFO: automatic vacuum of table "prod.public.{_pick(k, _TABLES)}": '
                 f"index scans: {_n(k + 'n', 2, 900)}"
             ),
             0.015,
         ),
         _Steady(
             lambda k: (
-                f"checkpoint complete: wrote {_n(k, 2, 900)} buffers "
+                f"INFO: checkpoint complete: wrote {_n(k, 2, 900)} buffers "
                 f"({_n(k + 'p', 2, 90)}%); write={_n(k + 'w', 2000, 3400)}.{_n(k, 100, 999)} ms"
             ),
             0.008,
         ),
         _Steady(
             lambda k: (
-                f'temporary file: path "base/pgsql_tmp/pgsql_tmp{_n(k, 100, 999)}.'
+                f'INFO: temporary file: path "base/pgsql_tmp/pgsql_tmp{_n(k, 100, 999)}.'
                 f'{_n(k + "x", 2, 90)}", size {_n(k + "s", 2, 900)}'
             ),
             0.006,
             (0, 93),
         ),
         _Steady(
-            # A slow query as the issue's sample has it: text, never run.
+            # A slow query as the issue's sample has it, which carries no level: text, never run.
             lambda k: (
                 f"duration: {_n(k, 2000, 3400)}.{_n(k + 'f', 100, 999)} ms  statement: "  # noqa: S608
                 "SELECT * FROM invoices WHERE ..."
@@ -99,39 +100,50 @@ _SAYINGS: dict[str, tuple[_Steady, ...]] = {
             (337, 527),
         ),
     ),
-    "db-1/backup": (_Steady(lambda k: f"copied {_n(k, 2, 900)} MB of 48210 MB", 1.0),),
+    "db-1/backup": (_Steady(lambda k: f"INFO copied {_n(k, 2, 900)} MB of 48210 MB", 1.0),),
     "web-1/app": (
-        _Steady(lambda k: f"GET /api/{_pick(k, _PATHS)} 200 {_n(k + 'm', 2, 300)} ms", 0.93),
-        _Steady(lambda k: f"user {_n(k, 100, 999)} signed in", 0.06),
-        _Steady(lambda k: f"slow request: POST /api/export took {_n(k, 2000, 3400)} ms", 0.01),
+        _Steady(lambda k: f"[info] GET /api/{_pick(k, _PATHS)} 200 {_n(k + 'm', 2, 300)} ms", 0.93),
+        _Steady(lambda k: f"[info] user {_n(k, 100, 999)} signed in", 0.06),
+        _Steady(
+            lambda k: f"[warn] slow request: POST /api/export took {_n(k, 2000, 3400)} ms", 0.01
+        ),
     ),
     "Home Assistant/core": (
         _Steady(
-            lambda k: f"Device {_pick(k, _ROOMS)}_sensor_{_n(k + 'd', 2, 90)} announced itself",
+            lambda k: (
+                "INFO (MainThread) [homeassistant.components.zha] Device "
+                f"{_pick(k, _ROOMS)}_sensor_{_n(k + 'd', 2, 90)} announced itself"
+            ),
             0.8,
         ),
-        _Steady(lambda k: f"Finished fetching weather data in 0.{_n(k, 100, 999)} s", 0.2),
+        _Steady(
+            lambda k: (
+                "DEBUG (MainThread) [homeassistant.components.weather] Finished fetching "
+                f"weather data in 0.{_n(k, 100, 999)} s"
+            ),
+            0.2,
+        ),
     ),
 }
 
 
 def _generic(name: str) -> tuple[_Steady, ...]:
     return (
-        _Steady(lambda k: f"{name}: handled {_n(k, 2, 900)} requests", 0.7),
-        _Steady(lambda k: f"{name}: health check passed in {_n(k, 2, 90)} ms", 0.3),
+        _Steady(lambda k: f"INFO {name}: handled {_n(k, 2, 900)} requests", 0.7),
+        _Steady(lambda k: f"DEBUG {name}: health check passed in {_n(k, 2, 90)} ms", 0.3),
     )
 
 
-def _exact(now_ms: int, place: str) -> list[tuple[int, str]]:
+def _exact(now_ms: int, place: str, told: _Told) -> list[tuple[int, str]]:
     """The lines of the stream's issues at their times, and the disk's hourly warning, which the
-    disk issue's lines are two of."""
+    disk issue's lines are two of, on a day that has it."""
     found = [
         (_at(now_ms, moment) * _NS, text)
-        for issue in _ISSUES
+        for issue in told.issues
         if issue.place == place
         for moment, text in issue.lines
     ]
-    if place == "db-1/postgres":
+    if place == "db-1/postgres" and any(issue.name == "disk" for issue in told.issues):
         for moment, pct in (("19:38:05", 91), ("20:38:03", 92)):
             found.append(
                 (_at(now_ms, moment) * _NS, f"WARNING: disk usage on /var/lib/postgresql at {pct}%")
@@ -143,10 +155,11 @@ class SceneLogs:
     """One made-up host's logs, read as the logs view reads a source. It lists no streams and is
     never read by a pass: the scene's hub runs without its schedule."""
 
-    def __init__(self, host: str, now_ms: int) -> None:
+    def __init__(self, host: str, now_ms: int, told: _Told) -> None:
         self._now_ms = now_ms
+        self._told = told
         self._places: dict[str, tuple[str, _Stream]] = {}
-        for place, spec in _PLACES.items():
+        for place, spec in told.places.items():
             if place.split("/")[0] != host:
                 continue
             container = spec.target if spec.target is not None else _digest(f"{place} container")
@@ -165,7 +178,7 @@ class SceneLogs:
         start, end = self._span(spec)
         low, high = max(since_ns, start), min(until_ns, end)
         now_ns = self._now_ms * _NS
-        for at, text in _exact(self._now_ms, place):
+        for at, text in _exact(self._now_ms, place, self._told):
             if since_ns < at <= until_ns:
                 yield RawLine(at, text)
         if low >= high:
@@ -226,4 +239,5 @@ class SceneLogs:
 
 def scene_sources(scene: Scene, now_ms: int) -> dict[int, Source]:
     """Each made-up host's logs, by its source's id, for the hub's logs view."""
-    return {source_id: SceneLogs(host, now_ms) for host, source_id in scene.sources.items()}
+    told = _told(scene.day)
+    return {source_id: SceneLogs(host, now_ms, told) for host, source_id in scene.sources.items()}

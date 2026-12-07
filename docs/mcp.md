@@ -138,7 +138,7 @@ The public port serves, and answers everything else with 404:
 - `/connect`, the page where you sign in and allow a connector, with the scripts, styles, fonts and icons it loads, the sign-in requests it makes under `/api/auth/`, and `/api/oauth/consent`, which it reads the request from and sends your answer to;
 - the discovery documents below.
 
-None of the rest of the web app is served there: not the dashboard, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
+None of the rest of the web app is served there: not Today, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
 
 A credential belongs to the port it was made for, whatever name a request gives in its `Host` header: a token from the Access page is refused on the public port, and a grant a connector signed in for there is refused on the hub's own.
 
@@ -518,21 +518,21 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `server/discover` | 245 | 711 |
 | `tools/list` | 240 | 5,309 |
 | `overview` | 273 | 1,190 |
-| `list_issues` | 276 | 2,947 |
+| `list_issues` | 276 | 2,953 |
 | `get` an issue, the first `overview` names | 289 | 1,342 |
 | `get` a story | 289 | 1,203 |
 | `get` the latest digest | 297 | 8,188 |
-| `read_logs` of that issue's stream | 284 | 1,481 |
+| `read_logs` of that issue's stream | 284 | 1,565 |
 | `resources/list` | 244 | 682 |
 | `resources/templates/list` | 255 | 380 |
 | `resources/read` of `panoptes://digest/latest` | 278 | 9,187 |
-| `resources/read` of `panoptes://facts` | 270 | 286 |
-| `resources/read` of `panoptes://rules` | 270 | 837 |
+| `resources/read` of `panoptes://facts` | 270 | 1,955 |
+| `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,025** | **34,691** |
+| **The session** | **4,025** | **36,886** |
 
-A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,371 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has no facts, so `panoptes://facts` is close to empty here.
+A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,461 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
@@ -540,19 +540,19 @@ What each tool's result comes to as its budget counts it, the structured result 
 | --- | ---: | ---: | ---: |
 | The tool list for every scope, as compact JSON | 5,123 | 6,144 | |
 | `overview` | 973 | 6,144 | 69 |
-| `list_issues` | 2,730 | 8,192 | 55 |
+| `list_issues` | 2,736 | 8,192 | 55 |
 | `get` an issue | 1,125 | 8,192 | 63 |
 | `get` a story | 986 | 8,192 | 48 |
 | `get` the latest digest | 7,971 | 8,192 | 32 |
-| `read_logs` | 1,264 | 16,384 | 46 |
+| `read_logs` | 1,348 | 16,384 | 46 |
 
 The resources and the prompt are given as sent, the resource's text or the prompt's message. Their budget also counts a summary the server keeps to itself, so what it counts is a little larger:
 
 | Result | As sent | Budget |
 | --- | ---: | ---: |
 | `panoptes://digest/latest` | 7,937 | 8,192 |
-| `panoptes://facts` | 24 | 8,192 |
-| `panoptes://rules` | 501 | 8,192 |
+| `panoptes://facts` | 1,495 | 8,192 |
+| `panoptes://rules` | 885 | 8,192 |
 | `what-needs-attention` | 348 | 1,024 |
 
 A message on the wire is larger than its result: it carries the JSON-RPC envelope, and a resource's JSON travels inside a string, with its quotes escaped.
@@ -576,7 +576,7 @@ What a client sends its model depends on the client. This estimate assumes the c
 | What | Bytes | Estimated tokens |
 | --- | ---: | ---: |
 | The instruction and the tool list for every scope, on every turn | 5,473 | 1,400 to 2,200 |
-| The six tool results of the session, structured result and summary | 15,049 | 3,800 to 6,000 |
+| The six tool results of the session, structured result and summary | 15,139 | 3,800 to 6,100 |
 | The six summaries alone | 313 | 80 to 130 |
 
 A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is about a third of the one for every scope.
