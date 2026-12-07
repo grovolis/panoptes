@@ -140,13 +140,13 @@ export function Tuning(props: {
   return (
     // One box in the frame's page, so that the page's own spacing holds.
     <div class="tuning-page">
-      <header class="tuning-head">
+      <div class="tuning-head">
         <h1>Tuning</h1>
         <p>
           Everything that shapes what Panoptes tells you, in one place.
           {noise !== null && ` ${noiseSentence(noise, DAYS)}`}
         </p>
-      </header>
+      </div>
       <Tabs label="Tuning" tabs={tabs} current={href} />
       {props.tab === "suggestions" && (
         <Suggestions

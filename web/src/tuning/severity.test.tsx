@@ -219,6 +219,41 @@ test("an issue's own pin is changed and removed here too", async () => {
   ).toBeNull();
 });
 
+test("a choice made while another change is on its way is put back, and the select keeps the focus", async () => {
+  let answer: (() => void) | undefined;
+  const fetched = open({
+    "GET /api/tuning/severity": pins(),
+    "POST /api/streams/11/pin": {
+      after: new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+      body: { id: 11, pin: "alert" },
+    },
+  });
+  await panel();
+  const first = screen.getByRole("combobox", {
+    name: "Log issues of app on nas",
+  });
+  first.focus();
+  fireEvent.change(first, { target: { value: "alert" } });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/streams/11/pin")).toHaveLength(1);
+  });
+  expect(first).toBeEnabled();
+  expect(first).toHaveFocus();
+  const other = screen.getByRole("combobox", {
+    name: "Log issues of mqtt on edge-1",
+  });
+  fireEvent.change(other, { target: { value: "alert" } });
+  expect(other).toHaveValue("ignore");
+  expect(fetched.to("POST /api/streams/21/pin")).toHaveLength(0);
+  answer?.();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Pinned to Always alert.");
+  });
+  expect(first).toHaveValue("alert");
+});
+
 test("a refused change shows the hub's sentence and reads the pins again", async () => {
   const fetched = open({
     "GET /api/tuning/severity": [pins(), pins({ streams: [] })],

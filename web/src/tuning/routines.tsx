@@ -195,8 +195,14 @@ export function Routines() {
                   <Select
                     aria-label={`If a run of ${routine.name} is missed`}
                     value={routine.on_miss}
-                    disabled={busy}
                     onChange={(event) => {
+                      // Left enabled while another change is on its way, so
+                      // that the focus stays; a choice made meanwhile is put
+                      // back.
+                      if (busy) {
+                        event.currentTarget.value = routine.on_miss;
+                        return;
+                      }
                       void choose(
                         routine,
                         event.currentTarget.value as Routine["on_miss"],

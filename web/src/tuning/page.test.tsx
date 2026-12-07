@@ -98,7 +98,7 @@ test("without the figures the heading still says what the page is", async () => 
   });
   const head = (
     await screen.findByRole("heading", { level: 1, name: "Tuning" })
-  ).closest("header") as HTMLElement;
+  ).closest(".tuning-head") as HTMLElement;
   await screen.findByText("Nothing to decide.");
   expect(head).toHaveTextContent(
     /^TuningEverything that shapes what Panoptes tells you, in one place\.$/,

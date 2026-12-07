@@ -81,8 +81,13 @@ function PinSelect(props: {
     <Select
       aria-label={props.label}
       value={props.value}
-      disabled={props.busy}
       onChange={(event) => {
+        // Left enabled while another change is on its way, so that the focus
+        // stays where it is; a choice made meanwhile is put back.
+        if (props.busy) {
+          event.currentTarget.value = props.value;
+          return;
+        }
         const chosen = event.currentTarget.value;
         props.onChange(chosen === "" ? null : (chosen as Pin));
       }}
