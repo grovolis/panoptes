@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { AuthFrame, AuthNotice } from "../brand";
+import { Gate, GateNote } from "../brand";
 import { SecretField, take } from "../settings/channels";
 import { Button, TextField, useAction } from "../ui";
 import { get, passkeysWork } from "./webauthn";
@@ -118,25 +118,25 @@ export function SignIn(props: {
   }
 
   return (
-    <AuthFrame title="Sign in">
+    <Gate title="Sign in">
       <form aria-labelledby={heading} onSubmit={submit}>
         <h1 id={heading}>Sign in</h1>
         {props.notice !== undefined && (
-          <AuthNotice message={props.notice} role="status" />
+          <GateNote message={props.notice} role="status" />
         )}
         {props.mismatch != null && (
-          <AuthNotice message={props.mismatch} role="status" />
+          <GateNote message={props.mismatch} role="status" />
         )}
-        <AuthNotice message={error} />
+        <GateNote message={error} />
         {offered && (
           <>
             <Button primary block disabled={busy} onClick={passkeyOnly}>
               Sign in with a passkey
             </Button>
-            <hr class="rule" aria-hidden="true" />
+            <hr class="gate-rule" aria-hidden="true" />
           </>
         )}
-        <div class="part">
+        <div class="gate-part">
           <TextField
             label="User name"
             value={username}
@@ -151,8 +151,8 @@ export function SignIn(props: {
             required
           />
         </div>
-        <hr class="rule" aria-hidden="true" />
-        <div class="part" ref={codePart}>
+        <hr class="gate-rule" aria-hidden="true" />
+        <div class="gate-part" ref={codePart}>
           {withPasskey ? (
             <>
               <p class="hint">
@@ -160,7 +160,7 @@ export function SignIn(props: {
               </p>
               <button
                 type="button"
-                class="linkbtn"
+                class="gate-link"
                 ref={backButton}
                 onClick={() => {
                   refocus.current = "code";
@@ -187,7 +187,7 @@ export function SignIn(props: {
                 autocomplete={recovery ? "off" : "one-time-code"}
                 required
               />
-              <button type="button" class="linkbtn" onClick={swap}>
+              <button type="button" class="gate-link" onClick={swap}>
                 {recovery
                   ? "Use your authenticator instead"
                   : "Use a recovery code instead"}
@@ -195,7 +195,7 @@ export function SignIn(props: {
               {offered && (
                 <button
                   type="button"
-                  class="linkbtn"
+                  class="gate-link"
                   onClick={() => {
                     setCode("");
                     refocus.current = "back";
@@ -212,6 +212,6 @@ export function SignIn(props: {
           Sign in
         </Button>
       </form>
-    </AuthFrame>
+    </Gate>
   );
 }

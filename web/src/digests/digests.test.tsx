@@ -10,6 +10,7 @@ import { expect, test } from "vitest";
 import { App } from "../app";
 import { dateOf } from "../format";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
+import { oldClassesIn } from "../old-classes";
 
 const DAY = 86_400_000;
 const END = new Date(2026, 10, 12, 8, 0).getTime();
@@ -53,6 +54,11 @@ test("digests list shows kinds as words", async () => {
   await screen.findByRole("heading", { level: 1, name: "Digests" });
   expect(document.title).toBe("Digests · Panoptes");
   const table = await screen.findByRole("table");
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual(["Period ending", "Kind", "Delivered"]);
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows.map((row) => row.textContent)).toEqual([
     `${dateOf(END)}All clearNot sent`,
@@ -62,13 +68,23 @@ test("digests list shows kinds as words", async () => {
   expect(
     within(table).getByRole("link", { name: dateOf(END) }),
   ).toHaveAttribute("href", "/digests/3");
-  expect(within(table).getByText("Failed")).toHaveClass("state", "new");
-  expect(within(table).getByText("Sent")).toHaveClass("state", "done");
-  expect(table).toHaveClass("stack-sm");
+  expect(within(table).getByText("Failed")).toHaveClass("state", "s-needs");
+  expect(within(table).getByText("Sent")).toHaveClass("state", "s-ok");
+  expect(within(table).getByText("Not sent")).toHaveClass("state", "s-aside");
   expect(deletedClassesIn()).toEqual([]);
+  expect(oldClassesIn()).toEqual([]);
   expect(
     screen.getByRole("link", { name: "Today", current: "page" }),
   ).toBeInTheDocument();
+});
+
+test("the list leads back to Today", async () => {
+  open({ "GET /api/digests": { body: { digests: [digest(1)] } } });
+  await screen.findByRole("table");
+  const main = screen.getByRole("main");
+  expect(
+    within(main).getByRole("link", { name: "Back to Today" }),
+  ).toHaveAttribute("href", "/");
 });
 
 test("each word for how far a digest got is its own", async () => {
@@ -124,6 +140,38 @@ test("says when no digest has been made", async () => {
     await screen.findByText("No digest has been made yet."),
   ).toBeInTheDocument();
   expect(screen.queryByRole("table")).toBeNull();
+  expect(oldClassesIn()).toEqual([]);
+});
+
+test("says that the digests are being read until they are", async () => {
+  open({ "GET /api/digests": { hang: true } });
+  expect(await screen.findByText("Reading the digests.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Digests" }),
+  ).toBeInTheDocument();
+});
+
+test("a failed Load older keeps the list and says why", async () => {
+  const first = Array.from({ length: 30 }, (_, i) => digest(40 - i));
+  open({
+    "GET /api/digests": { body: { digests: first } },
+    "GET /api/digests?before_id=11": {
+      status: 500,
+      body: { detail: "The database is busy." },
+    },
+  });
+  await screen.findByRole("table");
+  fireEvent.click(screen.getByRole("button", { name: "Load older" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+  expect(screen.getAllByRole("row")).toHaveLength(31);
+  expect(
+    screen.getByRole("button", { name: "Load older" }),
+  ).toBeInTheDocument();
 });
 
 test("a list the hub refuses says so and can be read again", async () => {

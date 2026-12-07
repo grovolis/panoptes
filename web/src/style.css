@@ -8555,3 +8555,1466 @@ svg.bars .mk-text {
 /* Digests, sign-in, setup and connect.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
+
+/* What these screens share: the heading, the sentence under it, links in ink
+   and the controls at the design's size. A link is told by its underline or
+   its place, never by a colour, which is kept for what needs the owner. */
+.dg h1,
+.lost h1,
+.gate h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.dg-lede,
+.lost p {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.dg a,
+.lost a,
+.gate a {
+  color: inherit;
+}
+
+.dg-more,
+.dg-lede a,
+.lost a,
+.gate p a,
+.gate-link {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.dg-more:hover,
+.dg-lede a:hover,
+.lost a:hover,
+.gate p a:hover,
+.gate-link:hover {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+
+:is(.dg, .gate) .btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  box-shadow: none;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.dg, .gate) .btn:hover {
+  border-color: var(--ink-3);
+  text-decoration: none;
+}
+
+:is(.dg, .gate) .btn.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+:is(.dg, .gate) .btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 90%, var(--bg));
+}
+
+:is(.dg, .gate) .btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+}
+
+:is(.dg, .gate) .btn.quiet:hover {
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
+/* Off reads as its own state, in colours rather than a fade. */
+:is(.dg, .gate) .btn[aria-disabled="true"],
+:is(.dg, .gate) .btn[aria-disabled="true"]:hover {
+  border-color: var(--line);
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+  cursor: not-allowed;
+  transform: none;
+}
+
+:is(.dg, .gate) .btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* What the hub refused, or could not do: the amber mark and the hub's own
+   sentence, on the sunk ground. */
+:is(.dg, .gate) .error {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 76ch;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+:is(.dg, .gate) .error::before {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--amber);
+  content: "";
+  forced-color-adjust: none;
+}
+
+/* A part of a pattern that varies, such as an address or a number. */
+.dg .tok {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-sunk);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Digests: the earlier days of Today, as a list and each as the day's
+   report. The head has the day at the left and the ways on at the right. */
+.dg {
+  min-width: 0;
+}
+
+.dg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.dg-head > div:first-child {
+  min-width: 0;
+}
+
+.dg-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 32px;
+}
+
+.dg-more {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.dg-step {
+  display: flex;
+  gap: 8px;
+}
+
+.dg-back .icon {
+  transform: rotate(180deg);
+}
+
+/* The period, the kind and how far it got: facts side by side, set apart by
+   space alone. */
+.dg-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.dg-wait,
+.dg-none {
+  color: var(--ink-3);
+}
+
+.dg-none {
+  padding: 28px 0;
+  border-top: 1px solid var(--line-2);
+}
+
+.dg-failed,
+.dg-foot {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.dg-foot {
+  margin-top: 16px;
+}
+
+.dg-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dg-table th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dg-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.dg-table tbody tr:last-child td {
+  border-bottom: 1px solid var(--line);
+}
+
+.dg-table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.dg-table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.dg-days {
+  max-width: 720px;
+}
+
+.dg-days td:first-child a {
+  font-weight: 600;
+}
+
+.dg-days td:first-child a:hover,
+.dg-what > a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dg-days tbody tr:hover td {
+  background: var(--bg-sunk);
+}
+
+.dg-table .dg-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The report: its parts down the page, each under its own heading. */
+.dg-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 36px;
+  max-width: 960px;
+}
+
+.dg-report h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.dg-n {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* What the model wrote reads as prose, in a measure made for reading. */
+.dg-prose {
+  max-width: 72ch;
+}
+
+.dg-prose p {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.dg-prose p + h2 {
+  margin-top: 20px;
+}
+
+.dg-prose .dg-nothing,
+.dg-left {
+  color: var(--ink-3);
+}
+
+.dg-left {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.dg-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dg-items > li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.dg-what > a {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dg-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* The line the problem was found by, under the name the model gave it. */
+.dg-pattern {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.dg-says {
+  max-width: 76ch;
+  margin-top: 4px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.dg-scroll {
+  overflow-x: auto;
+}
+
+/* "No such page", in the frame. */
+.lost {
+  min-width: 0;
+}
+
+/* The screens that stand without the sidebar: sign-in, the consent page, a
+   hub that cannot answer, and setup. The first three are one centred column,
+   the mark over the name and what the hub does, then one panel. */
+.gate-centre {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 48px max(16px, env(safe-area-inset-right, 0px)) 48px
+    max(16px, env(safe-area-inset-left, 0px));
+}
+
+.gate-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  width: 100%;
+  max-width: 372px;
+}
+
+.gate-col.wide {
+  max-width: 520px;
+}
+
+/* A page of settings shown before setup is finished: read from the top. */
+.gate-col.page {
+  align-self: start;
+  max-width: 760px;
+}
+
+.gate-top {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.gate-col.page .gate-top {
+  justify-items: start;
+  text-align: left;
+}
+
+.gate-col.page .gate-tag {
+  max-width: none;
+}
+
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gate-mark {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: auto;
+  overflow: visible;
+  color: var(--ink);
+}
+
+/* The eye's disc is ink, and amber only where something needs the owner. */
+.gate-mark .disc {
+  fill: currentColor;
+}
+
+.gate-mark.needs .disc {
+  fill: var(--amber);
+}
+
+.gate .gate-name {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+.gate-tag {
+  max-width: 32ch;
+  color: var(--ink-2);
+  text-wrap: balance;
+}
+
+.gate-panel {
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg-raise);
+}
+
+.gate-panel,
+.gate-panel > form,
+.gate-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.gate-panel h1 {
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.gate-lede {
+  margin-top: -8px;
+  color: var(--ink-2);
+}
+
+.gate-lede strong {
+  color: var(--ink);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+/* Edge to edge, out through the panel's own padding. */
+.gate-rule {
+  margin: 4px -22px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* A button that reads as a link: another way to do what the form does. */
+button.gate-link {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-family: var(--sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+a.gate-link {
+  justify-self: start;
+  font-size: 13px;
+}
+
+/* Two of them, one under the other, read as one short list. */
+.gate-part > .gate-link + .gate-link {
+  margin-top: -8px;
+}
+
+.gate-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Information, not a warning: amber and red are kept for what needs the owner
+   and what is out of reach, and a refused sign-in is neither. */
+.gate-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gate-note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+/* What must be read before going on: the amber mark, on its wash. */
+.gate-warn {
+  position: relative;
+  padding: 10px 12px 10px 31px;
+  border-radius: 7px;
+  background: var(--amber-wash);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.gate-warn::before,
+.wiz-problems li::before {
+  position: absolute;
+  top: 15px;
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--amber);
+  content: "";
+  forced-color-adjust: none;
+}
+
+.gate-warn a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A state whose words are a whole sentence wraps, its mark on the first
+   line. */
+.gate-down .state,
+.gate-said .state,
+.wiz-stack .state {
+  align-items: baseline;
+  white-space: normal;
+}
+
+.gate-down .state {
+  font-size: 14px;
+}
+
+/* What was just done, said where it was done. Empty, the live region stays
+   in the page, out of sight, so that a screen reader still hears the next. */
+.gate-result {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gate-result::before {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green);
+  content: "";
+  forced-color-adjust: none;
+}
+
+.gate-result:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.gate-wait {
+  color: var(--ink-3);
+}
+
+.gate-centre > .gate-col > .gate-wait {
+  text-align: center;
+}
+
+.gate-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gate-foot {
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.gate-col.page .gate-foot {
+  text-align: left;
+}
+
+.gate-foot b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.gate code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* The consent page: what a client says of itself, each value one long word
+   that wraps, in two columns and, on a phone, one. */
+.gate-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.gate-facts dt {
+  color: var(--ink-3);
+}
+
+.gate-facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 479px) {
+  .gate-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .gate-facts dd {
+    margin-bottom: 8px;
+  }
+}
+
+.gate-word {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.gate-set {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gate-set legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gate-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  font-weight: 550;
+}
+
+.gate-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+/* Each of a set's sentences stands under its own tick, clear of the box. */
+.gate-set .hint {
+  margin: -4px 0 8px 26px;
+}
+
+/* The fields of these screens: a label over its field, and under it what to
+   type or what was wrong. A field's edge is told from its ground at 3:1. */
+.gate .field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gate .field label,
+.gate .field .label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gate .hint {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.gate .input,
+.gate .select {
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  box-shadow: none;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: normal;
+}
+
+.gate .input {
+  min-height: 36px;
+}
+
+.gate .select {
+  padding-right: 34px;
+}
+
+.gate .select-box::after {
+  color: var(--ink-2);
+}
+
+.gate .input:focus,
+.gate .select:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.gate .input:disabled,
+.gate .input[aria-disabled="true"],
+.gate .select:disabled {
+  border-style: dashed;
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+/* The border marks the field; the message under it says what is wrong. */
+.gate .input[aria-invalid="true"],
+.gate .select[aria-invalid="true"] {
+  border-color: var(--amber-ink);
+}
+
+.gate textarea.input {
+  min-height: 96px;
+  padding: 8px 10px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.gate .field-error {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--amber-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gate .field-error::before {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  content: "";
+  forced-color-adjust: none;
+}
+
+/* A code to type from another screen, set large and spaced for reading by
+   eye. */
+.gate .code-input {
+  max-width: 200px;
+  font-family: var(--mono);
+  font-size: 20px;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.gate .btn.block {
+  width: 100%;
+}
+
+/* Setup, laid out as the app's own frame is, with the steps where its pages
+   are: a column at the side on a wide screen, and above the step on a
+   phone. */
+.wiz {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.wiz-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 20px 20px 16px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.wiz-side .gate-brand {
+  gap: 10px;
+  padding-bottom: 24px;
+}
+
+.wiz-side .gate-mark {
+  width: 26px;
+}
+
+.wiz-side .gate-name {
+  font-size: 16px;
+}
+
+.wiz-side h1 {
+  font-size: 17px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.wiz-about {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* The steps read as the frame's pages do: the one now on the page's ground,
+   those done ticked in the green of what is fine. */
+.wiz-steps {
+  display: grid;
+  gap: 2px;
+  margin: 20px -10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wiz-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.wiz-steps li.done {
+  color: var(--ink-2);
+}
+
+.wiz-steps li.now {
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow-low);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.wiz-n {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wiz-steps li.done .wiz-n {
+  color: var(--green);
+}
+
+.wiz-n .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* Where the list is not shown, the steps are a row of bars and a line that
+   says which this is. */
+.wiz-progress,
+.wiz-now {
+  display: none;
+}
+
+.wiz-progress span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+.wiz-progress span.on {
+  background: var(--ink);
+}
+
+.wiz-main {
+  min-width: 0;
+  padding: 56px 48px 72px;
+}
+
+/* A step: what it asks as the heading, then what it holds, then what
+   completes it over a rule. No box round it. */
+.wiz-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  max-width: 640px;
+}
+
+.wiz-head h2 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.wiz-head p {
+  max-width: 68ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.wiz-body,
+.wiz-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+
+.wiz-step > footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-2);
+}
+
+.wiz-aside {
+  max-width: 46ch;
+  margin-right: auto;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* The pieces a step takes from the settings pages were made for a panel; in
+   a step the column's own edge does that work. */
+.wiz-body > .body {
+  padding: 0;
+}
+
+.wiz-body .empty {
+  padding-inline: 0;
+}
+
+.wiz-step .channels {
+  border-block: 1px solid var(--line);
+}
+
+/* A restored key's field sits in its row, which already rules it off. */
+.wiz-needs .key-field {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.wiz-two {
+  grid-template-columns: 196px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+/* The code is drawn on its own white ground, so it scans in the dark theme
+   too; the box only rounds it off. */
+.wiz-qr {
+  justify-self: center;
+  width: 196px;
+  height: 196px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+}
+
+.wiz-qr img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.wiz-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wiz-secret code {
+  flex: 1 1 12em;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+
+/* The Docker host found: its name and whether it answers, between two
+   rules. */
+.wiz-host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+
+.wiz-host > b {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.wiz-host > p {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 4px 20px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.wiz-host > p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.wiz-problem {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* One of a few, each with a sentence: this step's own choice and the ones
+   the settings pages bring. */
+.wiz :is(.wiz-choice, .choice) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wiz :is(.wiz-choice, .choice) label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+
+.wiz :is(.wiz-choice, .choice) label:hover {
+  border-color: var(--ink-3);
+}
+
+/* Chosen: an ink edge drawn twice as thick, which an outline keeps under a
+   forced palette, where a shadow would be dropped. */
+.wiz :is(.wiz-choice, .choice) label.chosen {
+  border-color: var(--ink);
+  background: var(--bg-sunk);
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.wiz :is(.wiz-choice, .choice) input {
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+}
+
+.wiz :is(.wiz-choice, .choice) input[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.wiz :is(.wiz-choice, .choice) b {
+  display: block;
+  font-weight: 600;
+}
+
+.wiz :is(.wiz-choice, .choice) small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* A preset's estimate sits under its description, apart from it. */
+.wiz :is(.wiz-choice, .choice) small + small {
+  margin-top: 4px;
+  color: var(--ink);
+}
+
+.wiz-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.wiz-group h3 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* The two ways to set up, each button over what it leads to. */
+.wiz-ways > div {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+
+.wiz-ways .hint {
+  max-width: 60ch;
+}
+
+.wiz-yaml {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+/* The browser's own file field, its button drawn as the page's are. */
+.wiz-step input[type="file"] {
+  max-width: 100%;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.wiz-step input[type="file"]::file-selector-button {
+  min-height: 32px;
+  margin-right: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.wiz-step input[type="file"]::file-selector-button:hover {
+  border-color: var(--ink-3);
+}
+
+.wiz-sum {
+  font-weight: 600;
+}
+
+.wiz-addresses {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.wiz-problems {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wiz-problems li {
+  position: relative;
+  padding-left: 17px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.wiz-problems li::before {
+  top: 5px;
+  left: 0;
+}
+
+/* What still needs a secret: one row each, ruled off from the next. */
+.wiz-needs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wiz-needs > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.wiz-need {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.wiz-need b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.wiz-need span {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+@media (pointer: fine) {
+  .gate-panel .btn {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 820px) {
+  .dg-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .dg-tools {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  :is(.dg, .gate) .btn {
+    min-height: 40px;
+  }
+
+  .dg-items > li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .dg-counts {
+    min-width: 520px;
+  }
+
+  .dg-report {
+    gap: 28px;
+  }
+
+  .wiz {
+    display: block;
+  }
+
+  .wiz-side {
+    position: static;
+    height: auto;
+    padding: 16px 16px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .wiz-side .gate-brand {
+    padding-bottom: 14px;
+  }
+
+  .wiz-steps {
+    display: none;
+  }
+
+  .wiz-progress {
+    display: flex;
+    gap: 4px;
+    margin-top: 14px;
+  }
+
+  .wiz-now {
+    display: block;
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .wiz-main {
+    padding: 24px 16px 48px;
+  }
+
+  .wiz-step > footer .btn {
+    flex: 1;
+  }
+
+  .wiz-aside {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .wiz-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gate-centre {
+    padding-top: 32px;
+    padding-bottom: 32px;
+  }
+}
+
+/* On a touch screen every control of these screens is a 44 px target, and a
+   field's text is large enough that a phone does not zoom in on it. */
+@media (pointer: coarse) {
+  .dg-more,
+  .lost a,
+  .dg-days td:first-child a,
+  .dg-what > a,
+  .gate-link,
+  .gate-col.page p > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .gate-check {
+    min-height: 44px;
+  }
+
+  .gate .input {
+    min-height: 44px;
+  }
+
+  .gate .input,
+  .gate .select {
+    font-size: 16px;
+  }
+
+  .gate .code-input {
+    font-size: 20px;
+  }
+
+  :is(.dg, .gate) .btn {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.dg, .gate) .btn[aria-disabled="true"] {
+    border-style: dashed;
+    color: GrayText;
+  }
+
+  /* Told by its colour alone, which a forced palette takes away. */
+  .gate-mark.needs .disc {
+    fill: currentColor;
+  }
+
+  /* What is told by its ground alone takes the system's selection colours. */
+  .wiz-steps li.now {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .wiz-steps li.done .wiz-n {
+    color: inherit;
+  }
+
+  .wiz-progress span {
+    background: GrayText;
+  }
+
+  .wiz-progress span.on {
+    background: CanvasText;
+  }
+
+  .gate-warn,
+  .gate-note,
+  .gate-panel {
+    border: 1px solid CanvasText;
+  }
+}

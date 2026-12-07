@@ -2,7 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { dateOf } from "../format";
+import { clock, dateOf } from "../format";
+import { oldClassesIn } from "../old-classes";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 const DAY = 86_400_000;
@@ -47,6 +48,8 @@ function digest(overrides: Body = {}): Body {
     muted: 0,
     ignored: 0,
     learning: 0,
+    older: null,
+    newer: null,
     ...overrides,
   };
 }
@@ -66,14 +69,19 @@ test("shows the three paragraphs under their headings", async () => {
     name: `Digest for ${dateOf(END)}`,
   });
   expect(document.title).toBe(`Digest for ${dateOf(END)} · Panoptes`);
-  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(within(crumbs).getByRole("link", { name: "Digests" })).toHaveAttribute(
-    "href",
-    "/digests",
-  );
+  const main = screen.getByRole("main");
+  expect(
+    within(main).getByRole("link", { name: "All digests" }),
+  ).toHaveAttribute("href", "/digests");
+  expect(
+    within(main).getByRole("link", { name: "Back to Today" }),
+  ).toHaveAttribute("href", "/");
+  expect(
+    screen.getByRole("link", { name: "Today", current: "page" }),
+  ).toBeInTheDocument();
   const summary = screen.getByRole("region", { name: "Summary" });
   const headings = within(summary)
-    .getAllByRole("heading", { level: 3 })
+    .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
   expect(headings).toEqual(["What broke", "Still broken", "Can wait"]);
   expect(summary).toHaveTextContent("The web server lost its database.");
@@ -208,15 +216,112 @@ test("each item leads with its state as a mark and a word", async () => {
   await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
   const stateIn = (region: string) =>
     screen.getByRole("region", { name: region }).querySelector("li > .state");
-  expect(stateIn("New")).toHaveClass("new");
+  expect(stateIn("New")).toHaveClass("s-needs");
   expect(stateIn("New")).toHaveTextContent("New");
-  expect(stateIn("Worse")).toHaveClass("worse");
-  expect(stateIn("Still open")).toHaveClass("quiet");
+  expect(stateIn("New")?.querySelector(".mark")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(stateIn("Worse")).toHaveClass("s-needs");
+  // It waited for the digest, so it never asked for the owner.
+  expect(stateIn("Still open")).toHaveClass("s-ongoing");
   expect(stateIn("Still open")).toHaveTextContent("Still open");
-  expect(stateIn("Fixed")).toHaveClass("done");
-  // The state is the row's first cell, with no wrapper that has no rule.
-  expect(document.querySelector(".digest-st")).toBeNull();
+  expect(stateIn("Fixed")).toHaveClass("s-resolved");
   expect(deletedClassesIn()).toEqual([]);
+  expect(oldClassesIn()).toEqual([]);
+});
+
+test("each category says how many it lists, outside its name", async () => {
+  open(
+    digest({
+      items: [item(), item({ issue_id: 5, title: "Slow" })],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const news = screen.getByRole("region", { name: "New" });
+  expect(within(news).getByRole("heading", { level: 2 })).toHaveTextContent(
+    /^New\s*2$/,
+  );
+});
+
+test("the head says the period, the kind and how far it got", async () => {
+  open(digest({ delivered: "failed" }));
+  const heading = await screen.findByRole("heading", {
+    level: 1,
+    name: /^Digest for/,
+  });
+  const facts = heading.nextElementSibling as HTMLElement;
+  expect(Array.from(facts.children).map((fact) => fact.textContent)).toEqual([
+    `${clock(END - DAY)} to ${clock(END)}`,
+    "Summary",
+    "Failed",
+  ]);
+  expect(within(facts).getByText("Failed")).toHaveClass("state", "s-needs");
+});
+
+test("previous and next lead to the digests on either side", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/digests/7": {
+        body: digest({
+          older: { id: 5, period_end_ms: END - DAY },
+          newer: { id: 9, period_end_ms: END + DAY },
+        }),
+      },
+      "GET /api/digests/5": {
+        body: digest({
+          id: 5,
+          period_end_ms: END - DAY,
+          older: null,
+          newer: { id: 7, period_end_ms: END },
+        }),
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const step = screen.getByRole("navigation", {
+    name: "The digests before and after",
+  });
+  expect(
+    within(step).getByRole("link", {
+      name: `Next, ${dateOf(END + DAY)}`,
+    }),
+  ).toHaveAttribute("href", "/digests/9");
+  fireEvent.click(
+    within(step).getByRole("link", {
+      name: `Previous, ${dateOf(END - DAY)}`,
+    }),
+  );
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: `Digest for ${dateOf(END - DAY)}`,
+    }),
+  ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/digests/5");
+  expect(fetched.to("GET /api/digests/5")).toHaveLength(1);
+  // The oldest has nothing before it: the word stays, and leads nowhere.
+  const none = within(
+    screen.getByRole("navigation", { name: "The digests before and after" }),
+  ).getByRole("link", { name: "Previous" });
+  expect(none).toHaveAttribute("aria-disabled", "true");
+  expect(none).not.toHaveAttribute("href");
+});
+
+test("a digest from a hub that names no neighbours offers neither", async () => {
+  const body = digest();
+  delete body.older;
+  delete body.newer;
+  open(body);
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  for (const name of ["Previous", "Next"]) {
+    expect(screen.getByRole("link", { name })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  }
 });
 
 test("the counts for each source and stream are a table", async () => {
@@ -224,7 +329,8 @@ test("the counts for each source and stream are a table", async () => {
   await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
   const counts = screen.getByRole("region", { name: "Counts" });
   const table = within(counts).getByRole("table");
-  expect(table).toHaveClass("stack-sm");
+  // Wider than a phone, so it scrolls in a box the keyboard can reach.
+  expect(table.parentElement).toHaveAttribute("tabindex", "0");
   expect(
     within(table)
       .getAllByRole("columnheader")
@@ -275,6 +381,21 @@ test("an unknown digest shows No such digest", async () => {
   expect(
     screen.getByRole("link", { name: "Go to the digests" }),
   ).toHaveAttribute("href", "/digests");
+  expect(document.title).toBe("No such digest · Panoptes");
+  expect(oldClassesIn()).toEqual([]);
+});
+
+test("says that the digest is being read until it is", async () => {
+  stubApi(signedInRoutes({ "GET /api/digests/7": { hang: true } }));
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  expect(await screen.findByText("Reading the digest.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Digest" }),
+  ).toBeInTheDocument();
 });
 
 test("a digest the hub cannot read says so and can be read again", async () => {
@@ -309,4 +430,38 @@ test("an item's title shows its varying parts as chips", async () => {
   expect(
     Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
   ).toEqual(["n", "ip"]);
+});
+
+test("an item the model named goes by that name, with its pattern under it", async () => {
+  open(
+    digest({
+      items: [
+        item({
+          title: "Retry <n> to <ip> failed",
+          topic: "Retries to the cache",
+        }),
+        // An observation has no pattern, and an older digest no topic.
+        item({ issue_id: 5, title: "Container keeps restarting", topic: "" }),
+        item({ issue_id: 6, title: HOSTILE, topic: HOSTILE }),
+      ],
+    }),
+  );
+  const link = await screen.findByRole("link", {
+    name: "Retries to the cache",
+  });
+  expect(link).toHaveAttribute("href", "/issues/4");
+  expect(link.querySelector(".tok")).toBeNull();
+  const row = link.closest("li") as HTMLElement;
+  const pattern = within(row).getByText(/^Retry/);
+  expect(pattern).toHaveTextContent("Retry n to ip failed");
+  expect(
+    Array.from(pattern.querySelectorAll(".tok")).map((c) => c.textContent),
+  ).toEqual(["n", "ip"]);
+  const plain = screen.getByRole("link", {
+    name: "Container keeps restarting",
+  });
+  expect(plain.closest("li")?.querySelector(".dg-pattern")).toBeNull();
+  // Named the same as its pattern, it is said once.
+  expect(screen.getAllByText(HOSTILE)).toHaveLength(1);
+  expect(document.querySelector("img")).toBeNull();
 });

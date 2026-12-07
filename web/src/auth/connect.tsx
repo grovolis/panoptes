@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
-import { AuthFrame, AuthNotice } from "../brand";
+import { Gate, GateNote } from "../brand";
 import type { Via } from "../settings/account";
 import { useConfirmation } from "../settings/factor";
 import { Button, SelectField, useAction } from "../ui";
@@ -93,21 +93,21 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
 
   if (asked === null) {
     return (
-      <AuthFrame title="Connect an assistant">
-        <div class="part connect">
-          <p role="status" class="muted">
+      <Gate title="Connect an assistant" wide>
+        <div class="gate-part">
+          <p role="status" class="gate-wait">
             Reading the request.
           </p>
         </div>
-      </AuthFrame>
+      </Gate>
     );
   }
   if (typeof asked === "string") {
     return (
-      <AuthFrame title="Connect an assistant">
-        <div class="part connect">
+      <Gate title="Connect an assistant" wide>
+        <div class="gate-part">
           <h1>Connect an assistant</h1>
-          <AuthNotice
+          <GateNote
             message={
               asked === "gone"
                 ? "There is no request to connect waiting in this browser. It was answered, ran out after ten minutes, or its client was removed. Start again from the assistant."
@@ -116,47 +116,46 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
             role="status"
           />
         </div>
-      </AuthFrame>
+      </Gate>
     );
   }
 
   const offered = new Set(asked.scopes);
   return (
-    <AuthFrame title="Connect an assistant">
+    <Gate title="Connect an assistant" wide>
       <form
         aria-labelledby={heading}
-        class="connect"
         onSubmit={(event) => {
           event.preventDefault();
           answer(true);
         }}
       >
         <h1 id={heading}>Connect an assistant</h1>
-        <p class="lead">
+        <p class="gate-lede">
           A program calling itself <strong>{asked.client.name}</strong> asks to
           reach this hub. It chose that name itself, so check the details below.
         </p>
         {asked.client.kind === "registered" && (
           // Any program that reached the hub while registration was on could
           // be behind this, whatever name it chose.
-          <p class="notice" role="note">
+          <p class="gate-warn" role="note">
             Anyone who can reach this hub could have registered this. Allow it
             only if you started this sign-in yourself, just now.
           </p>
         )}
-        <dl class="connect-facts">
+        <dl class="gate-facts">
           <dt>Client ID</dt>
-          <dd class="client-id">{asked.client.client_id}</dd>
+          <dd class="gate-word">{asked.client.client_id}</dd>
           <dt>Known as</dt>
           <dd>{KIND_WORDS[asked.client.kind]}</dd>
           <dt>Sends you back to</dt>
-          <dd class="client-id">{asked.redirect_uri}</dd>
+          <dd class="gate-word">{asked.redirect_uri}</dd>
           <dt>For</dt>
-          <dd class="client-id">{asked.resource}</dd>
+          <dd class="gate-word">{asked.resource}</dd>
         </dl>
-        <fieldset class="scopes">
+        <fieldset class="gate-set">
           <legend>What it may do</legend>
-          <label class="check">
+          <label class="gate-check">
             <input
               type="checkbox"
               checked
@@ -171,7 +170,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           </p>
           {offered.has("logs") && (
             <>
-              <label class="check">
+              <label class="gate-check">
                 <input
                   type="checkbox"
                   checked={logs}
@@ -191,7 +190,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           )}
           {offered.has("act") && (
             <>
-              <label class="check">
+              <label class="gate-check">
                 <input
                   type="checkbox"
                   checked={act}
@@ -204,7 +203,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
               </label>
               <p id={`${hint}-act`} class="hint">
                 Notes and acknowledgements in an issue's history, a pass asked
-                for now, proposals you decide in Learning and, with Logs, an
+                for now, proposals you decide in Tuning and, with Logs, an
                 assessment previewed at the model's cost. None of these can keep
                 an alert from being sent.
               </p>
@@ -224,8 +223,8 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           hint={`The stricter of this and the hub's own level applies. The hub's is ${asked.privacy === "strict" ? "Strict" : "Standard"}.`}
         />
         {confirmation.fields("Allow")}
-        <AuthNotice message={error} />
-        <div class="actions">
+        <GateNote message={error} />
+        <div class="gate-acts">
           <Button type="submit" primary disabled={busy}>
             Allow
           </Button>
@@ -239,6 +238,6 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           </Button>
         </div>
       </form>
-    </AuthFrame>
+    </Gate>
   );
 }
