@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock, midnight } from "../format";
+import { forgetKept } from "../kept";
 import { navigate } from "../router";
 import css from "../style.css?raw";
 import {
@@ -390,6 +391,12 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
   return fetched;
 }
 
+// The page shown again in a session of its own, which has kept nothing.
+function anew() {
+  cleanup();
+  forgetKept();
+}
+
 // The page's own part of the frame.
 function page(): HTMLElement {
   const found = document.querySelector<HTMLElement>(".today");
@@ -441,6 +448,36 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     within(page()).getByRole("link", { name: "Earlier digests" }),
   ).toHaveAttribute("href", "/digests");
+});
+
+test("opened again, Today draws its last answer at once while it reads afresh", async () => {
+  open(dashboard());
+  await screen.findByText("Nothing needs you.");
+  expect(
+    await screen.findByText(/Nothing has had to be handled/),
+  ).toBeInTheDocument();
+  cleanup();
+
+  open([{ hang: true }], {
+    "GET /api/handled": { hang: true },
+    "GET /api/sources/lanes": { hang: true },
+  });
+  expect(await screen.findByText("Nothing needs you.")).toBeInTheDocument();
+  expect(screen.getByText(/Nothing has had to be handled/)).toBeInTheDocument();
+  expect(screen.queryByText("Reading the hub.")).toBeNull();
+});
+
+test("a refresh that fails keeps the last answer and says it is out of date", async () => {
+  open(dashboard());
+  await screen.findByText("Nothing needs you.");
+  cleanup();
+
+  open([{ status: 500, body: { detail: "The database is busy." } }]);
+  expect(await screen.findByText(/could not be refreshed/)).toHaveTextContent(
+    "The database is busy.",
+  );
+  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
 test("each verdict state shows its sentence as the heading, with Today as the tab's name", async () => {
@@ -520,7 +557,7 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
       screen.queryByText(/could not be refreshed|more than two intervals/),
     ).toBeNull();
     expect(deletedClassesIn()).toEqual([]);
-    cleanup();
+    anew();
   }
 });
 
@@ -555,7 +592,7 @@ test("the hosts' 24 hours come before what was done with the day's lines, whatev
       hosts.compareDocumentPosition(lines) & Node.DOCUMENT_POSITION_FOLLOWING,
       sentence,
     ).toBeTruthy();
-    cleanup();
+    anew();
   }
 });
 
@@ -571,7 +608,7 @@ test("the funnel is a slim band, whose aside explains the widths only where they
   ).toHaveTextContent(
     /^Since midnight\. Widths are drawn on a compressed scale\.$/,
   );
-  cleanup();
+  anew();
 
   // On a phone the drawing gives way to its figures, so there are no widths.
   vi.stubGlobal(
@@ -861,7 +898,7 @@ test("no heartbeat note while the heartbeat answers or is not set", async () => 
   await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
   expect(document.querySelector(".notes")).toBeNull();
-  cleanup();
+  anew();
   open(dashboard({ heartbeat: { configured: false, ok: false } }));
   await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
@@ -914,7 +951,7 @@ test("the learning note shows while something needs attention", async () => {
   expect(
     within(note).getByRole("link", { name: "What learning does" }),
   ).toHaveAttribute("href", "/tuning/learning");
-  cleanup();
+  anew();
   open(dashboard());
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(screen.queryByText(/^Learning until/)).toBeNull();
@@ -1076,7 +1113,7 @@ test("a day on which nothing was handled says so, and one whose list cannot be r
       await screen.findByRole("region", { name: /^Handled/ }),
     ).findByText(/Nothing has had to be handled in the last 24 hours/),
   ).toBeVisible();
-  cleanup();
+  anew();
   open(dashboard(), { "GET /api/handled": { status: 500 } });
   expect(
     await within(
@@ -1465,7 +1502,7 @@ test("the month is told in tokens under a token cap, and without a cap says so w
   expect(foot()?.querySelector<HTMLElement>(".gauge i")?.style.width).toBe(
     "48%",
   );
-  cleanup();
+  anew();
   open(dashboard({ pipeline: { model_cost_known: false } }), {
     "GET /api/settings/spend": spend({ cap_usd: null, spent_known: false }),
   });
@@ -1499,7 +1536,7 @@ test("without a model the day says so in place of what left the network", async 
     within(line).getByRole("link", { name: "Model providers" }),
   ).toHaveAttribute("href", "/settings/model");
   expect(within(day).queryByText(/left your network today/)).toBeNull();
-  cleanup();
+  anew();
   open(dashboard({ pipeline: { triaged: 0 } }));
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(
@@ -1809,19 +1846,19 @@ test("with no earlier look the list is of the last 24 hours, the first ten until
   fireEvent.click(within(list).getByRole("button", { name: "Show 3 more" }));
   expect(within(list).getAllByRole("listitem")).toHaveLength(13);
   expect(within(list).queryByText(/ERROR older/)).toBeNull();
-  cleanup();
+  anew();
   open(dashboard());
   expect(
     await screen.findByText("Nothing has changed in the last 24 hours."),
   ).toBeVisible();
-  cleanup();
+  anew();
   open(dashboard(), {
     "POST /api/issues/looked": { body: { since_ms: Date.now() - H } },
   });
   expect(
     await screen.findByText("Nothing has changed since you last looked."),
   ).toBeVisible();
-  cleanup();
+  anew();
   // A look the hub could not note still lists the day.
   open(dashboard(), {
     "POST /api/issues/looked": { status: 500 },
@@ -1895,7 +1932,7 @@ test("the known problems that carry on are listed with now against usual, at mos
   expect(strip).toHaveAccessibleName("It held in 4 hours of the last 24");
   expect(strip).toHaveClass("cellstrip", "thin");
   expect(strip.querySelectorAll(".v2")).toHaveLength(4);
-  cleanup();
+  anew();
   open(dashboard());
   expect(
     await screen.findByText("No known problem is going on."),
@@ -1975,7 +2012,7 @@ test("a suggestion dismissed that cannot come back has no Undo, a refusal is sai
   press("Dismiss");
   await screen.findByText("Dismissed.");
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
-  cleanup();
+  anew();
   open(dashboard());
   await screen.findByRole("region", { name: "Carrying on as usual" });
   expect(

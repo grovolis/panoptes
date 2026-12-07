@@ -92,7 +92,9 @@ function staleText(loaded: Loaded, error: string | null, now: number) {
   const { body, at } = loaded;
   const limit = 2 * body.interval_seconds * 1000;
   const last = body.verdict.last_run_ms;
-  if (now - at > limit) {
+  // A refresh that failed says so at once: what is shown may have been kept
+  // from an earlier visit.
+  if (now - at > limit || error !== null) {
     const text = `This was read at ${clock(at, now)} and could not be refreshed since.`;
     return error === null ? text : `${text} ${error}`;
   }
@@ -248,11 +250,14 @@ export function Today(props: {
   const looked = useLooked();
   // Whole hours, so that the address only moves when the 24 hours do.
   const hour = now - (now % H);
+  const changesPath = (since: number | null) =>
+    `/api/changes?since_ms=${String(changesSince(since, hour))}`;
+  // Until the hub says when the owner last looked, the list kept from a look
+  // a moment ago, which starts where a first look would.
   const changes = useBeside<ChangesBody>(
-    watching && looked.known
-      ? `/api/changes?since_ms=${String(changesSince(looked.since, hour))}`
-      : null,
+    watching && looked.known ? changesPath(looked.since) : null,
     round,
+    watching ? changesPath(null) : null,
   );
 
   // The frame counts the open suggestions, which a decision here changes.
