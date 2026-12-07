@@ -470,6 +470,8 @@ _KIND_NAMES = {
 
 
 def _overview_text(overview: Overview, now_ms: int) -> str:
+    from panoptes.store.read import GONE
+
     lines = ["Sources"]
     for source in overview.sources:
         if source.error:
@@ -484,7 +486,9 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
         lines.append("  No sources yet.")
 
     lines += ["", "Streams"]
-    for stream in overview.streams:
+    # A gone container has nothing left to report, and a host that runs one-off jobs has many.
+    listed = [stream for stream in overview.streams if stream.state != GONE]
+    for stream in listed:
         if stream.no_logs:
             logs = stream.no_logs
         elif stream.last_event_ms is None:
@@ -497,6 +501,8 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
         lines.append(f"  {stream.source} / {stream.key}: {stream.state}; {logs}")
         if stream.error:
             lines.append(f"    {stream.error}")
+    if len(listed) < len(overview.streams):
+        lines.append(f"  {len(overview.streams) - len(listed)} gone and not listed.")
     if not overview.streams:
         lines.append("  No streams yet.")
 
