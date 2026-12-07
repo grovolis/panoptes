@@ -251,8 +251,10 @@ export function Bars(props: {
   );
 }
 
-// The rate now against the usual one: a bar for now, amber when it is more
-// than twice the usual, and a tick at the usual. Both are said in words.
+// The rate now against the usual one: a bar for now, the ramp's darkest when
+// it is more than twice the usual, and a tick at the usual. Both are said in
+// words. It is never amber: a rate says how much, not that the owner is
+// needed.
 export function Bullet(props: { now: number; usual: number; label?: string }) {
   const { now, usual } = props;
   // Room past the larger of the two, so that neither ends at the edge.

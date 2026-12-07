@@ -437,13 +437,15 @@ test("a bullet draws the rate now as a bar and the usual one as a tick, and says
   expect(fill).not.toHaveClass("over");
 });
 
-test("a rate more than twice the usual one is amber", () => {
+test("a rate more than twice the usual one is the ramp's darkest, and never amber", () => {
   const { container, unmount } = render(<Bullet now={8} usual={4} />);
   expect(container.querySelector(".bullet i")).not.toHaveClass("over");
   unmount();
   const over = render(<Bullet now={9} usual={4} />);
   expect(over.container.querySelector(".bullet i")).toHaveClass("over");
-  expect(css).toMatch(/\.bullet i\.over \{ background: var\(--amber\); \}/);
+  // How far above usual is how much, not that the owner is needed.
+  expect(css).toMatch(/\.bullet i\.over \{ background: var\(--d5\); \}/);
+  expect(css).not.toMatch(/\.bullet[^{]*\{[^}]*var\(--amber/);
 });
 
 test("with no usual rate a bullet has no tick and says so", () => {

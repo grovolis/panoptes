@@ -1403,8 +1403,10 @@ svg.bars .mk-text {
   background: var(--d3);
 }
 
+/* Well above usual is the ramp's darkest: how much, never that it needs the
+   owner, which amber alone says. */
 .bullet i.over {
-  background: var(--amber);
+  background: var(--d5);
 }
 
 .bullet b {
