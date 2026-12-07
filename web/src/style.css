@@ -73,47 +73,57 @@
     U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* One token set, light by default, dark when the system asks for it; there is
-   no switch. The contrast floors are checked in tokens.test.ts. Colour says
-   what a thing asks of the owner: amber that it needs them, red that it is
-   serious or out of reach, and everything else is ink. */
+/* Graphite: neutral grounds and a grey ramp, so that colour says only what a
+   thing asks of the owner: amber that it needs them, red that it is serious
+   or out of reach, green that it is well, and everything else is ink. Each
+   colour is written once, as its light and dark pair, and the root's colour
+   scheme picks the side: the system's, unless the owner chose one in this
+   browser (Settings, Appearance), which theme.js marks on the root before the
+   first paint. The contrast floors are checked in tokens.test.ts. */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --bg-side: #f3f4f7;
-  --bg-sunk: #f6f7f9;
-  --bg-raise: #ffffff;
-  --line: #e3e6eb;
-  --line-2: #cfd4dc;
+  --bg: light-dark(#ffffff, #0f0f10);
+  --bg-side: light-dark(#f5f5f6, #0a0a0b);
+  --bg-sunk: light-dark(#f7f7f8, #161617);
+  --bg-raise: light-dark(#ffffff, #1a1a1c);
+  --line: light-dark(#e6e6e8, #262628);
+  --line-2: light-dark(#d2d2d6, #38383b);
   /* A field's edge, which has to be told at 3:1 from every ground a field
      sits on, in both themes. */
-  --rim: #858e9d;
-  --ink: #0f1728;
-  --ink-2: #414b5c;
-  --ink-3: #647084;
-  --amber: #f5a524;
-  --amber-ink: #8a4b00;
-  --amber-wash: #fff3d9;
+  --rim: light-dark(#8a8a90, #6a6a70);
+  --ink: light-dark(#111113, #ededee);
+  --ink-2: light-dark(#45454a, #b9b9bd);
+  --ink-3: light-dark(#6a6a71, #8f8f95);
+  --amber: light-dark(#f5a524, #f5a524);
+  --amber-ink: light-dark(#8a4b00, #ffc56e);
+  --amber-wash: light-dark(#fff3d9, #33260b);
   /* Words set on the amber itself, as a count is. */
-  --amber-on: #2b1a00;
-  --red: #c4281c;
-  --red-wash: #fdecea;
-  --green: #17724a;
-  --green-wash: #e6f4ec;
-  /* The data ramp, from nothing to the most. */
-  --d0: #eef1f5;
-  --d1: #d5deeb;
-  --d2: #a9bbd6;
-  --d3: #7089b3;
-  --d4: #3c5688;
-  --d5: #1b2f57;
-  --focus: #2b5fd9;
-  --select: #e4ebfa;
-  --shadow: 0 1px 2px rgba(15, 23, 40, 0.06), 0 8px 24px rgba(15, 23, 40, 0.08);
+  --amber-on: light-dark(#2b1a00, #2b1a00);
+  --red: light-dark(#c4281c, #ff6f61);
+  --red-wash: light-dark(#fdecea, #3a1614);
+  --green: light-dark(#17724a, #55c794);
+  --green-wash: light-dark(#e6f4ec, #10291e);
+  /* The data ramp, from nothing to the most, in greys. */
+  --d0: light-dark(#f0f0f2, #1b1b1d);
+  --d1: light-dark(#dcdce0, #2c2c2f);
+  --d2: light-dark(#b9b9c0, #45454a);
+  --d3: light-dark(#84848c, #77777e);
+  --d4: light-dark(#4d4d54, #a9a9b0);
+  --d5: light-dark(#1f1f23, #dcdce0);
+  /* The one blue, since a focus ring must not be mistaken for data. */
+  --focus: light-dark(#2b5fd9, #7aa2ff);
+  --select: light-dark(#ececf0, #26262a);
+  /* Neutral black, as the grounds are. The deep shadow's lower layer is
+     taller in the dark, so each theme's layer is drawn in both and clear in
+     the other. */
+  --shadow:
+    0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4)),
+    0 8px 24px light-dark(rgba(0, 0, 0, 0.08), transparent),
+    0 12px 32px light-dark(transparent, rgba(0, 0, 0, 0.45));
   /* The lift of the chosen one of a set: the current page, a pressed choice. */
-  --shadow-low: 0 1px 2px rgba(15, 23, 40, 0.06);
+  --shadow-low: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4));
   /* What dims the page behind the box that jumps. */
-  --veil: rgba(10, 14, 22, 0.35);
+  --veil: light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55));
 
   --sans: "Red Hat Text", system-ui, sans-serif;
   --display: "Red Hat Display", "Red Hat Text", system-ui, sans-serif;
@@ -123,38 +133,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e1219;
-    --bg-side: #0a0d13;
-    --bg-sunk: #131924;
-    --bg-raise: #161c28;
-    --line: #222a38;
-    --line-2: #323c4e;
-    --rim: #5e687a;
-    --ink: #e9edf3;
-    --ink-2: #b3bdcc;
-    --ink-3: #8a96a9;
-    --amber: #f5a524;
-    --amber-ink: #ffc56e;
-    --amber-wash: #33260b;
-    --amber-on: #2b1a00;
-    --red: #ff6f61;
-    --red-wash: #3a1614;
-    --green: #55c794;
-    --green-wash: #10291e;
-    --d0: #171e2a;
-    --d1: #22304a;
-    --d2: #33496f;
-    --d3: #5271a6;
-    --d4: #86a3d6;
-    --d5: #c3d4f2;
-    --focus: #7aa2ff;
-    --select: #1c2843;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
-    --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --veil: rgba(0, 0, 0, 0.55);
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 /* What every page stands on. Type is set longhand throughout, since the font

@@ -469,6 +469,7 @@ def test_every_path_has_the_gate_intended() -> None:
         "/icon-512.png",
         "/icon-maskable-512.png",
         "/site.webmanifest",
+        "/theme.js",
     )
     assert (
         RouteRow("exact", "/mcp", frozenset({"POST"}), "grant", both),

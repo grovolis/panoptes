@@ -14,6 +14,7 @@ import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
+import { AppearancePage } from "./settings/appearance";
 import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
@@ -335,6 +336,16 @@ function pageFor(
       body: (
         <SettingsLayout title="Diagnostics">
           <Diagnostics />
+        </SettingsLayout>
+      ),
+    };
+  }
+  if (match("/settings/appearance", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Appearance">
+          <AppearancePage />
         </SettingsLayout>
       ),
     };

@@ -1,5 +1,10 @@
 export type Group =
-  "The model" | "Telling you" | "Watching" | "Access" | "The hub";
+  | "The model"
+  | "Telling you"
+  | "Watching"
+  | "Access"
+  | "The hub"
+  | "This browser";
 
 // The groups of the side list, in its order.
 export const GROUPS: Group[] = [
@@ -8,6 +13,8 @@ export const GROUPS: Group[] = [
   "Watching",
   "Access",
   "The hub",
+  // What is kept in this browser and not by the hub.
+  "This browser",
 ];
 
 // Status, the first of the side list, is Settings's own address and belongs
@@ -92,6 +99,12 @@ export const PAGES: SettingsPage[] = [
     href: "/settings/rebuild",
     sentence: "Export this hub's configuration, to set up a new hub from it.",
     group: "The hub",
+  },
+  {
+    title: "Appearance",
+    href: "/settings/appearance",
+    sentence: "Light, dark or as the system is, in this browser.",
+    group: "This browser",
   },
 ];
 
