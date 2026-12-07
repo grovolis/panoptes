@@ -1,3 +1,4 @@
+import base64
 import re
 
 import pyotp
@@ -70,6 +71,19 @@ def test_uri_and_qr() -> None:
     assert "issuer=Panoptes" in uri
     assert "secret=JBSWY3DPEHPK3PXP" in uri
     assert qr_data_uri(uri).startswith("data:image/svg+xml;base64,")
+
+
+def test_the_qr_code_carries_its_own_light_ground() -> None:
+    # A code is scanned dark on light with a quiet zone of four modules round it, whatever the
+    # page's theme is, so the image draws both itself.
+    image = qr_data_uri(provisioning_uri("JBSWY3DPEHPK3PXP", "owner"))
+    svg = base64.b64decode(image.split(",", 1)[1]).decode()
+    ground = re.search(r'<path fill="#fff" d="M0 0h(\d+)v(\d+)h-\d+z"/>', svg)
+    assert ground is not None
+    assert ground.group(1) == ground.group(2)
+    assert svg.index(ground.group(0)) < svg.index('stroke="#000"')
+    # The first dark module begins after the four of the quiet zone.
+    assert re.search(r'stroke="#000" d="M4 4\.5h7', svg)
 
 
 def test_a_user_name_cannot_inject_uri_parameters() -> None:

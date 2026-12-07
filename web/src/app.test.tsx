@@ -8,6 +8,7 @@ import {
 import { expect, test } from "vitest";
 
 import { App, attentionWait } from "./app";
+import { OLD_FRAME, oldClassesIn } from "./old-classes";
 import {
   authState,
   deletedClassesIn,
@@ -28,34 +29,69 @@ test("says so when the hub cannot be reached", async () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 });
 
-test("the unavailable sentence is a state with the amber mark", async () => {
+test("a hub that does not answer is out of reach, which is said in red", async () => {
   stubApi({});
   render(<App />);
   const said = await screen.findByText("The hub is not responding");
-  expect(said).toHaveClass("state", "new");
-  expect(said.querySelector(".mark.new")).toHaveAttribute(
-    "aria-hidden",
-    "true",
-  );
+  expect(said).toHaveClass("state", "s-serious");
+  expect(said.querySelector(".mark")).toHaveAttribute("aria-hidden", "true");
   expect(screen.getByRole("status")).toHaveTextContent(
     "The hub is not responding",
   );
 });
 
-test("the unavailable page is a ruled section under its title", async () => {
+test("the unavailable screen stands alone: the mark and the name, then one panel", async () => {
   stubApi({});
   render(<App />);
   const said = await screen.findByText("The hub is not responding");
+  const main = screen.getByRole("main");
+  expect(main).toHaveClass("gate");
+  // The name is the screen's heading, since it has no other.
   expect(screen.getByRole("heading", { level: 1, name: "Panoptes" })).toBe(
-    document.querySelector(".page-head h1"),
+    main.querySelector(".gate-brand .gate-name"),
   );
-  expect(said.closest(".panel")).toHaveClass("headless");
+  const panel = said.closest(".gate-panel") as HTMLElement;
   expect(
-    within(said.closest(".panel") as HTMLElement).getByRole("button", {
-      name: "Try again",
-    }),
+    within(panel).getByRole("button", { name: "Try again" }),
   ).not.toHaveClass("primary");
+  expect(screen.queryByRole("navigation")).toBeNull();
+  expect(screen.queryByRole("banner")).toBeNull();
   expect(deletedClassesIn()).toEqual([]);
+  expect(oldClassesIn()).toEqual([]);
+});
+
+test("the mark's disc is amber on the unavailable screen, where the hub needs its owner", async () => {
+  stubApi({});
+  render(<App />);
+  await screen.findByText("The hub is not responding");
+  const mark = document.querySelector("svg.gate-mark");
+  expect(mark).toHaveClass("needs");
+  expect(mark?.querySelector("circle.disc")).not.toBeNull();
+});
+
+test("a hub that answers but cannot say who is signed in needs its owner, in amber, and gives its version", async () => {
+  stubApi({
+    "GET /api/auth/state": { status: 500, body: { detail: "Internal error" } },
+    "GET /api/health": healthy,
+  });
+  render(<App />);
+  expect(
+    await screen.findByText("The hub could not say who is signed in."),
+  ).toHaveClass("state", "s-needs");
+  expect(await screen.findByText("0.1.0.dev0")).toBeInTheDocument();
+});
+
+test("while the hub is asked who is signed in, the screen says so under the mark", async () => {
+  stubApi({
+    "GET /api/auth/state": { hang: true },
+    "GET /api/health": healthy,
+  });
+  render(<App />);
+  const said = await screen.findByText("Checking the hub.");
+  expect(said).toHaveAttribute("role", "status");
+  expect(said.closest("main")).toHaveClass("gate");
+  expect(document.querySelector("svg.gate-mark")).not.toHaveClass("needs");
+  expect(oldClassesIn()).toEqual([]);
 });
 
 test("says so when the hub is up but cannot read its database", async () => {
@@ -75,7 +111,7 @@ test("says so when the hub is up but cannot read its database", async () => {
     await screen.findByText(
       "The hub is running, but its database is unavailable",
     ),
-  ).toBeInTheDocument();
+  ).toHaveClass("state", "s-needs");
 });
 
 test("try again reads the state once more", async () => {
@@ -230,13 +266,15 @@ test("unknown paths show No such page inside the shell", async () => {
     await screen.findByRole("heading", { level: 1, name: "No such page" }),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/There is no page at this address/).closest(".panel"),
-  ).toHaveClass("headless");
+    screen.getByText(/There is no page at this address/).closest(".lost"),
+  ).toContainElement(screen.getByRole("heading", { level: 1 }));
+  expect(document.title).toBe("No such page · Panoptes");
   expect(screen.getByRole("link", { name: "Go to Today" })).toHaveAttribute(
     "href",
     "/",
   );
   expect(deletedClassesIn()).toEqual([]);
+  expect(oldClassesIn(screen.getByRole("main"))).toEqual([]);
   const side = screen.getByRole("banner");
   expect(within(side).getByRole("link", { name: "Today" })).toBeVisible();
   expect(
@@ -525,4 +563,33 @@ test("/issues/review is the review page, not an issue", async () => {
   expect(within(bar).getByRole("link", { current: "page" })).toHaveTextContent(
     "Issues",
   );
+});
+
+test("before setup is finished the account page stands alone, with the way back to setup", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+      via: "password",
+    }),
+    "GET /api/account/passkeys": { body: { passkeys: [], possible: false } },
+  });
+  window.history.replaceState(null, "", "/settings/account");
+  render(<App />);
+  const heading = await screen.findByRole("heading", {
+    level: 1,
+    name: "Account and security",
+  });
+  expect(document.title).toBe("Account and security · Panoptes");
+  const main = screen.getByRole("main");
+  expect(main).toHaveClass("gate");
+  expect(main).toContainElement(heading);
+  expect(main.firstElementChild).toHaveClass("gate-col", "page");
+  expect(screen.getByRole("link", { name: "Back to setup" })).toHaveAttribute(
+    "href",
+    "/",
+  );
+  expect(screen.queryByRole("navigation")).toBeNull();
+  expect(oldClassesIn(document, OLD_FRAME)).toEqual([]);
 });

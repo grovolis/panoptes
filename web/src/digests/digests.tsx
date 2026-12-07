@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { dateOf } from "../format";
 import { Link } from "../router";
-import { deliveredState } from "../states";
-import { Button, ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
+import { Button, ErrorAlert, messageOf, State, useTitle } from "../ui";
+import { deliveredState } from "./states";
 
 export type DigestRow = {
   id: number;
@@ -25,8 +25,8 @@ export const KINDS: Record<string, string> = {
 };
 
 export function Delivered(props: { delivered: string }) {
-  const [mark, word] = deliveredState(props.delivered);
-  return <State mark={mark}>{word}</State>;
+  const [kind, word] = deliveredState(props.delivered);
+  return <State kind={kind}>{word}</State>;
 }
 
 function useDigests() {
@@ -72,38 +72,44 @@ function useDigests() {
 export function Digests() {
   const { digests, more, error, busy, read } = useDigests();
   const last = digests?.at(-1);
+  useTitle("Digests");
   return (
-    <>
-      <PageHead title="Digests" />
+    <div class="dg">
+      <header class="dg-head">
+        <div>
+          <h1>Digests</h1>
+          <p class="dg-lede">
+            Each day's digest as it was made, the newest first.
+          </p>
+        </div>
+        <p class="dg-tools">
+          <Link class="dg-more" href="/">
+            Back to Today
+          </Link>
+        </p>
+      </header>
       {digests === null ? (
-        <Panel title="Past digests">
-          <div class="body">
-            {error === null && (
-              <p role="status" class="muted">
-                Reading the digests.
-              </p>
-            )}
+        error === null ? (
+          <p role="status" class="dg-wait">
+            Reading the digests.
+          </p>
+        ) : (
+          <div class="dg-failed">
             <ErrorAlert message={error} />
-            {error !== null && (
-              <div class="actions">
-                <Button
-                  onClick={() => {
-                    void read(null);
-                  }}
-                >
-                  Try again
-                </Button>
-              </div>
-            )}
+            <Button
+              onClick={() => {
+                void read(null);
+              }}
+            >
+              Try again
+            </Button>
           </div>
-        </Panel>
+        )
       ) : digests.length === 0 ? (
-        <Panel title="Past digests">
-          <p class="empty">No digest has been made yet.</p>
-        </Panel>
+        <p class="dg-none">No digest has been made yet.</p>
       ) : (
-        <Panel title="Past digests">
-          <table class="digests stack-sm">
+        <>
+          <table class="dg-table dg-days">
             <thead>
               <tr>
                 <th scope="col">Period ending</th>
@@ -114,12 +120,12 @@ export function Digests() {
             <tbody>
               {digests.map((digest) => (
                 <tr key={digest.id}>
-                  <td class="kind">
+                  <td>
                     <Link href={`/digests/${String(digest.id)}`}>
                       {dateOf(digest.period_end_ms)}
                     </Link>
                   </td>
-                  <td data-label="Kind">{KINDS[digest.kind] ?? digest.kind}</td>
+                  <td>{KINDS[digest.kind] ?? digest.kind}</td>
                   <td>
                     <Delivered delivered={digest.delivered} />
                   </td>
@@ -128,7 +134,7 @@ export function Digests() {
             </tbody>
           </table>
           {(more || error !== null) && last !== undefined && (
-            <div class="panel-foot">
+            <div class="dg-foot">
               <ErrorAlert message={error} />
               {more && (
                 <Button
@@ -142,8 +148,8 @@ export function Digests() {
               )}
             </div>
           )}
-        </Panel>
+        </>
       )}
-    </>
+    </div>
   );
 }

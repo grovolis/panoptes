@@ -263,7 +263,7 @@ test("shows each problem with its place", async () => {
   expect(
     screen.getByText(/^channels\[0\]\.name/).closest("li"),
   ).toHaveTextContent("channels[0].name: <b>Name it.</b>");
-  expect(document.querySelector(".setup-main b")).toBeNull();
+  expect(document.querySelector(".wiz-main b")).toBeNull();
   expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
 });
 

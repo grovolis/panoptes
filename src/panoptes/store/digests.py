@@ -167,6 +167,34 @@ async def get_digest(conn: AsyncConnection, digest_id: int) -> DigestDetail | No
     )
 
 
+@dataclass(frozen=True)
+class Neighbour:
+    id: int
+    period_end_ms: int
+
+
+async def neighbours(
+    conn: AsyncConnection, digest_id: int
+) -> tuple[Neighbour | None, Neighbour | None]:
+    """The digest made before this one and the one made after it, each None where there is
+    none: the nearest id on either side, since ids need not follow one another."""
+    columns = (digests.c.id, digests.c.period_end_ms)
+    older = (
+        await conn.execute(
+            select(*columns).where(digests.c.id < digest_id).order_by(digests.c.id.desc()).limit(1)
+        )
+    ).first()
+    newer = (
+        await conn.execute(
+            select(*columns).where(digests.c.id > digest_id).order_by(digests.c.id).limit(1)
+        )
+    ).first()
+    return (
+        None if older is None else Neighbour(int(older[0]), int(older[1])),
+        None if newer is None else Neighbour(int(newer[0]), int(newer[1])),
+    )
+
+
 async def latest_digest(conn: AsyncConnection) -> DigestDetail | None:
     found = (
         await conn.execute(select(digests.c.id).order_by(digests.c.id.desc()).limit(1))

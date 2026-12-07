@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
 import { Connect } from "./auth/connect";
+import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
-import { describeHealth, useHealth } from "./health";
+import { describeHealth, type HealthState, useHealth } from "./health";
 import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
 import { Logs } from "./logs/logs";
@@ -30,10 +31,10 @@ import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
 import { isTab, Tuning } from "./tuning/page";
-import { Bare, type Section, Shell } from "./shell";
+import { type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
-import { Button, PageHead, State, useTitle } from "./ui";
+import { Button, type Kind, PageHead, State, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
@@ -79,6 +80,14 @@ function screenFor(state: AuthState, notice?: string): Screen {
 
 const ACCOUNT_PATH = "/settings/account";
 
+// A hub that does not answer is out of reach; one that answers but cannot
+// say who is signed in needs its owner.
+const HUB_KINDS: Record<HealthState["kind"], Kind> = {
+  loading: "quiet",
+  unreachable: "serious",
+  reported: "needs",
+};
+
 function Unavailable(props: { onRetry: () => void }) {
   const health = useHealth();
   // The hub answers /api/health even when it cannot read its database, which
@@ -88,21 +97,32 @@ function Unavailable(props: { onRetry: () => void }) {
       ? "The hub could not say who is signed in."
       : describeHealth(health);
   return (
-    <main class="narrow">
-      <div class="page-head">
-        <h1>Panoptes</h1>
-      </div>
-      <section class="panel surface headless" aria-label="The hub">
-        <div class="body stack">
-          <p role="status" class="hub-down">
-            <State mark="new">{text}</State>
-          </p>
-          <div class="actions">
-            <Button onClick={props.onRetry}>Try again</Button>
-          </div>
+    <GateColumn
+      version={health.kind === "reported" ? health.health.version : undefined}
+      needs={health.kind !== "loading"}
+      heading
+    >
+      <section class="gate-panel gate-down" aria-label="The hub">
+        <p role="status">
+          <State kind={HUB_KINDS[health.kind]}>{text}</State>
+        </p>
+        <div class="gate-acts">
+          <Button onClick={props.onRetry}>Try again</Button>
         </div>
       </section>
-    </main>
+    </GateColumn>
+  );
+}
+
+function NoSuchPage() {
+  useTitle("No such page");
+  return (
+    <div class="lost">
+      <h1>No such page</h1>
+      <p>
+        There is no page at this address. <Link href="/">Go to Today</Link>
+      </p>
+    </div>
   );
 }
 
@@ -355,16 +375,7 @@ function pageFor(
   return {
     // An address under Settings that names no page is still in Settings.
     current: path.startsWith("/settings/") ? "settings" : null,
-    body: (
-      <>
-        <PageHead title="No such page" />
-        <section class="panel surface headless">
-          <p class="body muted">
-            There is no page at this address. <Link href="/">Go to Today</Link>
-          </p>
-        </section>
-      </>
-    ),
+    body: <NoSuchPage />,
   };
 }
 
@@ -373,21 +384,19 @@ function pageFor(
 function SetupAccount(props: { session: Session; onLeave: () => void }) {
   useTitle("Account and security");
   return (
-    <Bare label="Setup">
-      <main class="narrow wide-narrow">
-        <div class="page-head">
-          <nav class="crumbs" aria-label="Breadcrumb">
-            <Link href="/">Back to setup</Link>
-          </nav>
-          <h1>Account and security</h1>
-        </div>
-        <AccountSettings
-          via={props.session.via}
-          passkey={props.session.passkey}
-          onLeave={props.onLeave}
-        />
-      </main>
-    </Bare>
+    <GateColumn width="page">
+      <div class="gate-part">
+        <p>
+          <Link href="/">Back to setup</Link>
+        </p>
+        <h1>Account and security</h1>
+      </div>
+      <AccountSettings
+        via={props.session.via}
+        passkey={props.session.passkey}
+        onLeave={props.onLeave}
+      />
+    </GateColumn>
   );
 }
 
@@ -542,24 +551,20 @@ function Screens() {
   switch (screen.kind) {
     case "loading":
       return (
-        <Bare>
-          <main class="narrow">
-            <p role="status" class="muted">
-              Checking the hub.
-            </p>
-          </main>
-        </Bare>
+        <GateColumn>
+          <p role="status" class="gate-wait">
+            Checking the hub.
+          </p>
+        </GateColumn>
       );
     case "unavailable":
       return (
-        <Bare>
-          <Unavailable
-            onRetry={() => {
-              setScreen({ kind: "loading" });
-              load();
-            }}
-          />
-        </Bare>
+        <Unavailable
+          onRetry={() => {
+            setScreen({ kind: "loading" });
+            load();
+          }}
+        />
       );
     case "wizard":
       if (screen.from === 4 && match(ACCOUNT_PATH, path) !== null) {

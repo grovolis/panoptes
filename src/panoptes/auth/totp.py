@@ -23,9 +23,13 @@ def provisioning_uri(secret: str, username: str) -> str:
 
 
 def qr_data_uri(uri: str) -> str:
-    # An image the page shows with an `<img>`, so that the secret is never parsed as markup.
+    # An image the page shows with an `<img>`, so that the secret is never parsed as markup. It
+    # draws its own white ground and quiet zone, since a code scans dark on light and the page
+    # around it may be dark.
     buffer = io.BytesIO()
-    segno.make(uri, error="m").save(buffer, kind="svg", xmldecl=False, scale=4, border=2)
+    segno.make(uri, error="m").save(
+        buffer, kind="svg", xmldecl=False, scale=4, border=4, light="#fff"
+    )
     return "data:image/svg+xml;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
