@@ -15,6 +15,7 @@ from panoptes.store.activity import first_hour, row_presence
 from panoptes.store.buckets import bucket_case
 from panoptes.store.lanes import HOUR_MS
 from panoptes.store.maintenance import window_words
+from panoptes.store.needs import _WORSE_RANK, rank
 from panoptes.store.views import Ref
 
 # A month of hours, the longest view. A view of whole days counts its hours from the page's
@@ -43,6 +44,15 @@ async def issue_seen(
     """For each of the issues that exists, in the order asked, the hours it was seen in as offsets
     from the first of the `hours` clock hours up to the current one: a log pattern's hours with a
     sighting, an observation's with its condition held."""
+    found = await issue_counts(conn, ids, now_ms=now_ms, hours=hours)
+    return {issue_id: list(counted) for issue_id, counted in found.items()}
+
+
+async def issue_counts(
+    conn: AsyncConnection, ids: Sequence[int], *, now_ms: int, hours: int
+) -> dict[int, dict[int, int]]:
+    """As `issue_seen`, each hour with how often the issue was seen in it, in the hours' order;
+    an hour an observation's condition held in counts one."""
     wanted = list(dict.fromkeys(ids))
     if not wanted:
         return {}
@@ -52,7 +62,9 @@ async def issue_seen(
     counted = await _counted_offsets(conn, wanted, first_hour(now_ms, hours), hours)
     held = await row_presence(conn, wanted, now_ms, hours)
     return {
-        issue_id: _offsets(held[issue_id]) if issue_id in held else counted.get(issue_id, [])
+        issue_id: dict.fromkeys(_offsets(held[issue_id]), 1)
+        if issue_id in held
+        else counted.get(issue_id, {})
         for issue_id in wanted
         if issue_id in existing
     }
@@ -60,12 +72,16 @@ async def issue_seen(
 
 async def _counted_offsets(
     conn: AsyncConnection, ids: Sequence[int], first: int, hours: int
-) -> dict[int, list[int]]:
-    """Each issue's hours with a sighting, as offsets from `first`: one row for each issue rather
-    than one for each hour, since a month of a thousand issues is hundreds of thousands of hours."""
+) -> dict[int, dict[int, int]]:
+    """Each issue's hours with a sighting, as offsets from `first`, with the sightings: one row
+    for each issue rather than one for each hour, since a month of a thousand issues is hundreds
+    of thousands of hours."""
     h = issue_hours.c
     rows = await conn.execute(
-        select(h.issue_id, func.group_concat((h.hour_ms - first) // HOUR_MS))
+        select(
+            h.issue_id,
+            func.group_concat(func.printf("%d:%d", (h.hour_ms - first) // HOUR_MS, h.count)),
+        )
         .where(
             h.issue_id.in_(list(ids)),
             h.hour_ms >= first,
@@ -74,7 +90,11 @@ async def _counted_offsets(
         )
         .group_by(h.issue_id)
     )
-    return {issue_id: sorted(int(o) for o in offsets.split(",")) for issue_id, offsets in rows}
+    found = {}
+    for issue_id, pairs in rows:
+        counts = sorted(tuple(int(n) for n in pair.split(":")) for pair in pairs.split(","))
+        found[issue_id] = {offset: count for offset, count in counts}
+    return found
 
 
 @dataclass(frozen=True)
@@ -92,6 +112,13 @@ class TroubleIssue:
     source: Ref
     stream: Ref | None
     seen: list[int]
+    # How often it was seen in each of the hours of `seen`, in their order; an hour an
+    # observation's condition held in counts one.
+    counts: list[int]
+    # How many sightings an hour it usually has, from learning; None where none was learned.
+    baseline_per_hour: float | None
+    # Since when it has needed the owner, while it does: its episode, or when it got worse.
+    needs_from_ms: int | None
 
 
 @dataclass(frozen=True)
@@ -138,6 +165,14 @@ async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Tro
         and_(c.status != _RESOLVED, own == "aside"),
     )
     seen_in = c.last_seen_ms >= first
+    # As the needs list says since when: `views._need_since`.
+    need_rank = rank()
+    worse = or_(c.status == str(Status.WORSE), need_rank == _WORSE_RANK)
+    needs_from = case(
+        (and_(own == "needs", worse, c.escalated_ms.is_not(None)), c.escalated_ms),
+        (own == "needs", c.episode_started_ms),
+        else_=None,
+    )
     base = (
         select(
             c.id,
@@ -155,6 +190,8 @@ async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Tro
             c.first_seen_ms,
             c.last_seen_ms,
             c.maintenance_id,
+            c.baseline_per_hour,
+            needs_from.label("needs_from_ms"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -175,7 +212,7 @@ async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Tro
             base.where(own_trouble).order_by(c.last_seen_ms.desc(), c.id.desc()).limit(MAX_TROUBLE)
         )
     )
-    seen = await issue_seen(conn, [r.id for r in rows], now_ms=now_ms, hours=hours)
+    seen = await issue_counts(conn, [r.id for r in rows], now_ms=now_ms, hours=hours)
     found = [
         TroubleIssue(
             id=r.id,
@@ -188,7 +225,10 @@ async def read_trouble(conn: AsyncConnection, *, now_ms: int, hours: int) -> Tro
             flapping=r.flapping,
             source=Ref(r.source_id, r.source_name),
             stream=None if r.stream_id is None else Ref(r.stream_id, r.stream_name),
-            seen=seen.get(r.id, []),
+            seen=list(seen.get(r.id, {})),
+            counts=list(seen.get(r.id, {}).values()),
+            baseline_per_hour=r.baseline_per_hour,
+            needs_from_ms=r.needs_from_ms,
         )
         for r in rows
     ]

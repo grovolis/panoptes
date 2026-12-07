@@ -17,10 +17,12 @@ from panoptes.api import (
     access,
     attention,
     auth,
+    changes,
     consent,
     dashboard,
     diagnostics,
     digests,
+    doctor,
     facts,
     handled,
     health,
@@ -330,8 +332,10 @@ def create_app(
     app.include_router(source_routes.router)
     app.include_router(dashboard.router)
     app.include_router(attention.router)
+    app.include_router(changes.router)
     app.include_router(diagnostics.router)
     app.include_router(digests.router)
+    app.include_router(doctor.router)
     app.include_router(facts.router)
     app.include_router(handled.router)
     app.include_router(history.router)

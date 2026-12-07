@@ -75,7 +75,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
-from panoptes.store.stories import story_refs
+from panoptes.store.stories import StoryRef, story_refs
 from panoptes.store.suggestions import open_count
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
@@ -161,6 +161,8 @@ class Verdict:
     last_run_ms: int | None
     next_run_ms: int | None
     learning: list[LearningSource]
+    # The needs as the owner is told them: those of one story, or of one problem, counted once.
+    things: int = 0
 
 
 @dataclass(frozen=True)
@@ -208,6 +210,10 @@ class PipelineCounts:
     model_cost_known: bool
     digest_items: int
     alerts: int
+    # Of the candidates, the lines an ignore rule took and the lines of patterns that raised
+    # nothing new; runs from before they were counted add none.
+    ignored_events: int = 0
+    known_events: int = 0
 
 
 @dataclass(frozen=True)
@@ -1081,6 +1087,8 @@ async def _pipeline(
         c.model_cost_micro,
         c.digest_items,
         c.alerts,
+        c.ignored_events,
+        c.known_events,
     )
     counted = (c.started_ms >= day_start_ms, c.finished_ms.is_not(None))
     row = (
@@ -1101,6 +1109,8 @@ async def _pipeline(
         cost_micro,
         digest_items,
         alerts,
+        ignored_events,
+        known_events,
         count,
     ) = (int(v) for v in row)
     # Each run counts the patterns it saw, so a sum would count a pattern once for every run.
@@ -1116,6 +1126,8 @@ async def _pipeline(
         cost_known,
         digest_items,
         alerts,
+        ignored_events,
+        known_events,
     )
 
 
@@ -1446,6 +1458,43 @@ async def _all_needs(conn: AsyncConnection, found: list[_Source], now_ms: int) -
     return _AllNeeds(unreachable + unread, unread, counts)
 
 
+async def _things(conn: AsyncConnection, all_needs: _AllNeeds, now_ms: int) -> int:
+    """How many things need the owner, as the pages tell them: the issues among the needs that
+    are told as one story count once, and so do those of one problem (one source and one topic,
+    as `store/problems.py` groups them). A host out of reach and a stream not read are each one,
+    as they are among the needs."""
+    q = _needs_query(now_ms)
+    rows = list(
+        await conn.execute(
+            select(q.c.id, q.c.source_id, func.lower(q.c.topic).label("topic_key")).where(
+                q.c.rank.is_not(None)
+            )
+        )
+    )
+    ids = [row.id for row in rows]
+    told: dict[int, StoryRef] = {}
+    for start in range(0, len(ids), _ID_LIST_MAX):
+        told |= await story_refs(conn, ids[start : start + _ID_LIST_MAX], now_ms=now_ms)
+    # An issue may be of a story and of a problem at once, which then are one thing together.
+    thing = {issue_id: issue_id for issue_id in ids}
+
+    def root(issue_id: int) -> int:
+        while thing[issue_id] != issue_id:
+            issue_id = thing[issue_id]
+        return issue_id
+
+    first: dict[tuple[Any, ...], int] = {}
+    for row in rows:
+        keys: list[tuple[Any, ...]] = []
+        if row.topic_key:
+            keys.append(("problem", row.source_id, row.topic_key))
+        if row.id in told:
+            keys.append(("story", told[row.id].id))
+        for key in keys:
+            thing[root(row.id)] = root(first.setdefault(key, row.id))
+    return len(all_needs.first) + len({root(issue_id) for issue_id in ids})
+
+
 @dataclass(frozen=True)
 class Attention:
     """What the sidebar shows on every page: the dashboard's needs count and its run timing."""
@@ -1455,15 +1504,18 @@ class Attention:
     next_run_ms: int | None
     interval_seconds: int
     suggestions: int
+    # The needs as the owner is told them: those of one story, or of one problem, counted once.
+    things: int = 0
 
 
 async def read_attention(
     conn: AsyncConnection, *, now_ms: int, interval_seconds: int, next_pass_ms: int | None = None
 ) -> Attention:
-    needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
+    all_needs = await _all_needs(conn, await _sources(conn), now_ms)
     last_run = await _last_run(conn)
     return Attention(
-        needs=needs,
+        needs=all_needs.total,
+        things=await _things(conn, all_needs, now_ms),
         last_run_ms=None if last_run is None else last_run[1],
         next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         interval_seconds=interval_seconds,
@@ -1619,6 +1671,7 @@ async def read_dashboard(
         last_run_ms=None if last_run is None else last_run[1],
         next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
         learning=learning,
+        things=await _things(conn, all_needs, now_ms),
     )
     return Dashboard(
         verdict=verdict,

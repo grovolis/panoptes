@@ -162,6 +162,10 @@ class RunSummary:
     # Whether the pass ran to its end still holding the run lease: not cut short by an error and
     # not taken over. Only such a pass tells the outside monitor the hub is up.
     completed: bool = False
+    # Candidate lines, where `known_or_ignored` counts patterns: those an ignore rule took, and
+    # those of patterns that raised nothing new (muted, unchanged, or older than a resolve).
+    ignored_events: int = 0
+    known_events: int = 0
 
 
 class PassFunction(Protocol):
@@ -179,6 +183,8 @@ class _Tally:
     candidates: int = 0
     patterns: int = 0
     known_or_ignored: int = 0
+    ignored_events: int = 0
+    known_events: int = 0
     new_issues: int = 0
     truncated_streams: int = 0
     # Issues left alone because the clock is behind the time they were last seen.
@@ -208,6 +214,8 @@ class _Tally:
         self.candidates += other.candidates
         self.patterns += other.patterns
         self.known_or_ignored += other.known_or_ignored
+        self.ignored_events += other.ignored_events
+        self.known_events += other.known_events
         self.new_issues += other.new_issues
         self.truncated_streams += other.truncated_streams
         self.clock_behind += other.clock_behind
@@ -512,6 +520,8 @@ def _summary(
         digest_items=0 if triaged is None else triaged.digest_items,
         alerts=0 if triaged is None else triaged.alerts,
         completed=completed,
+        ignored_events=tally.ignored_events,
+        known_events=tally.known_events,
     )
 
 
@@ -573,6 +583,8 @@ async def _record_run(
         new_issues=tally.new_issues,
         truncated_streams=tally.truncated_streams,
         error="\n".join(tally.errors) or None,
+        ignored_events=tally.ignored_events,
+        known_events=tally.known_events,
     )
     triaged = tally.triage
     if triaged is not None:
@@ -1356,6 +1368,7 @@ async def _record_logs(
     tally.candidates += sorted_.candidates
     tally.patterns += len(sorted_.ignored | groups.keys())
     tally.known_or_ignored += len(sorted_.ignored - groups.keys())
+    tally.ignored_events += sum(sorted_.matched.values())
     found = sorted_.bursts.found
     closed = await store.add_patterns(
         conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
@@ -1372,6 +1385,7 @@ async def _record_logs(
         if stored is not None and _resolved_since(stored, group):
             # Lines written before the issue was resolved, read only now, are not its return.
             tally.known_or_ignored += 1
+            tally.known_events += group.count
             continue
         if stored is None:
             if room == 0:
@@ -1386,6 +1400,7 @@ async def _record_logs(
         transitions, muted = seen
         if muted or not transitions:
             tally.known_or_ignored += 1
+            tally.known_events += group.count
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
     open_issues = await store.unresolved_issues(conn, source.id, stream_id, "log")

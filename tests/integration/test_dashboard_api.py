@@ -40,7 +40,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
     source = await seed.source()
     stream = await seed.stream(source, "app")
     issue = await seed.issue(source, stream, "ERROR one")
-    await seed.run(seed.now_ms - 2 * MIN, events_read=7)
+    await seed.run(seed.now_ms - 2 * MIN, events_read=7, ignored_events=3, known_events=2)
     body = await get(signed_in)
     assert set(body) == {
         "verdict",
@@ -67,6 +67,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "last_run_ms": 0,
         "next_run_ms": 0,
         "learning": [],
+        "things": 1,
     }
     assert body["needs"] == [
         {
@@ -89,6 +90,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
     ]
     assert (body["can_wait"], body["can_wait_more"]) == ([], 0)
     assert body["pipeline"]["events_read"] == 7 and body["pipeline"]["runs"] == 1
+    assert (body["pipeline"]["ignored_events"], body["pipeline"]["known_events"]) == (3, 2)
     [src] = body["sources"]
     assert set(src) == {
         "id",
