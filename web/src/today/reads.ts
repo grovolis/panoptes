@@ -14,6 +14,12 @@ function dashboardPath(): string {
   return `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`;
 }
 
+// Kept with the time it was read, apart from the bare answer Hosts keeps
+// under the same address.
+function loadedKey(path: string): string {
+  return `Today ${path}`;
+}
+
 // How long a read may take before it is given up, so that a hub that has
 // stopped answering cannot hold back every later refresh.
 const READ_TIMEOUT_MS = 15_000;
@@ -36,7 +42,7 @@ export function useDashboard(
   // The last answer of this session, kept with the time it was read, so that
   // the page says how old it is until the fresh one comes.
   const [loaded, setLoaded] = useState<Loaded | null>(
-    () => kept<Loaded>(dashboardPath()) ?? null,
+    () => kept<Loaded>(loadedKey(dashboardPath())) ?? null,
   );
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -72,7 +78,7 @@ export function useDashboard(
         controller.signal,
       );
       const fresh = { body, at: Date.now() };
-      keep(path, fresh, mark);
+      keep(loadedKey(path), fresh, mark);
       if (!live.current) return;
       setLoaded(fresh);
       setError(null);

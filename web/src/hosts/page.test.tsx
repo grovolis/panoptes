@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -446,6 +452,24 @@ async function settled() {
     expect(names()).toContain("postgres");
   });
 }
+
+test("opened again, the hosts are drawn from the last answer while they are read afresh", async () => {
+  await openAt("/hosts");
+  await settled();
+  cleanup();
+
+  const hang = { hang: true };
+  await openAt("/hosts", {
+    "GET /api/sources": hang,
+    "GET /api/dashboard": hang,
+    "GET /api/sources/reach": hang,
+    "GET /api/issues/trouble": hang,
+    "GET /api/sources/lanes": hang,
+    "GET /api/changes": hang,
+  });
+  expect(names()).toContain("postgres");
+  expect(screen.queryByText("Loading the hosts.")).toBeNull();
+});
 
 test("the heading says every host is read, and under it how the week has drifted", async () => {
   await openAt("/hosts");
