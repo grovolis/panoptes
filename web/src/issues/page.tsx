@@ -1292,6 +1292,7 @@ export function IssuesPage(props: {
           }}
           busy={busy}
           reading={fetching}
+          phone={phone}
         />
       )}
       {data !== null && problems.length === 0 && (
@@ -1364,8 +1365,8 @@ export function IssuesPage(props: {
           <p class="iss-review-way">
             <b>
               {totals?.suggestions === 1
-                ? "1 suggestion is waiting."
-                : `${count(totals?.suggestions ?? 0)} suggestions are waiting.`}
+                ? "1 issue has a suggested action."
+                : `${count(totals?.suggestions ?? 0)} issues have a suggested action.`}
             </b>{" "}
             <Link href={reviewHref(filters)}>Review them one at a time</Link>
           </p>

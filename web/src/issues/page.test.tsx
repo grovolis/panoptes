@@ -455,6 +455,37 @@ test("a row is the problem's name and place, its state, since when, its rate, it
   ).toBeInTheDocument();
 });
 
+function heads(): string[] {
+  return screen
+    .getAllByRole("columnheader")
+    .map((head) => head.textContent.replace(/[↑↓]/g, "").trim());
+}
+
+test("the last column holds what can be done to a row, and is left out where no row has anything", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(heads()).toEqual([
+    "",
+    "Issue",
+    "State",
+    "Since",
+    "Rate",
+    "Last 24 hours",
+    "Actions",
+  ]);
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Needs you/ }));
+  await listed("Disk nearly full");
+  expect(heads()).toEqual([
+    "",
+    "Issue",
+    "State",
+    "Since",
+    "Rate",
+    "Last 24 hours",
+  ]);
+  expect(rowOf("Disk nearly full").querySelectorAll("td")).toHaveLength(6);
+});
+
 test("a row of several patterns copies one report of them all for the owner's agent", async () => {
   const writeText = vi.fn(() => Promise.resolve());
   vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -1093,33 +1124,33 @@ test("Set aside offers the suggested ignore rules, reads what is set aside and a
   });
 });
 
-test("suggestions waiting lead to their review under the list's filters, only while there are any", async () => {
+test("issues with a suggested action lead to their review under the list's filters, only while there are any", async () => {
   open("/issues?tab=ongoing&q=jobs&type=error", {
     "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 3 }),
   });
   await listed("Failed jobs");
   expect(
-    await screen.findByText("3 suggestions are waiting."),
+    await screen.findByText("3 issues have a suggested action."),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Review them one at a time" }),
   ).toHaveAttribute("href", "/issues/review?q=jobs&type=error");
 });
 
-test("one suggestion is told in the singular, and none draws no way to the review", async () => {
+test("one issue with a suggested action is told in the singular", async () => {
   open("/issues", {
     "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 1 }),
   });
   await listed();
   expect(
-    await screen.findByText("1 suggestion is waiting."),
+    await screen.findByText("1 issue has a suggested action."),
   ).toBeInTheDocument();
 });
 
-test("no suggestion waiting draws no way to the review", async () => {
+test("no issue with a suggested action draws no way to the review", async () => {
   open();
   await listed();
-  expect(screen.queryByText(/waiting\./)).toBeNull();
+  expect(screen.queryByText(/suggested action\./)).toBeNull();
   expect(screen.queryByRole("link", { name: /Review them/ })).toBeNull();
 });
 
@@ -1713,6 +1744,51 @@ function phone() {
     })),
   );
 }
+
+test("on a phone a row is its name, where, and its day, and the state only where the tab's rows differ", async () => {
+  phone();
+  open("/issues?tab=ongoing");
+  await listed("Upstream timeouts to the billing API");
+  expect(heads()).toEqual(["", "Issue", "Last 24 hours"]);
+  const billing = rowOf("Upstream timeouts to the billing API");
+  // Each of a row's cells is read once, in order: the box, the name, the day.
+  const cells = billing.querySelectorAll("td");
+  expect(cells).toHaveLength(3);
+  expect(cells[1]).toHaveTextContent(
+    /^Upstream timeouts to the billing APIworker on web-1$/,
+  );
+  expect(
+    within(cells[2] as HTMLElement).getByRole("img", {
+      name: "Last 24 hours: seen 144 times in 24 of them",
+    }),
+  ).toBeInTheDocument();
+  // Every row of the tab is Ongoing, which the tab says.
+  expect(billing).not.toHaveTextContent("Ongoing");
+  expect(within(billing).queryByRole("button")).toBeNull();
+  expect(
+    within(billing).getByRole("checkbox", {
+      name: "Select Upstream timeouts to the billing API",
+    }),
+  ).toBeInTheDocument();
+});
+
+test("on a phone the state sits under the name where the tab's rows can differ", async () => {
+  phone();
+  open("/issues?tab=aside");
+  await listed("Set aside nine");
+  expect(heads()).toEqual(["", "Issue", "Last 24 hours"]);
+  const nine = rowOf("Set aside nine").querySelectorAll("td");
+  expect(nine).toHaveLength(3);
+  expect(nine[1]).toHaveTextContent(
+    /^Set aside nineworker on web-1Judged harmless$/,
+  );
+  expect(rowOf("Set aside ten")).toHaveTextContent("Muted");
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Needs you/ }));
+  await listed("Disk nearly full");
+  expect(rowOf("Disk nearly full").querySelectorAll("td")[1]).toHaveTextContent(
+    /^Disk nearly fullpostgres on db-1New$/,
+  );
+});
 
 test("on a phone an issue's address is its pane alone, and Close goes to the list, read then", async () => {
   phone();

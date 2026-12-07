@@ -147,12 +147,15 @@ export function rateLines(day: Day, tab: TabName): [string, string] {
     ];
   }
   const usual = day.baseline_per_hour;
-  const usually = usual === null ? "no usual yet" : `usually ${perHour(usual)}`;
+  // With no usual rate yet the second line has nothing true to add.
+  const usually = usual === null ? "" : `usually ${perHour(usual)}`;
   if (tab === "quiet" || tab === "resolved") {
     const total = day.last_day.reduce((sum, n) => sum + n, 0);
     return [total === 0 ? "None in 24 h" : `${count(total)} in 24 h`, ""];
   }
-  return [`${count(day.last_day.at(-1) ?? 0)} an hour`, usually];
+  const hour = day.last_day.at(-1) ?? 0;
+  // An issue still under way that missed the hour is rare, not absent.
+  return [hour === 0 ? "Under 1 an hour" : `${count(hour)} an hour`, usually];
 }
 
 function hourOf(firstHourMs: number, at: number): string {
