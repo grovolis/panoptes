@@ -74,7 +74,7 @@ RESOURCE_DOCUMENT = "/.well-known/oauth-protected-resource"
 SERVER_DOCUMENT = "/.well-known/oauth-authorization-server"
 
 # What the sign-in and consent pages load from the built web app: its scripts and styles, its
-# fonts, and the icons and manifest `index.html` names.
+# fonts, and the icons, manifest and theme script `index.html` names.
 WEB_FILES = (
     "/favicon.ico",
     "/favicon.svg",
@@ -85,6 +85,7 @@ WEB_FILES = (
     "/icon-512.png",
     "/icon-maskable-512.png",
     "/site.webmanifest",
+    "/theme.js",
 )
 
 # Exact rows first, then prefixes in order. A row on both listeners behaves on the hub's port

@@ -32,6 +32,7 @@ test("the pages keep their titles and addresses", () => {
     ["Access", "/settings/access"],
     ["Diagnostics", "/settings/diagnostics"],
     ["Rebuild", "/settings/rebuild"],
+    ["Appearance", "/settings/appearance"],
   ]);
 });
 
@@ -54,6 +55,7 @@ test("the side list groups the pages under Status, the current one marked", () =
     "Watching",
     "Access",
     "The hub",
+    "This browser",
   ]);
   for (const group of GROUPS) {
     const list = within(nav).getByRole("list", { name: group });
