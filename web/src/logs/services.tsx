@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { count } from "../format";
 import { Link } from "../router";
 import { ErrorAlert, messageOf, Select } from "../ui";
@@ -25,25 +25,33 @@ export type Listed =
   | { kind: "failed"; message: string }
   | { kind: "listed"; hosts: Host[] };
 
+const SERVICES = "/api/sources/streams?rates=1";
+
 // Every host with its services and each one's lines an hour, read once when
 // the page opens and again when asked.
 export function useServices(): { listed: Listed; reload: () => void } {
-  const [listed, setListed] = useState<Listed>({ kind: "loading" });
+  // The list this session last had, until this visit's read lands; a read
+  // that fails leaves it.
+  const [listed, setListed] = useState<Listed>(() => {
+    const had = kept<{ sources: Host[] }>(SERVICES);
+    return had === undefined
+      ? { kind: "loading" }
+      : { kind: "listed", hosts: had.sources };
+  });
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    api<{ sources: Host[] }>(
-      "GET",
-      "/api/sources/streams?rates=1",
-      undefined,
-      controller.signal,
-    ).then(
+    readKept<{ sources: Host[] }>(SERVICES, controller.signal).then(
       (body) => {
         setListed({ kind: "listed", hosts: body.sources });
       },
       (caught: unknown) => {
         if (controller.signal.aborted) return;
-        setListed({ kind: "failed", message: messageOf(caught) });
+        setListed((was) =>
+          was.kind === "listed"
+            ? was
+            : { kind: "failed", message: messageOf(caught) },
+        );
       },
     );
     return () => {

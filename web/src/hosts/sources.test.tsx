@@ -536,7 +536,7 @@ test("removes Home Assistant after asking, and offers to add it again", async ()
   expect(screen.queryByText(URL_)).toBeNull();
   // Nothing is chosen any more, and Home Assistant can be added again.
   expect(window.location.pathname).toBe("/hosts");
-  expect(pane()).toHaveTextContent("Choose a host or a service");
+  expect(document.querySelector("aside.pane")).toBeNull();
   openAdd("Add Home Assistant");
   expect(
     screen.getByRole("form", { name: "Add Home Assistant" }),
@@ -619,7 +619,7 @@ test("lists a Docker host with the other hosts and offers to add one", async () 
   // No network on any host, so no heading over them.
   expect(document.querySelectorAll(".hs-network")).toHaveLength(0);
   // Nothing is chosen until a row is.
-  expect(pane()).toHaveTextContent("Choose a host or a service");
+  expect(document.querySelector("aside.pane")).toBeNull();
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
   manage("Home Assistant");
   openAdd("Add a Docker host");

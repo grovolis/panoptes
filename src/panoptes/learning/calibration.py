@@ -34,9 +34,6 @@ SKIPPED = (
 WAITING = "Calibration starts once it has kept 30 days of history."
 # When retention was last found to be at least 30 days, on a night it had not been.
 SINCE = "learning.calibration_since_ms"
-STILL_ALERT = (
-    "Crashes, running out of memory, failing health checks and losing contact will still alert."
-)
 
 GONE = "This stream is no longer there."
 CHANGED = "Its pin has been changed since this was suggested."
@@ -237,10 +234,7 @@ def _digest(stream: Any, held: _Tally) -> Proposed:
     return Proposed(
         dedupe_key=f"stream:{stream.id}",
         title=f"Send the log issues of {_cut(stream.name)} to the digest only",
-        why=(
-            f"{held.alerts} alerts in 30 days; after {acted} of them you {verbs} the issue. "
-            f"{STILL_ALERT}"
-        ),
+        why=(f"{held.alerts} alerts in 30 days; after {acted} of them you {verbs} the issue."),
         proposal={"pin": "digest"},
         evidence={
             "stream_id": stream.id,

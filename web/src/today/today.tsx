@@ -3,9 +3,10 @@ import { useEffect, useId } from "preact/hooks";
 
 import { clock, count, every, midnight, plural } from "../format";
 import { learningGroups } from "./learning";
+import { useMedia } from "../media";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
-import { Button, State, useTitle } from "../ui";
+import { Button, Held, State, useTitle } from "../ui";
 import { Changes, Handled, Known, Waiting } from "./columns";
 import { HostDay } from "./hostday";
 import {
@@ -40,6 +41,9 @@ import {
   useLooked,
 } from "./reads";
 import { Sieve } from "./sieve";
+
+// Where the stylesheet gives the funnel's drawing way to its figures.
+const PHONE = "(max-width: 820px)";
 
 // "5 hosts and 96 services, read every 5 min. Last read 22:47."
 function readLine(verdict: Verdict, intervalS: number, now: number): string {
@@ -88,7 +92,9 @@ function staleText(loaded: Loaded, error: string | null, now: number) {
   const { body, at } = loaded;
   const limit = 2 * body.interval_seconds * 1000;
   const last = body.verdict.last_run_ms;
-  if (now - at > limit) {
+  // A refresh that failed says so at once: what is shown may have been kept
+  // from an earlier visit.
+  if (now - at > limit || error !== null) {
     const text = `This was read at ${clock(at, now)} and could not be refreshed since.`;
     return error === null ? text : `${text} ${error}`;
   }
@@ -96,6 +102,31 @@ function staleText(loaded: Loaded, error: string | null, now: number) {
     return `The last run finished at ${clock(last, now)}, more than two intervals ago.`;
   }
   return null;
+}
+
+// The page's blocks before the hub has said anything of the day, at about
+// the height they will have; the lede's held lines say it is being read.
+function ColdDay(props: { phone: boolean }) {
+  return (
+    <>
+      <Held count={3} shape="row" />
+      <Section title="The last 24 hours, host by host">
+        <Held count={4} shape="row" />
+      </Section>
+      <Section
+        title="What Panoptes did with today's lines"
+        aside={
+          <span class="sub">
+            {props.phone
+              ? "Since midnight."
+              : "Since midnight. Widths are drawn on a compressed scale."}
+          </span>
+        }
+      >
+        <Held count={1} shape="row" class="held-sieve" />
+      </Section>
+    </>
+  );
 }
 
 function recoveryNotice(left: number): string {
@@ -193,6 +224,9 @@ export function Today(props: {
   onSuggestions?: (n: number) => void;
 }) {
   useTitle("Today");
+  // A phone shows the stages' figures without the drawing, so its aside
+  // says nothing of widths.
+  const phone = useMedia(PHONE);
   const { loaded, error, now, load, round } = useDashboard(
     props.onNeeds,
     props.onRun,
@@ -241,11 +275,14 @@ export function Today(props: {
   const looked = useLooked();
   // Whole hours, so that the address only moves when the 24 hours do.
   const hour = now - (now % H);
+  const changesPath = (since: number | null) =>
+    `/api/changes?since_ms=${String(changesSince(since, hour))}`;
+  // Until the hub says when the owner last looked, the list kept from a look
+  // a moment ago, which starts where a first look would.
   const changes = useBeside<ChangesBody>(
-    watching && looked.known
-      ? `/api/changes?since_ms=${String(changesSince(looked.since, hour))}`
-      : null,
+    watching && looked.known ? changesPath(looked.since) : null,
     round,
+    watching ? changesPath(null) : null,
   );
 
   // The frame counts the open suggestions, which a decision here changes.
@@ -288,12 +325,18 @@ export function Today(props: {
           <h1 class="verdict">
             {body === undefined ? "Today" : sentence(body.verdict)}
           </h1>
-          {body !== undefined && (
+          {body !== undefined ? (
             <Lede
               body={body}
               ongoing={ongoing.body?.tabs.ongoing ?? null}
               now={now}
             />
+          ) : (
+            error === null && (
+              <div class="lede">
+                <Held words="Reading the hub." count={2} shape="line" />
+              </div>
+            )
           )}
         </div>
         <div class="tools">
@@ -303,11 +346,7 @@ export function Today(props: {
           </Link>
         </div>
       </div>
-      {loaded === null && error === null && (
-        <p role="status" class="sub">
-          Reading the hub.
-        </p>
-      )}
+
       <Notes
         loaded={loaded}
         error={error}
@@ -320,6 +359,7 @@ export function Today(props: {
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
+      {loaded === null && error === null && <ColdDay phone={phone} />}
       {body !== undefined && watching && (
         <>
           {shown.length > 0 ? (
@@ -356,26 +396,6 @@ export function Today(props: {
           )}
 
           <Section
-            title="What Panoptes did with today's lines"
-            aside={
-              <span class="sub">
-                Since midnight. Widths are drawn on a compressed scale.
-              </span>
-            }
-          >
-            <Sieve
-              stages={stagesOf(
-                body.pipeline,
-                digestWords(body.next_digest_ms, now),
-                alertNames(handled.body, midnight(now)),
-              )}
-              pipeline={body.pipeline}
-              model={body.model}
-              spend={spend.body}
-            />
-          </Section>
-
-          <Section
             title="The last 24 hours, host by host"
             aside={
               <Link class="more" href="/hosts">
@@ -392,6 +412,29 @@ export function Today(props: {
               timeline={timeline}
               changes={changes.body?.changes ?? []}
               now={now}
+            />
+          </Section>
+
+          <Section
+            title="What Panoptes did with today's lines"
+            aside={
+              <span class="sub">
+                {phone
+                  ? "Since midnight."
+                  : "Since midnight. Widths are drawn on a compressed scale."}
+              </span>
+            }
+          >
+            <Sieve
+              stages={stagesOf(
+                body.pipeline,
+                digestWords(body.next_digest_ms, now),
+                alertNames(handled.body, midnight(now)),
+              )}
+              pipeline={body.pipeline}
+              model={body.model}
+              spend={spend.body}
+              spendReading={spend.body === null && !spend.failed}
             />
           </Section>
 

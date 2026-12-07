@@ -164,9 +164,17 @@ export function HostDay(props: {
   );
   // Nothing drawn would read as a day without trouble.
   const unread = trouble === null && props.trouble.failed;
+  // So, while it is being read, the strips are held rather than drawn empty.
+  const reading = trouble === null && !props.trouble.failed;
+  const volReading = lanes === null && !props.lanes.failed;
   return (
     <>
-      <div class="day">
+      {reading && (
+        <span class="sr" role="status">
+          Reading the hosts' last 24 hours.
+        </span>
+      )}
+      <div class="day" aria-busy={reading ? "true" : undefined}>
         <div class="blank" />
         <div class="axis" aria-hidden="true">
           {[0, 3, 6, 9, 12, 15, 18, 21].map((at) => (
@@ -175,23 +183,29 @@ export function HostDay(props: {
         </div>
         <div class="blank" />
         <div class="sub">Lines read, and the share sent to the model</div>
-        <div
-          class="vol"
-          role="img"
-          aria-label={`Lines read each hour over the last 24 hours, ${count(total)} in all, with ${plural(sentTotal, "pattern")} sent to the model`}
-        >
-          {lines.map((n, at) => (
-            <i
-              key={at}
-              style={{ height: `${String(Math.round((n / most) * 100))}%` }}
-              data-tip={`${clock(first + at * H, first + at * H)}. ${plural(n, "line")} read, ${plural(sent[at] ?? 0, "pattern")} sent to the model`}
-            >
-              <b
-                style={{ height: `${String(sentShare(sent[at] ?? 0, n))}%` }}
-              />
-            </i>
-          ))}
-        </div>
+        {volReading ? (
+          <div class="vol" aria-hidden="true">
+            <span class="held-shape held-vol" />
+          </div>
+        ) : (
+          <div
+            class="vol"
+            role="img"
+            aria-label={`Lines read each hour over the last 24 hours, ${count(total)} in all, with ${plural(sentTotal, "pattern")} sent to the model`}
+          >
+            {lines.map((n, at) => (
+              <i
+                key={at}
+                style={{ height: `${String(Math.round((n / most) * 100))}%` }}
+                data-tip={`${clock(first + at * H, first + at * H)}. ${plural(n, "line")} read, ${plural(sent[at] ?? 0, "pattern")} sent to the model`}
+              >
+                <b
+                  style={{ height: `${String(sentShare(sent[at] ?? 0, n))}%` }}
+                />
+              </i>
+            ))}
+          </div>
+        )}
         <div class="tail sub">
           {lanes === null
             ? props.lanes.failed
@@ -220,7 +234,14 @@ export function HostDay(props: {
                   <Link class="who" href={`/hosts/${String(source.id)}`}>
                     {source.name} <small>{plural(services, "service")}</small>
                   </Link>
-                  <Strip cells={cells} label={cellWords(source.name, cells)} />
+                  {reading ? (
+                    <span class="held-shape held-strip" aria-hidden="true" />
+                  ) : (
+                    <Strip
+                      cells={cells}
+                      label={cellWords(source.name, cells)}
+                    />
+                  )}
                   <div class="tail">
                     <State kind={kind}>{word}</State>
                   </div>

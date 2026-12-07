@@ -8,6 +8,7 @@ import {
   lastOutage,
   reachFrame,
   reachOf,
+  saysNothing,
   serviceShown,
   serviceState,
   sortServices,
@@ -333,6 +334,24 @@ describe("how a service's state is shown", () => {
       kind: null,
       word: "Logging",
     });
+  });
+
+  test("only plain logging is the filler a phone leaves out", () => {
+    const shown = (state: { word: string; look: "log" }, read: string) =>
+      saysNothing(serviceShown(state, quiet, false, read), read);
+    expect(shown(logging, "reading")).toBe(true);
+    expect(shown({ word: "Ignored", look: "log" }, "ignored")).toBe(false);
+    expect(shown({ word: "No logs", look: "log" }, "no_logs")).toBe(false);
+    expect(shown({ word: "Not read yet", look: "log" }, "not_read")).toBe(
+      false,
+    );
+    expect(shown(logging, "attention")).toBe(false);
+    expect(
+      saysNothing(
+        serviceShown({ word: "Updated today", look: "new" }, quiet, false),
+        "reading",
+      ),
+    ).toBe(false);
   });
 
   test("what needs the owner says so before what else is true", () => {

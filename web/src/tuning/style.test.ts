@@ -32,6 +32,12 @@ test("on a phone a suggestion's evidence goes under it", () => {
   expect(phone).toMatch(/\.tu-ev \{[^}]*border-left: 0;/);
 });
 
+test("a suggestion with nothing to stand beside it takes the card's width", () => {
+  expect(css).toMatch(
+    /\.tu-sugg\.tu-whole \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+  );
+});
+
 test("the dots and the week keep their colours under a forced palette", () => {
   expect(css).toMatch(/\.tu-dots \{[^}]*forced-color-adjust: none;/);
   expect(css).toMatch(/\.tu-week \{[^}]*forced-color-adjust: none;/);

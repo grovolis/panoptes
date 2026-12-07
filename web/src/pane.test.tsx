@@ -187,9 +187,25 @@ test("Close is a 44 px target on a touch screen", () => {
   );
 });
 
-test("the pane draws its own focus ring, inside its edge, and no page hides it", () => {
-  expect(css).toMatch(
-    /\.pane:focus-visible \{ outline: 2px solid var\(--focus\); outline-offset: -2px; \}/,
+test("the pane takes the focus without a ring of its own, and the first Tab from it lands on Close, which draws one", () => {
+  stubOver(true);
+  renderPane();
+  const pane = screen.getByRole("complementary", { name: "The chosen issue" });
+  expect(document.activeElement).toBe(pane);
+  // A container that holds the focus only so that the keyboard starts in it.
+  expect(css).toMatch(/\.pane:focus \{ outline: none; \}/);
+  expect(css.match(/\.pane:focus \{/g)).toHaveLength(1);
+  const tabbable = pane.querySelectorAll(
+    "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])",
   );
-  expect(css.match(/\.pane:focus-visible/g)).toHaveLength(1);
+  expect(tabbable[0]).toBe(screen.getByRole("button", { name: /Close/ }));
+  // Close keeps the ring every control draws.
+  expect(css).not.toMatch(/\.close[^{}]*\{[^}]*outline/);
+  expect(css).toMatch(/:focus-visible \{ outline: 2px solid var\(--focus\);/);
+});
+
+test("under a forced palette the pane keeps a ring inside its edge, where the colours would not otherwise say where the focus went", () => {
+  expect(withinMedia("(forced-colors: active)")).toMatch(
+    /\.pane:focus-visible \{ outline: 2px solid Highlight; outline-offset: -2px; \}/,
+  );
 });

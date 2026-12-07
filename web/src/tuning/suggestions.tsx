@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { ago, count } from "../format";
+import { ago, clock, count } from "../format";
 import { useToast } from "../toast";
 import { ErrorAlert, messageOf } from "../ui";
 import {
-  Evidence,
+  evidenceOf,
+  inTitle,
   type ProposedBy,
   scope,
   type Status,
@@ -60,7 +61,8 @@ function from(view: Suggestion): string {
     ? "From an assistant"
     : (FROM[view.kind] ?? "From Panoptes");
   const where = scope(view);
-  return where === null ? kind : `${kind}, ${where}`;
+  const said = `suggested ${clock(view.created_ms)}`;
+  return where === null ? `${kind}, ${said}` : `${kind}, ${where}, ${said}`;
 }
 
 function removes(view: Suggestion): boolean {
@@ -68,16 +70,17 @@ function removes(view: Suggestion): boolean {
   return view.kind === "stale_fact" || action === "remove";
 }
 
-// What accepting does, for the kinds this page knows. An assistant's
-// proposal says it in the hub's own sentence, which is shown as it is.
+// What accepting does, for the kinds this page knows. The hub's own sentence
+// says only why each was suggested, except for an assistant's proposal,
+// whose sentence says what accepting does and is shown as it is.
 function effect(view: Suggestion): string | null {
   const stream = view.stream?.name ?? "this stream";
   const pin = view.proposal?.pin;
   switch (view.kind) {
     case "quiet_hours":
-      return `Alerts from ${stream} in these hours wait until they end. ${STILL_ALERT}`;
+      return `Alerts from ${stream} in these hours wait until they end, and a problem not seen in their last quarter of an hour is resolved without one if its logs can be read then. ${STILL_ALERT}`;
     case "routine":
-      return "Panoptes expects each run. One that does not come is told in the digest, which you can change to an alert under Routines.";
+      return "Panoptes expects each run. One that does not come is told in the digest, which you can change to an alert under Routines, and one that runs far longer than usual is looked at like any other issue.";
     case "stale_rule":
       return "The rule is removed. What it ignored can raise issues again from the next read.";
     case "stale_fact":
@@ -105,15 +108,17 @@ function effect(view: Suggestion): string | null {
   return null;
 }
 
+// The words a suggestion would apply, unless its title already says them
+// whole. The issue an assistant would settle or mute is linked beside the
+// card instead.
 function quoted(view: Suggestion): string | null {
-  // What an assistant's proposal is about, in the words it will apply: a
-  // fact, a pattern, or the title of the issue it would settle or mute.
+  const said = applied(view);
+  return said === null || inTitle(view, said) ? null : said;
+}
+
+function applied(view: Suggestion): string | null {
   if (view.kind.startsWith("mcp_")) {
-    for (const said of [
-      view.proposal?.text,
-      view.proposal?.pattern,
-      view.proposal?.title,
-    ]) {
+    for (const said of [view.proposal?.text, view.proposal?.pattern]) {
       if (typeof said === "string" && said !== "") return said;
     }
     return null;
@@ -140,8 +145,9 @@ function ProposedLine(props: { by: ProposedBy | null; short?: boolean }) {
   );
 }
 
-// The open suggestions, each with what it was made from beside it, and
-// under them the ones decided in the last week.
+// The open suggestions, each with what it was made from beside it where that
+// adds to what the card says, and under them the ones decided in the last
+// week.
 export function Suggestions(props: {
   onChanged?: () => void;
   onCount?: (open: number) => void;
@@ -281,54 +287,60 @@ export function Suggestions(props: {
       )}
       {listing !== null && listing.open.length > 0 && (
         <ul class="tu-suggs">
-          {listing.open.map((view) => (
-            <li key={view.id} class="tu-sugg">
-              <div class="tu-txt">
-                <span class="tu-tag">{from(view)}</span>
-                <h2>{view.title}</h2>
-                {quoted(view) !== null && (
-                  <blockquote>“{quoted(view)}”</blockquote>
-                )}
-                <p>{view.why}</p>
-                {view.kind === "reflection" &&
-                  typeof view.proposal?.reason === "string" && (
-                    <p>The model’s reason: “{view.proposal.reason}”</p>
+          {listing.open.map((view) => {
+            const evidence = evidenceOf(view, rules);
+            return (
+              <li
+                key={view.id}
+                class={evidence === null ? "tu-sugg tu-whole" : "tu-sugg"}
+              >
+                <div class="tu-txt">
+                  <span class="tu-tag">{from(view)}</span>
+                  <h2>{view.title}</h2>
+                  {quoted(view) !== null && (
+                    <blockquote>“{quoted(view)}”</blockquote>
                   )}
-                {effect(view) !== null && (
-                  <p>
-                    <strong>If you accept.</strong> {effect(view)}
-                  </p>
-                )}
-                <ProposedLine by={view.proposed_by ?? null} />
-                <div class="tu-acts">
-                  <Act
-                    primary
-                    label={`Accept ${view.title}`}
-                    busy={busy}
-                    at={(el) => {
-                      if (el === null) accepts.current.delete(view.id);
-                      else accepts.current.set(view.id, el);
-                    }}
-                    onClick={() => {
-                      decide(view, "accept");
-                    }}
-                  >
-                    Accept
-                  </Act>
-                  <Act
-                    label={`Dismiss ${view.title}`}
-                    busy={busy}
-                    onClick={() => {
-                      decide(view, "dismiss");
-                    }}
-                  >
-                    Dismiss
-                  </Act>
+                  <p>{view.why}</p>
+                  {view.kind === "reflection" &&
+                    typeof view.proposal?.reason === "string" && (
+                      <p>The model’s reason: “{view.proposal.reason}”</p>
+                    )}
+                  {effect(view) !== null && (
+                    <p>
+                      <strong>If you accept.</strong> {effect(view)}
+                    </p>
+                  )}
+                  <ProposedLine by={view.proposed_by ?? null} />
+                  <div class="tu-acts">
+                    <Act
+                      primary
+                      label={`Accept ${view.title}`}
+                      busy={busy}
+                      at={(el) => {
+                        if (el === null) accepts.current.delete(view.id);
+                        else accepts.current.set(view.id, el);
+                      }}
+                      onClick={() => {
+                        decide(view, "accept");
+                      }}
+                    >
+                      Accept
+                    </Act>
+                    <Act
+                      label={`Dismiss ${view.title}`}
+                      busy={busy}
+                      onClick={() => {
+                        decide(view, "dismiss");
+                      }}
+                    >
+                      Dismiss
+                    </Act>
+                  </div>
                 </div>
-              </div>
-              <Evidence view={view} rules={rules} />
-            </li>
-          ))}
+                {evidence}
+              </li>
+            );
+          })}
         </ul>
       )}
       <ErrorAlert message={error} />

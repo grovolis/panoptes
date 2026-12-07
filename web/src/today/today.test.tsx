@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock, midnight } from "../format";
+import { forgetKept } from "../kept";
 import { navigate } from "../router";
 import css from "../style.css?raw";
 import {
@@ -390,6 +391,12 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
   return fetched;
 }
 
+// The page shown again in a session of its own, which has kept nothing.
+function anew() {
+  cleanup();
+  forgetKept();
+}
+
 // The page's own part of the frame.
 function page(): HTMLElement {
   const found = document.querySelector<HTMLElement>(".today");
@@ -433,7 +440,15 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub.");
+  // Said once, for a screen reader; the eye sees the page's shapes held.
+  expect(within(page()).getByRole("status")).toHaveTextContent(
+    "Reading the hub.",
+  );
+  expect(within(page()).getByRole("status")).toHaveClass("sr");
+  expect(page().querySelector(".head .lede .held")).not.toBeNull();
+  expect(
+    page().querySelectorAll(".held:not(.head .held)").length,
+  ).toBeGreaterThan(1);
   expect(screen.queryByText(/Nothing needs you\./)).toBeNull();
   expect(document.title).toBe("Today · Panoptes");
   // Nothing is read beside a dashboard that has not answered.
@@ -441,6 +456,70 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     within(page()).getByRole("link", { name: "Earlier digests" }),
   ).toHaveAttribute("href", "/digests");
+});
+
+test("opened again, Today draws its last answer at once while it reads afresh", async () => {
+  open(dashboard());
+  await screen.findByText("Nothing needs you.");
+  expect(
+    await screen.findByText(/Nothing has had to be handled/),
+  ).toBeInTheDocument();
+  cleanup();
+
+  open([{ hang: true }], {
+    "GET /api/handled": { hang: true },
+    "GET /api/sources/lanes": { hang: true },
+  });
+  expect(await screen.findByText("Nothing needs you.")).toBeInTheDocument();
+  expect(screen.getByText(/Nothing has had to be handled/)).toBeInTheDocument();
+  expect(screen.queryByText("Reading the hub.")).toBeNull();
+});
+
+test("a refresh that fails keeps the last answer and says it is out of date", async () => {
+  open(dashboard());
+  await screen.findByText("Nothing needs you.");
+  cleanup();
+
+  open([{ status: 500, body: { detail: "The database is busy." } }]);
+  expect(await screen.findByText(/could not be refreshed/)).toHaveTextContent(
+    "The database is busy.",
+  );
+  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("what is read beside the verdict holds its place with still shapes until it lands", async () => {
+  const hang = { hang: true };
+  open(dashboard(), {
+    "GET /api/handled": hang,
+    "GET /api/sources/lanes": hang,
+    "GET /api/issues/trouble": hang,
+    "GET /api/timeline": hang,
+    "GET /api/changes": hang,
+    [ONGOING]: hang,
+  });
+  await screen.findByText("Nothing needs you.");
+  for (const name of [
+    /^Handled/,
+    /^Changed in the last 24 hours/,
+    "Carrying on as usual",
+  ]) {
+    const block = region(name);
+    expect(block.querySelector(".held"), String(name)).not.toBeNull();
+    expect(within(block).getByRole("status")).toHaveClass("sr");
+  }
+  // The strips are held, not drawn empty, which would read as a quiet day.
+  const day = page().querySelector<HTMLElement>(".day");
+  expect(day?.querySelector(".cellstrip")).toBeNull();
+  expect(day?.querySelectorAll(".held-strip")).toHaveLength(1);
+  expect(day).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByText("Reading what was handled.")).toHaveClass("sr");
+});
+
+test("the month's spend holds its place in the day's cost until it is read", async () => {
+  open(dashboard(), { "GET /api/settings/spend": { hang: true } });
+  await screen.findByText("Nothing needs you.");
+  expect(page().querySelector(".sieve .cost .held-month")).not.toBeNull();
 });
 
 test("each verdict state shows its sentence as the heading, with Today as the tab's name", async () => {
@@ -520,8 +599,75 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
       screen.queryByText(/could not be refreshed|more than two intervals/),
     ).toBeNull();
     expect(deletedClassesIn()).toEqual([]);
-    cleanup();
+    anew();
   }
+});
+
+test("the hosts' 24 hours come before what was done with the day's lines, whatever the day", async () => {
+  const days: [Body, Body[], string][] = [
+    [{ state: "quiet" }, [], "Nothing needs you."],
+    [
+      { state: "attention", needs: 1, things: 1 },
+      [need()],
+      "One thing needs you.",
+    ],
+    [
+      {
+        state: "learning",
+        learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
+      },
+      [],
+      "Learning what normal looks like.",
+    ],
+    [
+      { state: "reading", last_run_ms: null, next_run_ms: null },
+      [],
+      "Reading your hosts.",
+    ],
+  ];
+  for (const [verdict, needs, sentence] of days) {
+    open(dashboard({ verdict, needs }));
+    await screen.findByRole("heading", { level: 1, name: sentence });
+    const hosts = region("The last 24 hours, host by host");
+    const lines = region("What Panoptes did with today's lines");
+    expect(
+      hosts.compareDocumentPosition(lines) & Node.DOCUMENT_POSITION_FOLLOWING,
+      sentence,
+    ).toBeTruthy();
+    anew();
+  }
+});
+
+test("the funnel is a slim band, whose aside explains the widths only where they are drawn", async () => {
+  // Figures a size down from the headings', so the block reads as a band.
+  expect(css).toMatch(/\.today \.sieve \.part b \{[^}]*font-size: 20px;/);
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  expect(
+    region("What Panoptes did with today's lines").querySelector(
+      ".heading > .sub",
+    ),
+  ).toHaveTextContent(
+    /^Since midnight\. Widths are drawn on a compressed scale\.$/,
+  );
+  anew();
+
+  // On a phone the drawing gives way to its figures, so there are no widths.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 820px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  const day = region("What Panoptes did with today's lines");
+  expect(within(day).getByText("Since midnight.")).toBeVisible();
+  expect(within(day).queryByText(/compressed scale/)).toBeNull();
+  vi.unstubAllGlobals();
 });
 
 test("the sidebar counts down to the next read the dashboard gave", async () => {
@@ -794,7 +940,7 @@ test("no heartbeat note while the heartbeat answers or is not set", async () => 
   await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
   expect(document.querySelector(".notes")).toBeNull();
-  cleanup();
+  anew();
   open(dashboard({ heartbeat: { configured: false, ok: false } }));
   await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
@@ -847,7 +993,7 @@ test("the learning note shows while something needs attention", async () => {
   expect(
     within(note).getByRole("link", { name: "What learning does" }),
   ).toHaveAttribute("href", "/tuning/learning");
-  cleanup();
+  anew();
   open(dashboard());
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(screen.queryByText(/^Learning until/)).toBeNull();
@@ -936,8 +1082,11 @@ test("a quiet day says what carries on and shows what was handled where the need
   expect(links[1]).toHaveTextContent(
     "Home Assistant Core updated123 issues began and stopped with it. No alert.",
   );
-  // It leads the page, before the day's lines.
+  // It leads the page, before the hosts' 24 hours and then the day's lines.
   expect(today.nextElementSibling).toBe(
+    region("The last 24 hours, host by host"),
+  );
+  expect(today.nextElementSibling?.nextElementSibling).toBe(
     region("What Panoptes did with today's lines"),
   );
   expect(screen.queryByRole("region", { name: "What needs you" })).toBeNull();
@@ -1006,7 +1155,7 @@ test("a day on which nothing was handled says so, and one whose list cannot be r
       await screen.findByRole("region", { name: /^Handled/ }),
     ).findByText(/Nothing has had to be handled in the last 24 hours/),
   ).toBeVisible();
-  cleanup();
+  anew();
   open(dashboard(), { "GET /api/handled": { status: 500 } });
   expect(
     await within(
@@ -1395,7 +1544,7 @@ test("the month is told in tokens under a token cap, and without a cap says so w
   expect(foot()?.querySelector<HTMLElement>(".gauge i")?.style.width).toBe(
     "48%",
   );
-  cleanup();
+  anew();
   open(dashboard({ pipeline: { model_cost_known: false } }), {
     "GET /api/settings/spend": spend({ cap_usd: null, spent_known: false }),
   });
@@ -1429,7 +1578,7 @@ test("without a model the day says so in place of what left the network", async 
     within(line).getByRole("link", { name: "Model providers" }),
   ).toHaveAttribute("href", "/settings/model");
   expect(within(day).queryByText(/left your network today/)).toBeNull();
-  cleanup();
+  anew();
   open(dashboard({ pipeline: { triaged: 0 } }));
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(
@@ -1739,19 +1888,19 @@ test("with no earlier look the list is of the last 24 hours, the first ten until
   fireEvent.click(within(list).getByRole("button", { name: "Show 3 more" }));
   expect(within(list).getAllByRole("listitem")).toHaveLength(13);
   expect(within(list).queryByText(/ERROR older/)).toBeNull();
-  cleanup();
+  anew();
   open(dashboard());
   expect(
     await screen.findByText("Nothing has changed in the last 24 hours."),
   ).toBeVisible();
-  cleanup();
+  anew();
   open(dashboard(), {
     "POST /api/issues/looked": { body: { since_ms: Date.now() - H } },
   });
   expect(
     await screen.findByText("Nothing has changed since you last looked."),
   ).toBeVisible();
-  cleanup();
+  anew();
   // A look the hub could not note still lists the day.
   open(dashboard(), {
     "POST /api/issues/looked": { status: 500 },
@@ -1825,7 +1974,7 @@ test("the known problems that carry on are listed with now against usual, at mos
   expect(strip).toHaveAccessibleName("It held in 4 hours of the last 24");
   expect(strip).toHaveClass("cellstrip", "thin");
   expect(strip.querySelectorAll(".v2")).toHaveLength(4);
-  cleanup();
+  anew();
   open(dashboard());
   expect(
     await screen.findByText("No known problem is going on."),
@@ -1905,7 +2054,7 @@ test("a suggestion dismissed that cannot come back has no Undo, a refusal is sai
   press("Dismiss");
   await screen.findByText("Dismissed.");
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
-  cleanup();
+  anew();
   open(dashboard());
   await screen.findByRole("region", { name: "Carrying on as usual" });
   expect(

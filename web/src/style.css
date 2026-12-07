@@ -73,47 +73,57 @@
     U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* One token set, light by default, dark when the system asks for it; there is
-   no switch. The contrast floors are checked in tokens.test.ts. Colour says
-   what a thing asks of the owner: amber that it needs them, red that it is
-   serious or out of reach, and everything else is ink. */
+/* Graphite: neutral grounds and a grey ramp, so that colour says only what a
+   thing asks of the owner: amber that it needs them, red that it is serious
+   or out of reach, green that it is well, and everything else is ink. Each
+   colour is written once, as its light and dark pair, and the root's colour
+   scheme picks the side: the system's, unless the owner chose one in this
+   browser (Settings, Appearance), which theme.js marks on the root before the
+   first paint. The contrast floors are checked in tokens.test.ts. */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --bg-side: #f3f4f7;
-  --bg-sunk: #f6f7f9;
-  --bg-raise: #ffffff;
-  --line: #e3e6eb;
-  --line-2: #cfd4dc;
+  --bg: light-dark(#ffffff, #0f0f10);
+  --bg-side: light-dark(#f5f5f6, #0a0a0b);
+  --bg-sunk: light-dark(#f7f7f8, #161617);
+  --bg-raise: light-dark(#ffffff, #1a1a1c);
+  --line: light-dark(#e6e6e8, #262628);
+  --line-2: light-dark(#d2d2d6, #38383b);
   /* A field's edge, which has to be told at 3:1 from every ground a field
      sits on, in both themes. */
-  --rim: #858e9d;
-  --ink: #0f1728;
-  --ink-2: #414b5c;
-  --ink-3: #647084;
-  --amber: #f5a524;
-  --amber-ink: #8a4b00;
-  --amber-wash: #fff3d9;
+  --rim: light-dark(#8a8a90, #6a6a70);
+  --ink: light-dark(#111113, #ededee);
+  --ink-2: light-dark(#45454a, #b9b9bd);
+  --ink-3: light-dark(#6a6a71, #8f8f95);
+  --amber: light-dark(#f5a524, #f5a524);
+  --amber-ink: light-dark(#8a4b00, #ffc56e);
+  --amber-wash: light-dark(#fff3d9, #33260b);
   /* Words set on the amber itself, as a count is. */
-  --amber-on: #2b1a00;
-  --red: #c4281c;
-  --red-wash: #fdecea;
-  --green: #17724a;
-  --green-wash: #e6f4ec;
-  /* The data ramp, from nothing to the most. */
-  --d0: #eef1f5;
-  --d1: #d5deeb;
-  --d2: #a9bbd6;
-  --d3: #7089b3;
-  --d4: #3c5688;
-  --d5: #1b2f57;
-  --focus: #2b5fd9;
-  --select: #e4ebfa;
-  --shadow: 0 1px 2px rgba(15, 23, 40, 0.06), 0 8px 24px rgba(15, 23, 40, 0.08);
+  --amber-on: light-dark(#2b1a00, #2b1a00);
+  --red: light-dark(#c4281c, #ff6f61);
+  --red-wash: light-dark(#fdecea, #3a1614);
+  --green: light-dark(#17724a, #55c794);
+  --green-wash: light-dark(#e6f4ec, #10291e);
+  /* The data ramp, from nothing to the most, in greys. */
+  --d0: light-dark(#f0f0f2, #1b1b1d);
+  --d1: light-dark(#dcdce0, #2c2c2f);
+  --d2: light-dark(#b9b9c0, #45454a);
+  --d3: light-dark(#84848c, #77777e);
+  --d4: light-dark(#4d4d54, #a9a9b0);
+  --d5: light-dark(#1f1f23, #dcdce0);
+  /* The one blue, since a focus ring must not be mistaken for data. */
+  --focus: light-dark(#2b5fd9, #7aa2ff);
+  --select: light-dark(#ececf0, #26262a);
+  /* Neutral black, as the grounds are. The deep shadow's lower layer is
+     taller in the dark, so each theme's layer is drawn in both and clear in
+     the other. */
+  --shadow:
+    0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4)),
+    0 8px 24px light-dark(rgba(0, 0, 0, 0.08), transparent),
+    0 12px 32px light-dark(transparent, rgba(0, 0, 0, 0.45));
   /* The lift of the chosen one of a set: the current page, a pressed choice. */
-  --shadow-low: 0 1px 2px rgba(15, 23, 40, 0.06);
+  --shadow-low: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4));
   /* What dims the page behind the box that jumps. */
-  --veil: rgba(10, 14, 22, 0.35);
+  --veil: light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55));
 
   --sans: "Red Hat Text", system-ui, sans-serif;
   --display: "Red Hat Display", "Red Hat Text", system-ui, sans-serif;
@@ -123,38 +133,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e1219;
-    --bg-side: #0a0d13;
-    --bg-sunk: #131924;
-    --bg-raise: #161c28;
-    --line: #222a38;
-    --line-2: #323c4e;
-    --rim: #5e687a;
-    --ink: #e9edf3;
-    --ink-2: #b3bdcc;
-    --ink-3: #8a96a9;
-    --amber: #f5a524;
-    --amber-ink: #ffc56e;
-    --amber-wash: #33260b;
-    --amber-on: #2b1a00;
-    --red: #ff6f61;
-    --red-wash: #3a1614;
-    --green: #55c794;
-    --green-wash: #10291e;
-    --d0: #171e2a;
-    --d1: #22304a;
-    --d2: #33496f;
-    --d3: #5271a6;
-    --d4: #86a3d6;
-    --d5: #c3d4f2;
-    --focus: #7aa2ff;
-    --select: #1c2843;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
-    --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --veil: rgba(0, 0, 0, 0.55);
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 /* What every page stands on. Type is set longhand throughout, since the font
@@ -227,6 +211,45 @@ pre,
 
 .icon {
   flex: none;
+}
+
+/* What a block shows until its first answer lands: still shapes on the
+   lightest of the data ramp, at about the height the block will have, so that
+   nothing under it moves when the answer comes. They never shimmer: motion
+   here follows only what happened. A line is as tall as a line of text with
+   its leading; a row as one of a list. */
+.held {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.held-shape {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--d0);
+}
+
+.held-row {
+  gap: 12px;
+}
+
+.held-row .held-shape {
+  height: 28px;
+}
+
+/* Lines end raggedly, as sentences do; the status words come first. */
+.held-line .held-shape:nth-child(3n + 2) {
+  width: 92%;
+}
+
+.held-line .held-shape:nth-child(3n) {
+  width: 78%;
+}
+
+.held-line .held-shape:last-child:not(:nth-child(2)) {
+  width: 54%;
 }
 
 /* The brand: the mark and the word. */
@@ -830,6 +853,12 @@ a.btn.quiet:hover {
     color: HighlightText;
   }
 
+  /* A held block's shapes are only ground, which a forced palette clears. */
+  .held-shape {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
   /* Off is told by its ground, which a forced palette flattens. */
   .btn[aria-disabled="true"] {
     border-style: dashed;
@@ -1115,6 +1144,8 @@ a.btn.quiet:hover {
   gap: 16px;
   width: 100%;
   max-width: 1320px;
+  /* Centred in the room beside the sidebar in a window wider than this. */
+  margin: 0 auto;
   padding: 28px 36px 64px;
 }
 
@@ -1146,6 +1177,10 @@ a.btn.quiet:hover {
 }
 
 .tabbar {
+  display: none;
+}
+
+.masthead {
   display: none;
 }
 
@@ -1454,13 +1489,39 @@ svg.bars .mk-text {
   cursor: default;
 }
 
-/* Tabs: the parts of a page, each its own address, with a count. */
+/* Tabs: the parts of a page, each its own address, with a count. A row too
+   wide for its room scrolls within itself, without a bar drawn, and fades at
+   the edge where it goes on. */
 .tabs {
   display: flex;
   gap: 4px;
+  min-width: 0;
   margin-bottom: 4px;
   overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--line-2);
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs[data-more="after"] {
+  mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="before"] {
+  mask-image: linear-gradient(to left, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="both"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 32px,
+    black calc(100% - 32px),
+    transparent
+  );
 }
 
 .tabs a {
@@ -1493,11 +1554,11 @@ svg.bars .mk-text {
 }
 
 /* The pane takes the focus when it opens over the page, so that the keyboard
-   starts in it. Its ring is drawn inside its edge, where the window does not
-   cut it off. */
-.pane:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+   starts in it. It is a container, not a control, and draws no ring: on a
+   phone one looked like a stray border. The first Tab lands on Close, which
+   draws its own. */
+.pane:focus {
+  outline: none;
 }
 
 .pane > header.top {
@@ -1701,12 +1762,104 @@ svg.bars .mk-text {
     min-height: 40px;
   }
 
+  /* The top bar's row is its own height and the page takes the rest. */
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
     display: none;
+  }
+
+  /* The mark, when the hub reads next, and Jump, held at the top. Under the
+     pane laid over the screen, the box that jumps and a toast. */
+  .masthead {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: calc(48px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-right: 4px;
+    padding-left: 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-side);
+  }
+
+  .masthead .brand {
+    flex: none;
+    gap: 9px;
+    font-family: var(--display);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.01em;
+  }
+
+  .masthead .brand:hover {
+    text-decoration: none;
+  }
+
+  .masthead .brand-mark {
+    width: 24px;
+    height: auto;
+  }
+
+  .masthead .brand .disc {
+    fill: currentColor;
+  }
+
+  .masthead .brand.needs .disc {
+    fill: var(--amber);
+  }
+
+  /* The words, then the ring, on one line at the bar's right. */
+  .masthead .next-read {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .masthead .next-read svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+
+  .masthead .next-read b {
+    color: var(--ink-2);
+    font-weight: 550;
+  }
+
+  .masthead-jump {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+
+  .masthead-jump:hover {
+    color: var(--ink);
+  }
+
+  .masthead-jump .icon {
+    width: 18px;
+    height: 18px;
   }
 
   /* Room for the bar under whatever the page ends with. */
@@ -1785,6 +1938,19 @@ svg.bars .mk-text {
   }
 }
 
+/* The narrowest phones: the countdown's words give way and the ring says it,
+   the words kept for a screen reader. How often the hub reads, which has no
+   ring, is short enough to stay. */
+@media (max-width: 359px) {
+  .masthead .next-read:not(.idle) b {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* On a touch screen each of the frame's controls is a 44 px target. */
 @media (pointer: coarse) {
   .nav a,
@@ -1819,8 +1985,15 @@ svg.bars .mk-text {
     stroke: CanvasText;
   }
 
-  .sidebar .brand.needs .disc {
+  .sidebar .brand.needs .disc,
+  .masthead .brand.needs .disc {
     fill: currentColor;
+  }
+
+  /* A forced palette may draw no other sign of where the focus went. */
+  .pane:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   /* Its ground is the ink, which a forced palette takes away. */
@@ -1853,9 +2026,18 @@ svg.bars .mk-text {
 
 .today .lede {
   max-width: 76ch;
+  min-height: 44px;
   margin-top: 8px;
   color: var(--ink-2);
   font-size: 15px;
+}
+
+/* Held, the lede's two lines stand where its words will. */
+.today .lede .held {
+  /* The head's column is as wide as its words, which are not there yet. */
+  width: min(600px, 60vw);
+  padding-top: 4px;
+  gap: 10px;
 }
 
 .today .tools {
@@ -2105,10 +2287,10 @@ svg.bars .mk-text {
   margin-left: auto;
 }
 
-/* The day's lines narrowing to its alerts: the drawing, the six stages under
-   it, and what the day cost. */
+/* The day's lines narrowing to its alerts: the drawing as a ribbon, the six
+   stages under it, and what the day cost. */
 .today .sieve {
-  padding: 20px 22px 18px;
+  padding: 16px 22px 18px;
   border: 1px solid var(--line);
   border-radius: 12px;
 }
@@ -2140,7 +2322,7 @@ svg.bars .mk-text {
 .today .sieve .parts {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  margin-top: 4px;
+  margin-top: 10px;
 }
 
 .today .sieve .part {
@@ -2156,7 +2338,7 @@ svg.bars .mk-text {
 .today .sieve .part b {
   display: block;
   font-family: var(--display);
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 650;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -2190,6 +2372,12 @@ svg.bars .mk-text {
   border-top: 1px solid var(--line);
   color: var(--ink-2);
   font-size: 13px;
+}
+
+.today .sieve .cost .held-month {
+  width: 240px;
+  height: 12px;
+  align-self: center;
 }
 
 .today .sieve .cost b {
@@ -2258,6 +2446,21 @@ svg.bars .mk-text {
   left: 0;
   border-radius: 1px 1px 0 0;
   background: var(--d4);
+}
+
+/* While the hosts' day is read, a strip and the lines' bars are held at
+   their height rather than drawn empty, which would read as a quiet day. */
+.today .day .held-strip {
+  height: 20px;
+}
+
+.today .day .held-vol {
+  height: 44px;
+}
+
+.today .held-sieve .held-shape {
+  height: 216px;
+  border-radius: 12px;
 }
 
 .today .day .network {
@@ -3009,6 +3212,17 @@ button.iss-chip[aria-disabled="true"] {
   }
 }
 
+/* The table's rows held while the first read is out, each about a row's
+   height. */
+.iss-held {
+  gap: 19px;
+  padding: 10px 10px 0;
+}
+
+.iss-held .held-shape {
+  height: 40px;
+}
+
 .iss-empty {
   padding: 40px 28px;
   color: var(--ink-3);
@@ -3071,9 +3285,16 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 12px;
 }
 
-/* Beside the list with nothing chosen, the pane says what it is for. */
-.pane.iss-none {
-  border-left: 1px solid var(--line);
+/* With nothing chosen the list is a plain page's column, centred in the
+   room as a plain page is, and the pane takes its share once a row opens. */
+.page.split.issues.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page.split.issues.alone > .list {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
 }
 
 /* The pane of one issue. */
@@ -3657,10 +3878,6 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 @media (max-width: 1180px) {
-  .pane.iss-none {
-    display: none;
-  }
-
   .iss-scroll {
     overflow-x: auto;
   }
@@ -3693,14 +3910,22 @@ button.iss-chip[aria-disabled="true"] {
     width: 100%;
   }
 
-  .issues .iss-wide {
-    display: none;
-  }
-
   .issues th,
   .issues td {
     padding-right: 6px;
     padding-left: 6px;
+  }
+
+  /* A phone's row: the name takes what the day's strip leaves it. */
+  .issues td.iss-strip {
+    width: 92px;
+    min-width: 92px;
+  }
+
+  .issues .iss-st {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
   }
 
   .iss-btn {
@@ -3966,6 +4191,16 @@ button.iss-chip[aria-disabled="true"] {
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+/* The hosts' rows held while the list is read. */
+.hs-held {
+  flex: 1;
+  gap: 6px;
+}
+
+.hs-held .held-shape {
+  height: 26px;
 }
 
 .hs-state .hs-note {
@@ -4632,14 +4867,55 @@ button.iss-chip[aria-disabled="true"] {
   background: var(--bg);
 }
 
-@media (max-width: 1180px) {
-  .hs-none {
-    display: none;
-  }
+/* With nothing chosen the list is a plain page's column, centred in the
+   room as a plain page is, and the pane takes its share once a row opens. */
+.page.split.hs.alone {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-/* A phone: the matrix keeps a row's name and its state, and the strips are
-   in the pane a row opens. */
+.page.split.hs.alone > .list {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+/* A phone: the matrix is a name with what it says under it, and the strip
+   at the right; the headings, there for a screen reader, keep the columns'
+   widths and take no room. */
+.hs-matrix .hs-srhead th {
+  height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hs-matrix.hs-phone .hs-strip {
+  width: 136px;
+}
+
+/* Under the name and set in to it: past the fold on a host's row, as far as
+   the name on a service's. */
+.hs-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding-left: 28px;
+  line-height: 20px;
+}
+
+.hs-open {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.hs-matrix.hs-phone tr:has(.hs-line) > td:first-child .hs-first {
+  margin-bottom: 2px;
+}
+
 @media (max-width: 820px) {
   .hs-head {
     flex-direction: column;
@@ -4652,12 +4928,7 @@ button.iss-chip[aria-disabled="true"] {
     max-width: none;
   }
 
-  .hs-wide,
-  .hs-more {
-    display: none;
-  }
-
-  .hs-svc .hs-first {
+  .hs-svc :is(.hs-first, .hs-line) {
     padding-left: 20px;
   }
 
@@ -4691,6 +4962,14 @@ button.iss-chip[aria-disabled="true"] {
     width: 44px;
     height: 44px;
     margin: 0 -13px;
+  }
+
+  /* Under a name that is itself a 44 px target, the count reaches as far
+     without making the row taller. */
+  .hs-open {
+    display: inline-block;
+    padding: 12px 0;
+    margin: -12px 0;
   }
 
   .hs-num a,
@@ -5160,6 +5439,24 @@ button.iss-chip[aria-disabled="true"] {
   white-space: pre-wrap;
 }
 
+/* A run folded into one row: its newest line, then how many and when. */
+.logs-run > button {
+  grid-template-columns: 70px 62px minmax(0, 1fr) auto;
+}
+
+.logline .count {
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* An opened run's lines, set in under the row that folds them. */
+.logline.in-run > button {
+  padding-left: 16px;
+}
+
 .logline .made {
   overflow: hidden;
   color: var(--ink-3);
@@ -5443,6 +5740,14 @@ button.iss-chip[aria-disabled="true"] {
     grid-template-columns: 62px minmax(0, 1fr);
   }
 
+  .logs-run > button {
+    grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .logline .count {
+    grid-column: 2;
+  }
+
   .logs-detail {
     padding-left: 0;
   }
@@ -5584,6 +5889,11 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 .tu-note {
+  margin: 8px 0;
+}
+
+/* A tab's rows held while its first read is out. */
+.tu-held {
   margin: 8px 0;
 }
 
@@ -5877,6 +6187,11 @@ button.iss-chip[aria-disabled="true"] {
 
 .tu-sugg + .tu-sugg {
   margin-top: 12px;
+}
+
+/* What the card says is all there is, so it takes the width. */
+.tu-sugg.tu-whole {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .tu-txt {
@@ -6918,6 +7233,16 @@ label.set-check,
   gap: 4px 16px;
   padding: 10px 0;
   border-top: 1px solid var(--line);
+}
+
+/* The checks held while they are read, each about a check's height. */
+.set-held {
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.set-held .held-shape {
+  height: 26px;
 }
 
 .set-doctor > li:first-child {

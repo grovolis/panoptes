@@ -17,9 +17,6 @@ from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
 from seed import DAY, MIN, H, Seed
 
-STILL_ALERT = (
-    "Crashes, running out of memory, failing health checks and losing contact will still alert."
-)
 STALE = (
     "What this was based on has changed since it was suggested, so the pin has been left as it is."
 )
@@ -172,10 +169,7 @@ async def test_three_quieted_alerts_suggest_the_digest(
     }
     assert only.strength == 3
     assert only.title == "Send the log issues of app to the digest only"
-    assert (
-        only.why
-        == f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
-    )
+    assert only.why == "3 alerts in 30 days; after 3 of them you muted or ignored the issue."
 
 
 async def test_the_tally_counts_only_what_falls_in_the_window_it_is_given(
@@ -203,7 +197,7 @@ async def test_the_share_is_at_least_80_percent(engine: AsyncEngine, seed: Seed,
     await alerted(seed, source, short, "short left 2")
     [only] = await proposed(engine, now)
     assert only.stream_id == enough
-    assert only.why == f"5 alerts in 30 days; after 4 of them you muted the issue. {STILL_ALERT}"
+    assert only.why == "5 alerts in 30 days; after 4 of them you muted the issue."
 
 
 async def test_two_alerts_are_not_enough(engine: AsyncEngine, seed: Seed, now: int) -> None:
@@ -237,7 +231,7 @@ async def test_one_mute_after_three_alerts_is_said_truthfully(
     await event(seed, issue, "muted", now - 4 * DAY, by="owner")
     [only] = await proposed(engine, now)
     assert (only.evidence["alerts"], only.evidence["muted"]) == (3, 3)
-    assert only.why == f"3 alerts in 30 days; after 3 of them you muted the issue. {STILL_ALERT}"
+    assert only.why == "3 alerts in 30 days; after 3 of them you muted the issue."
 
 
 async def test_hard_rules_and_observations_are_not_counted(
@@ -340,8 +334,7 @@ async def test_a_pin_lower_counts_and_is_named(engine: AsyncEngine, seed: Seed, 
         "lowered": 2,
     }
     assert only.why == (
-        "4 alerts in 30 days; after 4 of them you muted, ignored or lowered the pin of the issue. "
-        f"{STILL_ALERT}"
+        "4 alerts in 30 days; after 4 of them you muted, ignored or lowered the pin of the issue."
     )
 
 

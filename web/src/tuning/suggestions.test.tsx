@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
+import { clock } from "../format";
 import { deletedClassesIn, type Reply } from "../test-helpers";
 import { HOUR, openAt, toast } from "./test-kit";
 
@@ -84,7 +85,7 @@ test("lists open suggestions with where each came from, why, and its two buttons
       name: "Dismiss Ignore WARN cache miss on app",
     }),
   ).toBeVisible();
-  expect(first).toHaveTextContent(/Suggested \d\d:\d\d\./);
+  expect(first).toHaveTextContent(/, suggested \d\d:\d\d/);
   expect(deletedClassesIn()).toEqual([]);
 });
 
@@ -365,6 +366,150 @@ test("a fact card with a stray reason shows no model's reason", async () => {
   expect(screen.queryByText(/The model’s reason/)).toBeNull();
 });
 
+test("a fact from the owner's reasons says each thing once and takes the card's width", async () => {
+  const created = Date.now() - HOUR;
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "fact",
+          title: "Remember a fact about backup",
+          why: "Suggested by the model from 14 reasons you gave on nas when you resolved, muted or ignored an issue.",
+          proposal: {
+            text: "Backups run nightly.",
+            source_id: 1,
+            stream_id: 11,
+          },
+          evidence: { event_ids: [1, 2, 3] },
+          created_ms: created,
+          stream: { id: 11, name: "backup" },
+        }),
+      ],
+    }),
+  });
+  const shown = await card("Remember a fact about backup");
+  // Where it is from, the scope and when, in the card's tag.
+  expect(shown).toHaveTextContent(
+    `From your reasons, backup on nas, suggested ${clock(created)}`,
+  );
+  const text = shown.textContent;
+  for (const once of [
+    "resolved, muted or ignored",
+    "Triage is given",
+    "triage can be told",
+    "It would be about",
+    "Suggested",
+  ]) {
+    expect(text.split(once).length - 1).toBeLessThanOrEqual(1);
+  }
+  expect(text).toContain("14 reasons");
+  expect(
+    within(shown).getByText("If you accept.").closest("p"),
+  ).toHaveTextContent(
+    "Triage is given this fact with every problem it assesses on backup on nas.",
+  );
+  // Nothing is left to stand beside it.
+  expect(shown.querySelector(".tu-ev")).toBeNull();
+  expect(shown).toHaveClass("tu-whole");
+});
+
+test("a card keeps its side column for figures the text does not give", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "calibration",
+          title: "Send the log issues of app to the digest only",
+          why: "6 alerts in 30 days; after 5 of them you muted or ignored the issue.",
+          proposal: { pin: "digest" },
+          evidence: { alerts: 6, muted: 4, ignored: 1 },
+        }),
+      ],
+    }),
+  });
+  const shown = await card("Send the log issues of app to the digest only");
+  expect(shown.querySelector(".tu-ev figure")).not.toBeNull();
+  expect(shown).not.toHaveClass("tu-whole");
+});
+
+test("a text its title already quotes whole is not quoted again", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "stale_fact",
+          title: "Forget “Runs on the old disk.”",
+          proposal: {
+            delete_facts: [4],
+            texts: { 4: "Runs on the old disk." },
+          },
+        }),
+        suggestion({
+          id: 2,
+          kind: "reflection",
+          title: "Forget “Restarts nightly.”",
+          proposal: { action: "remove", text: "Restarts nightly." },
+        }),
+        suggestion({
+          id: 3,
+          kind: "upgrade",
+          title: "Forget “Answers on port 80.”",
+          proposal: { action: "remove", text: "Answers on port 80." },
+        }),
+      ],
+    }),
+    "GET /api/ignore-rules": { body: { rules: [] } },
+  });
+  for (const [title, said] of [
+    ["Forget “Runs on the old disk.”", "Runs on the old disk."],
+    ["Forget “Restarts nightly.”", "Restarts nightly."],
+    ["Forget “Answers on port 80.”", "Answers on port 80."],
+  ] as const) {
+    const shown = await card(title);
+    expect(shown.querySelector("blockquote")).toBeNull();
+    expect(shown.textContent.split(said).length - 1).toBe(1);
+  }
+});
+
+test("words that only happen to occur in a title are still quoted", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        // An assistant's pattern is what accepting applies: the owner reads
+        // it whole, whatever the title's own words are.
+        suggestion({
+          kind: "mcp_ignore_rule",
+          title: "Ignore lines matching a pattern on redis on web-1",
+          proposal: { pattern: "on" },
+          proposed_by: { name: "Laptop", reason: null },
+        }),
+        suggestion({
+          id: 2,
+          kind: "mcp_fact",
+          title: "Remember a fact about redis",
+          proposal: { text: "Remember a fact about redis" },
+          proposed_by: { name: "Laptop", reason: null },
+        }),
+        suggestion({
+          id: 3,
+          kind: "fact",
+          title: "Remember a fact about app",
+          proposal: { text: "app" },
+        }),
+      ],
+    }),
+    "GET /api/ignore-rules": { body: { rules: [] } },
+  });
+  for (const [title, said] of [
+    ["Ignore lines matching a pattern on redis on web-1", "on"],
+    ["Remember a fact about redis", "Remember a fact about redis"],
+    ["Remember a fact about app", "app"],
+  ] as const) {
+    const shown = await card(title);
+    expect(shown.querySelector("blockquote")?.textContent).toBe(`“${said}”`);
+  }
+});
+
 test("says what accepting will do, for the kinds it knows", async () => {
   open({
     "GET /api/suggestions": listing({
@@ -420,7 +565,7 @@ test("says what accepting will do, for the kinds it knows", async () => {
   const effects: [string, string | null][] = [
     [
       "Quiet hours for app, every day 02:55–03:10",
-      "If you accept. Alerts from app in these hours wait until they end. Crashes, running out of memory, failing health checks and losing contact still alert at once.",
+      "If you accept. Alerts from app in these hours wait until they end, and a problem not seen in their last quarter of an hour is resolved without one if its logs can be read then. Crashes, running out of memory, failing health checks and losing contact still alert at once.",
     ],
     [
       "Send the log issues of app to the digest only",
@@ -432,7 +577,7 @@ test("says what accepting will do, for the kinds it knows", async () => {
     ],
     [
       "Learn Backup as a routine, every evening at about 19:10",
-      "If you accept. Panoptes expects each run. One that does not come is told in the digest, which you can change to an alert under Routines.",
+      "If you accept. Panoptes expects each run. One that does not come is told in the digest, which you can change to an alert under Routines, and one that runs far longer than usual is looked at like any other issue.",
     ],
     [
       "Remember a fact about app",
@@ -601,9 +746,9 @@ test("an assistant's proposal names its grant and quotes its reason, as text", a
   expect(
     within(shown).getByText("Its reason: “<img src=x>The disk was replaced.”"),
   ).toBeVisible();
-  expect(within(shown).getByText("“ERROR <b>disk</b> full”")).toBeVisible();
   expect(shown.querySelector("b, img")).toBeNull();
-  // The issue it would settle, to open.
+  // The issue it would settle, to open, named once: beside the card, not quoted in it.
+  expect(within(shown).queryByText("“ERROR <b>disk</b> full”")).toBeNull();
   expect(
     within(shown).getByRole("link", { name: "ERROR <b>disk</b> full" }),
   ).toHaveAttribute("href", "/issues/4");

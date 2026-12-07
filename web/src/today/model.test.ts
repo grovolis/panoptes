@@ -21,6 +21,7 @@ import {
   rateNow,
   sentence,
   sentShare,
+  SIEVE_HEIGHT,
   sieveHeight,
   stagesOf,
   type Story,
@@ -410,15 +411,18 @@ test("a hub that counted no ignored or known lines, or more than there were, sti
 });
 
 test("the stages are drawn on a cube-root scale, so that the alerts still show", () => {
-  expect(sieveHeight(118_402, 118_402)).toBe(132);
-  expect(sieveHeight(118_402 / 8, 118_402)).toBeCloseTo(66);
-  // Two alerts beside a hundred thousand lines are still a few pixels.
-  expect(sieveHeight(2, 118_402)).toBeGreaterThan(3);
+  // A band across the page: its shape is the same most days, so it takes
+  // little of it.
+  expect(SIEVE_HEIGHT).toBe(44);
+  expect(sieveHeight(118_402, 118_402)).toBe(44);
+  expect(sieveHeight(118_402 / 8, 118_402)).toBeCloseTo(22);
+  // Two alerts beside a hundred thousand lines are still drawn.
+  expect(sieveHeight(2, 118_402)).toBe(2.5);
   expect(sieveHeight(1, 10_000_000)).toBe(2.5);
   expect(sieveHeight(0, 118_402)).toBe(0);
   expect(sieveHeight(5, 0)).toBe(0);
   // Never taller than the lines read, whatever the counts say.
-  expect(sieveHeight(200, 100)).toBe(132);
+  expect(sieveHeight(200, 100)).toBe(44);
   expect(sentShare(0, 500)).toBe(0);
   expect(sentShare(5, 0)).toBe(0);
   expect(sentShare(125, 1000)).toBe(50);

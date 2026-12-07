@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -383,6 +384,24 @@ test("the frame's count is the hub's count of things, read again when the list's
   });
 });
 
+test("opened again, the rows are the last ones at once, and a read that fails says so beside them", async () => {
+  open();
+  await listed();
+  cleanup();
+
+  open("/issues", {
+    "GET /api/issues/problems": { status: 500, body: { detail: "Busy." } },
+  });
+  await listed();
+  expect(names()).toEqual(["Disk nearly full"]);
+  expect(screen.queryByText("Reading the issues.")).toBeNull();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Busy.");
+  });
+  expect(names()).toEqual(["Disk nearly full"]);
+  expect(screen.queryByText("The issues could not be read.")).toBeNull();
+});
+
 test("the tabs say what to do, each with its count, and the first holds what needs the owner", async () => {
   open();
   await listed();
@@ -434,6 +453,37 @@ test("a row is the problem's name and place, its state, since when, its rate, it
       "Seen today and carrying on. The digest at 08:00 covers them.",
     ),
   ).toBeInTheDocument();
+});
+
+function heads(): string[] {
+  return screen
+    .getAllByRole("columnheader")
+    .map((head) => head.textContent.replace(/[↑↓]/g, "").trim());
+}
+
+test("the last column holds what can be done to a row, and is left out where no row has anything", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(heads()).toEqual([
+    "",
+    "Issue",
+    "State",
+    "Since",
+    "Rate",
+    "Last 24 hours",
+    "Actions",
+  ]);
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Needs you/ }));
+  await listed("Disk nearly full");
+  expect(heads()).toEqual([
+    "",
+    "Issue",
+    "State",
+    "Since",
+    "Rate",
+    "Last 24 hours",
+  ]);
+  expect(rowOf("Disk nearly full").querySelectorAll("td")).toHaveLength(6);
 });
 
 test("a row of several patterns copies one report of them all for the owner's agent", async () => {
@@ -1074,33 +1124,33 @@ test("Set aside offers the suggested ignore rules, reads what is set aside and a
   });
 });
 
-test("suggestions waiting lead to their review under the list's filters, only while there are any", async () => {
+test("issues with a suggested action lead to their review under the list's filters, only while there are any", async () => {
   open("/issues?tab=ongoing&q=jobs&type=error", {
     "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 3 }),
   });
   await listed("Failed jobs");
   expect(
-    await screen.findByText("3 suggestions are waiting."),
+    await screen.findByText("3 issues have a suggested action."),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Review them one at a time" }),
   ).toHaveAttribute("href", "/issues/review?q=jobs&type=error");
 });
 
-test("one suggestion is told in the singular, and none draws no way to the review", async () => {
+test("one issue with a suggested action is told in the singular", async () => {
   open("/issues", {
     "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 1 }),
   });
   await listed();
   expect(
-    await screen.findByText("1 suggestion is waiting."),
+    await screen.findByText("1 issue has a suggested action."),
   ).toBeInTheDocument();
 });
 
-test("no suggestion waiting draws no way to the review", async () => {
+test("no issue with a suggested action draws no way to the review", async () => {
   open();
   await listed();
-  expect(screen.queryByText(/waiting\./)).toBeNull();
+  expect(screen.queryByText(/suggested action\./)).toBeNull();
   expect(screen.queryByRole("link", { name: /Review them/ })).toBeNull();
 });
 
@@ -1483,10 +1533,13 @@ test("while it is read the page says so, and without the totals the rows still s
   open("/issues?tab=ongoing", {
     "GET /api/issues": { status: 500, body: { detail: "No totals." } },
   });
-  expect(await screen.findByText("Reading the issues.")).toHaveAttribute(
-    "role",
-    "status",
-  );
+  // Said to a screen reader; the eye sees the table's rows held.
+  const reading = await screen.findByText("Reading the issues.");
+  expect(reading).toHaveAttribute("role", "status");
+  expect(reading).toHaveClass("sr");
+  expect(
+    reading.closest(".held")?.querySelectorAll(".held-shape"),
+  ).toHaveLength(8);
   await listed("Failed jobs");
   expect(
     screen.getByText("Seen today and carrying on. The digest covers them."),
@@ -1577,20 +1630,31 @@ test("an old address that opened a row opens its issue's pane, and one that open
 });
 
 test("a row opens its issue's pane beside the list, which stays as it was, and Close returns to it", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
   const fetched = open("/issues?tab=ongoing&q=jobs", {
     "GET /api/issues/3": detail(JOBS),
     "GET /api/issues/31": detail(JOBS_2),
   });
   await listed("Failed jobs");
-  expect(
-    screen.getByRole("complementary", { name: "The chosen issue" }),
-  ).toHaveTextContent("Choose an issue");
+  // With nothing chosen there is no pane, and the list has the room.
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(document.querySelector(".page.issues")).toHaveClass("alone");
+  const told = document.querySelector(".issues .list p.sr[aria-live]");
+  expect(told).toHaveTextContent("");
   const reads = problemReads(fetched).length;
   fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
   const pane = await screen.findByRole("heading", {
     level: 2,
     name: "Failed jobs",
   });
+  expect(document.querySelector(".page.issues")).not.toHaveClass("alone");
+  // A screen reader hears that the pane opened, where the focus did not go.
+  expect(told).toHaveTextContent(
+    "The chosen issue is open beside the list. Escape closes it.",
+  );
+  // The list narrows, and the chosen row is kept in view.
+  expect(scrolled.mock.contexts).toContain(rowOf("Failed jobs"));
   expect(window.location.pathname + window.location.search).toBe(
     "/issues/3?tab=ongoing&q=jobs",
   );
@@ -1618,6 +1682,7 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   // The pane moved in place, so that Close is still one step back.
   expect(window.history.length).toBe(depth);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
+  scrolled.mockClear();
   key("Escape");
   await waitFor(() => {
     expect(window.location.pathname + window.location.search).toBe(
@@ -1625,6 +1690,12 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
     );
   });
   expect(problemReads(fetched)).toHaveLength(reads);
+  // The room goes back to the list, which keeps the row last open in view.
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(document.querySelector(".page.issues")).toHaveClass("alone");
+  expect(told).toHaveTextContent("");
+  expect(scrolled.mock.contexts).toContain(rowOf("Failed jobs"));
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
 
 test("with the pane open, J and K take it from row to row", async () => {
@@ -1673,6 +1744,51 @@ function phone() {
     })),
   );
 }
+
+test("on a phone a row is its name, where, and its day, and the state only where the tab's rows differ", async () => {
+  phone();
+  open("/issues?tab=ongoing");
+  await listed("Upstream timeouts to the billing API");
+  expect(heads()).toEqual(["", "Issue", "Last 24 hours"]);
+  const billing = rowOf("Upstream timeouts to the billing API");
+  // Each of a row's cells is read once, in order: the box, the name, the day.
+  const cells = billing.querySelectorAll("td");
+  expect(cells).toHaveLength(3);
+  expect(cells[1]).toHaveTextContent(
+    /^Upstream timeouts to the billing APIworker on web-1$/,
+  );
+  expect(
+    within(cells[2] as HTMLElement).getByRole("img", {
+      name: "Last 24 hours: seen 144 times in 24 of them",
+    }),
+  ).toBeInTheDocument();
+  // Every row of the tab is Ongoing, which the tab says.
+  expect(billing).not.toHaveTextContent("Ongoing");
+  expect(within(billing).queryByRole("button")).toBeNull();
+  expect(
+    within(billing).getByRole("checkbox", {
+      name: "Select Upstream timeouts to the billing API",
+    }),
+  ).toBeInTheDocument();
+});
+
+test("on a phone the state sits under the name where the tab's rows can differ", async () => {
+  phone();
+  open("/issues?tab=aside");
+  await listed("Set aside nine");
+  expect(heads()).toEqual(["", "Issue", "Last 24 hours"]);
+  const nine = rowOf("Set aside nine").querySelectorAll("td");
+  expect(nine).toHaveLength(3);
+  expect(nine[1]).toHaveTextContent(
+    /^Set aside nineworker on web-1Judged harmless$/,
+  );
+  expect(rowOf("Set aside ten")).toHaveTextContent("Muted");
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Needs you/ }));
+  await listed("Disk nearly full");
+  expect(rowOf("Disk nearly full").querySelectorAll("td")[1]).toHaveTextContent(
+    /^Disk nearly fullpostgres on db-1New$/,
+  );
+});
 
 test("on a phone an issue's address is its pane alone, and Close goes to the list, read then", async () => {
   phone();

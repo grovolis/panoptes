@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { RunContext } from "../tab";
 import type { HoursBody } from "./views";
 
@@ -51,7 +51,7 @@ export function useRead<T>(path: string | null, refresh: unknown = 0): Read<T> {
     const timer = window.setTimeout(() => {
       controller.abort();
     }, READ_TIMEOUT_MS);
-    api<T>("GET", path, undefined, controller.signal)
+    readKept<T>(path, controller.signal)
       .then(
         (body) => {
           if (left) return;
@@ -71,7 +71,13 @@ export function useRead<T>(path: string | null, refresh: unknown = 0): Read<T> {
       window.clearTimeout(timer);
     };
   }, [path, refresh]);
-  const body = read !== null && read.route === route ? read.body : null;
+  // Until this visit's own read lands, the answer this session last had.
+  const body =
+    read !== null && read.route === route
+      ? read.body
+      : path === null
+        ? null
+        : (kept<T>(path) ?? null);
   return { body, failed: body === null && failed !== null && failed === route };
 }
 
@@ -81,6 +87,10 @@ export type Volumes = {
   settled: boolean;
   failed: boolean;
 };
+
+function hoursPath(id: number, hours: number): string {
+  return `/api/sources/${String(id)}/hours?hours=${String(hours)}`;
+}
 
 // Each host's lines by the hour, a read for each, asked only while `hours`
 // is given. A host whose read fails is left out, and the rest stand.
@@ -106,12 +116,7 @@ export function useVolumes(
     let failed = 0;
     void Promise.all(
       ids.map((id) =>
-        api<HoursBody>(
-          "GET",
-          `/api/sources/${String(id)}/hours?hours=${String(hours)}`,
-          undefined,
-          controller.signal,
-        ).then(
+        readKept<HoursBody>(hoursPath(id, hours), controller.signal).then(
           (body) => {
             hosts.set(id, body);
           },
@@ -131,6 +136,17 @@ export function useVolumes(
     };
   }, [key, refresh]);
   const current = found.key === key && key !== "";
+  if (!current && hours !== null) {
+    // Drawn from what this session last read, while this visit's read is out.
+    const from = new Map<number, HoursBody>();
+    for (const id of ids) {
+      const body = kept<HoursBody>(hoursPath(id, hours));
+      if (body !== undefined) from.set(id, body);
+    }
+    if (from.size === ids.length && from.size > 0) {
+      return { hosts: from, settled: true, failed: false };
+    }
+  }
   return {
     hosts: current ? found.hosts : new Map<number, HoursBody>(),
     settled: current,

@@ -140,15 +140,32 @@ test("the rate is the hour now over the usual one, and for what is quiet the day
   expect(usually(0.3)).toBe("usually 0.3");
   expect(usually(0.01)).toBe("usually under 0.1");
   expect(usually(0)).toBe("usually 0");
+  // Without a usual rate there is nothing true to set beside the hour's.
   expect(rateLines({ ...day, baseline_per_hour: null }, "needs")).toEqual([
     "6 an hour",
-    "no usual yet",
+    "",
   ]);
   expect(rateLines(day, "quiet")).toEqual(["12 in 24 h", ""]);
   expect(rateLines({ ...day, last_day: QUIET }, "resolved")).toEqual([
     "None in 24 h",
     "",
   ]);
+});
+
+test("an hour that saw none says under 1 an hour, not 0", () => {
+  const day = {
+    last_day: QUIET.map((_, at) => (at === 20 ? 3 : 0)),
+    present: null,
+    baseline_per_hour: null,
+  };
+  expect(rateLines(day, "ongoing")).toEqual(["Under 1 an hour", ""]);
+  expect(rateLines({ ...day, baseline_per_hour: 0.3 }, "needs")).toEqual([
+    "Under 1 an hour",
+    "usually 0.3",
+  ]);
+  expect(rateLines({ ...day, last_day: QUIET }, "ongoing")[0]).toBe(
+    "Under 1 an hour",
+  );
 });
 
 test("an observation's rate is the hours its condition held", () => {

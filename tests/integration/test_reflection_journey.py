@@ -24,7 +24,7 @@ from fakes.docker import FakeContainer, FakeDocker, client_for, docker_ts
 from fakes.server import RawText
 from panoptes.db import schema
 from panoptes.digest.make import make_digest
-from panoptes.learning import calibration, registry
+from panoptes.learning import registry
 from panoptes.learning.producers import run_producers
 from panoptes.learning.reflection import KIND
 from panoptes.model.anthropic_api import AnthropicProvider
@@ -56,7 +56,6 @@ TYPED = "Muted since the nightly backup always does this on purpose."
 FACT = "The app container answers on port 8080."
 NEW = "The app container fills its disk cache during the nightly backup."
 REASON = "The owner muted two of its three alerts."
-STILL_ALERT = calibration.STILL_ALERT
 
 
 @pytest.fixture
@@ -285,7 +284,7 @@ async def test_a_weeks_reflection_from_the_owners_actions_to_suggestions_and_bac
     assert pin["why"] == (
         "In the week of 2 February to 8 February, 3 alerts came from app on local; after 2 of "
         "them you muted or ignored the issue, or lowered its pin. The model suggests the pin from "
-        f"that week. {STILL_ALERT}"
+        "that week."
     )
     assert add["title"] == "Remember a fact about app"
     assert add["proposal"]["text"] == NEW

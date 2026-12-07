@@ -2,11 +2,23 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { midnight } from "../format";
+import { keep, kept, keptMark, readKept } from "../kept";
 import type { RunTiming } from "../run";
 import { messageOf } from "../ui";
 import { type DashboardBody, type IssueDetail, thingsOf } from "./model";
 
 export type Loaded = { body: DashboardBody; at: number };
+
+// The day's figures are of today where the page is, from its midnight.
+function dashboardPath(): string {
+  return `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`;
+}
+
+// Kept with the time it was read, apart from the bare answer Hosts keeps
+// under the same address.
+function loadedKey(path: string): string {
+  return `Today ${path}`;
+}
 
 // How long a read may take before it is given up, so that a hub that has
 // stopped answering cannot hold back every later refresh.
@@ -27,7 +39,11 @@ export function useDashboard(
   onNeeds: (n: number) => void,
   onRun: (t: RunTiming) => void,
 ) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // The last answer of this session, kept with the time it was read, so that
+  // the page says how old it is until the fresh one comes.
+  const [loaded, setLoaded] = useState<Loaded | null>(
+    () => kept<Loaded>(loadedKey(dashboardPath())) ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const busy = useRef(false);
@@ -52,16 +68,19 @@ export function useDashboard(
     const timer = window.setTimeout(() => {
       controller.abort();
     }, READ_TIMEOUT_MS);
+    const mark = keptMark();
     try {
-      // The day's figures are of today where the page is, from its midnight.
+      const path = dashboardPath();
       const body = await api<DashboardBody>(
         "GET",
-        `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
+        path,
         undefined,
         controller.signal,
       );
+      const fresh = { body, at: Date.now() };
+      keep(loadedKey(path), fresh, mark);
       if (!live.current) return;
-      setLoaded({ body, at: Date.now() });
+      setLoaded(fresh);
       setError(null);
       onNeeds(thingsOf(body.verdict));
       onRun({
@@ -150,6 +169,9 @@ export type Beside<T> = { body: T | null; failed: boolean };
 export function useBeside<T>(
   path: string | null,
   refresh: unknown = null,
+  // The address the read will likely have while its own is not yet known,
+  // whose kept answer is drawn meanwhile.
+  likely: string | null = null,
 ): Beside<T> {
   const [read, setRead] = useState<{ path: string; body: T } | null>(null);
   const [failedFor, setFailedFor] = useState<string | null>(null);
@@ -161,7 +183,7 @@ export function useBeside<T>(
     const timer = window.setTimeout(() => {
       controller.abort();
     }, READ_TIMEOUT_MS);
-    api<T>("GET", path, undefined, controller.signal)
+    readKept<T>(path, controller.signal)
       .then(
         (body) => {
           if (left) return;
@@ -181,8 +203,14 @@ export function useBeside<T>(
       window.clearTimeout(timer);
     };
   }, [path, refresh]);
+  const shown = path ?? likely;
   return {
-    body: read !== null && read.path === path ? read.body : null,
+    body:
+      read !== null && read.path === path
+        ? read.body
+        : shown === null
+          ? null
+          : (kept<T>(shown) ?? null),
     failed: path !== null && failedFor === path,
   };
 }
@@ -215,19 +243,21 @@ export function useDetails(
   ids: number[],
   refresh: unknown,
 ): Map<number, IssueDetail> {
-  const [found, setFound] = useState(new Map<number, IssueDetail>());
   const wanted = ids.join(",");
+  const [found, setFound] = useState(() => {
+    const from = new Map<number, IssueDetail>();
+    for (const id of ids) {
+      const detail = kept<IssueDetail>(`/api/issues/${String(id)}`);
+      if (detail !== undefined) from.set(id, detail);
+    }
+    return from;
+  });
   useEffect(() => {
     if (wanted === "") return;
     const controller = new AbortController();
     let left = false;
     for (const id of wanted.split(",")) {
-      api<IssueDetail>(
-        "GET",
-        `/api/issues/${id}`,
-        undefined,
-        controller.signal,
-      ).then(
+      readKept<IssueDetail>(`/api/issues/${id}`, controller.signal).then(
         (detail) => {
           if (left) return;
           setFound((was) => new Map(was).set(Number(id), detail));

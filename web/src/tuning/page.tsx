@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
 import { midnight } from "../format";
+import { kept, readKept } from "../kept";
 import { type Tab, Tabs, useTitle } from "../ui";
 import { Facts } from "./facts";
 import { Learning } from "./learning";
@@ -56,6 +56,11 @@ export function isTab(name: string): name is TabName {
 
 // The days the heading's sentence looks back over.
 const DAYS = 30;
+const NOISE = `/api/diagnostics/noise?days=${String(DAYS)}`;
+
+function summaryPath(): string {
+  return `/api/tuning?day_start_ms=${String(midnight(Date.now()))}`;
+}
 
 // Everything that shapes what Panoptes tells the owner, as tabs of one page:
 // what it suggests, what it has been told, what is ignored, pinned and held,
@@ -64,8 +69,13 @@ export function Tuning(props: {
   tab: TabName;
   onSuggestions?: (open: number) => void;
 }) {
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [noise, setNoise] = useState<SourceNoise[] | null>(null);
+  // What this session last read, until this visit's reads land.
+  const [summary, setSummary] = useState<Summary | null>(
+    () => kept<Summary>(summaryPath()) ?? null,
+  );
+  const [noise, setNoise] = useState<SourceNoise[] | null>(
+    () => kept<{ sources: SourceNoise[] }>(NOISE)?.sources ?? null,
+  );
   // The open suggestions as their own list counts them, which is newer than
   // the page's count while that list is shown.
   const [open, setOpen] = useState<number | null>(null);
@@ -81,12 +91,7 @@ export function Tuning(props: {
 
   useEffect(() => {
     const controller = new AbortController();
-    api<Summary>(
-      "GET",
-      `/api/tuning?day_start_ms=${String(midnight(Date.now()))}`,
-      undefined,
-      controller.signal,
-    ).then(
+    readKept<Summary>(summaryPath(), controller.signal).then(
       (body) => {
         setSummary(body);
         if (tabNow.current !== "suggestions") {
@@ -103,12 +108,7 @@ export function Tuning(props: {
 
   useEffect(() => {
     const controller = new AbortController();
-    api<{ sources: SourceNoise[] }>(
-      "GET",
-      `/api/diagnostics/noise?days=${String(DAYS)}`,
-      undefined,
-      controller.signal,
-    ).then(
+    readKept<{ sources: SourceNoise[] }>(NOISE, controller.signal).then(
       (body) => {
         setNoise(body.sources);
       },

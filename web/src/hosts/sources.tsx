@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { keep, kept, keptMark, readKept } from "../kept";
 import { useToast } from "../toast";
 import { Button, ErrorAlert, TextField, messageOf, useAction } from "../ui";
 import {
@@ -68,14 +69,23 @@ function sourcePath(id: number): string {
 
 // `refresh` changes when the list is to be read again behind what is shown.
 export function useSourceList(refresh: unknown = 0) {
-  const [sources, setSources] = useState<Source[] | null>(null);
+  // The list this session last had, until this visit's read lands.
+  const [sources, setSources] = useState<Source[] | null>(
+    () => kept<{ sources: Source[] }>(SOURCES)?.sources ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
   const read = useRef(refresh);
+  const mark = useRef(keptMark());
+
+  // What the owner changed here is what the next visit draws first.
+  useEffect(() => {
+    if (sources !== null) keep(SOURCES, { sources }, mark.current);
+  }, [sources]);
 
   async function reload(): Promise<void> {
     try {
-      const read = await api<{ sources: Source[] }>("GET", SOURCES);
+      const read = await readKept<{ sources: Source[] }>(SOURCES);
       setSources(read.sources);
     } catch {
       // What changed stands; the list is read again on the next visit.
@@ -98,7 +108,7 @@ export function useSourceList(refresh: unknown = 0) {
   useEffect(() => {
     let live = true;
     setError(null);
-    api<{ sources: Source[] }>("GET", SOURCES).then(
+    readKept<{ sources: Source[] }>(SOURCES).then(
       (body) => {
         if (live) setSources(body.sources);
       },

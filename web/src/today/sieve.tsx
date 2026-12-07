@@ -124,6 +124,8 @@ export function Sieve(props: {
   pipeline: Pipeline;
   model: ModelStatus;
   spend: SpendBody | null;
+  // The month's spend is still being read, and its place is held.
+  spendReading?: boolean;
 }) {
   const { pipeline, model } = props;
   const unused = model.state !== "on" && model.sentence !== null;
@@ -145,7 +147,13 @@ export function Sieve(props: {
           <b>{costText(pipeline.model_cost_usd, pipeline.model_cost_known)}</b>{" "}
           today.
         </span>
-        {props.spend !== null && <Month spend={props.spend} />}
+        {props.spend !== null ? (
+          <Month spend={props.spend} />
+        ) : (
+          props.spendReading === true && (
+            <span class="held-shape held-month" aria-hidden="true" />
+          )
+        )}
         {unused ? (
           <ModelNote status={model} />
         ) : (

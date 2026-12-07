@@ -8,6 +8,7 @@ import {
 import { expect, test } from "vitest";
 
 import { App, attentionWait } from "./app";
+import { keep, kept } from "./kept";
 import {
   authState,
   deletedClassesIn,
@@ -193,6 +194,24 @@ test("sign out posts and returns to sign-in", async () => {
     await screen.findByRole("button", { name: "Sign in" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/auth/sign-out")).toHaveLength(1);
+});
+
+test("sign out empties what the pages kept, even under the same token", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ signed_in: true }),
+      authState({ signed_in: false }),
+    ],
+    "POST /api/auth/sign-out": { status: 204 },
+  });
+  window.history.replaceState(null, "", "/settings/account");
+  render(<App />);
+  await screen.findByRole("heading", { name: "Sign out" });
+  keep("/api/things", { n: 1 });
+  press("Sign out");
+  await screen.findByRole("button", { name: "Sign in" });
+  expect(kept("/api/things")).toBeUndefined();
 });
 
 // What the Tuning page reads of its own, on any of its tabs.

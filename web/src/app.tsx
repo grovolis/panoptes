@@ -7,6 +7,7 @@ import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
+import { forgetKept } from "./kept";
 import { describeHealth, type HealthState, useHealth } from "./health";
 import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
@@ -14,6 +15,7 @@ import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
+import { AppearancePage } from "./settings/appearance";
 import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
@@ -339,6 +341,16 @@ function pageFor(
       ),
     };
   }
+  if (match("/settings/appearance", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Appearance">
+          <AppearancePage />
+        </SettingsLayout>
+      ),
+    };
+  }
   if (match("/settings/rebuild", path) !== null) {
     return {
       current: "settings",
@@ -509,9 +521,14 @@ function Screens() {
     api<AuthState>("GET", "/api/auth/state")
       .then(
         (state) => {
-          setScreen(screenFor(state, notice));
+          const next = screenFor(state, notice);
+          // Before the screen is drawn, so that nothing read in the session
+          // that ended is there for the next to draw.
+          if (next.kind !== "home") forgetKept();
+          setScreen(next);
         },
         () => {
+          forgetKept();
           setScreen({ kind: "unavailable" });
         },
       )

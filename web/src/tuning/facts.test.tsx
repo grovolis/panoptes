@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { clock } from "../format";
@@ -56,6 +62,49 @@ function rows(facts: HTMLElement): HTMLElement[] {
 function startAdding(facts: HTMLElement) {
   fireEvent.click(within(facts).getByRole("button", { name: "Add a fact" }));
 }
+
+test("while the facts are first read, the list's rows are held", async () => {
+  open({ "GET /api/facts": { hang: true } });
+  const facts = await screen.findByRole("region", { name: "Facts" });
+  const reading = within(facts).getByRole("status");
+  expect(reading).toHaveTextContent("Reading the facts.");
+  expect(reading).toHaveClass("sr");
+  expect(facts.querySelector(".held")).toHaveAttribute("aria-busy", "true");
+});
+
+test("opened again, the facts are the last list at once, and a read that fails says it may be out of date", async () => {
+  open({ "GET /api/facts": listing([fact()]) });
+  expect(rows(await panel())).toHaveLength(1);
+  cleanup();
+
+  open({ "GET /api/facts": { status: 500, body: { detail: "Busy." } } });
+  const facts = await screen.findByRole("region", { name: "Facts" });
+  expect(facts).not.toHaveTextContent("Reading the facts.");
+  expect(rows(facts)).toHaveLength(1);
+  expect(
+    await within(facts).findByText(/could not be read again/),
+  ).toBeInTheDocument();
+});
+
+test("a fact removed here is not drawn again on the next visit", async () => {
+  open({
+    "GET /api/facts": [listing([fact()]), { hang: true }],
+    "DELETE /api/facts/1": { status: 204 },
+  });
+  const facts = await panel();
+  fireEvent.click(
+    within(facts).getByRole("button", { name: /^Remove the fact about/ }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Fact removed.");
+  });
+  cleanup();
+
+  open({ "GET /api/facts": { hang: true } });
+  const again = await screen.findByRole("region", { name: "Facts" });
+  expect(again).not.toHaveTextContent("Reading the facts.");
+  expect(within(again).queryAllByRole("row").slice(1)).toHaveLength(0);
+});
 
 test("is a tab of Tuning at its own address, with its count", async () => {
   open({

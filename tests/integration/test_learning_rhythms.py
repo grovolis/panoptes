@@ -19,11 +19,6 @@ from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, accept, get, undo
 from seed import DAY, H, Seed
 
-HELD = (
-    "Its alerts in those hours would wait until they end, and a problem not seen in their last "
-    "quarter of an hour would be resolved without one if its logs can be read then. Crashes, "
-    "running out of memory, failing health checks and losing contact would still alert at once."
-)
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
     "days on the Watching page."
@@ -177,7 +172,7 @@ async def test_a_nightly_burst_suggests_daily_quiet_hours(
     assert only.title == "Quiet hours for backup, every day 01:30–03:30"
     assert only.why == (
         "Problems in bursts between 02:00 and 03:00 on 6 of the last 7 days, and little at other "
-        f"times. {HELD}"
+        "times."
     )
     assert only.evidence == {
         "stream_id": stream,
@@ -271,7 +266,7 @@ async def test_a_weekly_burst_suggests_weekly_quiet_hours(
     assert only.title == "Quiet hours for backup, Sundays 03:30–05:30"
     assert only.why == (
         "Problems in bursts on Sundays between 04:00 and 05:00 in 4 of the last 4 weeks, and "
-        f"little at other times. {HELD}"
+        "little at other times."
     )
     assert only.evidence == {
         "stream_id": stream,

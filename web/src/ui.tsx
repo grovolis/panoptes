@@ -1,5 +1,12 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import { ApiError } from "./api";
 import { PasskeyError } from "./auth/webauthn";
@@ -276,6 +283,36 @@ export function SaveBar(props: {
 export type Kind =
   "needs" | "serious" | "ongoing" | "quiet" | "aside" | "resolved" | "ok";
 
+// What a block shows until its first answer lands: still shapes at about the
+// height it will have, so that nothing under it moves when the answer comes.
+// A screen reader hears the words once, and the shapes not at all; a block
+// held beside another that already says it is being read is given none.
+export function Held(props: {
+  words?: string;
+  count: number;
+  // Lines of a sentence, or the rows of a list or a table.
+  shape: "line" | "row";
+  class?: string;
+}) {
+  return (
+    <div
+      class={`held held-${props.shape}${props.class === undefined ? "" : ` ${props.class}`}`}
+      {...(props.words === undefined
+        ? { "aria-hidden": "true" }
+        : { "aria-busy": "true" })}
+    >
+      {props.words !== undefined && (
+        <span class="sr" role="status">
+          {props.words}
+        </span>
+      )}
+      {Array.from({ length: props.count }, (_, at) => (
+        <span key={at} class="held-shape" aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 // The word carries the state; the mark's shape and colour repeat it for the
 // eye, so it is hidden from assistive technology.
 export function State(props: { children: string; kind: Kind }) {
@@ -331,11 +368,81 @@ export type Tab = {
   hot?: boolean;
 };
 
+// The width of the fade at an edge of a row of tabs that goes on, as the
+// stylesheet draws it; a tab under it is not counted as in view.
+const FADE = 32;
+
+type More = "before" | "after" | "both" | undefined;
+
+// At which edge a row that scrolls sideways has more to show, followed as it
+// scrolls and as the window changes.
+function useMore(row: { current: HTMLElement | null }): {
+  edge: More;
+  measure: () => void;
+} {
+  const [edge, setEdge] = useState<More>(undefined);
+  function measure() {
+    const nav = row.current;
+    if (nav === null) return;
+    const before = nav.scrollLeft > 1;
+    const after = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+    setEdge(
+      before && after
+        ? "both"
+        : before
+          ? "before"
+          : after
+            ? "after"
+            : undefined,
+    );
+  }
+  useLayoutEffect(measure, []);
+  useEffect(() => {
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  return { edge, measure };
+}
+
 // The parts of a page, each at its own address, so that one can be linked to
 // and the back button moves between them.
 export function Tabs(props: { label: string; tabs: Tab[]; current: string }) {
+  const row = useRef<HTMLElement>(null);
+  const more = useMore(row);
+
+  // Moved by hand rather than with scrollIntoView, which would scroll the page
+  // up or down to the tabs as well.
+  useLayoutEffect(() => {
+    const nav = row.current;
+    if (nav === null) return;
+    const tab = nav.querySelector('[aria-current="page"]');
+    if (tab === null) return;
+    const room = nav.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    const end = nav.scrollWidth - nav.clientWidth;
+    const fadeBefore = nav.scrollLeft > 0 ? FADE : 0;
+    const fadeAfter = nav.scrollLeft < end ? FADE : 0;
+    if (
+      box.left >= room.left + fadeBefore &&
+      box.right <= room.right - fadeAfter
+    ) {
+      return;
+    }
+    const by = box.left + box.width / 2 - (room.left + room.width / 2);
+    nav.scrollLeft = Math.min(end, Math.max(0, nav.scrollLeft + by));
+    more.measure();
+  }, [props.current]);
+
   return (
-    <nav class="tabs" aria-label={props.label}>
+    <nav
+      class="tabs"
+      aria-label={props.label}
+      ref={row}
+      data-more={more.edge}
+      onScroll={more.measure}
+    >
       {props.tabs.map((tab) => (
         <Link
           key={tab.href}

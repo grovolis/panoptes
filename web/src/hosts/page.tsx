@@ -3,9 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { count, midnight, plural } from "../format";
 import { modalOpen, typing, useKeysSetting } from "../issues/keys";
 import { byNetwork } from "../networks";
+import { useBeside } from "../beside";
+import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Link, navigate, useQuery } from "../router";
-import { Button, ErrorAlert, Seg, State, useTitle } from "../ui";
+import { Button, ErrorAlert, Held, Seg, State, useTitle } from "../ui";
 import {
   AddHostForm,
   AGENT_NOT_TOLD,
@@ -31,7 +33,7 @@ import {
 } from "./cells";
 import { knownNetworks } from "./frame";
 import type { HostContext } from "./host-pane";
-import { type Drawn, type HostRow, Matrix } from "./matrix";
+import { type Drawn, type HostRow, Matrix, SortBy } from "./matrix";
 import {
   type Counts,
   firstRead,
@@ -68,6 +70,8 @@ import type {
 import { watchedName, watchLead, watchList } from "./watch";
 
 const H = 3_600_000;
+// The window below which the matrix is a phone's list, as in the stylesheet.
+const PHONE = "(max-width: 820px)";
 // The hub's furthest reach for the trouble read, and for a host's hours.
 const MOST_TROUBLE_HOURS = 721;
 const MOST_VOLUME_HOURS = 169;
@@ -347,19 +351,6 @@ function rowLink(href: string): HTMLElement | null {
   return row?.querySelector<HTMLElement>(".hs-name") ?? null;
 }
 
-function Placeholder() {
-  return (
-    <aside class="pane hs-none" aria-label="The chosen host or service">
-      <div class="hs-empty">
-        <b>Choose a host or a service</b>A host opens with its reach, its
-        routines and how it is read. A service opens with its lines, its issues
-        and what Panoptes has been told about it. A cell opens the issues of its
-        row.
-      </div>
-    </aside>
-  );
-}
-
 export function HostsPage(props: { id?: string; stream?: string }) {
   useTitle("Hosts");
   const query = useQuery();
@@ -488,6 +479,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const [adding, setAdding] = useState(false);
   const [only, setOnly] = useState<"all" | "look">("all");
   const [sort, setSort] = useState<Sort>({ key: "look", dir: 1 });
+  const phone = useMedia(PHONE);
   // The hosts whose fold the owner has changed from how it starts.
   const [turned, setTurned] = useState<ReadonlySet<number>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
@@ -600,9 +592,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const intoPane = useRef(false);
   useEffect(() => {
     if (!intoPane.current) return;
-    const shown = document.querySelector<HTMLElement>(
-      "aside.pane:not(.hs-none)",
-    );
+    const shown = document.querySelector<HTMLElement>("aside.pane");
     if (shown === null) return;
     intoPane.current = false;
     shown.focus();
@@ -796,9 +786,9 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         />
       );
     }
-    if (chosenHost === undefined) return <Placeholder />;
+    if (chosenHost === undefined) return null;
     if (props.stream !== undefined) {
-      if (chosenStream === undefined) return <Placeholder />;
+      if (chosenStream === undefined) return null;
       const first = firstRead(views?.get(chosenHost.id)?.streams ?? []);
       return (
         <ServicePane
@@ -879,14 +869,32 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     );
   }
 
+  const shown = pane();
+  // The row of the pane, and once it closes the row it was of.
+  const shownRow = useRef<string | null>(null);
+  if (!adding && chosenHost !== undefined) {
+    shownRow.current = paneHref(chosenHost.id, chosenStream?.id);
+  }
+  const told = useBeside(
+    shown !== null,
+    "The chosen host or service",
+    () =>
+      [
+        ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+      ].find((tr) => tr.dataset.row === shownRow.current) ?? null,
+  );
+
   const shows =
     measure === "volume"
       ? `Lines read over ${periodWords(period)}`
       : `Trouble over ${periodWords(period)}`;
 
   return (
-    <div class="page split hs">
+    <div class={shown === null ? "page split hs alone" : "page split hs"}>
       <div class="list">
+        <p class="sr" aria-live="polite">
+          {told}
+        </p>
         <header class="hs-head">
           <div>
             <h1>{sources === null ? "Hosts" : title(sources)}</h1>
@@ -948,9 +956,12 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         {sources === null ? (
           <div class="hs-state">
             {found.error === null ? (
-              <p role="status" class="hs-note">
-                Loading the hosts.
-              </p>
+              <Held
+                words="Loading the hosts."
+                count={6}
+                shape="row"
+                class="hs-held"
+              />
             ) : (
               <>
                 <ErrorAlert message={found.error} />
@@ -987,6 +998,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
                   onChange={setOnly}
                 />
               )}
+              {services > 0 && phone && <SortBy sort={sort} onSort={setSort} />}
               {!volumeKept && (
                 <p class="hs-note">
                   Lines are kept by the hour for 7 days, so 30 days show trouble
@@ -1019,6 +1031,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               </p>
             )}
             <Matrix
+              narrow={phone}
               groups={rows}
               named={named}
               axis={axisOf(period, spans)}
@@ -1040,17 +1053,16 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               onChoose={choose}
               onFold={fold}
             />
-            {measure === "trouble" && (
-              <p class="hs-note hs-key">
-                Darker is further above the usual rate. Amber is when something
-                needed you, red stripes when the host was out of reach, hatching
-                a maintenance window, and a mark above a cell an update.
-              </p>
-            )}
+            <p class="hs-note hs-key">
+              A row opens its host or service beside the list, and a cell the
+              issues of its row.
+              {measure === "trouble" &&
+                " Darker is further above the usual rate. Amber is when something needed you, red stripes when the host was out of reach, hatching a maintenance window, and a mark above a cell an update."}
+            </p>
           </>
         )}
       </div>
-      {pane()}
+      {shown}
     </div>
   );
 }

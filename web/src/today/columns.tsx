@@ -5,7 +5,7 @@ import { Bullet, Strip } from "../charts";
 import { clock, count, plural, rate } from "../format";
 import { Link } from "../router";
 import { useToast } from "../toast";
-import { Button, messageOf, State } from "../ui";
+import { Button, Held, messageOf, State } from "../ui";
 import {
   type Change,
   changeRow,
@@ -45,7 +45,14 @@ export function Handled(props: {
           {props.today ? "Handled without you today" : "Handled without you"}
         </h2>
       </div>
-      {rows.length > 0 ? (
+      {body === null && !failed ? (
+        <Held
+          words="Reading what was handled."
+          count={2}
+          shape="row"
+          class="calm"
+        />
+      ) : rows.length > 0 ? (
         <ul class="calm">
           {rows.map((row) => (
             <li key={row.key}>
@@ -59,9 +66,7 @@ export function Handled(props: {
       ) : (
         <p class="calm none sub">
           {body === null
-            ? failed
-              ? NOT_READ
-              : "Reading what was handled."
+            ? NOT_READ
             : "Nothing has had to be handled in the last 24 hours: no maintenance, and no alert that resolved by itself."}
         </p>
       )}
@@ -106,9 +111,11 @@ export function Changes(props: {
         )}
       </div>
       {body === null ? (
-        <p class="sub">
-          {failed ? NOT_READ : props.known ? "Reading what changed." : ""}
-        </p>
+        failed ? (
+          <p class="sub">{NOT_READ}</p>
+        ) : (
+          <Held words="Reading what changed." count={4} shape="line" />
+        )
       ) : rows.length === 0 ? (
         <p class="sub">
           {props.since === null
@@ -208,7 +215,11 @@ export function Known(props: {
         )}
       </div>
       {body === null ? (
-        <p class="sub">{failed ? NOT_READ : "Reading the known problems."}</p>
+        failed ? (
+          <p class="sub">{NOT_READ}</p>
+        ) : (
+          <Held words="Reading the known problems." count={3} shape="row" />
+        )
       ) : problems.length === 0 ? (
         <p class="sub">No known problem is going on.</p>
       ) : (
