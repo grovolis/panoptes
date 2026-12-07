@@ -2,9 +2,6 @@ import { api } from "../api";
 import type { IssueRow } from "./issue";
 import type { ListAction } from "./list-actions";
 
-// What a row's own action did, and how to take it back when it can be.
-export type Done = { words: string; undo: (() => Promise<void>) | null };
-
 const MUTED: Record<number, string> = {
   60: "Muted for an hour",
   1440: "Muted for a day",

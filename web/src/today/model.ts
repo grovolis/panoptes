@@ -1,7 +1,7 @@
 import type { BarMark, BarTick, Level, StripCell } from "../charts";
 import { shade } from "../charts";
 import { clock, count, dayAt, plural } from "../format";
-import type { LearningSource } from "../learning-note";
+import type { LearningSource } from "./learning";
 import type { MaintenanceWindow } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 import type { Kind } from "../ui";

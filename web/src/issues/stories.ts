@@ -40,8 +40,6 @@ export type Story = {
   members: StoryMember[];
 };
 
-export type StoryRef = { id: number; shown: number; title: string };
-
 const MIN = 60_000;
 const H = 60 * MIN;
 const DAY = 24 * H;
@@ -74,10 +72,6 @@ function number(n: number): string {
 function listed(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
-}
-
-export function storyHosts(hosts: string[]): string {
-  return `On ${listed(hosts)}`;
 }
 
 function startOfDay(ms: number): number {

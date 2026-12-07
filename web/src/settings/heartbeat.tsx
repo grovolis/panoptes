@@ -3,7 +3,6 @@ import type { FormEvent } from "preact/compat";
 
 import { api } from "../api";
 import { clock } from "../format";
-import { Link } from "../router";
 import { Button, ErrorAlert, SaveBar, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
 import { Section, Waiting, useRead } from "./parts";
@@ -35,29 +34,6 @@ const NONE: HeartbeatBody = {
 };
 
 export const HEARTBEAT_PATH = "/settings/heartbeat";
-
-// Rendered only while the heartbeat fails: a monitor that is told nothing
-// reports the hub as down, which the owner should hear from here first.
-export function HeartbeatLine(props: {
-  heartbeat: DashboardHeartbeat;
-  now?: number;
-}) {
-  const { heartbeat } = props;
-  if (!heartbeat.configured || heartbeat.ok !== false) return null;
-  const since = heartbeat.failing_since_ms;
-  const now = props.now ?? Date.now();
-  return (
-    <p class="stale">
-      <State mark="new">Heartbeat failing</State>
-      <span>
-        {since === null
-          ? "The heartbeat to your outside monitor has failed."
-          : `The heartbeat to your outside monitor has failed since ${clock(since, now)}.`}{" "}
-        <Link href={HEARTBEAT_PATH}>Heartbeat</Link>
-      </span>
-    </p>
-  );
-}
 
 function Outcome(props: { ok: boolean | null; problem: string | null }) {
   return props.ok === true ? (

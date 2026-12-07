@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { type Rule, ruleWords, storyHosts } from "./stories";
+import { type Rule, ruleWords } from "./stories";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -108,10 +108,4 @@ test("with none shown that began it, the late are said after the story began", (
   expect(ruleWords(r, { 9: "Replication lag" }, NOW)).toBe(
     "The issues that began this story today at 19:10 are no longer shown. Replication lag began 55 minutes after them. slow began 1 hour after them.",
   );
-});
-
-test("a story's hosts are said as the page says places", () => {
-  expect(storyHosts(["db-1"])).toBe("On db-1");
-  expect(storyHosts(["web-1", "db-1"])).toBe("On web-1 and db-1");
-  expect(storyHosts(["a-1", "b-1", "c-1"])).toBe("On a-1, b-1 and c-1");
 });

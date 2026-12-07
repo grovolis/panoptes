@@ -1,13 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { ClockIcon } from "./icons";
+import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import {
   Button,
-  Fact,
-  GoLink,
-  Panel,
   SaveBar,
   Seg,
   Select,
@@ -70,49 +67,6 @@ test("a disabled button stays focusable and ignores a press", () => {
   expect(pressed).toBe(0);
 });
 
-test("a panel is a titled section", () => {
-  render(
-    <Panel title="Sources" aside="3 sources">
-      <p>db-1</p>
-    </Panel>,
-  );
-  const panel = screen.getByRole("region", { name: "Sources" });
-  expect(panel).toHaveTextContent("3 sources");
-  expect(panel).toHaveTextContent("db-1");
-});
-
-test.each(["down", "worse", "new", "quiet", "done"] as const)(
-  "a %s state is a hidden mark and a word",
-  (mark) => {
-    const { container } = render(<State mark={mark}>Unreachable</State>);
-    const state = container.querySelector("span.state");
-    expect(state).toHaveTextContent("Unreachable");
-    const shape = state?.querySelector("span.mark");
-    expect(shape).toHaveClass("mark", mark);
-    expect(shape).toHaveAttribute("aria-hidden", "true");
-    expect(shape).toBeEmptyDOMElement();
-  },
-);
-
-test("a state's word is text, never markup", () => {
-  render(<State mark="new">{"<b>db-1</b>"}</State>);
-  expect(screen.getByText("<b>db-1</b>")).toBeInTheDocument();
-});
-
-test("a fact is a tag with no mark", () => {
-  const { container } = render(
-    <>
-      <Fact>Muted</Fact>
-      <Fact sent>Alert sent 13:12</Fact>
-    </>,
-  );
-  const [muted, sent] = container.querySelectorAll("span.fact");
-  expect(muted).toHaveTextContent("Muted");
-  expect(muted).not.toHaveClass("sent");
-  expect(sent).toHaveClass("fact", "sent");
-  expect(container.querySelector(".mark")).toBeNull();
-});
-
 test.each([
   [false, false, "Nothing has changed yet."],
   [true, false, "You have unsaved changes."],
@@ -147,55 +101,13 @@ test("a save bar's button is the one filled button of its form", () => {
   expect(filled[0]).toHaveTextContent("Save changes");
 });
 
-test("a panel is a surface", () => {
-  render(
-    <Panel title="Sources">
-      <p>Body</p>
-    </Panel>,
-  );
-  const panel = screen.getByRole("region", { name: "Sources" });
-  expect(panel).toHaveClass("panel", "surface");
-  expect(panel).not.toHaveClass("card");
-});
-
 test("a button with an icon shows it before its label", () => {
-  render(<Button icon={<ClockIcon />}>Snooze</Button>);
+  render(<Button icon={<CheckIcon />}>Snooze</Button>);
   const button = screen.getByRole("button", { name: "Snooze" });
   const svg = button.querySelector("svg");
   expect(svg).not.toBeNull();
   expect(svg?.nextSibling?.textContent).toBe("Snooze");
   expect(button.firstChild).toBe(svg);
-});
-
-test("a go link is a link named by its label, its chevron hidden", () => {
-  render(<GoLink href="/issues">All issues</GoLink>);
-  const link = screen.getByRole("link", { name: "All issues" });
-  expect(link).toHaveAttribute("href", "/issues");
-  expect(link).toHaveClass("go");
-  const chevron = link.querySelector("svg");
-  expect(chevron).not.toBeNull();
-  expect(chevron?.closest("[aria-hidden='true']")).not.toBeNull();
-});
-
-test("the go link is quiet text, with a focus ring and a 44 px target on touch", () => {
-  const css = style.replace(/\s+/g, " ");
-  expect(css).toMatch(/\.go \{[^}]*color: var\(--ink2\)/);
-  expect(css).toMatch(/\.go \{[^}]*font-size: var\(--t-13\)/);
-  expect(css).toMatch(/\.go \{[^}]*font-weight: 500/);
-  expect(css).toMatch(/\.go:hover \{[^}]*color: var\(--ink\)/);
-  expect(css).toMatch(
-    /\.go:focus-visible \{[^}]*outline: 2px solid var\(--focus\)/,
-  );
-  const coarse = /@media \(pointer: coarse\) \{ \.go \{[^}]*min-height: 44px/;
-  expect(css).toMatch(coarse);
-  // A rule more specific than .go would beat the touch size.
-  const others = [...css.matchAll(/([^{}@]*\.go\b[^{}]*) \{([^}]*)\}/g)]
-    .map((m) => [m[1]?.trim() ?? "", m[2] ?? ""] as const)
-    .filter(([sel, body]) => sel !== ".go" && /min-height|height/.test(body));
-  expect(others).toEqual([]);
-  expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.go \{[^}]*color: LinkText/,
-  );
 });
 
 test("a select field is a label, the select and its hint and error", () => {

@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId } from "preact/hooks";
 
 import { clock, count, every, midnight, plural } from "../format";
-import { learningGroups } from "../learning-note";
+import { learningGroups } from "./learning";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
 import { Button, State, useTitle } from "../ui";

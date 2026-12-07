@@ -58,11 +58,6 @@ const BAR = PAGES.filter((item) => item.section !== "logs");
 // has the same figure, for the page's own measures.
 const PHONE = "(max-width: 820px)";
 
-// The four bars of the brand kit's small mark, which the bare bar of setup
-// keeps, with a still track where the kit's disc is.
-const BARS =
-  "M65 27H135C143.28 27 150 33.72 150 42C150 50.28 143.28 57 135 57H65C56.72 57 50 50.28 50 42C50 33.72 56.72 27 65 27ZM65 143H135C143.28 143 150 149.72 150 158C150 166.28 143.28 173 135 173H65C56.72 173 50 166.28 50 158C50 149.72 56.72 143 65 143ZM21 85H37C45.28 85 52 91.72 52 100C52 108.28 45.28 115 37 115H21C12.72 115 6 108.28 6 100C6 91.72 12.72 85 21 85ZM163 85H179C187.28 85 194 91.72 194 100C194 108.28 187.28 115 179 115H163C154.72 115 148 108.28 148 100C148 91.72 154.72 85 163 85Z";
-
 // The sidebar's mark is the kit's whole eye. Its disc turns amber while
 // something needs the owner, as the tab's icon does.
 function Brand(props: { needs: boolean }) {
@@ -83,30 +78,6 @@ function Brand(props: { needs: boolean }) {
       </svg>
       <span class="word">Panoptes</span>
     </Link>
-  );
-}
-
-function BareBrand() {
-  return (
-    <div class="brand">
-      <svg
-        class="brand-mark"
-        viewBox="6 27 188 146"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <path d={BARS} fill="currentColor" />
-        <circle
-          class="track"
-          cx="100"
-          cy="100"
-          r="21"
-          fill="none"
-          stroke-width="11"
-        />
-      </svg>
-      <span class="word">Panoptes</span>
-    </div>
   );
 }
 
@@ -421,23 +392,5 @@ export function Shell(props: {
       </div>
       {jump.open && <JumpBox onClose={jump.hide} />}
     </NeedsContext.Provider>
-  );
-}
-
-// The pages outside the frame (sign-in, setup, a hub that cannot answer):
-// the brand alone in a bar, with an optional word at its right.
-export function Bare(props: { label?: string; children: ComponentChildren }) {
-  return (
-    <>
-      <header class="bare-bar">
-        <div class="bare-bar-in">
-          <BareBrand />
-          {props.label !== undefined && (
-            <span class="bare-label">{props.label}</span>
-          )}
-        </div>
-      </header>
-      {props.children}
-    </>
   );
 }

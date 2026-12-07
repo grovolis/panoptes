@@ -2,15 +2,8 @@ import { render } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import {
-  BanIcon,
-  BarsIcon,
-  BellOffIcon,
   CheckIcon,
   ChevronRightIcon,
-  ClockIcon,
-  CopyIcon,
-  EyeIcon,
-  ExternalIcon,
   HostsIcon,
   IssuesIcon,
   LogsIcon,
@@ -24,13 +17,6 @@ test("icons are 16 px marks in the text colour that are hidden from assistive te
   for (const Icon of [
     ChevronRightIcon,
     CheckIcon,
-    ExternalIcon,
-    ClockIcon,
-    BarsIcon,
-    EyeIcon,
-    BellOffIcon,
-    BanIcon,
-    CopyIcon,
     TodayIcon,
     IssuesIcon,
     HostsIcon,

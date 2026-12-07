@@ -17,17 +17,6 @@ import {
 import { Deliveries, useDeliveries } from "./deliveries";
 import { Section, Waiting } from "./parts";
 
-// The wizard and the page share the channel pieces; either file gives them.
-export {
-  type Assignment,
-  type Channel,
-  ChannelForm,
-  ChannelList,
-  type TestOutcome,
-  TestResult,
-  useChannels,
-} from "./channels";
-
 function timezones(): string[] | null {
   try {
     return Intl.supportedValuesOf("timeZone");

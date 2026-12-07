@@ -8,7 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { RunTiming } from "./run";
-import { Bare, type Section, Shell } from "./shell";
+import { type Section, Shell } from "./shell";
 import sheet from "./style.css?raw";
 import {
   deletedClassesIn,
@@ -16,7 +16,7 @@ import {
   stubApi,
   stubUserAgent,
 } from "./test-helpers";
-import { PageHead } from "./ui";
+import { useTitle } from "./ui";
 
 // The frame's styles end where the pages' own parts begin, and each of those
 // has media blocks of its own.
@@ -72,10 +72,16 @@ function renderShell(
       suggestions={props.suggestions}
       run={props.run}
     >
-      <PageHead title="Issues" />
+      <Titled />
     </Shell>,
   );
   return { ...view, fetched };
+}
+
+// A page that names the tab, as every page of the frame does.
+function Titled() {
+  useTitle("Issues");
+  return <h1>Issues</h1>;
 }
 
 // A window as narrow as a phone's, or not.
@@ -288,7 +294,7 @@ test("on a phone, which has no sidebar, the hub's line is a footer under the pag
   // After the page, in its column.
   expect(foot.parentElement).toBe(screen.getByRole("main"));
   expect(foot.previousElementSibling).toBe(
-    document.querySelector(".page-head"),
+    screen.getByRole("heading", { name: "Issues" }),
   );
   expect(document.querySelectorAll(".hub-line")).toHaveLength(1);
   const css = style.replace(/\s+/g, " ");
@@ -623,7 +629,7 @@ test("the tab carries the count and its icon turns to the attention one", () => 
   expect(icon).toHaveAttribute("href", "/favicon-attention.svg");
   rerender(
     <Shell current="issues" needs={0}>
-      <PageHead title="Issues" />
+      <Titled />
     </Shell>,
   );
   expect(document.title).toBe("Issues · Panoptes");
@@ -633,7 +639,7 @@ test("the tab carries the count and its icon turns to the attention one", () => 
 test("the tab has no count before the overview has been read", () => {
   render(
     <Shell current="issues">
-      <PageHead title="Issues" />
+      <Titled />
     </Shell>,
   );
   expect(document.title).toBe("Issues · Panoptes");
@@ -751,17 +757,4 @@ test("no class of the frames before this one is left on the page", () => {
     expect(document.querySelector(`.${name}`), name).toBeNull();
     expect(sheet, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   }
-});
-
-test("the bare bar of sign-in and setup has no logo link and no navigation", () => {
-  render(
-    <Bare label="Setup">
-      <p>Sign in</p>
-    </Bare>,
-  );
-  expect(screen.queryByRole("link", { name: /Panoptes/ })).toBeNull();
-  expect(screen.queryByRole("navigation")).toBeNull();
-  const bar = screen.getByRole("banner");
-  expect(bar).toHaveClass("bare-bar");
-  expect(bar).toHaveTextContent(/^PanoptesSetup$/);
 });

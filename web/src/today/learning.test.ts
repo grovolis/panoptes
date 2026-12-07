@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
-import { clock } from "./format";
-import { learningGroups } from "./learning-note";
+import { clock } from "../format";
+import { learningGroups } from "./learning";
 
 test("sources ending at the same minute share a group, in end order", () => {
   const now = Date.parse("2026-11-19T22:46:00");
