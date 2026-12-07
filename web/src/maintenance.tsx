@@ -34,7 +34,7 @@ export type MaintenanceRef = { id: number; words: string };
 const HOURS = 24;
 
 export function maintenanceHref(id: number): string {
-  return `/issues?maintenance=${String(id)}&group=none`;
+  return `/issues?maintenance=${String(id)}`;
 }
 
 // Read on arrival, after each of the hub's reads and when the window comes

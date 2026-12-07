@@ -1563,6 +1563,6 @@ test("the page keeps to the window: a phone's matrix is a name and a state, and 
   );
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(
-    /@media \(pointer: coarse\) \{ \.hs \.btn, \.hs-sort, \.hs-routine \{ min-height: 44px; \}/,
+    /@media \(pointer: coarse\) \{ \.hs-sort, \.hs-routine \{ min-height: 44px; \}/,
   );
 });

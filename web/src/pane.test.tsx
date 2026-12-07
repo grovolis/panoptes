@@ -186,3 +186,10 @@ test("Close is a 44 px target on a touch screen", () => {
     /\.pane \.close \{ min-height: 44px; \}/,
   );
 });
+
+test("the pane draws its own focus ring, inside its edge, and no page hides it", () => {
+  expect(css).toMatch(
+    /\.pane:focus-visible \{ outline: 2px solid var\(--focus\); outline-offset: -2px; \}/,
+  );
+  expect(css.match(/\.pane:focus-visible/g)).toHaveLength(1);
+});

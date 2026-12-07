@@ -44,7 +44,7 @@ export function ModelLine(props: { status: ModelStatus }) {
   if (status.state === "on" || status.sentence === null) return null;
   const link = modelFix(status);
   return (
-    <p class="muted model-line">
+    <p class="model-line">
       {status.sentence}
       {link !== null && (
         <>

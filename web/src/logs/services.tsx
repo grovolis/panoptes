@@ -156,7 +156,7 @@ export function ServiceTree(props: {
   return (
     <nav class="logs-tree" aria-label="Services" ref={tree}>
       <input
-        class="logs-find"
+        class="input logs-find"
         type="search"
         placeholder="Find a service"
         aria-label="Find a service"

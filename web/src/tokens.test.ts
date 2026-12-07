@@ -645,18 +645,18 @@ function rulesFor(match: RegExp): { selectors: string[]; body: string }[] {
 
 describe("the select", () => {
   const own = rulesFor(/^\.select$/);
-  const base = own.find((rule) => /min-height:\s*36px/.test(rule.body));
+  const base = own.find((rule) => /min-height:\s*32px/.test(rule.body));
 
   test("is the text field's box with its chevron drawn by the CSS", () => {
     expect(base).toBeDefined();
     const body = base?.body ?? "";
     expect(body).toMatch(/appearance:\s*none;/);
-    expect(body).toMatch(/border:\s*1px solid var\(--ink-3\);/);
+    expect(body).toMatch(/border:\s*1px solid var\(--rim\);/);
     expect(body).toMatch(/border-radius:\s*7px;/);
     expect(body).toMatch(/background:\s*var\(--bg-raise\);/);
-    expect(body).toMatch(/box-shadow:\s*var\(--shadow-low\);/);
+    expect(body).not.toMatch(/box-shadow/);
     // Room at the right for the chevron.
-    expect(body).toMatch(/padding:\s*0 3\dpx 0 12px;/);
+    expect(body).toMatch(/padding:\s*0 32px 0 10px;/);
   });
 
   test("has the text field's focus ring and disabled look", () => {

@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import css from "../style.css?raw";
 import {
   authState,
   deletedClassesIn,
@@ -536,6 +537,12 @@ test("with no local Docker host the step says so and lets the owner go on", asyn
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).not.toHaveAttribute(
     "aria-disabled",
+  );
+});
+
+test("the Home Assistant form keeps to a field's width inside its step", () => {
+  expect(css.replace(/\s+/g, " ")).toMatch(
+    /\.wiz-step \.hs-form \{ max-width: 480px; \}/,
   );
 });
 

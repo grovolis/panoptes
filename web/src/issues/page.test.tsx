@@ -1438,7 +1438,7 @@ test("the page carries no class of the pages before it", async () => {
   await listed("Failed jobs");
   expect(deletedClassesIn(document)).toEqual([]);
   const old =
-    /^(il|it|wh|lrow|lopen|lfold|review)-|^(btn|select|select-box|input|menu|confirm|panel|surface|muted|page-head)$/;
+    /^(il|it|wh|lrow|lopen|lfold|review)-|^(btn|menu|confirm|panel|surface|muted|page-head)$/;
   const carried = [...document.querySelectorAll(".issues [class]")].flatMap(
     (el) => [...el.classList].filter((name) => old.test(name)),
   );

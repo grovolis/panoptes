@@ -1,4 +1,5 @@
 import { count } from "../format";
+import { Select } from "../ui";
 
 export type Cap = "needs" | "error" | "warning";
 export type Hour = {
@@ -106,6 +107,25 @@ export function HourBars(props: {
         </span>
         <span>Choose a bar to read only that hour.</span>
       </div>
+      {/* A bar is narrower than a fingertip, so a touch screen is given the
+          same choice as a list. */}
+      <label class="logs-hour">
+        <span>Read only one hour</span>
+        <Select
+          value={props.chosen === null ? "" : String(props.chosen)}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            props.onChoose(value === "" ? null : Number(value));
+          }}
+        >
+          <option value="">Every hour</option>
+          {[...props.hours].reverse().map((hour) => (
+            <option key={hour.hour_ms} value={String(hour.hour_ms)}>
+              {label(hour, props.now)}
+            </option>
+          ))}
+        </Select>
+      </label>
     </div>
   );
 }

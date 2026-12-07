@@ -38,9 +38,10 @@ test("the dots and the week keep their colours under a forced palette", () => {
 });
 
 test("a field's edge is the rim, and the fold's summary is touch-sized on a touch screen", () => {
-  expect(css).toMatch(
-    /\.tuning \.input, \.tuning \.select \{[^}]*border-color: var\(--rim\);/,
-  );
+  expect(css).toMatch(/ \.input \{[^}]*border: 1px solid var\(--rim\);/);
+  expect(css).toMatch(/ \.select \{[^}]*border: 1px solid var\(--rim\);/);
+  // The page gives them no edge of its own.
+  expect(css).not.toMatch(/\.tuning \.(input|select)\b/);
   expect(media("(pointer: coarse)")).toMatch(
     /\.tu-decided summary \{ min-height: 44px; \}/,
   );

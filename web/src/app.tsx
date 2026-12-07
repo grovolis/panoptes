@@ -493,7 +493,7 @@ function Screens() {
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
-  // Known once the overview has been read.
+  // Known once Today has been read.
   const [needs, setNeeds] = useState<number | undefined>(undefined);
   // Open suggestions, which the nav counts but which never need attention.
   const [suggestions, setSuggestions] = useState<number | undefined>(undefined);
@@ -545,7 +545,7 @@ function Screens() {
     asked,
   );
 
-  // What the overview said belongs to the session that read it.
+  // What Today said belongs to the session that read it.
   useEffect(() => {
     if (screen.kind !== "home") forget();
   }, [screen.kind]);

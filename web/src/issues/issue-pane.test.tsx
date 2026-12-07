@@ -310,7 +310,7 @@ test("a backlog says when it was first logged, and an issue of a maintenance win
   expect(here).toHaveTextContent("After the Docker upgrade on nas.");
   expect(
     within(here).getByRole("link", { name: "Show its issues" }),
-  ).toHaveAttribute("href", "/issues?maintenance=7&group=none");
+  ).toHaveAttribute("href", "/issues?maintenance=7");
 });
 
 test("an observation has no pattern to ignore and no bars, and says the hours it held", async () => {
@@ -1088,7 +1088,7 @@ test("the details name the host and the service, and say every figure", async ()
   );
   expect(within(details).getByRole("link", { name: "app" })).toHaveAttribute(
     "href",
-    "/logs?stream=11",
+    "/hosts/1/services/11",
   );
   const said = [...details.querySelectorAll("dt")].map((dt, at) => [
     dt.textContent,
@@ -1438,7 +1438,7 @@ test("the pane carries no class of the pages before it", async () => {
   open(detail({ assessment: VERDICT }));
   const here = await shown();
   const old =
-    /^(il|it|lrow|lopen|review)-|^(btn|select|select-box|input|menu|confirm|panel|surface|page-head|pill|fact|code|facts|history|changes|related|assess|field|hint|error)$/;
+    /^(il|it|lrow|lopen|review)-|^(btn|menu|confirm|panel|surface|page-head|pill|fact|code|facts|history|changes|related|assess|field|hint|error)$/;
   const carried = [...here.querySelectorAll("[class]")].flatMap((el) =>
     [...el.classList].filter((name) => old.test(name)),
   );

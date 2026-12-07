@@ -124,13 +124,14 @@ test("a button of these screens is 44 px on a touch screen, which no later rule 
       /\n\s*(:is\(\.dg, \.gate\) \.btn|\.gate-panel \.btn) \{\s*([^}]*)\}/g,
     ),
   ].filter((rule) => /min-height/.test(rule[2] ?? ""));
-  expect(heights.length).toBeGreaterThan(2);
-  const last = heights.at(-1);
-  expect(last?.[1]).toBe(":is(.dg, .gate) .btn");
-  expect(last?.[2]).toMatch(/^min-height:\s*44px;\s*$/);
-  const before = plain.slice(0, last?.index ?? 0);
-  expect(before.slice(before.lastIndexOf("@media"))).toMatch(
-    /^@media \(pointer: coarse\) \{/,
+  // Only the panel's, and only where the pointer is fine: on a touch screen
+  // every button keeps the 44 px all buttons have there.
+  expect(heights.map((rule) => rule[1])).toEqual([".gate-panel .btn"]);
+  expect(plain).toMatch(
+    /@media \(pointer: fine\) \{\s*\.gate-panel \.btn \{\s*min-height: 40px;\s*\}\s*\}/,
+  );
+  expect(plain).toMatch(
+    /@media \(pointer: coarse\) \{\s*\.btn,\s*\.toast button \{\s*min-height: 44px;/,
   );
   // The panel's taller button is for a fine pointer alone.
   const forty = heights.filter((rule) => rule[1] === ".gate-panel .btn");

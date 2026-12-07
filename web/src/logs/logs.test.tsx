@@ -369,6 +369,38 @@ test("the pressed period reads again from now", async () => {
   expect(window.location.search).toBe("?stream=11");
 });
 
+test("a finger chooses the hour from a list, since a bar is narrower than a fingertip", async () => {
+  open("/logs?stream=11", logs([event(Date.now())]));
+  const strip = await screen.findByRole("group", { name: "Lines each hour" });
+  const pick = screen.getByRole("combobox", { name: "Read only one hour" });
+  const options = within(pick).getAllByRole("option");
+  expect(options[0]).toHaveTextContent("Every hour");
+  // The hours the bars are of, newest first, each said as its bar says it.
+  const bars = within(strip).getAllByRole("button");
+  expect(options.slice(1).map((option) => option.textContent)).toEqual(
+    bars.map((bar) => bar.getAttribute("aria-label")).reverse(),
+  );
+  const current = Date.now() - (Date.now() % H);
+  const chosen = current - 3 * H;
+  fireEvent.change(pick, { target: { value: String(chosen) } });
+  expect(window.location.search).toBe(
+    `?stream=11&from=${String(chosen)}&to=${String(chosen + H - 1)}`,
+  );
+  await waitFor(() => {
+    expect(bars[20]).toHaveAttribute("aria-pressed", "true");
+  });
+  expect(pick).toHaveValue(String(chosen));
+  fireEvent.change(pick, { target: { value: "" } });
+  expect(window.location.search).toBe("?stream=11");
+  // Shown only where the pointer is a finger, and then a 44 px target as
+  // every select is.
+  const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  expect(css).toMatch(/\.logs-hour \{ display: none; \}/);
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{[^@]*\.logs-hour \{ display: grid;/,
+  );
+});
+
 test("a bar of the chart reads only its hour, and a second press shows everything", async () => {
   const fetched = open("/logs?stream=11", logs([event(Date.now())]));
   await screen.findByRole("list", { name: "Lines, newest first" });
@@ -1625,9 +1657,9 @@ test("amber is only for what needs the owner, and a level has no colour", () => 
 });
 
 test("the two search boxes have an edge that can be told from the page", () => {
-  expect(rule(".logs-find, .logs-search")).toMatch(
-    /border: 1px solid var\(--rim\);/,
-  );
+  // They are fields as any other: the page sets their widths and no more.
+  expect(style).toMatch(/\n\.input \{[^}]*border: 1px solid var\(--rim\);/);
+  expect(own).not.toMatch(/\.logs-(find|search)[^{]*\{[^}]*border/);
 });
 
 test("the page's toggles keep their state under a forced palette and are touch-sized", () => {
@@ -1640,7 +1672,7 @@ test("the page's toggles keep their state under a forced palette and are touch-s
     own.indexOf("@media (forced-colors: active)"),
   );
   expect(coarse).toMatch(
-    /\.logs \.btn, \.logs-chip, \.logs-tree li a, \.logs-find, \.logs-search \{ min-height: 44px; \}/,
+    /\.logs-chip, \.logs-tree li a \{ min-height: 44px; \}/,
   );
   expect(coarse).toMatch(/\.logline > button \{ min-height: 44px; \}/);
   // The chart's colours say what an hour held, so they are kept.

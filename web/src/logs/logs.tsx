@@ -494,7 +494,7 @@ function SearchField(props: {
   return (
     <input
       ref={props.field}
-      class="logs-search"
+      class="input logs-search"
       type="search"
       placeholder="Search these lines"
       aria-label="Search these lines"

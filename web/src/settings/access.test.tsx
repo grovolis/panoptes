@@ -559,7 +559,6 @@ test("its styles keep a phone's width and a touch screen's targets", () => {
   // A client ID or a callback, each one long word, wraps on a phone.
   expect(rule(".set-id")).toContain("overflow-wrap: anywhere;");
   // Buttons, boxes to tick and the fold of ended tokens are 44 px for a finger.
-  expect(rule(".set .btn", coarse)).toContain("min-height: 44px;");
   expect(rule(".set-ended summary", coarse)).toContain("min-height: 44px;");
   expect(
     rule("label.set-check, .set .field label.set-check", coarse),

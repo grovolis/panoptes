@@ -10,7 +10,7 @@ import { Pane } from "../pane";
 import { Link } from "../router";
 import { statusWord } from "../states";
 import { useToast } from "../toast";
-import { messageOf, State } from "../ui";
+import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key } from "./acts";
 import { hoursByDay, hoursSince } from "./hours";
 import {
@@ -562,7 +562,7 @@ function AssessmentPart(props: {
               />
               <p class="iss-w">{AGENT_NOTE}</p>
               <textarea
-                class="iss-field iss-details"
+                class="input iss-details"
                 aria-label="Details for your agent"
                 readOnly
                 rows={6}
@@ -870,30 +870,28 @@ function PinSelect(props: {
         <label for={id}>{props.label}</label>
       </dt>
       <dd>
-        <span class="iss-select">
-          <select
-            id={id}
-            value={props.value ?? ""}
-            aria-disabled={props.busy ? "true" : undefined}
-            aria-describedby={hint === undefined ? undefined : hintId}
-            onChange={(event) => {
-              // Left enabled so that it keeps the focus; the change is not
-              // taken, and the select goes back to the pin as it is.
-              if (props.busy) {
-                event.currentTarget.value = props.value ?? "";
-                return;
-              }
-              const chosen = event.currentTarget.value;
-              props.onChange(chosen === "" ? null : (chosen as Pin));
-            }}
-          >
-            {PINS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </span>
+        <Select
+          id={id}
+          value={props.value ?? ""}
+          aria-disabled={props.busy ? "true" : undefined}
+          aria-describedby={hint === undefined ? undefined : hintId}
+          onChange={(event) => {
+            // Left enabled so that it keeps the focus; the change is not
+            // taken, and the select goes back to the pin as it is.
+            if (props.busy) {
+              event.currentTarget.value = props.value ?? "";
+              return;
+            }
+            const chosen = event.currentTarget.value;
+            props.onChange(chosen === "" ? null : (chosen as Pin));
+          }}
+        >
+          {PINS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
         {hint !== undefined && (
           <p id={hintId} class="iss-w">
             {hint}
@@ -925,7 +923,9 @@ function Details(props: {
           <>
             <dt>Service</dt>
             <dd>
-              <Link href={`/logs?stream=${String(stream.id)}`}>
+              <Link
+                href={`/hosts/${String(issue.source.id)}/services/${String(stream.id)}`}
+              >
                 {stream.name}
               </Link>
             </dd>

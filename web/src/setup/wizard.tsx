@@ -353,7 +353,7 @@ function Choice(props: {
 }) {
   const id = useId();
   return (
-    <label class={props.checked ? "chosen" : undefined}>
+    <label class={props.checked ? "picked" : undefined}>
       <input
         type="radio"
         name="watch"
@@ -434,7 +434,7 @@ function DockerHost(props: { onContinue: () => void }) {
                 )}
               </p>
             </div>
-            <fieldset class="wiz-choice">
+            <fieldset class="set-choice">
               <legend class="sr">Whether to watch this Docker host</legend>
               <Choice
                 title="Watch this Docker host"

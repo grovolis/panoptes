@@ -115,7 +115,7 @@ export function stubApi(routes: Record<string, Route>) {
       };
       calls.push(call);
       // Turns are counted for the route that answers, so that a query that
-      // moves with the clock, as the overview's first hour does, still takes
+      // moves with the clock, as Today's first hour does, still takes
       // its replies in order rather than starting them again.
       const routeKey = key in routes ? key : (key.split("?")[0] ?? key);
       const route = routes[routeKey];
@@ -439,7 +439,7 @@ export function signedInRoutes(routes: Routes): Routes {
     "GET /api/settings/pipeline": {
       body: { values: { interval_seconds: 300 } },
     },
-    // No lanes, so that a page landing on the overview does not read them as
+    // No lanes, so that a page landing on Today does not read them as
     // failed.
     "GET /api/sources/lanes": {
       body: { first_hour_ms: 0, hours: 24, lanes: [] },

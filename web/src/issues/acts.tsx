@@ -77,7 +77,7 @@ export function ReasonField(props: {
     <label class="iss-reason">
       <span>Reason (optional)</span>
       <input
-        class="iss-field"
+        class="input"
         type="text"
         maxLength={MAX_REASON}
         value={props.value}

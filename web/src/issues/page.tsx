@@ -8,7 +8,7 @@ import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
 import { RunContext } from "../tab";
 import { useToast } from "../toast";
-import { messageOf, type Tab, Tabs, useTitle } from "../ui";
+import { messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
 import { Act, Ask, Key, RulesWhere } from "./acts";
 import {
   address,
@@ -212,7 +212,7 @@ function SearchField(props: {
   return (
     <input
       ref={props.field}
-      class="iss-field"
+      class="input iss-search"
       type="search"
       placeholder="Search issues"
       aria-label="Search issues"
@@ -242,21 +242,19 @@ function Choice(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <span class="iss-select">
-      <select
-        aria-label={props.label}
-        value={props.value}
-        onChange={(event) => {
-          props.onChange(event.currentTarget.value);
-        }}
-      >
-        {props.options.map(([value, words]) => (
-          <option key={value} value={value}>
-            {words}
-          </option>
-        ))}
-      </select>
-    </span>
+    <Select
+      aria-label={props.label}
+      value={props.value}
+      onChange={(event) => {
+        props.onChange(event.currentTarget.value);
+      }}
+    >
+      {props.options.map(([value, words]) => (
+        <option key={value} value={value}>
+          {words}
+        </option>
+      ))}
+    </Select>
   );
 }
 

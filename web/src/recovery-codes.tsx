@@ -22,7 +22,7 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
           </li>
         ))}
       </ol>
-      <div class="actions">
+      <div class="codes-acts">
         <CopyButton text={codes.join("\n")} label="Copy codes" />
         <Button
           onClick={() => {
