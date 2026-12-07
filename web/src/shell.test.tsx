@@ -898,3 +898,11 @@ test("no class of the frames before this one is left on the page", () => {
     expect(sheet, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   }
 });
+
+test("past its widest a page is centred in the room beside the sidebar, and the split view keeps the whole width", () => {
+  const page = ruleOf(".page");
+  expect(page).toMatch(/max-width: 1320px;/);
+  expect(page).toMatch(/margin: 0 auto;/);
+  const split = ruleOf(".page.split");
+  expect(split).toMatch(/max-width: none;/);
+});

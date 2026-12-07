@@ -1115,6 +1115,8 @@ a.btn.quiet:hover {
   gap: 16px;
   width: 100%;
   max-width: 1320px;
+  /* Centred in the room beside the sidebar in a window wider than this. */
+  margin: 0 auto;
   padding: 28px 36px 64px;
 }
 
@@ -1523,11 +1525,11 @@ svg.bars .mk-text {
 }
 
 /* The pane takes the focus when it opens over the page, so that the keyboard
-   starts in it. Its ring is drawn inside its edge, where the window does not
-   cut it off. */
-.pane:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+   starts in it. It is a container, not a control, and draws no ring: on a
+   phone one looked like a stray border. The first Tab lands on Close, which
+   draws its own. */
+.pane:focus {
+  outline: none;
 }
 
 .pane > header.top {
@@ -1957,6 +1959,12 @@ svg.bars .mk-text {
   .sidebar .brand.needs .disc,
   .masthead .brand.needs .disc {
     fill: currentColor;
+  }
+
+  /* A forced palette may draw no other sign of where the focus went. */
+  .pane:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   /* Its ground is the ink, which a forced palette takes away. */
