@@ -34,7 +34,7 @@ import { isTab, Tuning } from "./tuning/page";
 import { type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
-import { Button, type Kind, PageHead, State, useTitle } from "./ui";
+import { Button, type Kind, State, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
