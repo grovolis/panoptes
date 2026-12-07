@@ -120,7 +120,7 @@ _ACTIONS = ("resolved", "muted", "ignored")
 
 WHY = (
     "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue. If you accept, triage can be told it when it assesses problems of {scope}."
+    "issue."
 )
 NO_MODEL = (
     "Learning from your reasons needs a model that Panoptes can call. Check the Model providers "
@@ -489,15 +489,13 @@ def _proposed(
 ) -> Proposed:
     digest = hashlib.sha256(normalised(text).encode()).hexdigest()[:16]
     if stream_id is None:
-        scope_key, name, scope = f"source:{source_id}", host, _cut(host)
+        scope_key, name = f"source:{source_id}", host
     else:
-        stream = listed[stream_id].name
-        scope_key, name = f"stream:{stream_id}", stream
-        scope = f"{_cut(stream)} on {_cut(host)}"
+        scope_key, name = f"stream:{stream_id}", listed[stream_id].name
     return Proposed(
         dedupe_key=f"{scope_key}:{digest}",
         title=f"Remember a fact about {_cut(name)}",
-        why=WHY.format(count=_count(len(event_ids)), host=_cut(host), scope=scope),
+        why=WHY.format(count=_count(len(event_ids)), host=_cut(host)),
         # The fact is only ever in the proposal; the title and why are Panoptes's own words.
         proposal={"text": text, "source_id": source_id, "stream_id": stream_id},
         evidence={

@@ -37,10 +37,6 @@ TODAY = 1_767_571_200_000 + 30 * DAY
 KEY = "synthetic-provider-key-0123456789abcdef"
 ERROR = "ERROR the queue refused the connection"
 UNDO_REMOVED = "These quiet hours have already been removed."
-STILL_ALERT = (
-    "Crashes, running out of memory, failing health checks and losing contact would still alert "
-    "at once."
-)
 
 
 def tomorrow(hour: int, minute: int = 0) -> int:
@@ -167,9 +163,7 @@ async def test_a_nightly_burst_from_history_to_quiet_hours_and_back(
     assert offered["proposal"] == {"weekdays": 127, "start_minute": 90, "minutes": 120}
     assert offered["why"] == (
         "Problems in bursts between 02:00 and 03:00 on 7 of the last 7 days, and little at other "
-        "times. Its alerts in those hours would wait until they end, and a problem not seen in "
-        "their last quarter of an hour would be resolved without one if its logs can be read "
-        f"then. {STILL_ALERT}"
+        "times."
     )
 
     # 3. Accepting sets them, and the Tuning page's list shows them.

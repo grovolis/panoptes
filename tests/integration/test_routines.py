@@ -99,7 +99,7 @@ async def test_a_job_every_evening_is_offered_and_accepting_watches_it(
     [row] = await suggested(engine)
     assert row.dedupe_key == f"stream:{stream}"
     assert row.title == "Learn Backup as a routine, every evening at 19:10"
-    assert row.why.startswith(
+    assert row.why == (
         "It began within 5 minutes of 19:10 on 14 of the 14 days it could be judged in, and "
         "logged little at other times. A run usually takes 40 minutes."
     )

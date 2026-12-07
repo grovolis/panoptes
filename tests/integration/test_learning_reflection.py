@@ -569,16 +569,15 @@ WEEK_SENT = {"from": "2026-11-30", "to": "2026-12-06"}
 DIGEST_WHY = (
     "In the week of 30 November to 6 December, 2 alerts came from app on host-app; after 2 of "
     "them you muted or ignored the issue, or lowered its pin. The model suggests the pin from "
-    f"that week. {calibration.STILL_ALERT}"
+    "that week."
 )
 ADD_WHY = (
     "Suggested by the model from what you did with 2 issues of app on host-app in the week of "
-    "30 November to 6 December. If you accept, triage can be told it when it assesses problems "
-    "of app on host-app."
+    "30 November to 6 December."
 )
 REMOVE_WHY = (
     "Suggested by the model from the week of 30 November to 6 December, as a fact that may no "
-    "longer hold. If you accept, triage is no longer told it."
+    "longer hold."
 )
 
 
@@ -782,8 +781,7 @@ async def test_an_alert_pin_and_a_host_fact_have_their_own_words(
     assert add.title == "Remember a fact about host-app"
     assert add.why == (
         "Suggested by the model from what you did with 2 issues on host-app in the week of 30 "
-        "November to 6 December. If you accept, triage can be told it when it assesses problems "
-        "of host-app."
+        "November to 6 December."
     )
     assert add.proposal["stream_id"] is None
     assert add.dedupe_key.startswith(f"source:{add.proposal['source_id']}:")

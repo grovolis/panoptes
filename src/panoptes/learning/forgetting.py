@@ -23,10 +23,7 @@ GONE_DAYS = 30
 GONE_FIRST = 1000
 SHORTEST = 80
 
-QUIET_WHY = (
-    "No log line has needed this ignore rule in {days} days. If what it ignored happens again, "
-    "it will show as an issue unless another rule ignores it."
-)
+QUIET_WHY = "No log line has needed this ignore rule in {days} days."
 GONE_WHY = "Not seen for {days} days, so there is nothing for its rules to ignore."
 
 DELETED_ONE = "This ignore rule has already been deleted."

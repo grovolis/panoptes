@@ -64,7 +64,7 @@ from seed import DAY, MIN, H, Seed
 KEY = "synthetic-provider-key-0123456789abcdef"
 WHY = (
     "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue. If you accept, triage can be told it when it assesses problems of {scope}."
+    "issue."
 )
 
 
@@ -579,10 +579,16 @@ async def test_a_fact_already_known_or_already_offered_is_dropped(
         stream_id=ids["stream"],
         now_ms=now,
     )
+    # Offered by the weekly review: the same words are not offered twice, whatever offered them.
     await seed.suggestion(
-        KIND,
+        "reflection",
         f"source:{ids['source']}:0000000000000000",
-        proposal={"text": "The host  REBOOTS on Sundays.", "source_id": ids["source"]},
+        proposal={
+            "action": "add",
+            "text": "The host  REBOOTS on Sundays.",
+            "source_id": ids["source"],
+            "stream_id": None,
+        },
     )
     provider.script(
         facts_reply(

@@ -19,10 +19,6 @@ from panoptes.store.triage import Verdict, write_verdict
 from panoptes.triage.severity import Severity
 from seed import DAY, Seed
 
-STILL_ALERT = (
-    "Crashes, running out of memory, failing health checks and losing contact will still alert."
-)
-
 
 async def verdict_for(engine: AsyncEngine, issue_id: int, now_ms: int) -> None:
     given = Verdict(
@@ -113,7 +109,7 @@ async def test_a_stream_from_alerts_the_owner_quiets_to_a_pin_and_back(
     assert offered["kind"] == KIND
     assert offered["proposal"] == {"pin": "digest"}
     assert offered["why"] == (
-        f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
+        "3 alerts in 30 days; after 3 of them you muted or ignored the issue."
     )
 
     # 3. A hard rule and a log issue that alert, before the stream is pinned.
