@@ -16,7 +16,7 @@ test("a table scrolls within itself, and keeps its hidden words inside", () => {
   expect(css).toMatch(
     /\.tu-scroll \{[^}]*position: relative;[^}]*overflow-x: auto;/,
   );
-  expect(media("(width <= 820px)")).toMatch(
+  expect(media("(max-width: 820px)")).toMatch(
     /\.tu-scroll table \{ min-width: 680px; \}/,
   );
 });
@@ -25,7 +25,7 @@ test("on a phone a suggestion's evidence goes under it", () => {
   expect(css).toMatch(
     /\.tu-sugg \{[^}]*grid-template-columns: minmax\(0, 1fr\) 300px;/,
   );
-  const phone = media("(width <= 820px)");
+  const phone = media("(max-width: 820px)");
   expect(phone).toMatch(
     /\.tu-sugg \{ grid-template-columns: minmax\(0, 1fr\); \}/,
   );

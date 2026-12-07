@@ -10700,9 +10700,8 @@ span.tu-dots {
 }
 
 /* On a phone a table scrolls within itself, and a suggestion's evidence
-   goes under it. The frame's own breakpoint, written as a range: the frame's
-   tests take the one block spelt the other way to be the frame's. */
-@media (width <= 820px) {
+   goes under it. */
+@media (max-width: 820px) {
   .tu-scroll table {
     min-width: 680px;
   }
