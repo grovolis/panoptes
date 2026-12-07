@@ -383,6 +383,18 @@ test("a page not yet rebuilt sits in the page box inside the frame's main", asyn
   expect(main.firstElementChild).toContainElement(heading);
 });
 
+test("the app shows the words of whatever carries a tooltip, on every screen", async () => {
+  stubApi({});
+  render(<App />);
+  await screen.findByText("The hub is not responding");
+  const cell = document.createElement("i");
+  cell.dataset.tip = "14:00. 3 seen";
+  document.body.appendChild(cell);
+  fireEvent.mouseOver(cell);
+  expect(document.querySelector(".tip")).toHaveTextContent("14:00. 3 seen");
+  cell.remove();
+});
+
 function attention(needs: number, suggestions = 0) {
   return {
     body: {

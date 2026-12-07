@@ -33,6 +33,7 @@ import { Wizard } from "./setup/wizard";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
 import { Bare, type Section, Shell } from "./shell";
+import { Tips } from "./tip";
 import { Toaster } from "./toast";
 import { Button, PageHead, State, useTitle } from "./ui";
 
@@ -593,6 +594,7 @@ export function App() {
     <>
       <Screens />
       <Toaster />
+      <Tips />
     </>
   );
 }
