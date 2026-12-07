@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
+import { useBeside } from "../beside";
 import { useMaintenance } from "../maintenance";
 import { useMedia } from "../media";
 import { Link, navigate, useQuery } from "../router";
@@ -942,6 +943,16 @@ export function IssuesPage(props: {
     id === undefined
       ? undefined
       : problems.find((p) => p.ids.includes(Number(id)));
+  // The row of the pane's issue, and once it closes the row it was of.
+  const shownRow = useRef<number | null>(null);
+  if (id !== undefined) shownRow.current = paneProblem?.lead.id ?? Number(id);
+  const told = useBeside(id !== undefined, "The chosen issue", () =>
+    shownRow.current === null
+      ? null
+      : (rowLinks()
+          .find((el) => Number(el.dataset.row) === shownRow.current)
+          ?.closest("tr") ?? null),
+  );
 
   const question =
     asking === null ? null : asking.what === "clear" ? (
@@ -1009,6 +1020,9 @@ export function IssuesPage(props: {
 
   const list = (
     <div class="list">
+      <p class="sr" aria-live="polite">
+        {told}
+      </p>
       <header class="iss-head">
         <h1>Issues</h1>
         <div class="iss-tools">
@@ -1337,21 +1351,13 @@ export function IssuesPage(props: {
   );
 
   return (
-    <div class="page split issues" aria-busy={busy ? "true" : undefined}>
+    <div
+      class={id === undefined ? "page split issues alone" : "page split issues"}
+      aria-busy={busy ? "true" : undefined}
+    >
       <OpenIssue.Provider value={open}>
         {!covered && list}
-        {id === undefined ? (
-          <aside class="pane iss-none" aria-label="The chosen issue">
-            <div class="iss-empty">
-              <b>Choose an issue</b>
-              <p>
-                Its assessment, activity, log lines and history open here.
-                {keys &&
-                  " J and K move through the list, E resolves and M mutes for a day."}
-              </p>
-            </div>
-          </aside>
-        ) : (
+        {id !== undefined && (
           <IssuePane
             id={id}
             now={now}
