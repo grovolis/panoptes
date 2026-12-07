@@ -9,7 +9,8 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.pipeline import patterns
 from panoptes.store import actions
-from seed import Seed
+from panoptes.store.pipeline import note_rule_matches
+from seed import DAY, MIN, H, Seed
 
 
 @pytest.fixture
@@ -52,6 +53,10 @@ async def test_regex_rule_round_trip_and_delete(signed_in: AsyncClient, clock: C
         "created_ms": clock.now_ms,
         "problem": None,
         "issue": None,
+        "host": None,
+        "matches": 0,
+        "last_matched_ms": None,
+        "counted_from_ms": clock.now_ms,
     }
     assert await rules(signed_in) == [rule]
 
@@ -75,7 +80,31 @@ async def test_stream_rule_and_a_regex_for_one_stream(signed_in: AsyncClient, se
     )
     scoped = (await add(signed_in, {"kind": "regex", "value": "job", "stream_id": stream})).json()
     assert scoped["stream"] == {"id": stream, "name": "app"}
+    assert (whole["host"], scoped["host"]) == ("nas", "nas")
     assert [r["id"] for r in await rules(signed_in)] == [whole["id"], scoped["id"]]
+
+
+async def test_a_rule_says_how_much_it_has_ignored_and_when_it_last_did(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine
+) -> None:
+    now = seed.now_ms
+    used = (await add(signed_in, {"kind": "regex", "value": "health"})).json()["id"]
+    old = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="deprecated",
+        created_ms=now - 90 * DAY,
+        counted_from_ms=now - 40 * DAY,
+    )
+    async with engine.begin() as conn:
+        await note_rule_matches(conn, {used: 3}, now - H)
+        await note_rule_matches(conn, {used: 4}, now - MIN)
+    found = {r["id"]: r for r in await rules(signed_in)}
+    assert (found[used]["matches"], found[used]["last_matched_ms"]) == (7, now - MIN)
+    assert found[used]["counted_from_ms"] == now
+    # A rule from before the counters is counted from when they began, not from when it was made.
+    assert (found[old]["matches"], found[old]["last_matched_ms"]) == (0, None)
+    assert found[old]["counted_from_ms"] == now - 40 * DAY
 
 
 async def test_a_rules_problem_is_shown(signed_in: AsyncClient, seed: Seed) -> None:

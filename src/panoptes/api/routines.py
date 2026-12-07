@@ -1,5 +1,5 @@
 """The routines of a host, for the Hosts panel: the accepted ones with their runs, and the ones
-offered on the Learning page; and the owner's rename, choice of how a miss is told, and forgetting.
+offered on the Tuning page; and the owner's rename, choice of how a miss is told, and forgetting.
 
 A routine's name is the owner's, shown on the panel only: it is never sent to a model or put in a
 notification, which name the stream instead.
@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api.params import path_id, whole_number
 from panoptes.api.sources import (
@@ -55,55 +56,64 @@ def _run(run: Run | None) -> dict[str, Any] | None:
     }
 
 
+def from_param(request: Request, now_ms: int) -> int:
+    """Where the runs begin: the page's own midnight six days back, or a week ago without one."""
+    from_ms = whole_number(request, "from_ms", now_ms - FROM_DAYS * _DAY_MS, now_ms, FROM)
+    return now_ms - 7 * _DAY_MS if from_ms is None else from_ms
+
+
+async def routines_of(
+    conn: AsyncConnection, source_id: int, from_ms: int, now_ms: int
+) -> dict[str, Any]:
+    """A host's routines with their runs since `from_ms`, and those offered and not yet
+    decided."""
+    accepted = await routine_store.for_source(conn, source_id)
+    ids = [r.id for r in accepted]
+    runs = await routine_store.runs_since(conn, ids, from_ms)
+    last = await routine_store.last_runs(conn, ids)
+    names = await routine_store.stream_names(conn, [r.stream_id for r in accepted])
+    issues = await routine_store.open_issues(conn, ids, now_ms)
+    offered = await routine_store.offered(conn, source_id)
+    return {
+        "routines": [
+            {
+                "id": r.id,
+                "name": r.name,
+                "stream": {"id": r.stream_id, "name": names.get(r.stream_id, "")},
+                "schedule": _schedule(r.schedule),
+                "usual_minutes": r.usual_minutes,
+                "long_minutes": r.long_minutes,
+                "on_miss": r.on_miss,
+                "runs": [_run(run) for run in runs[r.id]],
+                "last_run": _run(last.get(r.id)),
+                "issue": issues.get(r.id),
+            }
+            for r in accepted
+        ],
+        "offered": [
+            {
+                "suggestion_id": o.suggestion_id,
+                "name": o.name,
+                "stream": {"id": o.stream_id, "name": o.stream_name},
+                "schedule": _schedule(o.schedule),
+            }
+            for o in offered
+        ],
+    }
+
+
 @router.get("/api/sources/{source_id}/routines")
 async def source_routines(source_id: str, request: Request) -> JSONResponse:
     """The host's routines with their runs since `from_ms`, which the page sends as its own
     midnight six days back, and those offered and not yet decided."""
     found_id = path_id(source_id, NO_SUCH_SOURCE)
     now_ms: int = request.app.state.clock()
-    from_ms = whole_number(request, "from_ms", now_ms - FROM_DAYS * _DAY_MS, now_ms, FROM)
-    if from_ms is None:
-        from_ms = now_ms - 7 * _DAY_MS
+    from_ms = from_param(request, now_ms)
     async with request.app.state.engine.connect() as conn:
         if await store.get_source(conn, found_id) is None:
             raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
-        accepted = await routine_store.for_source(conn, found_id)
-        ids = [r.id for r in accepted]
-        runs = await routine_store.runs_since(conn, ids, from_ms)
-        last = await routine_store.last_runs(conn, ids)
-        names = await routine_store.stream_names(conn, [r.stream_id for r in accepted])
-        issues = await routine_store.open_issues(conn, ids, now_ms)
-        offered = await routine_store.offered(conn, found_id)
-    return JSONResponse(
-        {
-            "from_ms": from_ms,
-            "now_ms": now_ms,
-            "routines": [
-                {
-                    "id": r.id,
-                    "name": r.name,
-                    "stream": {"id": r.stream_id, "name": names.get(r.stream_id, "")},
-                    "schedule": _schedule(r.schedule),
-                    "usual_minutes": r.usual_minutes,
-                    "long_minutes": r.long_minutes,
-                    "on_miss": r.on_miss,
-                    "runs": [_run(run) for run in runs[r.id]],
-                    "last_run": _run(last.get(r.id)),
-                    "issue": issues.get(r.id),
-                }
-                for r in accepted
-            ],
-            "offered": [
-                {
-                    "suggestion_id": o.suggestion_id,
-                    "name": o.name,
-                    "stream": {"id": o.stream_id, "name": o.stream_name},
-                    "schedule": _schedule(o.schedule),
-                }
-                for o in offered
-            ],
-        }
-    )
+        found = await routines_of(conn, found_id, from_ms, now_ms)
+    return JSONResponse({"from_ms": from_ms, "now_ms": now_ms} | found)
 
 
 def name_problem(value: object) -> str | None:
