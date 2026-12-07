@@ -9,7 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import type { RunTiming } from "./run";
 import { Bare, type Section, Shell } from "./shell";
-import style from "./style.css?raw";
+import sheet from "./style.css?raw";
 import {
   deletedClassesIn,
   healthy,
@@ -17,6 +17,10 @@ import {
   stubUserAgent,
 } from "./test-helpers";
 import { PageHead } from "./ui";
+
+// The frame's own styles. Each part of the app adds its section after them,
+// with media blocks of its own.
+const style = sheet.slice(0, sheet.indexOf("/* Today."));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -745,7 +749,7 @@ test("no class of the frames before this one is left on the page", () => {
   expect(deletedClassesIn()).toEqual([]);
   for (const name of ["shell", "rail", "rail-nav", "rail-foot", "nav-count"]) {
     expect(document.querySelector(`.${name}`), name).toBeNull();
-    expect(style, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
+    expect(sheet, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   }
 });
 

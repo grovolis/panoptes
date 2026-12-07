@@ -26,6 +26,8 @@ export function doneWords(action: ListAction | "copy" | "ignore"): string {
       return "Resolved";
     case "reopen":
       return "Reopened";
+    case "unmute":
+      return "Unmuted";
     case "ignore":
       return "Ignore rule added";
     case "mute":
@@ -72,6 +74,7 @@ export function undoOf(
     case "reopen":
       return () => post(before, "resolve");
     case "mute":
+    case "unmute":
       return () => remute(before, now);
     case "pin":
       return () => post(before, "pin", { pin: before.pin });

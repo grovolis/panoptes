@@ -1,0 +1,1545 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
+import { beforeEach, expect, test, vi } from "vitest";
+
+import { App } from "../app";
+import {
+  AFTERNOON,
+  deletedClassesIn,
+  pickerSources,
+  pinClock,
+  signedInRoutes,
+  stubApi,
+  type Call,
+  type Reply,
+} from "../test-helpers";
+import { KEYS } from "./keys";
+
+const MIN = 60_000;
+const H = 60 * MIN;
+
+// The rows below are built from the clock as the file loads, and the tests
+// read them against the clock as they run. One pinned afternoon for both, so
+// that neither midnight nor a new year can fall between them.
+pinClock();
+beforeEach(() => {
+  pinClock(AFTERNOON + 1000);
+});
+
+type Body = Record<string, unknown>;
+
+const TOTALS = {
+  open: 237,
+  hosts: 2,
+  needs: 1,
+  can_wait: 7,
+  unread: 0,
+  down: 0,
+  suggested_ignores: 0,
+  suggestions: 0,
+  next_digest_ms: new Date(2026, 11, 4, 8, 0).getTime(),
+  types: {
+    observation: 1,
+    critical: 0,
+    error: 1,
+    warning: 6,
+    info: 1,
+    debug: 0,
+    other: 0,
+  },
+};
+
+function row(overrides: Body = {}): Body {
+  return {
+    id: 42,
+    title: "job <n> failed",
+    kind: "log",
+    status: "open",
+    hard_rule: false,
+    level: 40,
+    count: 5,
+    first_seen_ms: Date.now() - 3 * H,
+    last_seen_ms: Date.now() - 2 * H,
+    source: { id: 1, name: "web-1" },
+    stream: { id: 11, name: "worker" },
+    muted_until_ms: null,
+    muted: false,
+    pin: null,
+    severity: "digest",
+    stream_pin: null,
+    stream_pin_origin: null,
+    flapping: false,
+    during_learning: false,
+    alert_sent_ms: null,
+    summary: null,
+    fold: null,
+    topic: null,
+    related: 0,
+    bucket: "wait",
+    last_day: Array.from({ length: 24 }, (_, i) => (i === 21 ? 2 : 0)),
+    present: null,
+    action: null,
+    action_reason: null,
+    baseline_per_hour: null,
+    story: null,
+    ...overrides,
+  };
+}
+
+function problem(lead: Body, extra: Body = {}): Body {
+  return {
+    lead,
+    ids: [lead.id],
+    members: 1,
+    patterns: [
+      { id: lead.id, title: lead.title, count: lead.count, level: lead.level },
+    ],
+    count: lead.count,
+    last_day: lead.last_day,
+    baseline_per_hour: lead.baseline_per_hour,
+    first_seen_ms: lead.first_seen_ms,
+    last_seen_ms: lead.last_seen_ms,
+    ...extra,
+  };
+}
+
+const DISK = row({
+  id: 1,
+  kind: "observation",
+  level: null,
+  status: "new",
+  title: "Disk nearly full",
+  bucket: "needs",
+  source: { id: 2, name: "db-1" },
+  stream: { id: 21, name: "postgres" },
+  last_seen_ms: Date.now(),
+  present: Array.from({ length: 24 }, (_, i) => i >= 20),
+  alert_sent_ms: Date.now() - 7 * MIN,
+});
+const BILLING = row({
+  id: 2,
+  level: 30,
+  topic: "Upstream timeouts to the billing API",
+  bucket: "live",
+  first_seen_ms: Date.now() - 9 * 24 * H,
+  last_seen_ms: Date.now() - 2 * MIN,
+  count: 900,
+  last_day: Array.from({ length: 24 }, () => 6),
+  baseline_per_hour: 5,
+  action: "mute_week",
+  action_reason: "It has gone on for days at the same rate.",
+});
+// One problem of three patterns: the lead and two more on the same host.
+const JOBS = row({
+  id: 3,
+  level: 40,
+  topic: "Failed jobs",
+  title: "job <n> failed",
+  count: 40,
+});
+const JOBS_2 = row({
+  id: 31,
+  topic: "Failed jobs",
+  title: "retry <n> gave up",
+});
+const JOBS_3 = row({
+  id: 32,
+  topic: "Failed jobs",
+  title: "queue <str> is stuck",
+  kind: "observation",
+  level: null,
+  stream: null,
+});
+const STOPPED = [6, 7].map((id) =>
+  row({
+    id,
+    level: 30,
+    topic: `Stopped ${String(id)}`,
+    bucket: "stopped",
+    last_seen_ms: Date.now() - 2 * 24 * H,
+    last_day: Array.from({ length: 24 }, () => 0),
+  }),
+);
+const NOISE = row({
+  id: 9,
+  topic: "Set aside nine",
+  bucket: "aside",
+  severity: "ignore",
+  action: "ignore_pattern",
+});
+const NOISE_2 = row({
+  id: 10,
+  topic: "Set aside ten",
+  bucket: "aside",
+  muted: true,
+});
+const DONE = row({ id: 11, topic: "Done", status: "resolved", bucket: null });
+
+const BY_TAB: Record<string, Body[]> = {
+  needs: [problem(DISK)],
+  ongoing: [
+    problem(BILLING),
+    problem(JOBS, {
+      ids: [3, 31, 32],
+      members: 3,
+      patterns: [
+        { id: 3, title: "job <n> failed", count: 40, level: 40 },
+        { id: 31, title: "retry <n> gave up", count: 5, level: 40 },
+        { id: 32, title: "queue <str> is stuck", count: 5, level: null },
+      ],
+      count: 50,
+    }),
+  ],
+  quiet: STOPPED.map((lead) => problem(lead)),
+  aside: [problem(NOISE), problem(NOISE_2)],
+  resolved: [problem(DONE)],
+};
+
+function query(call: Call): Record<string, string> {
+  return Object.fromEntries(
+    new URL(call.path, "http://hub").searchParams.entries(),
+  );
+}
+
+// The hub's problems, a tab at a time, paged as asked.
+function problemsOf(
+  byTab: Record<string, Body[]> = BY_TAB,
+): (call: Call) => Reply {
+  return (call) => {
+    const q = query(call);
+    const tab = q.tab ?? "needs";
+    const all = byTab[tab] ?? [];
+    const offset = Number(q.offset ?? "0");
+    const limit = Number(q.limit ?? "50");
+    return {
+      body: {
+        problems: all.slice(offset, offset + limit),
+        total: all.length,
+        offset,
+        tab,
+        tabs: Object.fromEntries(
+          ["needs", "ongoing", "quiet", "aside", "resolved"].map((name) => [
+            name,
+            (byTab[name] ?? []).length,
+          ]),
+        ),
+        now_ms: Date.now(),
+      },
+    };
+  };
+}
+
+function issuesPage(issues: Body[], totals: Body | null = TOTALS): Reply {
+  return {
+    body: {
+      issues,
+      next: null,
+      folds: [],
+      cursor: null,
+      totals,
+      now_ms: Date.now(),
+    },
+  };
+}
+
+// The issues' own read: the totals beside the problems, a group read whole
+// for an action over it, and a problem's members by host and topic.
+function issuesOf(totals: Body = TOTALS): (call: Call) => Reply {
+  return (call) => {
+    const q = query(call);
+    if (q.topic === "Failed jobs") return issuesPage([JOBS_3, JOBS_2, JOBS]);
+    if (q.totals === "0" && q.bucket === "stopped") return issuesPage(STOPPED);
+    if (q.totals === "0" && q.bucket === "aside") {
+      return issuesPage([NOISE, NOISE_2]);
+    }
+    return issuesPage([], totals);
+  };
+}
+
+function detail(issue: Body, extra: Body = {}): Reply {
+  return {
+    body: {
+      ...issue,
+      samples: [],
+      hours: [],
+      baseline_per_hour: null,
+      events: [],
+      changes: [],
+      first_logged_ms: null,
+      last_logged_ms: null,
+      assessment: null,
+      source_learning_until_ms: 0,
+      agent_details: null,
+      related_issues: [],
+      ...extra,
+    },
+  };
+}
+
+function open(path = "/issues", more: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": pickerSources(),
+      "GET /api/issues/problems": problemsOf(),
+      "GET /api/issues": issuesOf(),
+      "GET /api/issues/trouble": { body: { issues: [] } },
+      "GET /api/issues/hours": {
+        body: { first_hour_ms: 0, hours: 720, issues: [] },
+      },
+      ...more,
+    }),
+  );
+  window.history.replaceState(null, "", path);
+  render(<App />);
+  return fetched;
+}
+
+function problemReads(fetched: { calls: Call[] }): Record<string, string>[] {
+  return fetched.calls
+    .filter(
+      (c) => c.method === "GET" && c.path.startsWith("/api/issues/problems"),
+    )
+    .map(query);
+}
+
+function posts(fetched: { calls: Call[] }): string[] {
+  return fetched.calls
+    .filter((c) => c.method === "POST" || c.method === "DELETE")
+    .map((c) => `${c.method} ${c.path}`);
+}
+
+async function listed(name = "Disk nearly full"): Promise<HTMLElement> {
+  return screen.findByRole("link", { name });
+}
+
+function rowOf(name: string): HTMLElement {
+  const found = screen.getByRole("link", { name }).closest("tr");
+  expect(found, name).not.toBeNull();
+  return found as HTMLElement;
+}
+
+function names(): string[] {
+  return [...document.querySelectorAll("tbody [data-row]")].map(
+    (link) => link.textContent,
+  );
+}
+
+function tabsNav(): HTMLElement {
+  return screen.getByRole("navigation", { name: "What to do" });
+}
+
+function key(name: string, init: KeyboardEventInit = {}, target?: Element) {
+  return fireEvent.keyDown(target ?? document.body, { key: name, ...init });
+}
+
+function toast(): HTMLElement {
+  return document.querySelector(".toaster") as HTMLElement;
+}
+
+// What was done has been read back, and the page takes the next action.
+async function idle(): Promise<void> {
+  await waitFor(() => {
+    expect(document.querySelector(".issues")).not.toHaveAttribute("aria-busy");
+  });
+}
+
+test("the tabs say what to do, each with its count, and the first holds what needs the owner", async () => {
+  open();
+  await listed();
+  expect(
+    within(tabsNav())
+      .getAllByRole("link")
+      .map((tab) => tab.textContent),
+  ).toEqual([
+    "Needs you1",
+    "Ongoing2",
+    "Gone quiet2",
+    "Set aside2",
+    "Resolved1",
+  ]);
+  expect(
+    within(tabsNav()).getByRole("link", { name: /Needs you/ }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(
+    screen.getByText(
+      "You were alerted about these, or they are new or worse and nobody has looked.",
+    ),
+  ).toBeInTheDocument();
+  expect(names()).toEqual(["Disk nearly full"]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Issues");
+  expect(document.title).toBe("(1) Issues · Panoptes");
+});
+
+test("a row is the problem's name and place, its state, since when, its rate, its day and what is suggested", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Upstream timeouts to the billing API");
+  const billing = rowOf("Upstream timeouts to the billing API");
+  expect(billing).toHaveTextContent("worker on web-1");
+  expect(billing).toHaveTextContent("Ongoing");
+  expect(billing).toHaveTextContent("9 dayslast now");
+  expect(billing).toHaveTextContent("6 an hourusually 5");
+  expect(
+    within(billing).getByRole("img", {
+      name: "Last 24 hours: seen 144 times in 24 of them",
+    }),
+  ).toBeInTheDocument();
+  expect(billing.querySelectorAll(".cellstrip > i")).toHaveLength(24);
+  expect(
+    within(billing).getByRole("button", { name: "Mute for a week" }),
+  ).toHaveAttribute("title", "It has gone on for days at the same rate.");
+  // Several patterns of one host under one name are one row.
+  expect(rowOf("Failed jobs")).toHaveTextContent("worker on web-1, 3 patterns");
+  expect(
+    screen.getByText(
+      "Seen today and carrying on. The digest at 08:00 covers them.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("with nothing that needs the owner, the page opens on the first tab that holds anything", async () => {
+  const fetched = open("/issues", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, needs: [] }),
+  });
+  await listed("Upstream timeouts to the billing API");
+  expect(problemReads(fetched).map((q) => q.tab)).toEqual(["needs", "ongoing"]);
+  expect(
+    within(tabsNav()).getByRole("link", { name: /Ongoing/ }),
+  ).toHaveAttribute("aria-current", "page");
+  // The address is left as it was, so that the choice is made again each visit.
+  expect(window.location.search).toBe("");
+});
+
+test("a quiet day says that nothing needs the owner", async () => {
+  open("/issues?tab=needs", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, needs: [] }),
+  });
+  expect(await screen.findByText("Nothing needs you.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "New and worsening problems land here, and you are alerted about the serious ones.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+test("a tab is its own address and is read from the hub, with the rows it holds", async () => {
+  const fetched = open();
+  await listed();
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Gone quiet/ }));
+  await listed("Stopped 6");
+  expect(window.location.pathname + window.location.search).toBe(
+    "/issues?tab=quiet",
+  );
+  expect(names()).toEqual(["Stopped 6", "Stopped 7"]);
+  expect(problemReads(fetched).at(-1)).toMatchObject({
+    tab: "quiet",
+    sort: "state",
+    dir: "asc",
+    offset: "0",
+    limit: "50",
+  });
+  expect(rowOf("Stopped 6")).toHaveTextContent("Gone quiet");
+  expect(rowOf("Stopped 6")).toHaveTextContent("None in 24 h");
+  expect(
+    screen.getByText(
+      "Nothing seen for twelve hours or more. Any that come back will say so.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("what is set aside says why, and what is resolved says so", async () => {
+  open("/issues?tab=aside");
+  await listed("Set aside nine");
+  expect(rowOf("Set aside nine")).toHaveTextContent("Judged harmless");
+  expect(rowOf("Set aside ten")).toHaveTextContent("Muted");
+  fireEvent.click(within(tabsNav()).getByRole("link", { name: /Resolved/ }));
+  await listed("Done");
+  expect(rowOf("Done")).toHaveTextContent("Resolved");
+  expect(
+    screen.getByText(
+      "Resolved by you or by Panoptes. One that is seen again comes back.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("the search and the filters are kept in the address and sent to the hub", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  fireEvent.input(screen.getByRole("searchbox", { name: "Search issues" }), {
+    target: { value: " jobs " },
+  });
+  await waitFor(() => {
+    expect(window.location.search).toBe("?tab=ongoing&q=jobs");
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
+    target: { value: "error" },
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Host" }), {
+    target: { value: "1" },
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Severity" }), {
+    target: { value: "digest" },
+  });
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({
+      tab: "ongoing",
+      q: "jobs",
+      type: "error",
+      source_id: "1",
+      severity: "digest",
+    });
+  });
+  expect(window.location.search).toBe(
+    "?tab=ongoing&source=1&q=jobs&type=error&severity=digest",
+  );
+  // The totals beside the rows are read under the same filters.
+  const totals = fetched.calls
+    .filter((c) => c.path.startsWith("/api/issues?"))
+    .map(query)
+    .at(-1);
+  expect(totals).toMatchObject({
+    bucket: "needs",
+    limit: "1",
+    q: "jobs",
+    type: "error",
+    source_id: "1",
+    severity: "digest",
+  });
+  expect(
+    screen
+      .getAllByRole("option")
+      .filter((o) => o.closest("select")?.getAttribute("aria-label") === "Type")
+      .map((o) => o.textContent),
+  ).toEqual(["Type: all", "Observation", "Error", "Warning", "Info"]);
+});
+
+test("a column's head sorts by it and again the other way, and the choice beside the search sorts by any order of the hub's", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const head = () => screen.getByRole("columnheader", { name: /^Since/ });
+  fireEvent.click(within(head()).getByRole("button"));
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({
+      sort: "began",
+      dir: "desc",
+    });
+  });
+  expect(window.location.search).toBe("?tab=ongoing&sort=began");
+  expect(head()).toHaveAttribute("aria-sort", "descending");
+  fireEvent.click(within(head()).getByRole("button"));
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({
+      sort: "began",
+      dir: "asc",
+    });
+  });
+  expect(head()).toHaveAttribute("aria-sort", "ascending");
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+    target: { value: "host" },
+  });
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({
+      sort: "host",
+      dir: "asc",
+    });
+  });
+  expect(window.location.search).toBe("?tab=ongoing&sort=host");
+});
+
+const MANY = Array.from({ length: 120 }, (_, i) =>
+  problem(row({ id: 200 + i, topic: `Many ${String(i)}`, bucket: "live" })),
+);
+
+test("the table shows fifty rows a page, with Previous and Next, kept in the address", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, ongoing: MANY }),
+  });
+  await listed("Many 0");
+  expect(names()).toHaveLength(50);
+  expect(screen.getByText("Rows 1 to 50 of 120.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await listed("Many 50");
+  expect(window.location.search).toBe("?tab=ongoing&page=2");
+  expect(problemReads(fetched).at(-1)).toMatchObject({ offset: "50" });
+  expect(screen.getByText("Rows 51 to 100 of 120.")).toBeInTheDocument();
+  // Another order is another table, read from its first page.
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+    target: { value: "seen" },
+  });
+  await waitFor(() => {
+    expect(window.location.search).toBe("?tab=ongoing&sort=seen");
+  });
+});
+
+test("a page past the last steps back to the last", async () => {
+  open("/issues?tab=ongoing&page=9", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, ongoing: MANY }),
+  });
+  await listed("Many 100");
+  expect(window.location.search).toBe("?tab=ongoing&page=3");
+  expect(screen.getByText("Rows 101 to 120 of 120.")).toBeInTheDocument();
+});
+
+const TONIGHT = {
+  id: 5,
+  shown: 2,
+  title: "The disk filled and the backup failed",
+};
+const BACKUP = row({
+  id: 4,
+  status: "new",
+  bucket: "needs",
+  topic: "The nightly backup failed",
+  source: { id: 2, name: "db-1" },
+  stream: { id: 22, name: "backup" },
+  story: TONIGHT,
+});
+const ALONE = row({
+  id: 8,
+  status: "worse",
+  bucket: "needs",
+  topic: "Worker jobs are retried",
+});
+const STORY = {
+  id: 5,
+  title: "The disk filled and the backup failed",
+  hub_title: "2 issues began together on db-1",
+  cause: "The backup writes a second copy to the data volume.",
+  began_ms: Date.now() - 40 * MIN,
+  group: "needs",
+  hosts: ["db-1"],
+  rule: {
+    together: 2,
+    together_ids: [1, 4],
+    within_ms: 3 * MIN,
+    began_ms: new Date(2026, 11, 3, 14, 50).getTime(),
+    hosts: ["db-1"],
+    named: null,
+    late: [],
+  },
+  resolved_ms: null,
+  members: [],
+};
+
+test("issues that began together sit under one line with the story's words", async () => {
+  const told = { ...DISK, story: TONIGHT };
+  open("/issues", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      needs: [problem(told), problem(ALONE), problem(BACKUP)],
+    }),
+    "GET /api/stories": { body: { stories: [STORY] } },
+  });
+  await listed();
+  const rows = [...document.querySelectorAll("tbody tr")];
+  expect(rows.map((tr) => tr.className)).toEqual([
+    "iss-story",
+    "iss-pick",
+    "iss-pick child",
+    "iss-pick",
+  ]);
+  expect(rows[0]).toHaveTextContent(
+    "Began together. The disk filled and the backup failed. These two began within 3 minutes of each other today at 14:50, on db-1. The backup writes a second copy to the data volume.",
+  );
+  // The story's rows are brought together, after the first of them.
+  expect(names()).toEqual([
+    "Disk nearly full",
+    "The nightly backup failed",
+    "Worker jobs are retried",
+  ]);
+  expect(rowOf("Worker jobs are retried")).toHaveTextContent("Worse");
+  expect(rowOf("Disk nearly full")).toHaveTextContent("New");
+});
+
+test("without the stories the rows still say they began together, and under another order each keeps its place", async () => {
+  const told = { ...DISK, story: TONIGHT };
+  open("/issues", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      needs: [problem(told), problem(ALONE), problem(BACKUP)],
+    }),
+    "GET /api/stories": { status: 500, body: { detail: "No stories." } },
+  });
+  await listed();
+  expect(document.querySelector(".iss-story")).toHaveTextContent(
+    /^Began together\. The disk filled and the backup failed\.$/,
+  );
+  fireEvent.click(
+    within(screen.getByRole("columnheader", { name: /^Issue/ })).getByRole(
+      "button",
+    ),
+  );
+  await waitFor(() => {
+    expect(document.querySelector(".iss-story")).toBeNull();
+  });
+  expect(names()).toEqual([
+    "Disk nearly full",
+    "Worker jobs are retried",
+    "The nightly backup failed",
+  ]);
+});
+
+test("the hours an issue has needed the owner are amber, and the rest keep the ramp", async () => {
+  const worse = row({
+    id: 8,
+    status: "worse",
+    bucket: "needs",
+    topic: "Worker jobs are retried",
+    last_day: Array.from({ length: 24 }, () => 4),
+    baseline_per_hour: 4,
+  });
+  const hour = Date.now() - (Date.now() % H);
+  open("/issues", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      needs: [problem(worse)],
+    }),
+    "GET /api/issues/trouble": {
+      body: { issues: [{ id: 8, needs_from_ms: hour - H }] },
+    },
+  });
+  await listed("Worker jobs are retried");
+  await waitFor(() => {
+    const cells = [
+      ...rowOf("Worker jobs are retried").querySelectorAll(".cellstrip > i"),
+    ].map((cell) => cell.className);
+    expect(cells.slice(0, 22)).toEqual(Array.from({ length: 22 }, () => "v1"));
+    expect(cells.slice(22)).toEqual(["a1", "a1"]);
+  });
+});
+
+test("ticked rows are resolved together, every pattern of each, and can be put back and given a reason", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/2/resolve": { body: { ...BILLING, status: "resolved" } },
+    "POST /api/issues/3/resolve": { body: { ...JOBS, status: "resolved" } },
+    "POST /api/issues/31/resolve": { body: { ...JOBS_2, status: "resolved" } },
+    "POST /api/issues/32/resolve": { body: { ...JOBS_3, status: "resolved" } },
+    "POST /api/issues/2/reopen": { body: BILLING },
+    "POST /api/issues/3/reopen": { body: JOBS },
+    "POST /api/issues/31/reopen": { body: JOBS_2 },
+    "POST /api/issues/32/reopen": { body: JOBS_3 },
+    "POST /api/issues/2/reason": { body: {} },
+    "POST /api/issues/3/reason": { body: {} },
+    "POST /api/issues/31/reason": { body: {} },
+    "POST /api/issues/32/reason": { body: {} },
+  });
+  await listed("Failed jobs");
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select Upstream timeouts to the billing API",
+    }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  expect(bar).toHaveTextContent("2 selected");
+  fireEvent.click(within(bar).getByRole("button", { name: /^Resolve/ }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 4.");
+  });
+  // The problem's own order, its lead first.
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/2/resolve",
+    "POST /api/issues/3/resolve",
+    "POST /api/issues/31/resolve",
+    "POST /api/issues/32/resolve",
+  ]);
+  const members = fetched.calls
+    .filter((c) => c.path.startsWith("/api/issues?"))
+    .map(query)
+    .find((q) => q.topic !== undefined);
+  expect(members).toMatchObject({
+    status: "all",
+    source_id: "1",
+    topic: "Failed jobs",
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+  fireEvent.click(
+    within(toast()).getByRole("button", { name: "Add a reason" }),
+  );
+  fireEvent.input(within(toast()).getByRole("textbox", { name: "Reason" }), {
+    target: { value: "Fixed upstream" },
+  });
+  fireEvent.click(within(toast()).getByRole("button", { name: "Keep reason" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Reason kept.");
+  });
+  expect(fetched.to("POST /api/issues/32/reason")[0]?.body).toEqual({
+    reason: "Fixed upstream",
+  });
+  key("z");
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Undone.");
+  });
+  expect(posts(fetched).slice(-4)).toEqual([
+    "POST /api/issues/2/reopen",
+    "POST /api/issues/3/reopen",
+    "POST /api/issues/31/reopen",
+    "POST /api/issues/32/reopen",
+  ]);
+});
+
+test("the head's box ticks every row, and every row that matches can be selected and acted on", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, ongoing: MANY }),
+    "POST /api/issues/200/mute": { body: row({ id: 200, muted: true }) },
+  });
+  await listed("Many 0");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  expect(bar).toHaveTextContent("50 selected");
+  fireEvent.click(
+    within(bar).getByRole("button", { name: "Select all 120 that match" }),
+  );
+  expect(bar).toHaveTextContent("All 120 that match are selected");
+  const before = problemReads(fetched).length;
+  fireEvent.click(within(bar).getByRole("button", { name: /^Mute for a day/ }));
+  await waitFor(() => {
+    expect(posts(fetched)).toHaveLength(120);
+  });
+  expect(problemReads(fetched)[before]).toMatchObject({
+    offset: "0",
+    limit: "200",
+  });
+  expect(fetched.to("POST /api/issues/200/mute")[0]?.body).toEqual({
+    for_minutes: 1440,
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+});
+
+test("Clear takes every tick off", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Clear" },
+    ),
+  );
+  expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  expect(
+    screen.getByRole("checkbox", { name: "Select Failed jobs" }),
+  ).not.toBeChecked();
+});
+
+test("an ignore rule for ticked rows asks first, says which it skips, and sends nothing until confirmed", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/3/ignore": {
+      body: { ...JOBS, status: "resolved", rule_id: 7 },
+    },
+    "POST /api/issues/31/ignore": {
+      body: { ...JOBS_2, status: "resolved", rule_id: 8 },
+    },
+  });
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Add an ignore rule/ }));
+  const ask = await screen.findByRole("group", { name: "Ignore 2 patterns?" });
+  expect(ask).toHaveTextContent(
+    "Panoptes stops raising each pattern on its service and resolves its issue. 1 selected is not a log pattern and will be skipped. Rules can be removed in Ignore rules.",
+  );
+  expect(posts(fetched)).toEqual([]);
+  fireEvent.input(within(ask).getByLabelText("Reason (optional)"), {
+    target: { value: "Known and harmless" },
+  });
+  fireEvent.click(
+    within(ask).getByRole("button", { name: "Ignore the patterns" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Ignored 2 patterns. 1 skipped.");
+  });
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/3/ignore",
+    "POST /api/issues/31/ignore",
+  ]);
+  expect(fetched.to("POST /api/issues/3/ignore")[0]?.body).toEqual({
+    reason: "Known and harmless",
+  });
+});
+
+test("Resolve all reads everything that has gone quiet, asks first and resolves each", async () => {
+  const fetched = open("/issues?tab=quiet", {
+    "POST /api/issues/6/resolve": {
+      body: { ...STOPPED[0], status: "resolved" },
+    },
+    "POST /api/issues/7/resolve": {
+      body: { ...STOPPED[1], status: "resolved" },
+    },
+  });
+  await listed("Stopped 6");
+  fireEvent.click(screen.getByRole("button", { name: "Resolve all 2" }));
+  const ask = await screen.findByRole("group", {
+    name: "Resolve all 2 that have gone quiet?",
+  });
+  expect(ask).toHaveTextContent(
+    "Each is resolved, and comes back if it is seen again.",
+  );
+  expect(posts(fetched)).toEqual([]);
+  const whole = fetched.calls
+    .filter((c) => c.path.startsWith("/api/issues?"))
+    .map(query)
+    .find((q) => q.bucket === "stopped");
+  expect(whole).toMatchObject({ status: "open", totals: "0", limit: "200" });
+  fireEvent.click(within(ask).getByRole("button", { name: "Resolve all 2" }));
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/6/resolve",
+      "POST /api/issues/7/resolve",
+    ]);
+  });
+  expect(toast()).toHaveTextContent("Resolved 2.");
+});
+
+test("cancelling Resolve all sends nothing, and so does Escape", async () => {
+  const fetched = open("/issues?tab=quiet");
+  await listed("Stopped 6");
+  fireEvent.click(screen.getByRole("button", { name: "Resolve all 2" }));
+  const ask = await screen.findByRole("group", {
+    name: "Resolve all 2 that have gone quiet?",
+  });
+  fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("group", { name: /Resolve all/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Resolve all 2" }));
+  await screen.findByRole("group", { name: /Resolve all/ });
+  key("Escape");
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: /Resolve all/ })).toBeNull();
+  });
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("Set aside offers the suggested ignore rules, reads what is set aside and adds a rule for each that suggests one", async () => {
+  const fetched = open("/issues?tab=aside", {
+    "GET /api/issues": issuesOf({ ...TOTALS, suggested_ignores: 1 }),
+    "POST /api/issues/9/ignore": {
+      body: { ...NOISE, status: "resolved", rule_id: 3 },
+    },
+  });
+  await listed("Set aside nine");
+  expect(
+    await screen.findByText(
+      "Judged harmless, muted, or on a host you turned off. They never alert. Panoptes suggests an ignore rule for 1 of them.",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Add 1 suggested ignore rule" }),
+  );
+  const ask = await screen.findByRole("group", { name: "Add 1 ignore rule?" });
+  // The hub takes no `suggested` with what is set aside, so the page reads
+  // the group and keeps the rows that suggest a rule.
+  const whole = fetched.calls
+    .filter((c) => c.path.startsWith("/api/issues?"))
+    .map(query)
+    .find((q) => q.bucket === "aside");
+  expect(whole).toMatchObject({ status: "open", totals: "0" });
+  expect(whole?.suggested).toBeUndefined();
+  fireEvent.click(within(ask).getByRole("button", { name: "Add the rules" }));
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/9/ignore"]);
+  });
+});
+
+test("suggestions waiting lead to their review under the list's filters, only while there are any", async () => {
+  open("/issues?tab=ongoing&q=jobs&type=error", {
+    "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 3 }),
+  });
+  await listed("Failed jobs");
+  expect(
+    await screen.findByText("3 suggestions are waiting."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Review them one at a time" }),
+  ).toHaveAttribute("href", "/issues/review?q=jobs&type=error");
+});
+
+test("one suggestion is told in the singular, and none draws no way to the review", async () => {
+  open("/issues", {
+    "GET /api/issues": issuesOf({ ...TOTALS, suggestions: 1 }),
+  });
+  await listed();
+  expect(
+    await screen.findByText("1 suggestion is waiting."),
+  ).toBeInTheDocument();
+});
+
+test("no suggestion waiting draws no way to the review", async () => {
+  open();
+  await listed();
+  expect(screen.queryByText(/waiting\./)).toBeNull();
+  expect(screen.queryByRole("link", { name: /Review them/ })).toBeNull();
+});
+
+test("the keys move between rows, select, resolve every pattern of the one focused, undo and go to the search", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/2/resolve": { body: { ...BILLING, status: "resolved" } },
+    "POST /api/issues/2/reopen": { body: BILLING },
+    "POST /api/issues/3/mute": { body: { ...JOBS, muted: true } },
+    "POST /api/issues/31/mute": { body: { ...JOBS_2, muted: true } },
+    "POST /api/issues/32/mute": { body: { ...JOBS_3, muted: true } },
+  });
+  await listed("Failed jobs");
+  key("j");
+  expect(document.activeElement).toHaveTextContent(
+    "Upstream timeouts to the billing API",
+  );
+  key("j");
+  expect(document.activeElement).toHaveTextContent("Failed jobs");
+  key("j");
+  expect(document.activeElement).toHaveTextContent("Failed jobs");
+  key("x");
+  expect(
+    screen.getByRole("checkbox", { name: "Select Failed jobs" }),
+  ).toBeChecked();
+  key("x");
+  expect(
+    screen.getByRole("checkbox", { name: "Select Failed jobs" }),
+  ).not.toBeChecked();
+  key("m");
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted 3 for a day.");
+  });
+  await idle();
+  key("k");
+  expect(document.activeElement).toHaveTextContent(
+    "Upstream timeouts to the billing API",
+  );
+  key("e");
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved.");
+  });
+  await idle();
+  key("z");
+  await waitFor(() => {
+    expect(posts(fetched).at(-1)).toBe("POST /api/issues/2/reopen");
+  });
+  key("/");
+  expect(document.activeElement).toBe(
+    screen.getByRole("searchbox", { name: "Search issues" }),
+  );
+  // A letter typed into the search is the search's own.
+  key("e", {}, document.activeElement ?? undefined);
+  expect(posts(fetched).filter((p) => p.endsWith("/resolve"))).toHaveLength(1);
+});
+
+test("A takes the model's suggestion; one to ignore asks first, and Escape takes the question back", async () => {
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      ongoing: [
+        problem(BILLING),
+        problem(row({ id: 50, topic: "Chatter", action: "ignore_pattern" })),
+      ],
+    }),
+    "POST /api/issues/2/mute": { body: { ...BILLING, muted: true } },
+  });
+  await listed("Chatter");
+  key("j");
+  key("a");
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted for a week.");
+  });
+  expect(fetched.to("POST /api/issues/2/mute")[0]?.body).toEqual({
+    for_minutes: 10080,
+  });
+  await idle();
+  screen.getByRole("link", { name: "Chatter" }).focus();
+  key("a");
+  const ask = await screen.findByRole("group", {
+    name: "Ignore this pattern?",
+  });
+  expect(ask).toHaveTextContent(
+    "Panoptes stops raising this pattern on worker and resolves its issue. The rule can be removed in Ignore rules.",
+  );
+  key("Escape");
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: /Ignore/ })).toBeNull();
+  });
+  // The row's own suggestion is a button that does the same.
+  fireEvent.click(
+    within(rowOf("Chatter")).getByRole("button", {
+      name: "Ignore this pattern",
+    }),
+  );
+  expect(
+    await screen.findByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+  key("i");
+  expect(posts(fetched)).toEqual(["POST /api/issues/2/mute"]);
+});
+
+test("I asks to ignore the focused row's patterns", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  screen.getByRole("link", { name: "Failed jobs" }).focus();
+  key("i");
+  expect(
+    await screen.findByRole("group", { name: "Ignore 2 patterns?" }),
+  ).toBeInTheDocument();
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("a key with a modifier is the browser's, and none acts while a dialog is open", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  screen.getByRole("link", { name: "Failed jobs" }).focus();
+  key("e", { metaKey: true });
+  key("e", { ctrlKey: true });
+  key("m", { altKey: true });
+  const modal = document.createElement("div");
+  modal.setAttribute("aria-modal", "true");
+  document.body.appendChild(modal);
+  key("e");
+  modal.remove();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("the shortcuts can be turned off, and then no letter acts", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(document.querySelector(".iss-keys")).toHaveTextContent("resolve");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Turn the shortcuts off" }),
+  );
+  expect(window.localStorage.getItem(KEYS)).toBe("off");
+  expect(document.querySelector(".iss-keys")).not.toHaveTextContent("resolve");
+  screen.getByRole("link", { name: "Failed jobs" }).focus();
+  key("e");
+  key("j");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts(fetched)).toEqual([]);
+  expect(document.activeElement).toHaveTextContent("Failed jobs");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Turn the shortcuts on" }),
+  );
+  expect(window.localStorage.getItem(KEYS)).toBeNull();
+});
+
+test("on a touch screen there is no line of keys and no key acts", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(pointer: coarse)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(document.querySelector(".iss-keys")).toBeNull();
+  expect(document.querySelector(".key")).toBeNull();
+  screen.getByRole("link", { name: "Failed jobs" }).focus();
+  key("e");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("the page waits to read again while rows are ticked, and reads once they are not", async () => {
+  const fetched = open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const reads = () => problemReads(fetched).length;
+  const first = reads();
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(reads()).toBe(first + 1);
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  fireEvent.focus(window);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(reads()).toBe(first + 1);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  await waitFor(() => {
+    expect(reads()).toBe(first + 2);
+  });
+});
+
+test("the page waits to read again while a question is open", async () => {
+  const fetched = open("/issues?tab=quiet");
+  await listed("Stopped 6");
+  fireEvent.click(screen.getByRole("button", { name: "Resolve all 2" }));
+  await screen.findByRole("group", { name: /Resolve all/ });
+  const before = problemReads(fetched).length;
+  fireEvent.focus(window);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(problemReads(fetched)).toHaveLength(before);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(problemReads(fetched)).toHaveLength(before + 1);
+  });
+});
+
+test("a read that fails after the first keeps the rows and says why", async () => {
+  let fail = false;
+  open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": (call) =>
+      fail
+        ? { status: 500, body: { detail: "The database is busy." } }
+        : problemsOf()(call),
+  });
+  await listed("Failed jobs");
+  fail = true;
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("The database is busy.");
+  });
+  expect(names()).toContain("Failed jobs");
+});
+
+test("issues about one topic say so over the list, with the way back to every open issue", async () => {
+  const fetched = open("/issues?topic=Failed%20jobs&tab=ongoing");
+  await listed("Failed jobs");
+  expect(problemReads(fetched)[0]).toMatchObject({ topic: "Failed jobs" });
+  const line = screen.getByText(/^Showing issues/);
+  expect(line).toHaveTextContent(
+    "Showing issues about “Failed jobs”. Show every open issue",
+  );
+  fireEvent.click(
+    within(line).getByRole("link", { name: "Show every open issue" }),
+  );
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe("/issues");
+  });
+  expect(screen.queryByText(/^Showing issues/)).toBeNull();
+});
+
+test("the issues of one window of maintenance say which, and those of a host or a service name it", async () => {
+  const fetched = open(
+    "/issues?maintenance=7&source=1&stream=12&severity=alert",
+    {
+      "GET /api/maintenance": {
+        body: {
+          windows: [
+            {
+              id: 7,
+              start_ms: Date.now() - 5 * H,
+              end_ms: Date.now() - 4 * H,
+              holds_until_ms: Date.now() - 4 * H,
+              settled: true,
+              events: [],
+              more_events: 0,
+              began: 9,
+              stopped: 9,
+              still: 0,
+              words: "the Docker upgrade on web-1",
+            },
+          ],
+        },
+      },
+    },
+  );
+  await listed();
+  expect(problemReads(fetched)[0]).toMatchObject({
+    maintenance: "7",
+    source_id: "1",
+    stream_id: "12",
+    severity: "alert",
+  });
+  await waitFor(() => {
+    expect(screen.getByText(/^Showing issues/)).toHaveTextContent(
+      "Showing issues on nas on db on nas with alert severity after the Docker upgrade on web-1. Show every open issue",
+    );
+  });
+  // The review reads the groups, which a window's list does not have.
+  expect(screen.queryByRole("link", { name: /Review them/ })).toBeNull();
+});
+
+test("hosts that are still learning are said to be, and those out of reach lead to Hosts", async () => {
+  open("/issues", {
+    "GET /api/sources/streams": pickerSources([
+      {
+        id: 1,
+        name: "nas",
+        kind: "docker_local",
+        learning_until_ms: Date.now() + H,
+        streams: [],
+      },
+    ]),
+    "GET /api/issues": issuesOf({ ...TOTALS, down: 1, unread: 2 }),
+  });
+  await listed();
+  expect(
+    await screen.findByText(/Issues from hosts that are still learning/),
+  ).toHaveTextContent(
+    "Issues from hosts that are still learning are listed here but not yet assessed or alerted on, so Today shows fewer. What learning does",
+  );
+  expect(
+    await screen.findByRole("link", { name: "1 host cannot be reached" }),
+  ).toHaveAttribute("href", "/hosts");
+  expect(
+    screen.getByRole("link", { name: "2 streams have not been read yet" }),
+  ).toHaveAttribute("href", "/hosts");
+});
+
+test("a tab with nothing says so, and narrowed it offers to clear the filters", async () => {
+  open("/issues?tab=quiet", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, quiet: [] }),
+  });
+  expect(await screen.findByText("Nothing here.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Resolve all/ })).toBeNull();
+  fireEvent.input(screen.getByRole("searchbox", { name: "Search issues" }), {
+    target: { value: "nothing like it" },
+  });
+  expect(await screen.findByText("No issues match.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link", { name: "Clear the filters" }));
+  await waitFor(() => {
+    expect(window.location.search).toBe("?tab=quiet");
+  });
+  expect(screen.getByRole("searchbox", { name: "Search issues" })).toHaveValue(
+    "",
+  );
+});
+
+test("a list the hub refuses says why and can be read again", async () => {
+  let fail = true;
+  open("/issues", {
+    "GET /api/issues/problems": (call) =>
+      fail
+        ? { status: 500, body: { detail: "The database is busy." } }
+        : problemsOf()(call),
+  });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The database is busy.");
+  fail = false;
+  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  await listed();
+});
+
+test("while it is read the page says so, and without the totals the rows still show", async () => {
+  open("/issues?tab=ongoing", {
+    "GET /api/issues": { status: 500, body: { detail: "No totals." } },
+  });
+  expect(await screen.findByText("Reading the issues.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  await listed("Failed jobs");
+  expect(
+    screen.getByText("Seen today and carrying on. The digest covers them."),
+  ).toBeInTheDocument();
+});
+
+test("text from logs and the model is shown as text", async () => {
+  const hostile = row({
+    id: 60,
+    bucket: "live",
+    title: "<img src=x onerror=alert(1)>",
+    topic: "<b>bold</b> topic",
+    action: "mute_day",
+    action_reason: "<i>because</i>",
+    source: { id: 1, name: "<u>host</u>" },
+    stream: { id: 11, name: "<s>svc</s>" },
+  });
+  open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      ongoing: [problem(hostile)],
+    }),
+  });
+  await listed("<b>bold</b> topic");
+  expect(rowOf("<b>bold</b> topic")).toHaveTextContent(
+    "<s>svc</s> on <u>host</u>",
+  );
+  expect(
+    within(rowOf("<b>bold</b> topic")).getByRole("button", {
+      name: "Mute for a day",
+    }),
+  ).toHaveAttribute("title", "<i>because</i>");
+  expect(document.querySelector(".issues :is(img, u, s, td b)")).toBeNull();
+});
+
+test("the page carries no class of the pages before it", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(deletedClassesIn(document)).toEqual([]);
+  const old =
+    /^(il|it|wh|lrow|lopen|lfold|review)-|^(btn|select|select-box|input|menu|confirm|panel|surface|muted|page-head)$/;
+  const carried = [...document.querySelectorAll(".issues [class]")].flatMap(
+    (el) => [...el.classList].filter((name) => old.test(name)),
+  );
+  expect(carried).toEqual([]);
+});
+
+test("an old address of the resolved issues, or by kind, shows what it showed", async () => {
+  const fetched = open(
+    "/issues?status=resolved&view=table&group=host&range=168",
+  );
+  await listed("Done");
+  expect(problemReads(fetched)[0]).toMatchObject({ tab: "resolved" });
+  expect(problemReads(fetched)[0]?.status).toBeUndefined();
+});
+
+test("an old address that opened a row opens its issue's pane, and one that opened a story its first issue's", async () => {
+  open("/issues?view=table&row=2", {
+    "GET /api/issues/2": detail(BILLING),
+    "GET /api/issues/1": detail(DISK),
+    "GET /api/stories/5": {
+      body: {
+        ...STORY,
+        members: [
+          { issue_id: 99, shown: false, issue: null },
+          { issue_id: 1, shown: true, issue: DISK },
+        ],
+      },
+    },
+  });
+  expect(
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Upstream timeouts to the billing API",
+    }),
+  ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/issues/2");
+  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+  await waitFor(() => {
+    expect(window.location.pathname).toBe("/issues");
+  });
+  window.history.replaceState(null, "", "/issues?story=5");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(
+    await screen.findByRole("heading", { level: 2, name: "Disk nearly full" }),
+  ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/issues/1");
+});
+
+test("a row opens its issue's pane beside the list, which stays as it was, and Close returns to it", async () => {
+  const fetched = open("/issues?tab=ongoing&q=jobs", {
+    "GET /api/issues/3": detail(JOBS),
+    "GET /api/issues/31": detail(JOBS_2),
+  });
+  await listed("Failed jobs");
+  expect(
+    screen.getByRole("complementary", { name: "The chosen issue" }),
+  ).toHaveTextContent("Choose an issue");
+  const reads = problemReads(fetched).length;
+  fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
+  const pane = await screen.findByRole("heading", {
+    level: 2,
+    name: "Failed jobs",
+  });
+  expect(window.location.pathname + window.location.search).toBe(
+    "/issues/3?tab=ongoing&q=jobs",
+  );
+  // The list is not read again for the pane, and marks the row it is of.
+  expect(problemReads(fetched)).toHaveLength(reads);
+  expect(rowOf("Failed jobs")).toHaveClass("sel");
+  expect(names()).toContain("Upstream timeouts to the billing API");
+  // The patterns of the problem, each of which opens that one.
+  const patterns = within(pane.closest("aside") as HTMLElement).getByRole(
+    "region",
+    { name: "Patterns in this problem" },
+  );
+  expect(
+    within(patterns)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(["job <n> failed", "retry <n> gave up", "queue <str> is stuck"]);
+  fireEvent.click(
+    within(patterns).getByRole("link", { name: "retry <n> gave up" }),
+  );
+  await waitFor(() => {
+    expect(window.location.pathname).toBe("/issues/31");
+  });
+  expect(rowOf("Failed jobs")).toHaveClass("sel");
+  key("Escape");
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe(
+      "/issues?tab=ongoing&q=jobs",
+    );
+  });
+  expect(problemReads(fetched)).toHaveLength(reads);
+});
+
+test("with the pane open, J and K take it from row to row", async () => {
+  open("/issues?tab=ongoing", {
+    "GET /api/issues/2": detail(BILLING),
+    "GET /api/issues/3": detail(JOBS),
+  });
+  await listed("Failed jobs");
+  fireEvent.click(
+    screen.getByRole("link", { name: "Upstream timeouts to the billing API" }),
+  );
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  const depth = window.history.length;
+  key("j");
+  await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
+  expect(window.location.pathname).toBe("/issues/3");
+  // The pane moved in place: Close still goes back to the list in one step.
+  expect(window.history.length).toBe(depth);
+});
+
+test("a link to an issue alone opens the list on that issue's tab", async () => {
+  const fetched = open("/issues/6", {
+    "GET /api/issues/6": detail(STOPPED[0] as Body),
+  });
+  await screen.findByRole("heading", { level: 2, name: "Stopped 6" });
+  await listed("Stopped 7");
+  expect(problemReads(fetched).map((q) => q.tab)).toEqual(["quiet"]);
+  expect(
+    within(tabsNav()).getByRole("link", { name: /Gone quiet/ }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(rowOf("Stopped 6")).toHaveClass("sel");
+});
+
+function phone() {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches:
+        asked === "(max-width: 820px)" || asked === "(max-width: 1180px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+}
+
+test("on a phone an issue's address is its pane alone, and Close goes to the list, read then", async () => {
+  phone();
+  const fetched = open("/issues/2?tab=ongoing", {
+    "GET /api/issues/2": detail(BILLING),
+  });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(problemReads(fetched)).toEqual([]);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+  await listed("Failed jobs");
+  expect(window.location.pathname + window.location.search).toBe(
+    "/issues?tab=ongoing",
+  );
+  expect(problemReads(fetched).map((q) => q.tab)).toEqual(["ongoing"]);
+});
+
+test("on a phone a row opens the pane over the list, and the list is there again when it closes", async () => {
+  phone();
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/3": detail(JOBS),
+  });
+  await listed("Failed jobs");
+  const reads = problemReads(fetched).length;
+  fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
+  await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+  await listed("Failed jobs");
+  expect(problemReads(fetched)).toHaveLength(reads);
+});
