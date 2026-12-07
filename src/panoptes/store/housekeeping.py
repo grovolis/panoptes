@@ -15,8 +15,9 @@ What is kept, each period a pipeline setting:
 - a notification with a dedupe key for good, since without it the notice would be raised again;
 - a digest, with its own notifications and deliveries, for `keep_digests_days`;
 - a resolved issue's samples, events and hours for `keep_resolved_days` after it was resolved,
-  and its row for good; the latest cutoff ever applied is kept in `RESOLVED_PRUNED_BEFORE`, so
-  that a reader of past events can tell whether a span of them may be incomplete;
+  and its row for as long as its stream; the latest cutoff ever applied is kept in
+  `RESOLVED_PRUNED_BEFORE`, so that a reader of past events can tell whether a span of them may
+  be incomplete;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
@@ -25,7 +26,15 @@ What is kept, each period a pipeline setting:
 - a story for `keep_resolved_days` after its last member resolved, with its memberships, as long
   as its members' samples and hours, which are what it speaks of, and one still open for good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
-  highest number for good, so that no number is handed out twice.
+  highest number for good, so that no number is handed out twice;
+- a stream whose container is gone for `keep_gone_days` after it was last listed, and beyond
+  that for as long as something of the owner's hangs on it: an issue that is not resolved, a
+  fact, an ignore rule, quiet hours or a routine. Then it is forgotten, with everything that
+  exists only because of it: its pin, its resolved issues with their samples, events, hours and
+  places in stories, its hours, patterns, bursts, changes and checkpoint, what it did in a
+  maintenance window, and the suggestions about it or its issues. Digests, notifications, model
+  calls and programs' calls record the past and stay, no longer pointing at it. Its events go
+  whatever `RESOLVED_PRUNED_BEFORE` says, since that cutoff is read for the streams still there.
 
 Programs' calls are kept for `store/audit.py`'s fixed `KEEP_MS`, not a setting: they are pruned as
 each is recorded, and here as well, so that a hub no program calls any more still lets them go.
@@ -53,6 +62,7 @@ from sqlalchemy import (
     exists,
     func,
     literal_column,
+    or_,
     select,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -62,7 +72,9 @@ from panoptes.db.schema import (
     bursts,
     deliveries,
     digests,
+    facts,
     grant_tokens,
+    ignore_rules,
     issue_events,
     issue_hours,
     issue_samples,
@@ -74,7 +86,9 @@ from panoptes.db.schema import (
     oauth_codes,
     outages,
     placeholders,
+    quiet_hours,
     routine_runs,
+    routines,
     runs,
     settings,
     spend_months,
@@ -132,6 +146,8 @@ class Pruned:
     oauth_codes: int = 0
     # Clients that registered themselves a day ago or more and were never granted anything.
     oauth_clients: int = 0
+    # Streams whose container went, each with everything that hung from it.
+    gone_streams: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -233,6 +249,49 @@ async def _prune_calls(engine: AsyncEngine, before_ms: int, between: BetweenChun
             return total
 
 
+def _forgettable(before_ms: int) -> tuple[ColumnElement[bool], ...]:
+    """The streams to forget: gone, last listed before `before_ms`, with nothing of the owner's
+    on them. A pin does not count: Tuning lists no pin of a gone stream, so one that held could
+    never be let go."""
+    s = streams.c
+    unresolved = exists().where(issues.c.stream_id == s.id, issues.c.status != Status.RESOLVED)
+    owned = (
+        exists().where(table.c.stream_id == s.id)
+        for table in (facts, ignore_rules, quiet_hours, routines)
+    )
+    return (s.gone, s.last_listed_ms < before_ms, ~or_(unresolved, *owned))
+
+
+async def _forget_gone(engine: AsyncEngine, before_ms: int, between: BetweenChunks | None) -> int:
+    """Forget each such stream in a transaction of its own, so that a night cut short leaves
+    every stream either whole or gone, and a pass gets in between two of them."""
+    s = streams.c
+    free = _forgettable(before_ms)
+    total = 0
+    after = 0
+    while True:
+        async with engine.connect() as conn:
+            # By id from the last one read, not from the start: a stream that stayed after all
+            # must not be read again for ever.
+            chosen = (
+                await conn.scalars(
+                    select(s.id).where(s.id > after, *free).order_by(s.id).limit(CHUNK)
+                )
+            ).all()
+        for stream_id in chosen:
+            # The conditions again, in the delete itself: since it was chosen a pass may have
+            # listed the stream or the owner given it a rule. The row takes with it what the
+            # schema hangs from it, as a source's row does.
+            async with engine.begin() as conn:
+                gone = await conn.execute(delete(streams).where(s.id == stream_id, *free))
+            total += gone.rowcount
+            if between is not None:
+                await between()
+        if len(chosen) < CHUNK:
+            return total
+        after = chosen[-1]
+
+
 async def housekeep(
     engine: AsyncEngine, now_ms: int, *, between_chunks: BetweenChunks | None = None
 ) -> Pruned:
@@ -242,6 +301,7 @@ async def housekeep(
     digests_before = now_ms - settings.keep_digests_days * _DAY_MS
     resolved_before = now_ms - settings.keep_resolved_days * _DAY_MS
     placeholders_before = now_ms - settings.keep_placeholders_days * _DAY_MS
+    gone_before = now_ms - settings.keep_gone_days * _DAY_MS
 
     async def prune(statement: Delete) -> int:
         return await _chunked(engine, statement, between_chunks)
@@ -278,6 +338,10 @@ async def housekeep(
         ~exists().where(d.notification_id == n.id),
     )
     other_notifications = await prune(delete(notifications).where(_by_id(n.id, undelivered)))
+
+    # Before the detail of resolved issues and the hours, so that what goes with a stream is not
+    # pruned row by row first.
+    forgotten = await _forget_gone(engine, gone_before, between_chunks)
 
     # Before the deletes, so that events are never gone with an older cutoff recorded.
     await _record_resolved_cutoff(engine, resolved_before)
@@ -389,13 +453,15 @@ async def housekeep(
         grant_tokens=pruned_tokens,
         oauth_codes=pruned_codes,
         oauth_clients=pruned_clients,
+        gone_streams=forgotten,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
         "%d stories, %d bursts, %d judged slots of routines, %d calls by programs, %d expired "
-        "tokens of programs, %d authorisation codes and %d unused registrations of clients.",
+        "tokens of programs, %d authorisation codes, %d unused registrations of clients and "
+        "%d streams whose container had gone.",
         *astuple(result),
     )
     return result

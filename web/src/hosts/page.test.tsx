@@ -71,6 +71,7 @@ function stream(
     name,
     key: `name:${name}`,
     state: "reading",
+    gone: false,
     events_per_hour: 10,
     last_event_ms: at(3, 22, 46),
     open_issues: 0,
@@ -126,10 +127,21 @@ const DB_STREAMS = [
   }),
   stream(4, "pgadmin", {
     state: "gone",
+    gone: true,
     events_per_hour: 0,
+    open_issues: 1,
     last_event_ms: at(1, 16, 40),
+    last_listed_ms: at(1, 16, 45),
   }),
   stream(5, "runner", { events_per_hour: 14 }),
+  // Gone three weeks ago, on 12 November: no longer anything of the host's.
+  stream(6, "old-importer", {
+    state: "gone",
+    gone: true,
+    events_per_hour: 0,
+    last_event_ms: at(12, 7, 58),
+    last_listed_ms: at(12, 8),
+  }),
 ];
 
 const ROUTINES = {
@@ -185,6 +197,15 @@ const CHANGES = {
         first: false,
         stream: { id: 5, name: "runner" },
         image: "runner:2",
+        from: null,
+        to: null,
+      },
+      {
+        at_ms: at(1, 16, 45),
+        kind: "gone",
+        first: false,
+        stream: { id: 4, name: "pgadmin" },
+        image: "pgadmin:1.0",
         from: null,
         to: null,
       },
@@ -437,7 +458,7 @@ test("the heading says every host is read, and under it how the week has drifted
   const sum = document.querySelector(".hs-lede");
   await vi.waitFor(() => {
     expect(sum).toHaveTextContent(
-      "3 hosts and 7 services on 2 networks. 2 services are new this week, 1 is silent and 1 is gone; web-1 was out of reach for 40 minutes on Tuesday.",
+      "3 hosts and 6 services on 2 networks. 2 services are new this week, 1 is silent and 1 is gone; web-1 was out of reach for 40 minutes on Tuesday.",
     );
   });
   expect(
@@ -501,7 +522,8 @@ test("the matrix has a row for each network, host and service, with its state an
   ]);
   const db = row("db-1");
   expect(within(db).getByText("Needs you")).toHaveClass("state", "s-needs");
-  expect(db).toHaveTextContent("Docker, through an agent, 5 services");
+  // The services counted are those that are there.
+  expect(db).toHaveTextContent("Docker, through an agent, 4 services");
   expect(db.querySelector(".hs-num")).toHaveTextContent("2,446");
   expect(
     within(db).getByRole("link", { name: "13 open issues on db-1" }),
@@ -512,15 +534,14 @@ test("the matrix has a row for each network, host and service, with its state an
   expect(row("files-1")).toHaveTextContent("Docker, on the hub, 0 services");
 
   // What needs the owner first, then what changed or went silent.
-  expect(names().slice(1, 6)).toEqual([
+  expect(names().slice(1, names().indexOf("web-1"))).toEqual([
     "postgres",
     "wal-archiver",
     "exporter",
     "runner",
-    "pgadmin",
   ]);
   const states = names()
-    .slice(1, 6)
+    .slice(1, 5)
     .map((name) => {
       const cell = row(name).querySelectorAll("td")[1];
       return [cell?.textContent, cell?.firstElementChild?.className];
@@ -530,7 +551,6 @@ test("the matrix has a row for each network, host and service, with its state an
     ["Silent for 6 days", "state s-ongoing"],
     ["New since Monday", "state s-ok"],
     ["Updated today", "state s-ok"],
-    ["Gone", "state s-aside"],
   ]);
   expect(within(row("worker")).getByText("Logging")).toHaveClass("hs-tag");
   const postgres = row("postgres");
@@ -541,10 +561,97 @@ test("the matrix has a row for each network, host and service, with its state an
       name: "12 open issues of postgres",
     }),
   ).toHaveAttribute("href", "/issues?stream=1");
-  expect(row("pgadmin")).toHaveClass("hs-gone");
   expect(
     within(row("postgres")).getByRole("link", { name: "postgres" }),
   ).toHaveAttribute("href", "/hosts/1/services/1");
+});
+
+test("a gone service is no row: those of the week fold into one line under their host", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(names()).not.toContain("pgadmin");
+  expect(names()).not.toContain("old-importer");
+  const lines = () =>
+    [...matrix().querySelectorAll<HTMLElement>("tr.hs-went")].map(
+      (tr) => tr.textContent,
+    );
+  // One line, under the host that lost a service this week.
+  expect(lines()).toEqual(["1 gone this week"]);
+  const fold = screen.getByRole("button", { name: "1 gone this week" });
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(fold.closest("tr")?.previousElementSibling).toBe(row("runner"));
+  fireEvent.click(fold);
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  const gone = row("pgadmin");
+  expect(gone).toHaveClass("hs-svc", "hs-gone");
+  expect(gone.previousElementSibling).toBe(fold.closest("tr"));
+  expect(gone).toHaveTextContent("pgadmin:1.0");
+  expect(within(gone).getByText("Gone since Tuesday")).toHaveClass(
+    "state",
+    "s-aside",
+  );
+  // Its issues stay until they resolve, so they can still be reached.
+  expect(
+    within(gone).getByRole("link", { name: "1 open issue of pgadmin" }),
+  ).toHaveAttribute("href", "/issues?stream=4");
+  expect(gone.querySelector(".cellstrip")).toBeNull();
+  expect(within(gone).getByRole("link", { name: "pgadmin" })).toHaveAttribute(
+    "href",
+    "/hosts/1/services/4",
+  );
+  // What went before the week is not shown at all.
+  expect(matrix()).not.toHaveTextContent("old-importer");
+  fireEvent.click(fold);
+  expect(names()).not.toContain("pgadmin");
+  // The line folds away with its host's services.
+  fireEvent.click(
+    within(row("db-1")).getByRole("button", { name: "The services of db-1" }),
+  );
+  expect(lines()).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test("a host left with only what went this week still unfolds to it", async () => {
+  await openAt("/hosts", {
+    "GET /api/dashboard": {
+      body: {
+        sources: [
+          view(1, "db-1", [
+            stream(4, "pgadmin", {
+              state: "gone",
+              gone: true,
+              last_listed_ms: at(2, 9),
+            }),
+            stream(7, "seed-job", {
+              state: "gone",
+              gone: true,
+              last_listed_ms: at(3, 9),
+            }),
+            // One the owner chose not to watch is no news when it goes.
+            stream(8, "muted-job", {
+              state: "ignored",
+              gone: true,
+              last_listed_ms: at(3, 10),
+            }),
+          ]),
+        ],
+      },
+    },
+  });
+  const fold = await screen.findByRole("button", { name: "2 gone this week" });
+  expect(row("db-1")).toHaveTextContent("Docker, through an agent, 0 services");
+  expect(
+    within(row("db-1")).getByRole("button", { name: "The services of db-1" }),
+  ).toBeInTheDocument();
+  expect(document.querySelector(".hs-lede")).toHaveTextContent(
+    "3 hosts and 0 services on 2 networks. 2 services are gone; web-1 was",
+  );
+  // No service is there to choose between.
+  expect(screen.queryByRole("group", { name: "Which services" })).toBeNull();
+  fireEvent.click(fold);
+  // The latest to go first.
+  expect(names()).toEqual(["db-1", "seed-job", "pgadmin", "web-1", "files-1"]);
+  expect(within(row("seed-job")).getByText("Gone since today")).toBeVisible();
 });
 
 test("a row's strip shades its trouble, in amber where it needed the owner, and a cell says what was in it", async () => {
@@ -781,23 +888,21 @@ test("the services are sorted within their host, and narrowed to those that chan
   await openAt("/hosts");
   await settled();
   const own = () => names().slice(1, names().indexOf("web-1"));
-  const all = screen.getByRole("button", { name: "All 7" });
-  const looked = screen.getByRole("button", { name: "Changed or silent 5" });
+  const all = screen.getByRole("button", { name: "All 6" });
+  const looked = screen.getByRole("button", { name: "Changed or silent 4" });
   expect(all).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(looked);
-  expect(own()).toEqual(["wal-archiver", "exporter", "runner", "pgadmin"]);
+  expect(own()).toEqual(["wal-archiver", "exporter", "runner"]);
   expect(names()).not.toContain("worker");
+  // What went this week is a change too, so its line stays.
+  expect(
+    screen.getByRole("button", { name: "1 gone this week" }),
+  ).toBeInTheDocument();
   fireEvent.click(all);
   const byName = screen.getByRole("button", { name: "Host and service" });
   fireEvent.click(byName);
   expect(byName.closest("th")).toHaveAttribute("aria-sort", "ascending");
-  expect(own()).toEqual([
-    "exporter",
-    "pgadmin",
-    "postgres",
-    "runner",
-    "wal-archiver",
-  ]);
+  expect(own()).toEqual(["exporter", "postgres", "runner", "wal-archiver"]);
   fireEvent.click(byName);
   expect(byName.closest("th")).toHaveAttribute("aria-sort", "descending");
   expect(own()[0]).toBe("wal-archiver");
@@ -1035,13 +1140,21 @@ test("what changed on the host is listed, newest first, in words", async () => {
   await openAt("/hosts/1");
   const items = await vi.waitFor(() => {
     const found = [...pane().querySelectorAll(".hs-hist li")];
-    expect(found).toHaveLength(2);
+    expect(found).toHaveLength(3);
     return found;
   });
   expect(items.map((li) => li.textContent)).toEqual([
     "Today 02:14runner was recreatedA new container in its place, from runner:2.",
+    "Tue 16:45pgadmin is goneIts container, from pgadmin:1.0, is no longer on the host.",
     "Mon 11:20exporter appearedA new container, watched from its first line.",
   ]);
+  // Its facts count the services that are there.
+  const facts = [...pane().querySelectorAll(".hs-kv")][0];
+  expect(
+    [...(facts?.querySelectorAll("dt") ?? [])]
+      .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent])
+      .find(([name]) => name === "Services"),
+  ).toEqual(["Services", "4, 1 silent"]);
 });
 
 test("a host whose changes and routines cannot be read says so", async () => {
@@ -1351,6 +1464,83 @@ test("a service's pane shows its state, what runs, its lines, its trouble and it
   expect(selectsOutOfSystem()).toEqual([]);
 });
 
+test("a gone service's pane still opens by its address, and says since when it is gone", async () => {
+  const fetched = await openAt("/hosts/1/services/4", TOLD);
+  const shown = await vi.waitFor(() => {
+    const found = pane();
+    expect(found).toHaveAccessibleName("The chosen service");
+    return found;
+  });
+  expect(
+    within(shown).getByRole("heading", { level: 2, name: "pgadmin" }),
+  ).toBeInTheDocument();
+  expect(shown.querySelector("header .state")).toHaveTextContent(
+    "Gone since Tuesday",
+  );
+  expect(shown.querySelector(".hs-sub")).toHaveTextContent(
+    "On db-1. pgadmin:1.0",
+  );
+  expect(
+    within(shown).getByText(
+      "Its container is gone, and its logs can no longer be read. It was last listed Tue 16:45.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(shown).queryByRole("link", { name: "Read its logs" }),
+  ).toBeNull();
+  // Its issues stay until they resolve on their own.
+  expect(
+    await within(shown).findByRole("heading", { name: "Open issues" }),
+  ).toBeInTheDocument();
+  // Nothing is read hour by hour for it, and no severity is chosen for it.
+  expect(
+    within(shown).queryByRole("heading", { name: "Lines read, last 24 hours" }),
+  ).toBeNull();
+  expect(
+    within(shown).queryByLabelText("Severity for everything on pgadmin"),
+  ).toBeNull();
+  expect(fetched.to("GET /api/sources/1/hours")).toHaveLength(0);
+  // The week's line opens on it, with its row chosen.
+  expect(
+    screen.getByRole("button", { name: "1 gone this week" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  expect(row("pgadmin")).toHaveClass("hs-sel");
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test("a service gone before the week has a pane by its address, and no row", async () => {
+  await openAt("/hosts/1/services/6", {
+    "GET /api/issues/table": {
+      body: { issues: [], total: 0, offset: 0, groups: [], now_ms: NOW },
+    },
+    "GET /api/ignore-rules": { body: { rules: [] } },
+  });
+  const shown = await vi.waitFor(() => {
+    const found = pane();
+    expect(found).toHaveAccessibleName("The chosen service");
+    return found;
+  });
+  expect(shown.querySelector("header .state")).toHaveTextContent(
+    "Gone since 12 Nov",
+  );
+  expect(
+    within(shown).getByText(
+      "Its container is gone, and its logs can no longer be read. It was last listed 12 Nov 08:00.",
+    ),
+  ).toBeInTheDocument();
+  expect(names()).not.toContain("old-importer");
+  expect(
+    screen.getByRole("button", { name: "1 gone this week" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  // A fact about it would never be sent, so none is offered.
+  expect(
+    await within(shown).findByText(
+      "No facts, ignore rules or quiet hours name this service.",
+    ),
+  ).toBeInTheDocument();
+  expect(within(shown).queryByRole("link", { name: "Add a fact" })).toBeNull();
+});
+
 test("a service's pane shows its routine and what Panoptes has been told about it", async () => {
   await openAt("/hosts/1/services/1", TOLD);
   const shown = pane();
@@ -1613,6 +1803,6 @@ test("the page keeps to the window: a phone's matrix is a name and a state, and 
   );
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(
-    /@media \(pointer: coarse\) \{ \.hs-sort, \.hs-routine \{ min-height: 44px; \}/,
+    /@media \(pointer: coarse\) \{ \.hs-sort, \.hs-wentfold, \.hs-routine \{ min-height: 44px; \}/,
   );
 });

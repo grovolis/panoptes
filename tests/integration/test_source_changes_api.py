@@ -148,3 +148,40 @@ async def test_a_host_with_nothing_changed_has_no_changes(
     host = await seed.source()
     await seed.stream(host, "app")
     assert await changes(signed_in, host) == []
+
+
+async def test_a_service_gone_in_the_week_is_told_at_the_time_it_was_last_listed(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    host = await seed.source()
+    other = await seed.source("elsewhere")
+    job = await seed.stream(
+        host, "job", image="example/job:3", gone=True, last_listed_ms=now - 2 * DAY
+    )
+    runner = await seed.stream(host, "runner", first_seen_ms=now - 30 * DAY)
+    await change(seed, runner, now - 3 * DAY, "created", container_id="e" * 64, image="runner:2")
+    await change(seed, job, now - 4 * DAY, "created", container_id="d" * 64, image="example/job:3")
+    # Gone longer ago than the week, one the owner chose not to watch, one still listed and one
+    # of another host: none is told as gone.
+    await seed.stream(host, "old", gone=True, last_listed_ms=now - 8 * DAY)
+    await seed.stream(host, "muted", gone=True, ignored=True, last_listed_ms=now - H)
+    await seed.stream(host, "app", last_listed_ms=now - H)
+    await seed.stream(other, "away", gone=True, last_listed_ms=now - H)
+    assert [
+        (c["kind"], c["at_ms"], c["stream"]["name"]) for c in await changes(signed_in, host)
+    ] == [
+        ("gone", now - 2 * DAY, "job"),
+        ("created", now - 3 * DAY, "runner"),
+        ("created", now - 4 * DAY, "job"),
+    ]
+    [gone, *_] = await changes(signed_in, host)
+    assert gone == {
+        "at_ms": now - 2 * DAY,
+        "kind": "gone",
+        "first": False,
+        "stream": {"id": job, "name": "job"},
+        "image": "example/job:3",
+        "from": None,
+        "to": None,
+    }

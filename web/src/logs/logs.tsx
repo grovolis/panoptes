@@ -4,7 +4,7 @@ import { api } from "../api";
 import { count } from "../format";
 import { typing, useKeysSetting } from "../issues/keys";
 import { useMedia } from "../media";
-import { navigate, useQuery } from "../router";
+import { Link, navigate, useQuery } from "../router";
 import { ErrorAlert, messageOf, Seg, useTitle } from "../ui";
 import { HOUR, type Hour, HourBars, hourOf } from "./hours";
 import {
@@ -21,7 +21,13 @@ import {
   seenWords,
   worth,
 } from "./made";
-import { serviceOf, ServicePicker, ServiceTree, useServices } from "./services";
+import {
+  noServices,
+  serviceOf,
+  ServicePicker,
+  ServiceTree,
+  useServices,
+} from "./services";
 
 type Range = "15m" | "1h" | "24h";
 type LevelName = "info" | "warning" | "error";
@@ -738,6 +744,12 @@ export function Logs() {
   const noList = useMedia(NO_LIST);
   const phone = useMedia(PHONE);
   const found = serviceOf(listed, choice.stream);
+  // A gone container's logs cannot be read any more, so the page shows no
+  // reader for one, and asks the hub for no lines until the services are
+  // known, which say whether the one chosen is gone.
+  const gone = found?.service.gone === true;
+  const opened = gone ? "" : choice.stream;
+  const reading = listed.kind === "loading" ? "" : opened;
   const fromHomeAssistant = found?.host.kind === "home_assistant";
   const windowed = choice.from !== null;
   // Home Assistant's journal cannot be followed by time, since many of its
@@ -745,8 +757,8 @@ export function Logs() {
   const canFollow =
     listed.kind !== "loading" && !fromHomeAssistant && !windowed;
   const live = choice.live && canFollow;
-  const logs = useLogs({ ...choice, live }, hidden);
-  const hours = useHours(choice.stream);
+  const logs = useLogs({ ...choice, stream: reading, live }, hidden);
+  const hours = useHours(reading);
   const search = useRef<HTMLInputElement>(null);
   const liveNote = useId();
   const now = Date.now();
@@ -794,9 +806,7 @@ export function Logs() {
     choice.from % HOUR === 0
       ? choice.from
       : null;
-  const none =
-    listed.kind === "listed" &&
-    listed.hosts.every((host) => host.streams.length === 0);
+  const none = noServices(listed);
   const title =
     found === null ? "Logs" : `${found.service.name} on ${found.host.name}`;
   useTitle(found === null ? "Logs" : `Logs of ${title}`);
@@ -870,7 +880,18 @@ export function Logs() {
                   ? "There are no services to read yet."
                   : "Choose a service to read its lines."}
               </p>
-            ) : logs.state.kind === "loading" ? (
+            ) : gone ? (
+              <p class="logs-lede">
+                Its container is gone, and its logs can no longer be read.{" "}
+                <Link href="/logs">Choose another service</Link>, or see{" "}
+                <Link
+                  href={`/hosts/${String(found.host.id)}/services/${choice.stream}`}
+                >
+                  what Panoptes knows of it
+                </Link>
+                .
+              </p>
+            ) : logs.state.kind === "loading" || logs.state.kind === "idle" ? (
               <p class="logs-lede" role="status">
                 Reading the lines.
               </p>
@@ -882,7 +903,7 @@ export function Logs() {
               )
             )}
           </div>
-          {choice.stream !== "" && (
+          {opened !== "" && (
             <div class="logs-tools">
               <Seg<Range | "window">
                 label="Period"
@@ -919,7 +940,7 @@ export function Logs() {
             </div>
           )}
         </header>
-        {choice.stream !== "" && fromHomeAssistant && (
+        {opened !== "" && fromHomeAssistant && (
           <p id={liveNote} class="logs-note">
             Home Assistant's logs show their latest 500 entries, and a line
             without a time of its own takes the time of the line before it, so
@@ -927,13 +948,13 @@ export function Logs() {
             entries.
           </p>
         )}
-        {choice.stream !== "" && windowed && !fromHomeAssistant && (
+        {opened !== "" && windowed && !fromHomeAssistant && (
           <p id={liveNote} class="logs-note">
             Follow live reads on from now, so it waits until the whole period is
             shown again.
           </p>
         )}
-        {choice.stream !== "" && (
+        {opened !== "" && (
           <section aria-label="Log lines">
             {hours !== null && hours.length > 0 && (
               <HourBars

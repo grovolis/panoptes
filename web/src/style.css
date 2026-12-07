@@ -4209,6 +4209,37 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink-2);
 }
 
+/* What went this week, folded into one line under its host's services and
+   set in as they are. */
+.hs-went td {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.hs-wentfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-3);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hs-wentfold:hover {
+  color: var(--ink);
+}
+
+.hs-wentfold[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
 /* What follows the name, on one line of the row's height. It wraps under an
    empty first item when less than its least width is left, and is then out
    of sight whole, where a few letters of it would only be noise. */
@@ -4622,6 +4653,10 @@ button.iss-chip[aria-disabled="true"] {
     padding-left: 20px;
   }
 
+  .hs-wentfold {
+    margin-left: 20px;
+  }
+
   .hs-kv {
     grid-template-columns: 110px minmax(0, 1fr);
   }
@@ -4629,6 +4664,7 @@ button.iss-chip[aria-disabled="true"] {
 
 @media (pointer: coarse) {
   .hs-sort,
+  .hs-wentfold,
   .hs-routine {
     min-height: 44px;
   }
@@ -4815,6 +4851,19 @@ button.iss-chip[aria-disabled="true"] {
   margin-top: 8px;
   color: var(--ink-2);
   font-size: 15px;
+}
+
+/* The ways on from a service whose container is gone, in ink as the page's
+   other links in a sentence are. */
+.logs-lede a {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.logs-lede a:hover {
+  text-decoration-color: currentcolor;
 }
 
 /* The period on a line of its own, over the view and Follow live, whatever

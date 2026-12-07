@@ -59,18 +59,27 @@ export function useServices(): { listed: Listed; reload: () => void } {
   };
 }
 
+// The hosts with the services whose logs can be read: a gone container's
+// cannot, so it is not offered, and a host left with none has no place.
 function hostsOf(listed: Listed): Host[] {
-  return listed.kind === "listed"
-    ? listed.hosts.filter((host) => host.streams.length > 0)
-    : [];
+  if (listed.kind !== "listed") return [];
+  return listed.hosts
+    .map((host) => ({ ...host, streams: host.streams.filter((s) => !s.gone) }))
+    .filter((host) => host.streams.length > 0);
 }
 
-// A service by its number in the address, with its host, once they are known.
+// Whether there is any service to read, once they are known.
+export function noServices(listed: Listed): boolean {
+  return listed.kind === "listed" && hostsOf(listed).length === 0;
+}
+
+// A service by its number in the address, with its host, once they are
+// known; a gone one too, so that the page can say what the address named.
 export function serviceOf(
   listed: Listed,
   stream: string,
 ): { host: Host; service: Service } | null {
-  for (const host of hostsOf(listed)) {
+  for (const host of listed.kind === "listed" ? listed.hosts : []) {
     const service = host.streams.find((s) => String(s.id) === stream);
     if (service !== undefined) return { host, service };
   }
@@ -79,7 +88,6 @@ export function serviceOf(
 
 function Rate(props: { service: Service }) {
   const { service } = props;
-  if (service.gone) return <span class="rate">gone</span>;
   if (service.events_per_hour === undefined) return null;
   return (
     <span class="rate">
@@ -203,7 +211,8 @@ export function ServiceTree(props: {
 }
 
 // Where there is no room for the list: the same services in a select, grouped
-// by host. A service the list does not hold, or not yet, is still chosen.
+// by host. A service the list does not hold, or not yet, is still chosen, and
+// so is a gone one the address names.
 export function ServicePicker(props: {
   listed: Listed;
   chosen: string;
@@ -212,7 +221,7 @@ export function ServicePicker(props: {
   onRetry: () => void;
 }) {
   const { listed, chosen } = props;
-  const known = serviceOf(listed, chosen) !== null;
+  const found = serviceOf(listed, chosen);
   return (
     <div class="logs-picker">
       <Select
@@ -224,14 +233,17 @@ export function ServicePicker(props: {
         }}
       >
         {chosen === "" && <option value="">Choose a service</option>}
-        {chosen !== "" && !known && (
+        {chosen !== "" && found === null && (
           <option value={chosen}>Service {chosen}</option>
+        )}
+        {found?.service.gone === true && (
+          <option value={chosen}>{found.service.name} (gone)</option>
         )}
         {hostsOf(listed).map((host) => (
           <optgroup key={host.id} label={host.name}>
             {host.streams.map((service) => (
               <option key={service.id} value={String(service.id)}>
-                {service.gone ? `${service.name} (gone)` : service.name}
+                {service.name}
               </option>
             ))}
           </optgroup>

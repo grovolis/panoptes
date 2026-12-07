@@ -346,7 +346,8 @@ _PASSED = {"outcome": "passed", "part": None, "sentence": None}
 
 @router.get("/api/sources/{source_id}/changes")
 async def source_changes(source_id: str, request: Request) -> JSONResponse:
-    """What changed in what the host runs over the last seven days, from the stored changes."""
+    """What changed in what the host runs over the last seven days, from the stored changes,
+    and the services that went in them."""
     found_id = _source_id(source_id)
     async with request.app.state.engine.connect() as conn:
         found = await host_changes(conn, found_id, now_ms=request.app.state.clock())

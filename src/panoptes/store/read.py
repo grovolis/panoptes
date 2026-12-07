@@ -13,6 +13,8 @@ from panoptes.pipeline.lifecycle import Status
 # Far more than a small setup has; they bound what one status reads.
 MAX_SOURCES = 100
 MAX_STREAMS = 1_000
+# The state of a stream whose container is no longer listed, which no container reports of itself.
+GONE = "gone"
 MAX_ISSUES = 500
 _HOUR_MS = 3_600_000
 
@@ -165,7 +167,7 @@ async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
     found = []
     for row in rows:
         health = f" ({row.health})" if row.health else ""
-        state = "gone" if row.gone else f"{row.status}{health}"
+        state = GONE if row.gone else f"{row.status}{health}"
         no_logs = no_logs_reason(
             ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
         )

@@ -10,6 +10,8 @@ export type StreamView = {
   name: string;
   key: string;
   state: string;
+  // Its container is no longer listed, since `last_listed_ms`.
+  gone: boolean;
   events_per_hour: number;
   last_event_ms: number | null;
   open_issues: number;

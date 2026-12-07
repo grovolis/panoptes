@@ -155,9 +155,13 @@ async def test_the_hosts_show_what_is_silent_gone_and_updated(
         for source in dashboard["sources"]
         for stream in source["streams"]
     }
-    assert len(streams) == 27
+    assert len(streams) == 28
     assert streams["db-1/wal-archiver"]["state"] == "silent"
-    assert streams["db-1/pgadmin"]["state"] == "gone"
+    # One service went this week and one three weeks ago, which Hosts no longer shows.
+    gone = {place: NOW - s["last_listed_ms"] for place, s in streams.items() if s["gone"]}
+    assert sorted(gone) == ["db-1/pgadmin", "files-1/importer"]
+    assert gone["db-1/pgadmin"] < 7 * DAY < 20 * DAY < gone["files-1/importer"]
+    assert dashboard["verdict"]["streams"] == dashboard["kpis"]["streams_total"] == 26
     assert streams["db-1/postgres"]["state"] == "attention"
     # The lines an hour of the reference's hosts page, as the hub works them out.
     assert streams["db-1/postgres"]["events_per_hour"] == 1480
@@ -499,7 +503,12 @@ async def test_the_hosts_page_reads_what_changed_on_each_host(
         body = (await client.get(f"/api/sources/{source_id}/changes")).json()
         told[name] = [(c["stream"]["name"], c["kind"], c["first"]) for c in body["changes"]]
     assert told == {
-        "db-1": [("exporter", "created", True), ("postgres", "image_changed", False)],
+        # What went this week is told; the importer of files-1 went three weeks ago.
+        "db-1": [
+            ("pgadmin", "gone", False),
+            ("exporter", "created", True),
+            ("postgres", "image_changed", False),
+        ],
         "web-1": [("mailer", "created", True), ("app", "created", False)],
         "Home Assistant": [("core", "updated", False)],
         "build-1": [("runner-2", "created", False)],

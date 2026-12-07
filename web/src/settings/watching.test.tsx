@@ -160,6 +160,42 @@ test("an empty field is sent as missing so that the server names it", async () =
   ).toBeNull();
 });
 
+test("the days a gone container is remembered are set after the keeping periods", async () => {
+  await openWatching({
+    "GET /api/settings/pipeline": {
+      body: {
+        values: {
+          ...pipeline.values,
+          keep_digests_days: 365,
+          keep_gone_days: 7,
+        },
+        defaults: {
+          ...pipeline.defaults,
+          keep_digests_days: 365,
+          keep_gone_days: 7,
+        },
+        bounds: {
+          ...pipeline.bounds,
+          keep_digests_days: [30, 3650],
+          keep_gone_days: [1, 365],
+        },
+        after_restart: [],
+      },
+    },
+  });
+  const days = screen.getByLabelText(
+    "Forget a container that is gone after (days)",
+  );
+  expect(days).toHaveValue(7);
+  expect(days).toHaveAttribute("min", "1");
+  expect(days).toHaveAttribute("max", "365");
+  expect(screen.getByText("Default 7. From 1 to 365.")).toBeInTheDocument();
+  expect(
+    screen.getByLabelText("Keep digests (days)").compareDocumentPosition(days) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
 test("the settings a volume preset sets are neither shown nor sent", async () => {
   const fetched = await openWatching({
     "GET /api/settings/pipeline": {

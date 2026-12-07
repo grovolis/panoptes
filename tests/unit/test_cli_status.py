@@ -193,6 +193,23 @@ async def test_status_text_lists_what_it_knows(
     assert "e" * 32 not in out
 
 
+async def test_status_text_counts_the_gone_streams_without_listing_them(
+    data_dir: Path, watched: None, engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = await status(capsys)
+    assert "dockerhost / quiet" in out
+    assert "dockerhost / old" not in out
+    assert "  1 gone and not listed.\n" in out
+    async with engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(gone=True))
+    out = await status(capsys)
+    assert "dockerhost /" not in out.split("Last run")[0]
+    assert "  4 gone and not listed.\n" in out and "No streams yet." not in out
+    async with engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(gone=False))
+    assert "gone" not in await status(capsys)
+
+
 async def test_status_escapes_control_characters(
     data_dir: Path, engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
 ) -> None:

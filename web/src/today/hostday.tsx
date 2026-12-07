@@ -213,7 +213,7 @@ export function HostDay(props: {
                 now,
               );
               const services = source.streams.filter(
-                (stream) => stream.state !== "gone",
+                (stream) => !stream.gone,
               ).length;
               return (
                 <Fragment key={source.id}>

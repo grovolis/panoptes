@@ -66,10 +66,14 @@ export function weekTime(ms: number, now: number, today = ""): string {
   return `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""} ${time(at)}`;
 }
 
+// The day something began: by its name within the week, and by its date
+// before, where a weekday would be taken for this week's.
 function dayName(ms: number, now: number): string {
   if (ms >= midnight(now)) return "today";
   if (ms >= midnight(now) - DAY) return "yesterday";
-  return DAYS[new Date(ms).getDay()] ?? "";
+  const at = new Date(ms);
+  if (ms >= midnight(now) - 6 * DAY) return DAYS[at.getDay()] ?? "";
+  return `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;
 }
 
 // When the host's first streams were seen: its first read.
@@ -88,11 +92,25 @@ export function isNew(
 ): boolean {
   const first = stream.first_seen_ms;
   if (first === undefined || hostFirst === null) return false;
+  return first >= now - WEEK && first > hostFirst + FIRST_READ && !stream.gone;
+}
+
+// Its container stopped being listed within the last seven days. One the
+// owner chose not to watch is no news when it goes, as in the hub's changes.
+export function wentThisWeek(stream: StreamView, now: number): boolean {
+  const last = stream.last_listed_ms;
   return (
-    first >= now - WEEK &&
-    first > hostFirst + FIRST_READ &&
-    stream.state !== "gone"
+    stream.gone &&
+    stream.state !== "ignored" &&
+    last !== undefined &&
+    last >= now - WEEK
   );
+}
+
+// The latest the hub knows it was there is when it was last listed.
+function goneSince(stream: StreamView, now: number): string {
+  const last = stream.last_listed_ms;
+  return last === undefined ? "Gone" : `Gone since ${dayName(last, now)}`;
 }
 
 function silentFor(lastMs: number | null, now: number): string {
@@ -112,16 +130,16 @@ const PLAIN: Record<string, string> = {
   no_logs: "No logs",
 };
 
-// What the State column says: gone and silent from the hub's state, new
-// from when the stream was first seen, and an update made today from the
-// hub's changes; anything else is how it is read.
+// What a service's state says: gone since when it was last listed, silent
+// from the hub's state, new from when the stream was first seen, and an
+// update made today from the hub's changes; anything else is how it is read.
 export function serviceState(
   stream: StreamView,
   hostFirst: number | null,
   updatedToday: boolean,
   now: number,
 ): ServiceState {
-  if (stream.state === "gone") return { word: "Gone", look: "gone" };
+  if (stream.gone) return { word: goneSince(stream, now), look: "gone" };
   if (stream.state === "silent") {
     return { word: silentFor(stream.last_event_ms, now), look: "silent" };
   }
@@ -139,14 +157,14 @@ export function serviceState(
 
 export type Counts = { new: number; silent: number; gone: number };
 
-// What the roster's notes and the page's sentence count: the changes of a
-// day are left to the host's own table.
+// What the page's sentence counts as the week's drift: the changes of a day
+// are left to the host's own table, and what went before the week to nobody.
 export function hostCounts(streams: StreamView[], now: number): Counts {
   const first = firstRead(streams);
   return {
     new: streams.filter((s) => isNew(s, first, now)).length,
-    silent: streams.filter((s) => s.state === "silent").length,
-    gone: streams.filter((s) => s.state === "gone").length,
+    silent: streams.filter((s) => !s.gone && s.state === "silent").length,
+    gone: streams.filter((s) => wentThisWeek(s, now)).length,
   };
 }
 
@@ -323,6 +341,15 @@ export function changeWords(change: HostChange, now: number): ChangeWords {
             ? `${name} updated ${change.from} to ${change.to}`
             : `${name} updated`,
         more: "",
+      };
+    case "gone":
+      return {
+        when,
+        what: `${name} is gone`,
+        more:
+          change.image === null
+            ? "Its container is no longer on the host."
+            : `Its container, from ${change.image}, is no longer on the host.`,
       };
     default:
       return { when, what: `${name} changed`, more: "" };

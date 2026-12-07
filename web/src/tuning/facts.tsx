@@ -81,8 +81,7 @@ function AddForm(props: {
   for (const source of sources ?? []) {
     options.push([`s${String(source.id)}`, source.name]);
     for (const stream of source.streams) {
-      // A gone stream is shown on the Hosts page for a while; a note about it
-      // would never be sent.
+      // A note about a stream whose container is gone would never be sent.
       if (stream.gone) continue;
       options.push([
         `t${String(stream.id)}`,

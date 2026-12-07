@@ -196,6 +196,8 @@ async def test_restore_writes_everything(engine: AsyncEngine, box: SecretBox) ->
         rules = list(await conn.execute(select(schema.ignore_rules)))
     assert (pipeline.interval_seconds, pipeline.learning_days) == (600, LEARNING_DAYS)
     assert pipeline.ha_expected_offline_label == "away"
+    # The file says nothing of it, as one written before the setting was: the default.
+    assert pipeline.keep_gone_days == 7
     assert (model.privacy, model.triage.preset, model.digest.preset) == (
         "strict",
         "anthropic",
@@ -235,6 +237,19 @@ async def test_restore_writes_everything(engine: AsyncEngine, box: SecretBox) ->
     ]
     assert await setting(engine, "import.done_ms") == NOW
     assert await setting(engine, "import.heartbeat") is True
+
+
+async def test_the_days_a_gone_container_is_remembered_survive_export_and_restore(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await local_source(engine)
+    document = everything()
+    written = replace(document, pipeline=document.pipeline | {"keep_gone_days": 14})
+    await restored(engine, box, read_document(text_of(written)))
+    async with engine.connect() as conn:
+        assert (await get_pipeline_settings(conn)).keep_gone_days == 14
+        again, _ = await export_document(conn)
+    assert read_document(text_of(again)).pipeline["keep_gone_days"] == 14
 
 
 async def test_restored_items_are_off_and_listed_in_needs(

@@ -113,6 +113,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "name",
         "key",
         "state",
+        "gone",
         "events_per_hour",
         "last_event_ms",
         "open_issues",
@@ -185,6 +186,28 @@ async def test_a_stream_says_what_it_runs_and_when_it_was_first_and_last_listed(
     # A container's image id is a digest, which says nothing; Home Assistant's is its version.
     [core] = sources["Home Assistant"]["streams"]
     assert (core["image"], core["version"]) == ("Home Assistant Core", "2026.12.0")
+
+
+async def test_a_stream_says_whether_its_container_is_gone_whatever_else_is_true_of_it(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    source = await seed.source()
+    await seed.stream(source, "app")
+    await seed.stream(source, "job", gone=True, last_listed_ms=now - 2 * DAY)
+    await seed.stream(source, "muted-job", gone=True, ignored=True, last_listed_ms=now - DAY)
+    await seed.stream(source, "mute-job", gone=True, logs_available=False, log_driver="none")
+    body = await get(signed_in)
+    [src] = body["sources"]
+    found = {s["name"]: (s["gone"], s["state"], s["last_listed_ms"]) for s in src["streams"]}
+    assert found["app"] == (False, "reading", now - MIN)
+    assert found["job"] == (True, "gone", now - 2 * DAY)
+    # What the owner chose, or why there are no logs, is still said of one that is gone.
+    assert found["muted-job"] == (True, "ignored", now - DAY)
+    assert found["mute-job"][:2] == (True, "no_logs")
+    # The services counted are those that are there.
+    assert body["verdict"]["streams"] == 1
+    assert (body["kpis"]["streams_watched"], body["kpis"]["streams_total"]) == (1, 1)
 
 
 async def test_a_host_never_read_has_no_versions(signed_in: AsyncClient, seed: Seed) -> None:

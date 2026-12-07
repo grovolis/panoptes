@@ -66,6 +66,8 @@ class PipelineSettings:
     keep_resolved_days: int = 90
     keep_digests_days: int = 365
     keep_placeholders_days: int = 180
+    # How long a stream whose container is gone is remembered before housekeeping forgets it.
+    keep_gone_days: int = 7
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -102,6 +104,8 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "keep_resolved_days": (7, 3_650),
     "keep_digests_days": (30, 3_650),
     "keep_placeholders_days": (30, 3_650),
+    # Housekeeping runs once a night, so no period under a day could be kept to.
+    "keep_gone_days": (1, 365),
 }
 _BOOLEANS = frozenset({"triage_first_sightings"})
 # The shortest and longest text accepted for each setting that is text, in characters.
