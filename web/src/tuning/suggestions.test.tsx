@@ -471,6 +471,45 @@ test("a text its title already quotes whole is not quoted again", async () => {
   }
 });
 
+test("words that only happen to occur in a title are still quoted", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        // An assistant's pattern is what accepting applies: the owner reads
+        // it whole, whatever the title's own words are.
+        suggestion({
+          kind: "mcp_ignore_rule",
+          title: "Ignore lines matching a pattern on redis on web-1",
+          proposal: { pattern: "on" },
+          proposed_by: { name: "Laptop", reason: null },
+        }),
+        suggestion({
+          id: 2,
+          kind: "mcp_fact",
+          title: "Remember a fact about redis",
+          proposal: { text: "Remember a fact about redis" },
+          proposed_by: { name: "Laptop", reason: null },
+        }),
+        suggestion({
+          id: 3,
+          kind: "fact",
+          title: "Remember a fact about app",
+          proposal: { text: "app" },
+        }),
+      ],
+    }),
+    "GET /api/ignore-rules": { body: { rules: [] } },
+  });
+  for (const [title, said] of [
+    ["Ignore lines matching a pattern on redis on web-1", "on"],
+    ["Remember a fact about redis", "Remember a fact about redis"],
+    ["Remember a fact about app", "app"],
+  ] as const) {
+    const shown = await card(title);
+    expect(shown.querySelector("blockquote")?.textContent).toBe(`“${said}”`);
+  }
+});
+
 test("says what accepting will do, for the kinds it knows", async () => {
   open({
     "GET /api/suggestions": listing({

@@ -322,9 +322,16 @@ function drawn(view: Suggestion, rules: Rule[] | null): VNode | null {
   }
 }
 
-// Whether the title already holds a text whole, so that it is said once.
+// Whether the title already quotes a text whole, as the hub's "Forget “…”"
+// does, so that it is said once. Words that merely occur in a title are not
+// said by it, and what an assistant would apply is always shown: the owner
+// accepts nothing unread.
 export function inTitle(view: Suggestion, said: string): boolean {
-  return said !== "" && view.title.includes(said);
+  return (
+    said !== "" &&
+    !view.kind.startsWith("mcp_") &&
+    view.title.includes(`“${said}”`)
+  );
 }
 
 // What a suggestion was made from that its card does not already say, to
