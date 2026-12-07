@@ -1049,7 +1049,7 @@ test("a line opens in place with its pattern and what to do", async () => {
   ).toHaveAttribute("href", "/issues/7");
   expect(
     within(opened).getByRole("link", { name: "Add an ignore rule" }),
-  ).toHaveAttribute("href", "/ignore-rules");
+  ).toHaveAttribute("href", "/tuning/rules");
   fireEvent.click(
     within(opened).getByRole("button", { name: "Show only this pattern" }),
   );
@@ -1069,7 +1069,7 @@ test("a line opens in place with its pattern and what to do", async () => {
   fireEvent.click(within(lines()[4] as HTMLElement).getByRole("button"));
   expect(screen.getByRole("link", { name: "Open the rule" })).toHaveAttribute(
     "href",
-    "/ignore-rules",
+    "/tuning/rules",
   );
 });
 
@@ -1079,8 +1079,9 @@ test("the rule a line leads to opens a page the app knows", async () => {
   fireEvent.click(within(lines()[4] as HTMLElement).getByRole("button"));
   fireEvent.click(screen.getByRole("link", { name: "Open the rule" }));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Ignore rules" }),
+    await screen.findByRole("region", { name: "Ignore rules" }),
   ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/tuning/rules");
   expect(screen.queryByText("No such page")).toBeNull();
 });
 

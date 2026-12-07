@@ -8548,6 +8548,688 @@ svg.bars .mk-text {
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
 
+/* The page keeps its own spacing inside the frame's page box. */
+.tuning-page {
+  min-width: 0;
+}
+
+/* The head: the page's name and a sentence on how loud Panoptes has been. */
+.tuning-head {
+  margin-bottom: 24px;
+}
+
+.tuning-head h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.tuning-head p {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+/* A tab's body, under the tabs. */
+.tuning {
+  margin-top: 18px;
+}
+
+.tuning h2 {
+  margin: 32px 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.tuning > section:first-of-type > h2,
+.tuning > section:first-of-type > .tu-head > h2 {
+  margin-top: 0;
+}
+
+.tuning h3 {
+  margin-bottom: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* A link that stands in a row is ink with a quiet underline, since the row
+   around it is not blue. */
+.tuning a:not(.btn) {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.tuning a:not(.btn):hover {
+  text-decoration-color: var(--ink);
+}
+
+/* The controls of the design: 32 px, the hairline's darker step, and ink
+   for the one that completes a form. */
+.tuning .btn {
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-color: var(--line-2);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.tuning .btn:hover {
+  border-color: var(--ink-3);
+}
+
+.tuning .btn.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.tuning .btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+}
+
+.tuning .btn.quiet:hover {
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
+.tuning .btn[aria-disabled="true"],
+.tuning .btn[aria-disabled="true"]:hover {
+  border-color: var(--line);
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+}
+
+/* A field's edge is told from its ground at 3:1. */
+.tuning .input,
+.tuning .select {
+  border-color: var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  box-shadow: none;
+}
+
+.tuning .tok {
+  border-color: var(--line);
+  border-radius: 6px;
+  background: var(--bg-sunk);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.tu-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* The line over a tab's list: a sentence, and what adds to the list. */
+.tu-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 24px;
+  margin: 14px 0 6px;
+}
+
+.tu-bar p {
+  flex: 1 1 320px;
+  max-width: 96ch;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-note,
+.tu-foot {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-note {
+  margin: 8px 0;
+}
+
+.tu-foot {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+}
+
+.tu-failed {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+/* What was just done, said where it was done. Empty, it takes no room. */
+.tu-result {
+  margin: 8px 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tu-result:empty {
+  margin: 0;
+}
+
+.tu-empty {
+  padding: 40px 28px;
+  color: var(--ink-3);
+}
+
+.tu-empty b {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.tu-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 32px 0 10px;
+}
+
+.tu-head h2 {
+  margin: 0;
+}
+
+.tu-head span {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-prose {
+  max-width: 76ch;
+}
+
+.tu-prose h3 {
+  margin-top: 14px;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+
+.tu-prose p {
+  color: var(--ink-2);
+}
+
+/* A table: hairlines between rows, the head in small quiet words. */
+.tu-scroll {
+  /* The words kept for a screen reader are placed against this box, so that
+     those of a column scrolled out of view do not widen the page. */
+  position: relative;
+  overflow-x: auto;
+}
+
+.tu-table th,
+.tu-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  overflow-wrap: normal;
+}
+
+.tuning .tu-table tbody tr:last-child > * {
+  border-bottom: 1px solid var(--line);
+}
+
+.tu-table thead th {
+  padding: 8px 12px;
+  border-bottom-color: var(--line-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tu-table tbody th {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.tu-table .tu-wide {
+  min-width: 240px;
+  overflow-wrap: anywhere;
+}
+
+.tu-table .tu-quiet,
+.tu-under {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-table tbody th .tu-under {
+  font-weight: 400;
+}
+
+.tu-under {
+  display: block;
+}
+
+.tu-nowrap {
+  white-space: nowrap;
+}
+
+.tu-table .tu-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* A row's own buttons, at its right. */
+.tu-do {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tu-do .btn + .btn {
+  margin-left: 8px;
+}
+
+.tu-pick .select-box {
+  display: inline-block;
+  min-width: 200px;
+}
+
+.tu-tag {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tu-mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.tu-what {
+  display: block;
+}
+
+.tu-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+/* How much a rule has taken: the count, and a bar against the rule that
+   took most. */
+.tu-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 170px;
+}
+
+.tu-meter > span:first-child {
+  width: 52px;
+  text-align: right;
+}
+
+.tu-meter .bullet {
+  flex: 1;
+}
+
+.tu-meter .bullet i {
+  background: var(--d3);
+}
+
+/* A question under the row it is about. */
+.tu-confirm {
+  max-width: 72ch;
+  padding: 6px 0 8px;
+}
+
+.tu-confirm h3 {
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.tu-confirm p {
+  color: var(--ink-2);
+}
+
+/* A form opened from the line over a list. */
+.tu-form {
+  display: grid;
+  gap: 18px;
+  max-width: 560px;
+  margin: 12px 0 20px;
+  padding: 18px 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.tu-form .tu-acts,
+.tu-edit .tu-acts {
+  margin-top: 0;
+}
+
+.tu-edit {
+  display: grid;
+  gap: 10px;
+  max-width: 72ch;
+}
+
+.tu-choice {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tu-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.tu-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+}
+
+.tu-choice b {
+  display: block;
+  font-weight: 600;
+}
+
+.tu-choice small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* A suggestion: what it is and what accepting does, and beside it what it
+   was made from. */
+.tu-suggs,
+.tu-decided ul,
+.tu-offered {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tu-sugg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.tu-sugg + .tu-sugg {
+  margin-top: 12px;
+}
+
+.tu-txt {
+  padding: 18px 20px;
+}
+
+.tu-txt .tu-tag {
+  overflow-wrap: anywhere;
+}
+
+.tuning .tu-txt h2 {
+  margin: 6px 0;
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.tu-txt p {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.tu-txt strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.tu-txt blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--ink-3);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.tu-ev {
+  padding: 18px 20px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 12px 12px 0;
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tuning .tu-ev h3 {
+  font-weight: 400;
+}
+
+.tu-ev p {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.tu-ev p:first-child {
+  margin-top: 0;
+}
+
+.tu-ev .tu-said,
+.tu-ev .tu-ruled,
+.tu-ev code {
+  color: var(--ink);
+}
+
+.tu-figure {
+  margin: 0;
+}
+
+.tu-figure figcaption {
+  margin-top: 8px;
+}
+
+.tu-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.tu-kv dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+/* Dots: one for each alert or run, the amber ones those the words name, a
+   red ring for a run that did not come, a faint one for a day not judged.
+   They keep their colours under a forced palette, as the charts do, since
+   the colours are all that tells them apart; the words beside them say the
+   same. */
+.tu-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  forced-color-adjust: none;
+}
+
+span.tu-dots {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  vertical-align: middle;
+}
+
+.tu-dots i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--d3);
+}
+
+.tu-dots i.hot {
+  background: var(--amber);
+}
+
+.tu-dots i.miss {
+  border: 2px solid var(--red);
+  background: none;
+}
+
+.tu-dots i.off {
+  background: var(--d0);
+}
+
+/* The week the quiet hours would hold: a row a day, a cell an hour. */
+.tu-week {
+  display: grid;
+  gap: 2px;
+  forced-color-adjust: none;
+}
+
+.tu-week > div {
+  display: grid;
+  grid-template-columns: 30px repeat(24, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+}
+
+.tu-week span {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.tu-week i {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--d0);
+}
+
+.tu-ev .tu-week i {
+  background: var(--d1);
+}
+
+.tu-week i.on,
+.tu-ev .tu-week i.on {
+  background: var(--d4);
+}
+
+/* What was decided in the last week, folded under the list. */
+.tu-decided {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.tu-decided summary {
+  padding: 12px 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tu-decided li,
+.tu-offered li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-decided li b,
+.tu-offered li b {
+  flex: 1 1 280px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tu-offered li b {
+  flex: 0 1 auto;
+}
+
+/* On a phone a table scrolls within itself, and a suggestion's evidence
+   goes under it. The frame's own breakpoint, written as a range: the frame's
+   tests take the one block spelt the other way to be the frame's. */
+@media (width <= 820px) {
+  .tu-scroll table {
+    min-width: 680px;
+  }
+
+  .tu-sugg {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tu-ev {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    border-radius: 0 0 12px 12px;
+  }
+
+  .tu-empty {
+    padding: 28px 0;
+  }
+
+  .tu-form {
+    padding: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .tu-decided summary {
+    min-height: 44px;
+  }
+
+  .tu-choice label {
+    min-height: 44px;
+  }
+}
+
 /* Settings.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */

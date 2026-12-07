@@ -161,6 +161,26 @@ test("sign out posts and returns to sign-in", async () => {
   expect(fetched.to("POST /api/auth/sign-out")).toHaveLength(1);
 });
 
+// What the Tuning page reads of its own, on any of its tabs.
+const TUNING_ROUTES = {
+  "GET /api/tuning": {
+    body: {
+      counts: {
+        suggestions: 0,
+        facts: 0,
+        rules: 0,
+        severity: 0,
+        quiet_hours: 0,
+        routines: 0,
+        learning: 0,
+      },
+      today: { candidates: 0, ignored: 0 },
+    },
+  },
+  "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+  "GET /api/ignore-rules": { body: { rules: [] } },
+};
+
 function signedInAt(path: string) {
   window.history.replaceState(null, "", path);
   return stubApi({
@@ -170,12 +190,12 @@ function signedInAt(path: string) {
 }
 
 test("each page the app knows opens inside the shell", async () => {
-  for (const [path, title] of [
-    ["/issues", "Issues"],
-    ["/logs", "Logs"],
-    ["/digests", "Digests"],
-    ["/tuning/rules", "Ignore rules"],
-    ["/tuning", "Learning"],
+  for (const [path, title, tab] of [
+    ["/issues", "Issues", "Issues"],
+    ["/logs", "Logs", "Logs"],
+    ["/digests", "Digests", "Digests"],
+    ["/tuning", "Tuning", "Tuning"],
+    ["/tuning/rules", "Tuning", "Ignore rules · Tuning"],
   ] as const) {
     window.history.replaceState(null, "", path);
     stubApi(
@@ -190,10 +210,7 @@ test("each page the app knows opens inside the shell", async () => {
           },
         },
         "GET /api/digests": { body: { digests: [] } },
-        "GET /api/ignore-rules": { body: { rules: [] } },
-        "GET /api/learning": {
-          body: { sources: [], patterns: [], total: 0 },
-        },
+        ...TUNING_ROUTES,
       }),
     );
     const { unmount } = render(<App />);
@@ -201,7 +218,7 @@ test("each page the app knows opens inside the shell", async () => {
       await screen.findByRole("heading", { level: 1, name: title }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Arrives in a later version.")).toBeNull();
-    expect(document.title).toBe(`${title} · Panoptes`);
+    expect(document.title).toBe(`${tab} · Panoptes`);
     unmount();
   }
 });
@@ -321,23 +338,18 @@ test("the old sources address opens the Hosts page at its new address", async ()
   );
 });
 
-const TUNING_ROUTES = {
-  "GET /api/ignore-rules": { body: { rules: [] } },
-  "GET /api/learning": { body: { sources: [], patterns: [], total: 0 } },
-};
-
 test.each([
-  ["/learning", "/tuning", "Learning"],
+  ["/learning", "/tuning", "Suggestions"],
   ["/ignore-rules", "/tuning/rules", "Ignore rules"],
 ] as const)(
   "the old address %s opens Tuning at %s, in place of its entry in the history",
-  async (old, now, title) => {
+  async (old, now, tab) => {
     stubApi(signedInRoutes(TUNING_ROUTES));
     window.history.replaceState(null, "", old);
     const before = window.history.length;
     render(<App />);
     expect(
-      await screen.findByRole("heading", { level: 1, name: title }),
+      await screen.findByRole("heading", { level: 1, name: "Tuning" }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe(now);
     expect(window.history.length).toBe(before);
@@ -345,6 +357,12 @@ test.each([
       "aria-current",
       "page",
     );
+    expect(
+      within(screen.getByRole("navigation", { name: "Tuning" })).getByRole(
+        "link",
+        { current: "page" },
+      ),
+    ).toHaveTextContent(tab);
   },
 );
 
@@ -352,9 +370,21 @@ test("an old address keeps its query and its hash on the way", async () => {
   stubApi(signedInRoutes(TUNING_ROUTES));
   window.history.replaceState(null, "", "/ignore-rules?source=3#rule-7");
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Ignore rules" });
+  await screen.findByRole("region", { name: "Ignore rules" });
   const { pathname, search, hash } = window.location;
   expect(pathname + search + hash).toBe("/tuning/rules?source=3#rule-7");
+});
+
+test("an address under Tuning that names no tab is no page", async () => {
+  for (const path of ["/tuning/nowhere", "/tuning/suggestions"]) {
+    stubApi(signedInRoutes(TUNING_ROUTES));
+    window.history.replaceState(null, "", path);
+    const { unmount } = render(<App />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "No such page" }),
+    ).toBeInTheDocument();
+    unmount();
+  }
 });
 
 test("Today is the frame's name for the first page, and the digests are part of it", async () => {

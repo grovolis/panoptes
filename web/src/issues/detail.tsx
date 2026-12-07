@@ -91,7 +91,7 @@ export function RulesWhere(props: { many: boolean }) {
   return (
     <>
       {props.many ? "Rules" : "The rule"} can be removed in{" "}
-      <Link href="/ignore-rules">Ignore rules</Link>.
+      <Link href="/tuning/rules">Ignore rules</Link>, under Tuning.
     </>
   );
 }

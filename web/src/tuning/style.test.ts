@@ -1,0 +1,47 @@
+import { expect, test } from "vitest";
+
+import style from "../style.css?raw";
+
+const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+
+function media(query: string): string {
+  return css
+    .split(`@media ${query} {`)
+    .slice(1)
+    .map((part) => part.slice(0, part.indexOf("} }") + 1))
+    .join(" ");
+}
+
+test("a table scrolls within itself, and keeps its hidden words inside", () => {
+  expect(css).toMatch(
+    /\.tu-scroll \{[^}]*position: relative;[^}]*overflow-x: auto;/,
+  );
+  expect(media("(width <= 820px)")).toMatch(
+    /\.tu-scroll table \{ min-width: 680px; \}/,
+  );
+});
+
+test("on a phone a suggestion's evidence goes under it", () => {
+  expect(css).toMatch(
+    /\.tu-sugg \{[^}]*grid-template-columns: minmax\(0, 1fr\) 300px;/,
+  );
+  const phone = media("(width <= 820px)");
+  expect(phone).toMatch(
+    /\.tu-sugg \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+  );
+  expect(phone).toMatch(/\.tu-ev \{[^}]*border-left: 0;/);
+});
+
+test("the dots and the week keep their colours under a forced palette", () => {
+  expect(css).toMatch(/\.tu-dots \{[^}]*forced-color-adjust: none;/);
+  expect(css).toMatch(/\.tu-week \{[^}]*forced-color-adjust: none;/);
+});
+
+test("a field's edge is the rim, and the fold's summary is touch-sized on a touch screen", () => {
+  expect(css).toMatch(
+    /\.tuning \.input, \.tuning \.select \{[^}]*border-color: var\(--rim\);/,
+  );
+  expect(media("(pointer: coarse)")).toMatch(
+    /\.tu-decided summary \{ min-height: 44px; \}/,
+  );
+});

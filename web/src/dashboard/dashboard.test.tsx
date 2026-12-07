@@ -783,7 +783,7 @@ test("the learning note shows while something needs attention", async () => {
   );
   expect(
     within(note).getByRole("link", { name: "What learning does" }),
-  ).toHaveAttribute("href", "/learning");
+  ).toHaveAttribute("href", "/tuning/learning");
 });
 
 test("no learning note once no source learns", async () => {

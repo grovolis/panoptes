@@ -11,10 +11,8 @@ import { describeHealth, useHealth } from "./health";
 import { Issue } from "./issues/issue";
 import { IssueList } from "./issues/list";
 import { ReviewPage } from "./issues/review";
-import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
-import { IgnoreRules } from "./rules/rules";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
@@ -32,6 +30,7 @@ import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
+import { isTab, Tuning } from "./tuning/page";
 import { Bare, type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
@@ -170,16 +169,19 @@ function pageFor(
       body: <Digest key={digest.id} id={digest.id ?? ""} />,
     };
   }
-  // Tuning is the Learning page and the ignore rules, each as it was, until
-  // its own step makes them tabs of one page.
   if (match("/tuning", path) !== null) {
     return {
       current: "tuning",
-      body: <Learning onSuggestions={onSuggestions} />,
+      body: <Tuning tab="suggestions" onSuggestions={onSuggestions} />,
     };
   }
-  if (match("/tuning/rules", path) !== null) {
-    return { current: "tuning", body: <IgnoreRules /> };
+  // The first tab's address is the page's own.
+  const tab = match("/tuning/:tab", path)?.tab ?? "";
+  if (isTab(tab) && tab !== "suggestions") {
+    return {
+      current: "tuning",
+      body: <Tuning tab={tab} onSuggestions={onSuggestions} />,
+    };
   }
   if (match("/learning", path) !== null) {
     return { current: "tuning", body: <Redirect to="/tuning" /> };

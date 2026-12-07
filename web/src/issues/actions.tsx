@@ -279,7 +279,7 @@ export function Actions(props: {
       <p>
         Panoptes stops raising this pattern on {issue.stream.name} and resolves
         this issue. The rule can be removed in{" "}
-        <Link href="/ignore-rules">Ignore rules</Link>.
+        <Link href="/tuning/rules">Ignore rules</Link>, under Tuning.
       </p>
       <ReasonField value={reason} onInput={setReason} />
       <div class="actions">

@@ -1883,7 +1883,7 @@ test("an unassessed issue of a learning source says why and what comes next", as
   );
   expect(
     within(panel).getByRole("link", { name: "What learning does" }),
-  ).toHaveAttribute("href", "/learning");
+  ).toHaveAttribute("href", "/tuning/learning");
   expect(
     within(panel).queryByRole("link", { name: "Model providers" }),
   ).toBeNull();
