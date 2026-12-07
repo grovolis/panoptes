@@ -1,7 +1,6 @@
 import contextlib
 import json
 import logging
-import socket
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -257,10 +256,8 @@ def test_errors_read_as_fixed_sentences() -> None:
 
 
 @ADAPTERS
-async def test_closed_port_is_unreachable(adapter: str) -> None:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+async def test_closed_port_is_unreachable(adapter: str, unused_tcp_port: int) -> None:
+    port = unused_tcp_port
     provider: Provider
     if adapter == "anthropic":
         provider = AnthropicProvider(base_url=f"http://127.0.0.1:{port}", key=KEY)
@@ -279,6 +276,7 @@ async def test_closed_port_is_unreachable(adapter: str) -> None:
     assert caught.value.kind == "unreachable"
 
 
+@pytest.mark.alone
 @ADAPTERS
 async def test_the_time_out_bounds_the_whole_request(adapter: str) -> None:
     async with provider_and_fake(adapter) as (provider, fake):

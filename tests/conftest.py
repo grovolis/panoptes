@@ -1,4 +1,7 @@
+import itertools
 import os
+import shutil
+import socket
 import sqlite3
 import threading
 import time
@@ -76,6 +79,38 @@ def _cheap_password_hasher(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+# A port a test takes by number. The system gives a port just freed to the next socket that asks
+# for any, which among several workers is often another worker's, so one found by binding and
+# closing can be gone before the test uses it. These come from below the range the system gives
+# out, a stretch for each worker, which no other worker is handed.
+_PORT_BASE = 20_000
+_PORT_STRETCH = 400
+_ports = itertools.count()
+
+
+def _a_port(worker_id: str) -> int:
+    worker = 0 if worker_id == "master" else int(worker_id.removeprefix("gw")) % 30
+    while True:
+        port = _PORT_BASE + _PORT_STRETCH * worker + next(_ports) % _PORT_STRETCH
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                # Something else on this machine has it.
+                continue
+        return port
+
+
+@pytest.fixture
+def unused_tcp_port(worker_id: str) -> int:
+    return _a_port(worker_id)
+
+
+@pytest.fixture
+def unused_tcp_port_factory(worker_id: str) -> Callable[[], int]:
+    return lambda: _a_port(worker_id)
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     # Never the Docker of the machine running the tests.
@@ -103,9 +138,21 @@ def web_dir(tmp_path: Path) -> Path:
     return directory
 
 
+@pytest.fixture(scope="session")
+def migrated(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A fresh database at the newest revision, made once: running every migration for each
+    test was a large part of the suite's time. A test of the migrations themselves still runs
+    them."""
+    path = tmp_path_factory.mktemp("migrated") / "panoptes.db"
+    upgrade_to_head(path, KEY)
+    # A copy of the file alone is the whole database only if nothing was left beside it.
+    assert [entry.name for entry in path.parent.iterdir()] == [path.name]
+    return path
+
+
 @pytest.fixture
-async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
-    upgrade_to_head(settings.database_path, KEY)
+async def engine(settings: Settings, migrated: Path) -> AsyncIterator[AsyncEngine]:
+    shutil.copy(migrated, settings.database_path)
     engine = create_engine(settings.database_path)
     yield engine
     await engine.dispose()

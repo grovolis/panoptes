@@ -874,10 +874,10 @@ async def test_part_timestamps_are_found_however_the_body_is_cut(
     ]
 
 
-async def test_a_refused_tcp_connection_names_the_address_and_the_fix() -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+async def test_a_refused_tcp_connection_names_the_address_and_the_fix(
+    unused_tcp_port: int,
+) -> None:
+    port = unused_tcp_port
     src = DockerSource.connect(f"tcp://127.0.0.1:{port}")
     try:
         with pytest.raises(SourceUnreachable) as e:

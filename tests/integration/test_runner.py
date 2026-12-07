@@ -545,6 +545,7 @@ async def test_a_regex_rule_reads_only_the_start_of_a_long_event(env: Env) -> No
     assert (s.candidates, s.known_or_ignored, s.new_issues) == (2, 1, 1)
 
 
+@pytest.mark.alone
 async def test_catastrophic_rule_is_marked_and_the_run_finishes(
     env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -950,6 +951,7 @@ async def test_flood_is_truncated_bounded_and_observed(env: Env) -> None:
     assert (s3.events_read, s3.truncated_streams) == (20_000, 0)
 
 
+@pytest.mark.alone
 async def test_the_hub_answers_its_health_check_while_a_capped_batch_is_worked_on(
     env: Env, client: AsyncClient
 ) -> None:

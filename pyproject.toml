@@ -58,6 +58,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.4",
     "types-pyyaml>=6.0.12.20250915",
     "types-regex>=2026.11.9.20261110",
@@ -94,6 +95,10 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers"
+markers = [
+    # Run by itself after the rest, which share the machine's cores: see the Makefile's test target.
+    "alone: the test measures time, so it runs without other tests beside it",
+]
 testpaths = ["tests"]
 # The client's tests run against the hub, built from the same helpers as the hub's own.
 pythonpath = ["scripts", "tests"]
