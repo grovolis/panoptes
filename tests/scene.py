@@ -1138,6 +1138,13 @@ _FILLERS = {
 }
 
 
+# Two of web-1's that can wait, both on app, which the model gave one topic: one problem of two
+# patterns on the Issues page, where every other is a problem of its own.
+_SHARED = {
+    ("web-1", 0): "Requests retried after timeouts",
+    ("web-1", 2): "Requests retried after timeouts",
+}
+
 # The services of each host that what can wait comes from.
 _TROUBLED = {
     "db-1": ("postgres", "replica"),
@@ -1218,7 +1225,7 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 episode_started_ms=began,
                 onset_ms=onset,
                 count=count,
-                topic="",
+                topic=_SHARED.get((host, n), ""),
                 verdict=_verdict(
                     severity, began + MIN, summary=summary.format(part), action=action
                 ),
