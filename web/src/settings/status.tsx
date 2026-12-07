@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { clock, count, lasting } from "../format";
 import { useHealth } from "../health";
 import { Link } from "../router";
@@ -129,16 +129,26 @@ function CheckRow(props: { check: Check }) {
   );
 }
 
+const RUNS = "/api/diagnostics";
+const DOCTOR = "/api/doctor";
+
+function lastOf(runs: LastRun[]): LastRun | null {
+  return runs.find((one) => one.finished_ms !== null) ?? null;
+}
+
 // The last pass, where the hub can list its runs; a hub that cannot is still
 // shown its checks.
 function useLastRun(after: number | null): LastRun | null | undefined {
-  const [run, setRun] = useState<LastRun | null | undefined>(undefined);
+  const [run, setRun] = useState<LastRun | null | undefined>(() => {
+    const had = kept<{ runs: LastRun[] }>(RUNS);
+    return had === undefined ? undefined : lastOf(had.runs);
+  });
   useEffect(() => {
     let current = true;
-    api<{ runs: LastRun[] }>("GET", "/api/diagnostics").then(
+    readKept<{ runs: LastRun[] }>(RUNS).then(
       (body) => {
         if (!current) return;
-        setRun(body.runs.find((one) => one.finished_ms !== null) ?? null);
+        setRun(lastOf(body.runs));
       },
       () => undefined,
     );
@@ -167,7 +177,14 @@ function useFocus(): number {
 // arrival, after each of the hub's reads and when the window comes back into
 // focus; a failed read keeps what was shown.
 export function Status() {
-  const [shown, setShown] = useState<Shown>({ kind: "reading" });
+  // The checks this session last read, whose time is said under the
+  // heading, until this visit's read lands.
+  const [shown, setShown] = useState<Shown>(() => {
+    const doctor = kept<Doctor>(DOCTOR);
+    return doctor === undefined
+      ? { kind: "reading" }
+      : { kind: "shown", doctor };
+  });
   const [tries, setTries] = useState(0);
   const health = useHealth();
   const lastRead = useContext(RunContext)?.lastMs ?? null;
@@ -176,7 +193,7 @@ export function Status() {
 
   useEffect(() => {
     let current = true;
-    api<Doctor>("GET", "/api/doctor").then(
+    readKept<Doctor>(DOCTOR).then(
       (doctor) => {
         if (current) setShown({ kind: "shown", doctor });
       },

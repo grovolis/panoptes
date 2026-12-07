@@ -8,6 +8,7 @@ import {
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { forgetKept } from "../kept";
 import {
   deletedClassesIn,
   pinClock,
@@ -286,6 +287,22 @@ test("while the checks are read the page says so", () => {
   );
 });
 
+test("opened again, the checks are the last ones at once, with the time they were made", async () => {
+  pinClock();
+  stubApi(routes(doctor(HEALTHY)));
+  const first = render(<Status />);
+  await screen.findByRole("heading", { level: 1, name: "The hub is healthy." });
+  first.unmount();
+
+  stubApi(routes({ hang: true }));
+  render(<Status />);
+  expect(
+    screen.getByRole("heading", { level: 1, name: "The hub is healthy." }),
+  ).toBeVisible();
+  expect(screen.getByText(/These checks were made at 15:20\./)).toBeVisible();
+  expect(screen.queryByText("Reading the hub's checks.")).toBeNull();
+});
+
 test("checks that could not be read are asked for again", async () => {
   const fetched = stubApi(
     routes([
@@ -317,6 +334,8 @@ test("a hub that has not finished a pass says so, and one that cannot list its r
     "Version 0.1.0.dev0. No pass has finished yet. These checks were made at 15:20.",
   );
   none.unmount();
+  // Another session, which has kept nothing of the first.
+  forgetKept();
   stubApi(
     routes(doctor(HEALTHY), {
       "GET /api/diagnostics": { status: 500 },
