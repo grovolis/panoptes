@@ -85,6 +85,8 @@
   --bg-raise: #ffffff;
   --line: #e3e6eb;
   --line-2: #cfd4dc;
+  /* A field's edge, which has to be told from its ground at 3:1. */
+  --rim: #8a93a2;
   --ink: #0f1728;
   --ink-2: #414b5c;
   --ink-3: #647084;
@@ -128,6 +130,7 @@
     --bg-raise: #161c28;
     --line: #222a38;
     --line-2: #323c4e;
+    --rim: #5d6779;
     --ink: #e9edf3;
     --ink-2: #b3bdcc;
     --ink-3: #8a96a9;

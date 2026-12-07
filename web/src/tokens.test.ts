@@ -20,6 +20,7 @@ const TOKENS = {
   "bg-raise": ["#ffffff", "#161c28"],
   line: ["#e3e6eb", "#222a38"],
   "line-2": ["#cfd4dc", "#323c4e"],
+  rim: ["#8a93a2", "#5d6779"],
   ink: ["#0f1728", "#e9edf3"],
   "ink-2": ["#414b5c", "#b3bdcc"],
   "ink-3": ["#647084", "#8a96a9"],
