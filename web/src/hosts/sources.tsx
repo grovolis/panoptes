@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { useToast } from "../toast";
 import { Button, ErrorAlert, TextField, messageOf, useAction } from "../ui";
 import {
-  ConfirmBox,
   Leftover,
-  RowButton,
   SecretField,
   refusedFields,
   take,
 } from "../settings/channels";
-import { NetworkBox, NetworkField } from "./frame";
-import { type HostContext, HostPanel } from "./panel";
+import { ActButton, Box, NetworkBox, NetworkField } from "./frame";
+import { type HostContext, HostPane } from "./host-pane";
 
 export type Source = {
   id: number;
@@ -67,9 +66,12 @@ function sourcePath(id: number): string {
   return `${SOURCES}/${String(id)}`;
 }
 
-export function useSourceList() {
+// `refresh` changes when the list is to be read again behind what is shown.
+export function useSourceList(refresh: unknown = 0) {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState(0);
+  const read = useRef(refresh);
 
   async function reload(): Promise<void> {
     try {
@@ -95,6 +97,7 @@ export function useSourceList() {
 
   useEffect(() => {
     let live = true;
+    setError(null);
     api<{ sources: Source[] }>("GET", SOURCES).then(
       (body) => {
         if (live) setSources(body.sources);
@@ -106,7 +109,18 @@ export function useSourceList() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [asked]);
+
+  useEffect(() => {
+    if (read.current === refresh) return;
+    read.current = refresh;
+    if (sources !== null) void reload();
+  }, [refresh]);
+
+  // The first read again, after it failed.
+  function retry() {
+    setAsked((n) => n + 1);
+  }
 
   async function add(body: NewHomeAssistant): Promise<Source> {
     const created = await api<Source>("POST", HOME_ASSISTANT, body);
@@ -154,17 +168,18 @@ export function useSourceList() {
     put,
     drop,
     reload,
+    retry,
   };
 }
 
 export function TestResult(props: { outcome: Outcome | null }) {
   const { outcome } = props;
   let text: string | null = null;
-  let tone = "result notice";
+  let tone = "hs-said warn";
   if (outcome?.outcome === "passed") {
     text =
       "The connection works. Panoptes read Home Assistant's configuration and the newest entry of its core log.";
-    tone = "result notice ok";
+    tone = "hs-said";
   } else if (outcome?.outcome === "failed") {
     text =
       outcome.sentence === null
@@ -261,7 +276,7 @@ export function HomeAssistantForm(props: {
 
   return (
     <form
-      class="body stack narrow-form"
+      class="hs-form"
       aria-label="Add Home Assistant"
       noValidate
       onSubmit={submit}
@@ -306,12 +321,12 @@ export function HomeAssistantForm(props: {
       <ErrorAlert message={testing.error} />
       <ErrorAlert message={adding.error} />
       <Leftover errors={errors} shown={FORM_FIELDS} />
-      <p class="hint">
+      <p class="hs-note">
         Panoptes only reads Home Assistant. Its logs come through the
         Supervisor, so this needs Home Assistant OS and a token of an
         administrator.
       </p>
-      <div class="actions">
+      <div class="hs-acts">
         <Button disabled={testing.busy || adding.busy} onClick={test}>
           Test
         </Button>
@@ -342,7 +357,7 @@ export function HomeHost(props: {
   const [url, setUrl] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const toast = useToast();
   const secret = useRef<HTMLInputElement>(null);
   const testing = useAction();
   const acting = useAction();
@@ -361,7 +376,6 @@ export function HomeHost(props: {
     }
     if (secret.current !== null) secret.current.value = "";
     setOpen(which);
-    setDone(null);
     setErrors({});
     acting.setError(null);
     setName(source.name);
@@ -386,7 +400,6 @@ export function HomeHost(props: {
 
   function turn(enabled: boolean) {
     if (acting.busy) return;
-    setDone(null);
     void acting.run(async () => {
       await props.onChange(source.id, { enabled });
     });
@@ -409,7 +422,7 @@ export function HomeHost(props: {
         throw caught;
       }
       setOpen(null);
-      setDone(words);
+      toast(words);
       triggers[back].current?.focus();
     });
   }
@@ -481,15 +494,13 @@ export function HomeHost(props: {
   );
 
   return (
-    <HostPanel
+    <HostPane
       source={source}
-      view={context.view}
-      reach={context.reach}
-      now={context.now}
+      context={context}
       acts={
         <>
           {home && (
-            <RowButton
+            <ActButton
               label={`Rename ${source.name}`}
               expanded={open === "name"}
               buttonRef={triggers.name}
@@ -498,9 +509,9 @@ export function HomeHost(props: {
               }}
             >
               Rename
-            </RowButton>
+            </ActButton>
           )}
-          <RowButton
+          <ActButton
             label={`Move ${source.name} to another network`}
             expanded={open === "network"}
             buttonRef={triggers.network}
@@ -509,8 +520,8 @@ export function HomeHost(props: {
             }}
           >
             Move to another network
-          </RowButton>
-          <RowButton
+          </ActButton>
+          <ActButton
             label={
               source.enabled
                 ? `Stop watching ${source.name}`
@@ -522,17 +533,14 @@ export function HomeHost(props: {
             }}
           >
             {source.enabled ? "Stop watching" : "Watch again"}
-          </RowButton>
+          </ActButton>
         </>
       }
       boxes={
         <>
-          <p role="status" aria-live="polite" class="result notice ok">
-            {done}
-          </p>
           {open === null && <ErrorAlert message={acting.error} />}
           {open === "name" && (
-            <ConfirmBox title={`Name of ${source.name}`} onCancel={close}>
+            <Box title={`Name of ${source.name}`} onCancel={close}>
               <TextField
                 label="Name"
                 value={name}
@@ -541,7 +549,7 @@ export function HomeHost(props: {
               />
               <ErrorAlert message={acting.error} />
               <Leftover errors={errors} shown={["name"]} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={saveName}>
                   Save name
                 </Button>
@@ -549,7 +557,7 @@ export function HomeHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
           {open === "network" && (
             <NetworkBox
@@ -562,18 +570,19 @@ export function HomeHost(props: {
           )}
         </>
       }
-      conn={conn}
+      connTitle={home ? "How it is read" : "The hub's own Docker"}
+      conn={<p>{conn}</p>}
       connActs={
         home ? (
           <>
-            <RowButton
+            <ActButton
               label={`Test ${source.name}`}
               disabled={testing.busy}
               onClick={sendTest}
             >
               Test
-            </RowButton>
-            <RowButton
+            </ActButton>
+            <ActButton
               label={`Replace address of ${source.name}`}
               expanded={open === "address"}
               buttonRef={triggers.address}
@@ -582,8 +591,8 @@ export function HomeHost(props: {
               }}
             >
               Replace address
-            </RowButton>
-            <RowButton
+            </ActButton>
+            <ActButton
               label={`Replace token of ${source.name}`}
               expanded={open === "token"}
               buttonRef={triggers.token}
@@ -592,8 +601,8 @@ export function HomeHost(props: {
               }}
             >
               Replace token
-            </RowButton>
-            <RowButton
+            </ActButton>
+            <ActButton
               label={`Remove ${source.name}`}
               expanded={open === "remove"}
               buttonRef={triggers.remove}
@@ -602,7 +611,7 @@ export function HomeHost(props: {
               }}
             >
               Remove
-            </RowButton>
+            </ActButton>
           </>
         ) : undefined
       }
@@ -611,7 +620,7 @@ export function HomeHost(props: {
           <TestResult outcome={outcome} />
           <ErrorAlert message={testing.error} />
           {open === "address" && (
-            <ConfirmBox
+            <Box
               title={`Replace the address of ${source.name}?`}
               onCancel={close}
             >
@@ -634,7 +643,7 @@ export function HomeHost(props: {
               />
               <ErrorAlert message={acting.error} />
               <Leftover errors={errors} shown={["url", "token"]} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={replaceAddress}>
                   Replace address
                 </Button>
@@ -642,10 +651,10 @@ export function HomeHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
           {open === "token" && (
-            <ConfirmBox
+            <Box
               title={`Replace the token of ${source.name}?`}
               onCancel={close}
             >
@@ -660,7 +669,7 @@ export function HomeHost(props: {
               />
               <ErrorAlert message={acting.error} />
               <Leftover errors={errors} shown={["token"]} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={replaceToken}>
                   Replace token
                 </Button>
@@ -668,16 +677,16 @@ export function HomeHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
           {open === "remove" && (
-            <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
+            <Box title={`Remove ${source.name}?`} onCancel={close}>
               <p>
                 Its token, its streams and every issue found in them are
                 deleted. To keep them, stop watching it instead.
               </p>
               <ErrorAlert message={acting.error} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={remove}>
                   Remove the host
                 </Button>
@@ -685,7 +694,7 @@ export function HomeHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
         </>
       }

@@ -108,19 +108,31 @@ function listOf(sources: unknown[]) {
 }
 
 function row(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>(".hp-h")].find(
-    (item) => item.querySelector("b")?.textContent === name,
-  );
+  const found = [
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+  ].find((item) => item.querySelector(".hs-name")?.textContent === name);
   if (found === undefined) throw new Error(`no host for ${name}`);
   return found;
 }
 
-// The host chosen in the roster, shown beside it.
+function pane(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("aside.pane");
+  if (found === null) throw new Error("no pane");
+  return found;
+}
+
+// The host chosen in the matrix, in the pane beside it.
 function manage(name: string): HTMLElement {
-  fireEvent.click(row(name));
-  const host = document.querySelector<HTMLElement>(".hp-host");
-  if (host === null) throw new Error(`no host shown for ${name}`);
-  return host;
+  fireEvent.click(within(row(name)).getByRole("link", { name }));
+  return pane();
+}
+
+// A list's term and what it says, as the pane's facts are set.
+function said(host: HTMLElement, term: string): string | null {
+  const found = [...host.querySelectorAll("dt")].find(
+    (dt) => dt.textContent === term,
+  );
+  return found?.nextElementSibling?.textContent ?? null;
 }
 
 function openAddHost() {
@@ -190,18 +202,19 @@ test("adds a host in two steps, in order, and pins the fingerprint it was shown"
   // Added, so the form closes and the host is listed with where it is.
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
   // The host just added is the one shown.
-  expect(row("media-box")).toHaveAttribute("aria-pressed", "true");
+  expect(window.location.pathname).toBe("/hosts/5");
+  expect(row("media-box")).toHaveClass("hs-sel");
   expect(
     within(row("media-box")).getByText("Not read yet"),
   ).toBeInTheDocument();
-  const added = manage("media-box");
-  expect(
-    within(added).getByText(new RegExp(`at ${ADDRESS}, port 7267`)),
-  ).toBeInTheDocument();
+  const added = pane();
+  expect(added).toHaveAccessibleName("The chosen host");
+  expect(said(added, "Address")).toBe(ADDRESS);
+  expect(said(added, "Port")).toBe("7267");
   expect(
     within(row("media-box")).queryByText("Waiting for pairing"),
   ).toBeNull();
-  expect(screen.queryByText(FINGERPRINT, { selector: ".pair *" })).toBeNull();
+  expect(document.querySelector(".hs-found")).toBeNull();
 });
 
 test("the snippet leaves the page once the owner moves on", async () => {
@@ -298,10 +311,10 @@ test("the snippet box scrolls inside itself and never widens the page", async ()
   fill("Host name", "media-box");
   press("Add host");
   const snippet = await screen.findByLabelText("Compose snippet");
-  expect(snippet).toHaveClass("snippet");
+  expect(snippet).toHaveClass("hs-snippet");
   // Focusable, so that a keyboard can scroll it.
   expect(snippet).toHaveAttribute("tabindex", "0");
-  const rule = /\n\.snippet \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const rule = /\n\.hs-snippet \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toContain("overflow-x: auto;");
   expect(rule).toContain("max-width: 100%;");
   expect(rule).toContain("min-width: 0;");
@@ -315,8 +328,7 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
   const host = manage("media-box");
   // Nothing is wrong with a host that waits, so it is quiet.
   const word = within(row("media-box")).getByText("Waiting for pairing");
-  expect(word).toHaveClass("hp-state");
-  expect(word).not.toHaveClass("need");
+  expect(word).toHaveClass("state", "s-quiet");
   expect(
     within(host).getByText(/Waiting for pairing, on port 7267\./),
   ).toBeInTheDocument();
@@ -490,15 +502,18 @@ test("a paired host shows where it is and who it is, and never offers its snippe
     within(host).getByText("Docker, through an agent."),
   ).toBeInTheDocument();
   expect(within(row("media-box")).getByText("Quiet")).toBeInTheDocument();
-  const conn = host.querySelector(".hp-conn p");
-  expect(conn).toHaveTextContent(
-    `Paired with its agent at ${ADDRESS}, port 7267.`,
-  );
-  expect(conn).toHaveTextContent("Docker API 1.47.");
-  expect(within(host).getByText(FINGERPRINT)).toBeInTheDocument();
+  expect(said(host, "Address")).toBe(ADDRESS);
+  expect(said(host, "Port")).toBe("7267");
+  expect(said(host, "Fingerprint")).toBe(FINGERPRINT);
+  expect(said(host, "Docker API")).toBe("1.47");
+  expect(
+    within(host).getByText("The agent can only relay logs and health."),
+  ).toBeInTheDocument();
+  // Besides the pane's own Close.
   const names = within(host)
     .getAllByRole("button")
-    .map((b) => b.getAttribute("aria-label"));
+    .map((b) => b.getAttribute("aria-label"))
+    .filter((label) => label !== null);
   expect(names).toEqual([
     "Move media-box to another network",
     "Stop watching media-box",
@@ -510,8 +525,8 @@ test("a paired host shows where it is and who it is, and never offers its snippe
 test("Docker's API version is left out when the hub does not know it", async () => {
   await openPage(listOf([docker(), paired()]));
   const host = manage("media-box");
-  expect(within(host).queryByText("Docker")).toBeNull();
-  expect(within(host).queryByText(/^API /)).toBeNull();
+  expect(said(host, "Docker API")).toBeNull();
+  expect(said(host, "Address")).toBe(ADDRESS);
 });
 
 test("a changed certificate makes the re-check prominent, and the new fingerprint is pinned", async () => {
@@ -544,11 +559,7 @@ test("a changed certificate makes the re-check prominent, and the new fingerprin
   await waitFor(() => {
     expect(within(host).queryByText(CERT_CHANGED)).toBeNull();
   });
-  expect(
-    within(host.querySelector(".hp-conn") as HTMLElement).getByText(
-      NEW_FINGERPRINT,
-    ),
-  ).toBeInTheDocument();
+  expect(said(host, "Fingerprint")).toBe(NEW_FINGERPRINT);
   expect(fetched.to("POST /api/sources/hosts/5/fingerprint")[0]?.body).toEqual({
     address: ADDRESS,
   });
@@ -631,6 +642,7 @@ test("revoking warns that the streams and issues go, and is never a plain remova
   expect(fetched.to("POST /api/sources/hosts/5/revoke")).toHaveLength(1);
   expect(fetched.to("DELETE /api/sources/5")).toHaveLength(0);
   expect(() => row("media-box")).toThrow();
+  expect(window.location.pathname).toBe("/hosts");
 });
 
 test("a revoke the agent did not hear tells the owner to stop its container", async () => {

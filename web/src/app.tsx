@@ -119,7 +119,12 @@ function Redirect(props: { to: string }) {
   return null;
 }
 
-type Page = { current: Section | null; body: ComponentChildren };
+type Page = {
+  current: Section | null;
+  body: ComponentChildren;
+  // The page lays itself out, as a split view does, without the page's box.
+  bare?: boolean;
+};
 
 function pageFor(
   path: string,
@@ -232,6 +237,7 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage />,
+      bare: true,
     };
   }
   const host = match("/hosts/:id", path);
@@ -239,6 +245,15 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage id={host.id ?? ""} />,
+      bare: true,
+    };
+  }
+  const service = match("/hosts/:id/services/:stream", path);
+  if (service !== null) {
+    return {
+      current: "hosts",
+      body: <HostsPage id={service.id ?? ""} stream={service.stream ?? ""} />,
+      bare: true,
     };
   }
   if (match("/settings/sources", path) !== null) {
@@ -581,7 +596,11 @@ function Screens() {
         >
           <RunContext.Provider value={run}>
             {/* The pages not yet rebuilt expect the old page box around them. */}
-            <div class="page">{page.body}</div>
+            {page.bare === true ? (
+              page.body
+            ) : (
+              <div class="page">{page.body}</div>
+            )}
           </RunContext.Provider>
         </Shell>
       );

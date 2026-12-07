@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
-import type { SourceView } from "../dashboard/dashboard";
-import { type Lane, useLanes } from "../dashboard/hosts";
-import { hostWords } from "../dashboard/timeline-model";
 import { count, midnight, plural } from "../format";
 import { modalOpen, typing, useKeysSetting } from "../issues/keys";
 import { byNetwork } from "../networks";
-import { navigate } from "../router";
-import { ErrorAlert, type Mark, useTitle } from "../ui";
+import { Pane } from "../pane";
+import { Link, navigate, useQuery } from "../router";
+import { Button, ErrorAlert, Seg, State, useTitle } from "../ui";
 import {
   AddHostForm,
   AGENT_NOT_TOLD,
@@ -16,16 +13,41 @@ import {
   HOST_KIND,
   useHosts,
 } from "./agents";
-import { kindLine, knownNetworks } from "./frame";
+import {
+  axisOf,
+  hoursBack,
+  indexTrouble,
+  type Measure,
+  type Period,
+  PERIODS,
+  periodWords,
+  spansOf,
+  troubleCells,
+  troubleWords,
+  type Update,
+  volumeCells,
+  volumeOf,
+  volumeWords,
+} from "./cells";
+import { knownNetworks } from "./frame";
+import type { HostContext } from "./host-pane";
+import { type Drawn, type HostRow, Matrix } from "./matrix";
 import {
   type Counts,
-  type HostReach,
+  firstRead,
   hostCounts,
+  hostState,
   lastOutage,
-  type ReachBody,
-  reachFrame,
+  serviceShown,
+  serviceState,
+  type Sort,
+  type SortKey,
+  sortServices,
+  updateWords,
   weekParts,
 } from "./model";
+import { type Read, useLive, useRead, useVolumes } from "./reads";
+import { ServicePane } from "./service-pane";
 import {
   HOME_ASSISTANT_KIND,
   HomeAssistantForm,
@@ -33,61 +55,28 @@ import {
   type Source,
   useSourceList,
 } from "./sources";
+import type {
+  Change,
+  HostReach,
+  ReachBody,
+  SourceView,
+  StreamView,
+  TroubleBody,
+} from "./views";
+import { watchedName, watchLead, watchList } from "./watch";
 
-// The lanes give each host's words alone here, whatever their hours.
-const LANE_HOURS = 1;
-const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
+const H = 3_600_000;
+// The hub's furthest reach for the trouble read, and for a host's hours.
+const MOST_TROUBLE_HOURS = 721;
+const MOST_VOLUME_HOURS = 169;
+// With more hosts than this the services start folded away, so that the
+// hosts fit a screen.
+const MANY_HOSTS = 8;
+// How many services the 30 days' lead lists under its sentence.
+const WATCHED = 5;
 
-// Each host's periods out of reach and windows of maintenance over the line's
-// week. A failed read leaves the line out.
-function useReach(refresh: unknown): ReachBody | null {
-  const [body, setBody] = useState<ReachBody | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { from } = reachFrame(Date.now());
-    api<ReachBody>(
-      "GET",
-      `/api/sources/reach?from_ms=${String(from)}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (found) => {
-        setBody(found);
-      },
-      () => undefined,
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [refresh]);
-  return body;
-}
-
-// Each host's state, figures and streams, which only the dashboard's answer
-// gives. The page stands without it: the roster and the host then leave out
-// what it would have said.
-function useViews(refresh: unknown): Map<number, SourceView> | null {
-  const [views, setViews] = useState<Map<number, SourceView> | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ sources: SourceView[] }>(
-      "GET",
-      `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (body) => {
-        setViews(new Map(body.sources.map((s) => [s.id, s])));
-      },
-      () => {
-        // Left out, as above.
-      },
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [refresh]);
-  return views;
+function periodOf(said: string | null): Period {
+  return said === "7d" || said === "30d" ? said : "24h";
 }
 
 function isWaiting(source: Source): boolean {
@@ -99,16 +88,8 @@ function isWaiting(source: Source): boolean {
   );
 }
 
-function wordsOf(
-  source: Source,
-  lane: Lane | undefined,
-  now: number,
-): [Mark, string] {
-  if (isWaiting(source)) return ["quiet", "Waiting for pairing"];
-  return hostWords(source, lane, now);
-}
-
-// The title says whether every host is being read, and names those that are not.
+// The heading says whether every host is being read, and names those that
+// are not.
 function title(sources: Source[]): string {
   if (sources.length === 0) return "No hosts yet.";
   const down = sources.filter((s) => s.enabled && s.state === "unreachable");
@@ -143,6 +124,8 @@ function reachClause(
   return `${one.name} was out of reach for ${one.last.lasted} ${one.last.day}`;
 }
 
+// What is watched, and how the week has drifted: what is new, silent or
+// gone, and an outage that is over.
 function Summary(props: {
   sources: Source[];
   views: Map<number, SourceView> | null;
@@ -157,7 +140,7 @@ function Summary(props: {
   if (views === null) {
     const waiting = sources.filter(isWaiting).length;
     return (
-      <p class="hp-sum">
+      <p class="hs-lede">
         {`${hosts}${nets}.`}
         {waiting === 1 && " One is waiting for pairing."}
         {waiting > 1 && ` ${count(waiting)} are waiting for pairing.`}
@@ -187,7 +170,7 @@ function Summary(props: {
     ],
   );
   return (
-    <p class="hp-sum">
+    <p class="hs-lede">
       {`${hosts} and ${plural(streams.length, "service")}${nets}. `}
       {parts.length === 0
         ? close("None is new, silent or gone this week.")
@@ -201,134 +184,411 @@ function Summary(props: {
   );
 }
 
-// The roster's notes: what is new, silent or gone, and an outage that is over.
-function notesOf(
-  view: SourceView | undefined,
-  reach: HostReach | undefined,
-  now: number,
-) {
-  const notes: [string, string][] = [];
-  if (view !== undefined) {
-    const counts = hostCounts(view.streams, now);
-    if (counts.new > 0) notes.push(["new", `${count(counts.new)} new`]);
-    if (counts.silent > 0)
-      notes.push(["silent", `${count(counts.silent)} silent`]);
-    if (counts.gone > 0) notes.push(["gone", `${count(counts.gone)} gone`]);
+// Where it hurts: over the 30 days, the service to watch and how the others
+// with trouble have gone.
+function Watch(props: {
+  trouble: Read<TroubleBody>;
+  now: number;
+  paneHref: (host: number, stream?: number) => string;
+}) {
+  const { trouble, now } = props;
+  const body = trouble.body;
+  if (body === null) {
+    return (
+      <p class="hs-note" role="status">
+        {trouble.failed
+          ? "The last 30 days could not be read."
+          : "Reading the last 30 days."}
+      </p>
+    );
   }
-  const last = lastOutage(reach, now);
-  if (last !== null) notes.push(["gone", `out of reach ${last.day}`]);
-  return notes;
+  const rows = watchList(body, spansOf("30d", now), now);
+  const [top] = rows;
+  // A host as a whole is no service, so its row leaves the count of the rest.
+  const untroubled = Math.max(
+    0,
+    body.services - rows.filter((r) => r.stream !== null).length,
+  );
+  const lead = top === undefined ? null : watchLead(top);
+  const rest = rows.length - WATCHED;
+  return (
+    <section class="hs-watch" aria-label="Where it hurts">
+      <p class="hs-lead">
+        {lead === null ? (
+          "Nothing had trouble of its own in the last 30 days."
+        ) : (
+          <>
+            <b>{lead[0]}</b>
+            {lead[1]}
+          </>
+        )}
+      </p>
+      {rows.length > 0 && (
+        <ul>
+          {rows.slice(0, WATCHED).map((row) => (
+            <li key={row.key}>
+              <Link href={props.paneHref(row.source.id, row.stream?.id)}>
+                {watchedName(row)}
+              </Link>
+              {row.needs ? (
+                <State kind="needs">{row.trend}</State>
+              ) : (
+                <span>{row.trend}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(rest > 0 || untroubled > 0 || body.more > 0) && (
+        <p class="hs-note">
+          {[
+            rest > 0 ? `${count(rest)} more had trouble.` : "",
+            untroubled > 0
+              ? `${untroubled === 1 ? "1 other service" : `${count(untroubled)} other services`} had no trouble in the last 30 days.`
+              : "",
+            body.more > 0
+              ? `The ${count(body.more)} issues seen longest ago are not drawn.`
+              : "",
+          ]
+            .filter((said) => said !== "")
+            .join(" ")}
+        </p>
+      )}
+    </section>
+  );
 }
 
 type Adding = "host" | "home";
 
-function AddPanel(props: {
+function AddPane(props: {
   hasHome: boolean;
   networks: string[];
   hosts: ReturnType<typeof useHosts>;
   add: Parameters<typeof HomeAssistantForm>[0]["add"];
   onAdded: (source: Source) => void;
   onLeftWaiting: (name: string) => void;
-  onCancel: () => void;
+  onClose: () => void;
 }) {
   const [kind, setKind] = useState<Adding>("host");
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
+  const body = useRef<HTMLDivElement>(null);
   const shown = props.hasHome ? "host" : kind;
+  // Beside the list the pane does not take the focus by itself, and the
+  // button that opened it is a whole matrix away from its first field.
+  useEffect(() => {
+    body.current?.querySelector("input")?.focus();
+  }, []);
   return (
-    <section class="hp-host hp-adding" aria-labelledby="hp-add-title">
-      <div class="hp-top">
-        <div>
-          <h2 id="hp-add-title" ref={heading} tabIndex={-1}>
-            Add a host
-          </h2>
-        </div>
-        <div class="hp-acts">
-          <button type="button" class="btn" onClick={props.onCancel}>
-            Cancel
-          </button>
-        </div>
-      </div>
-      {!props.hasHome && (
-        <div class="hp-sec">
-          <div class="hp-chips" role="group" aria-label="What to add">
-            <button
-              type="button"
-              class="hp-chip"
-              aria-pressed={shown === "host" ? "true" : "false"}
-              onClick={() => {
-                setKind("host");
-              }}
-            >
-              A Docker host
-            </button>
-            <button
-              type="button"
-              class="hp-chip"
-              aria-pressed={shown === "home" ? "true" : "false"}
-              onClick={() => {
-                setKind("home");
-              }}
-            >
-              Home Assistant
-            </button>
+    <Pane
+      label="Add a host"
+      title="Add a host"
+      onClose={props.onClose}
+      head={
+        !props.hasHome && (
+          <div class="acts">
+            <Seg
+              label="What to add"
+              value={shown}
+              options={[
+                ["host", "A Docker host"],
+                ["home", "Home Assistant"],
+              ]}
+              onChange={setKind}
+            />
           </div>
-        </div>
-      )}
-      {shown === "host" ? (
-        <AddHostForm
-          hosts={props.hosts}
-          network
-          networks={props.networks}
-          onAdded={props.onAdded}
-          onLeftWaiting={props.onLeftWaiting}
-        />
-      ) : (
-        <HomeAssistantForm
-          add={props.add}
-          network
-          networks={props.networks}
-          onAdded={props.onAdded}
-        />
-      )}
-    </section>
+        )
+      }
+    >
+      <div ref={body}>
+        {shown === "host" ? (
+          <AddHostForm
+            hosts={props.hosts}
+            network
+            networks={props.networks}
+            onAdded={props.onAdded}
+            onLeftWaiting={props.onLeftWaiting}
+          />
+        ) : (
+          <HomeAssistantForm
+            add={props.add}
+            network
+            networks={props.networks}
+            onAdded={props.onAdded}
+          />
+        )}
+      </div>
+    </Pane>
   );
 }
 
-export function HostsPage(props: { id?: string }) {
+// The name of the row that opens this address, which is what J, K and a
+// closing pane hand the keyboard to.
+function rowLink(href: string): HTMLElement | null {
+  const row = [
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+  ].find((tr) => tr.dataset.row === href);
+  return row?.querySelector<HTMLElement>(".hs-name") ?? null;
+}
+
+function Placeholder() {
+  return (
+    <aside class="pane hs-none" aria-label="The chosen host or service">
+      <div class="hs-empty">
+        <b>Choose a host or a service</b>A host opens with its reach, its
+        routines and how it is read. A service opens with its lines, its issues
+        and what Panoptes has been told about it. A cell opens the issues of its
+        row.
+      </div>
+    </aside>
+  );
+}
+
+export function HostsPage(props: { id?: string; stream?: string }) {
   useTitle("Hosts");
-  const found = useSourceList();
-  const hosts = useHosts(found);
-  const { sources } = found;
+  const query = useQuery();
+  const search = query.toString() === "" ? "" : `?${query.toString()}`;
+  const period = periodOf(query.get("period"));
+  // The hub keeps a host's lines by the hour for a week, so a longer period
+  // has only trouble to show.
+  const volumeKept = period !== "30d";
+  const measure: Measure =
+    volumeKept && query.get("measure") === "volume" ? "volume" : "trouble";
+
+  const live = useLive();
   // Bumped when a host joins or leaves, to read the figures again.
   const [round, setRound] = useState(0);
-  const views = useViews(round);
-  const { lanes } = useLanes(LANE_HOURS);
-  const reach = useReach(round);
-  const reachOf = new Map((reach?.hosts ?? []).map((h) => [h.source_id, h]));
+  const refresh = `${String(live)}:${String(round)}`;
+  const found = useSourceList(live);
+  const hosts = useHosts(found);
+  const { sources } = found;
+
+  const now = Date.now();
+  const hour = now - (now % H);
+  const spans = useMemo(() => spansOf(period, now), [period, hour]);
+  const day = useMemo(() => spansOf("24h", now), [hour]);
+  const monthFrom = spansOf("30d", now)[0]?.start ?? now;
+  const weekFrom = spansOf("7d", now)[0]?.start ?? now;
+
+  const dashboard = useRead<{ sources: SourceView[] }>(
+    `/api/dashboard?day_start_ms=${String(midnight(now))}`,
+    refresh,
+  );
+  const views = useMemo(
+    () =>
+      dashboard.body === null
+        ? null
+        : new Map(dashboard.body.sources.map((s) => [s.id, s])),
+    [dashboard.body],
+  );
+  const reach = useRead<ReachBody>(
+    `/api/sources/reach?from_ms=${String(monthFrom)}`,
+    refresh,
+  );
+  const reachOf = useMemo(
+    () => new Map((reach.body?.hosts ?? []).map((h) => [h.source_id, h])),
+    [reach.body],
+  );
+  const trouble = useRead<TroubleBody>(
+    `/api/issues/trouble?hours=${String(hoursBack(monthFrom, now, MOST_TROUBLE_HOURS))}`,
+    refresh,
+  );
+  const changes = useRead<{ changes: Change[] }>(
+    `/api/changes?since_ms=${String(weekFrom)}`,
+    refresh,
+  );
+  const volumes = useVolumes(
+    (sources ?? []).filter((s) => !isWaiting(s)).map((s) => s.id),
+    measure !== "volume"
+      ? null
+      : period === "24h"
+        ? 24
+        : hoursBack(weekFrom, now, MOST_VOLUME_HOURS),
+    refresh,
+  );
+
+  const index = useMemo(
+    () =>
+      trouble.body === null ? null : indexTrouble(trouble.body, spans, now),
+    [trouble.body, spans],
+  );
+  // The panes draw the last 24 hours whatever the matrix shows.
+  const dayIndex = useMemo(
+    () =>
+      period === "24h"
+        ? index
+        : trouble.body === null
+          ? null
+          : indexTrouble(trouble.body, day, now),
+    [trouble.body, day, index, period],
+  );
+
+  // What the trouble read says of now: which services and hosts have an
+  // issue that needs the owner, and how many of a host's can wait.
+  const asked = useMemo(() => {
+    const streams = new Set<number>();
+    const needs = new Map<number, number>();
+    const canWait = new Map<number, number>();
+    for (const issue of trouble.body?.issues ?? []) {
+      const into =
+        issue.bucket === "needs"
+          ? needs
+          : issue.bucket === "wait"
+            ? canWait
+            : null;
+      if (into === null) continue;
+      into.set(issue.source.id, (into.get(issue.source.id) ?? 0) + 1);
+      if (issue.bucket === "needs" && issue.stream !== null) {
+        streams.add(issue.stream.id);
+      }
+    }
+    return { streams, needs, canWait };
+  }, [trouble.body]);
+
+  // The week's updates, for the mark over a cell, by service and by host.
+  const updates = useMemo(() => {
+    const byStream = new Map<number, Update[]>();
+    const byHost = new Map<number, Update[]>();
+    const today = new Set<number>();
+    for (const change of changes.body?.changes ?? []) {
+      if (change.kind !== "service_updated" || change.stream === null) continue;
+      const update = { at_ms: change.at_ms, words: updateWords(change) };
+      byStream.set(change.stream.id, [
+        ...(byStream.get(change.stream.id) ?? []),
+        update,
+      ]);
+      byHost.set(change.source.id, [
+        ...(byHost.get(change.source.id) ?? []),
+        update,
+      ]);
+      if (change.at_ms >= midnight(now)) today.add(change.stream.id);
+    }
+    return { byStream, byHost, today };
+  }, [changes.body, midnight(now)]);
+
   const [adding, setAdding] = useState(false);
+  const [only, setOnly] = useState<"all" | "look">("all");
+  const [sort, setSort] = useState<Sort>({ key: "look", dir: 1 });
+  // The hosts whose fold the owner has changed from how it starts.
+  const [turned, setTurned] = useState<ReadonlySet<number>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
   // A notice the owner must act on reads as attention, not as done.
   const [warns, setWarns] = useState(false);
   const [keysOn] = useKeysSetting();
   const status = useRef<HTMLParagraphElement>(null);
-  const now = Date.now();
+  const addButton = useRef<HTMLButtonElement>(null);
+
   const networks = knownNetworks(sources ?? []);
-  const byId = new Map((lanes?.lanes ?? []).map((l) => [l.source_id, l]));
-  const words = new Map(
-    (sources ?? []).map((s) => [s.id, wordsOf(s, byId.get(s.id), now)]),
+  const states = new Map(
+    (sources ?? []).map((s) => [
+      s.id,
+      hostState(
+        s,
+        {
+          waiting: isWaiting(s),
+          needs: asked.needs.get(s.id) ?? 0,
+          canWait: asked.canWait.get(s.id) ?? 0,
+        },
+        now,
+      ),
+    ]),
   );
-  const groups = byNetwork(sources ?? [], (s) =>
-    TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]),
-  );
+  const stateOf = (id: number) =>
+    states.get(id) ?? { kind: "quiet" as const, word: "" };
+  const groups = byNetwork(sources ?? [], (s) => {
+    const kind = stateOf(s.id).kind;
+    return kind === "serious" || kind === "needs";
+  });
   const named = groups.some((g) => g.network !== null);
-  const order = groups.flatMap((g) => g.hosts);
-  const chosen =
-    order.find((s) => props.id !== undefined && String(s.id) === props.id) ??
-    order[0];
+  const startFolded = (sources?.length ?? 0) > MANY_HOSTS;
+  let services = 0;
+  let looked = 0;
+  const rows = groups.map((group) => ({
+    network: group.network,
+    hosts: group.hosts.map((source): HostRow => {
+      const view = views?.get(source.id);
+      const streams = view?.streams ?? [];
+      const first = firstRead(streams);
+      const all = streams.map((stream) => ({
+        stream,
+        state: serviceState(stream, first, updates.today.has(stream.id), now),
+        needs: asked.streams.has(stream.id),
+      }));
+      const changed = all.filter((s) => s.state.look !== "log");
+      services += all.length;
+      looked += changed.length;
+      return {
+        source,
+        view,
+        state: stateOf(source.id),
+        services: sortServices(only === "look" ? changed : all, sort),
+        total: all.length,
+        folded: startFolded !== turned.has(source.id),
+      };
+    }),
+  }));
   const hasHome = sources?.some((s) => s.kind === HOME_ASSISTANT_KIND) ?? false;
+
+  const chosenHost =
+    props.id === undefined
+      ? undefined
+      : sources?.find((s) => String(s.id) === props.id);
+  const chosenStream: StreamView | undefined =
+    chosenHost === undefined || props.stream === undefined
+      ? undefined
+      : views
+          ?.get(chosenHost.id)
+          ?.streams.find((s) => String(s.id) === props.stream);
+  const open = adding || chosenHost !== undefined;
+
+  function paneHref(host: number, stream?: number): string {
+    const service = stream === undefined ? "" : `/services/${String(stream)}`;
+    return `/hosts/${String(host)}${service}${search}`;
+  }
+
+  function issuesHref(host: number, stream?: number): string {
+    return stream === undefined
+      ? `/issues?source=${String(host)}`
+      : `/issues?stream=${String(stream)}`;
+  }
+
+  // Another row in the pane takes the place of the one before it in the
+  // history, and the list keeps the reader's place.
+  function go(href: string, replace = chosenHost !== undefined) {
+    const y = window.scrollY;
+    navigate(href, { replace });
+    window.scrollTo(0, y);
+  }
+
+  function choose(href: string) {
+    setAdding(false);
+    go(href);
+  }
+
+  // Closing the form to add a host shows what was there before it. Either
+  // way the keyboard goes back to where the pane was opened from: the button
+  // that offered to add a host, or the row that was chosen.
+  function close() {
+    if (adding) {
+      setAdding(false);
+      addButton.current?.focus({ preventScroll: true });
+      return;
+    }
+    const from =
+      chosenHost === undefined
+        ? null
+        : rowLink(paneHref(chosenHost.id, chosenStream?.id));
+    if (props.id !== undefined) go(`/hosts${search}`, false);
+    from?.focus({ preventScroll: true });
+  }
+
+  function setInQuery(name: string, value: string, plain: string) {
+    const next = new URLSearchParams(window.location.search);
+    if (value === plain) next.delete(name);
+    else next.set(name, value);
+    const said = next.toString();
+    navigate(window.location.pathname + (said === "" ? "" : `?${said}`), {
+      replace: true,
+    });
+  }
 
   function tell(text: string, warning = false) {
     setNotice(text);
@@ -336,47 +596,103 @@ export function HostsPage(props: { id?: string }) {
     status.current?.focus();
   }
 
-  function choose(id: number) {
-    setAdding(false);
-    // A new host keeps the reader's place on the page, as the roster does.
-    const y = window.scrollY;
-    navigate(`/hosts/${String(id)}`, { replace: true });
-    window.scrollTo(0, y);
-  }
-
   function added(source: Source) {
-    setRound(round + 1);
+    setAdding(false);
+    setRound((n) => n + 1);
     tell(`${source.name} is added.`);
-    choose(source.id);
+    go(paneHref(source.id));
   }
 
   async function remove(id: number): Promise<void> {
     const gone = sources?.find((s) => s.id === id);
     await found.remove(id);
-    setRound(round + 1);
+    setRound((n) => n + 1);
+    go(`/hosts${search}`, true);
     tell(`${gone?.name ?? "The host"} is removed.`);
   }
 
+  function sortBy(key: SortKey) {
+    setSort((was) =>
+      was.key === key
+        ? { key, dir: was.dir === 1 ? -1 : 1 }
+        : { key, dir: key === "rate" || key === "issues" ? -1 : 1 },
+    );
+  }
+
+  function fold(id: number) {
+    setTurned((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  function draw(source: Source, stream: StreamView | null): Drawn | null {
+    const name = stream?.name ?? source.name;
+    if (measure === "volume") {
+      if (isWaiting(source)) return null;
+      const lines = volumeOf(
+        volumes.hosts.get(source.id),
+        stream === null ? null : [stream.id],
+        spans,
+      );
+      if (lines === null && !volumes.settled) return null;
+      return {
+        cells: volumeCells(lines, period, spans, now),
+        label: `${name}: ${volumeWords(lines, period)}.`,
+      };
+    }
+    const cells = troubleCells({
+      period,
+      spans,
+      now,
+      sums:
+        stream === null
+          ? index?.sources.get(source.id)
+          : index?.streams.get(stream.id),
+      reach: reachOf.get(source.id),
+      updates:
+        (stream === null
+          ? updates.byHost.get(source.id)
+          : updates.byStream.get(stream.id)) ?? [],
+      href:
+        stream === null
+          ? issuesHref(source.id)
+          : issuesHref(source.id, stream.id),
+    });
+    return { cells, label: `${name}: ${troubleWords(cells, period)}.` };
+  }
+
+  // J and K move the chosen row down and up the matrix, through the hosts
+  // and the services shown, as they move through the issues.
   useEffect(() => {
     if (!keysOn) return undefined;
     function onKey(event: KeyboardEvent) {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (typing(event.target) || modalOpen(event.target)) return;
       const key = event.key.toLowerCase();
-      if ((key !== "j" && key !== "k") || chosen === undefined) return;
-      const at = order.findIndex((s) => s.id === chosen.id);
+      if (key !== "j" && key !== "k") return;
+      const all = [
+        ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+      ];
+      if (all.length === 0) return;
+      const at = all.findIndex((row) => row.classList.contains("hs-sel"));
       const next =
-        order[
-          Math.max(0, Math.min(order.length - 1, at + (key === "j" ? 1 : -1)))
-        ];
-      if (next === undefined) return;
+        at < 0
+          ? all[0]
+          : all[
+              Math.max(0, Math.min(all.length - 1, at + (key === "j" ? 1 : -1)))
+            ];
+      const href = next?.dataset.row;
+      if (next === undefined || href === undefined) return;
       event.preventDefault();
-      choose(next.id);
-      document
-        .querySelector<HTMLButtonElement>(
-          `.hp-h[data-host="${String(next.id)}"]`,
-        )
-        ?.focus({ preventScroll: true });
+      choose(href);
+      const link = next.querySelector<HTMLElement>(".hs-name");
+      link?.focus({ preventScroll: true });
+      // jsdom has no layout, and so nothing to scroll.
+      if (typeof next.scrollIntoView === "function") {
+        next.scrollIntoView({ block: "nearest" });
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => {
@@ -384,196 +700,305 @@ export function HostsPage(props: { id?: string }) {
     };
   });
 
-  const context = {
-    view: chosen === undefined ? undefined : views?.get(chosen.id),
-    reach,
-    networks,
-    now,
+  const paneReach: Read<HostReach | undefined> = {
+    body:
+      reach.body === null || chosenHost === undefined
+        ? null
+        : reachOf.get(chosenHost.id),
+    failed: reach.failed,
   };
 
+  function hostContext(source: Source): HostContext {
+    return {
+      view: views?.get(source.id),
+      state: stateOf(source.id),
+      reach: paneReach,
+      trouble: {
+        body: dayIndex === null ? null : dayIndex.sources.get(source.id),
+        failed: trouble.failed,
+      },
+      updates: updates.byHost.get(source.id) ?? [],
+      networks,
+      now,
+      refresh,
+      issuesHref: issuesHref(source.id),
+      onClose: close,
+    };
+  }
+
+  function pane() {
+    if (adding) {
+      return (
+        <AddPane
+          hasHome={hasHome}
+          networks={networks}
+          hosts={hosts}
+          add={found.add}
+          onAdded={added}
+          onLeftWaiting={(name) => {
+            setAdding(false);
+            tell(
+              `${name} waits for pairing. Continue pairing from its pane when its agent runs.`,
+            );
+          }}
+          onClose={close}
+        />
+      );
+    }
+    if (chosenHost === undefined) return <Placeholder />;
+    if (props.stream !== undefined) {
+      if (chosenStream === undefined) return <Placeholder />;
+      const first = firstRead(views?.get(chosenHost.id)?.streams ?? []);
+      return (
+        <ServicePane
+          key={chosenStream.id}
+          stream={chosenStream}
+          context={{
+            host: { id: chosenHost.id, name: chosenHost.name },
+            hostHref: paneHref(chosenHost.id),
+            state: serviceShown(
+              serviceState(
+                chosenStream,
+                first,
+                updates.today.has(chosenStream.id),
+                now,
+              ),
+              stateOf(chosenHost.id),
+              asked.streams.has(chosenStream.id),
+            ),
+            reach: paneReach,
+            trouble: {
+              body:
+                dayIndex === null
+                  ? null
+                  : dayIndex.streams.get(chosenStream.id),
+              failed: trouble.failed,
+            },
+            updates: updates.byStream.get(chosenStream.id) ?? [],
+            now,
+            refresh,
+            issuesHref: issuesHref(chosenHost.id, chosenStream.id),
+            onClose: close,
+            onPinned: () => {
+              setRound((n) => n + 1);
+            },
+          }}
+        />
+      );
+    }
+    if (chosenHost.kind === HOST_KIND) {
+      return (
+        <AgentHost
+          key={chosenHost.id}
+          source={chosenHost}
+          context={hostContext(chosenHost)}
+          hosts={hosts}
+          onChange={found.change}
+          onNetwork={(name) => {
+            tell(`The network of ${name} is saved.`);
+          }}
+          onRemove={remove}
+          onRevoked={(name, heard) => {
+            setRound((n) => n + 1);
+            go(`/hosts${search}`, true);
+            tell(
+              heard
+                ? `${name} is revoked.`
+                : `${name} is revoked. ${AGENT_NOT_TOLD}`,
+              !heard,
+            );
+          }}
+        />
+      );
+    }
+    return (
+      <HomeHost
+        key={chosenHost.id}
+        source={chosenHost}
+        context={hostContext(chosenHost)}
+        onChange={found.change}
+        onNetwork={(name) => {
+          tell(`The network of ${name} is saved.`);
+        }}
+        onReplaceToken={found.replaceToken}
+        onRemove={remove}
+        onTest={found.test}
+      />
+    );
+  }
+
+  const shows =
+    measure === "volume"
+      ? `Lines read over ${periodWords(period)}`
+      : `Trouble over ${periodWords(period)}`;
+
   return (
-    <div class="hosts-page">
-      <header class="hp-head">
-        <div>
-          <h1>{sources === null ? "Hosts" : title(sources)}</h1>
+    <div class={open ? "page split hs hs-open" : "page split hs"}>
+      <div class="list">
+        <header class="hs-head">
+          <div>
+            <h1>{sources === null ? "Hosts" : title(sources)}</h1>
+            {sources !== null && (
+              <Summary
+                sources={sources}
+                views={views}
+                reach={reach.body}
+                networks={networks.length}
+                now={now}
+              />
+            )}
+          </div>
           {sources !== null && (
-            <Summary
-              sources={sources}
-              views={views}
-              reach={reach}
-              networks={networks.length}
-              now={now}
-            />
-          )}
-        </div>
-        {sources !== null && (
-          <button
-            type="button"
-            class="btn primary"
-            aria-expanded={adding ? "true" : "false"}
-            onClick={() => {
-              setAdding(!adding);
-            }}
-          >
-            Add a host
-          </button>
-        )}
-      </header>
-      <p
-        ref={status}
-        tabIndex={-1}
-        role="status"
-        aria-live="polite"
-        class={warns ? "result notice" : "result notice ok"}
-      >
-        {notice}
-      </p>
-      {sources === null ? (
-        <div>
-          {found.error === null && (
-            <p role="status" class="muted">
-              Loading the hosts.
-            </p>
-          )}
-          <ErrorAlert message={found.error} />
-        </div>
-      ) : (
-        <div class="hp-split">
-          <nav class="hp-roster" aria-label="Hosts">
-            {groups.map((group) => (
-              <div
-                key={group.network ?? ""}
-                class="hp-group"
-                role={named ? "group" : undefined}
-                aria-label={named ? (group.network ?? "No network") : undefined}
-              >
-                {named && <h2>{group.network ?? "No network"}</h2>}
-                {group.hosts.map((source) => {
-                  const view = views?.get(source.id);
-                  const [mark, word] = words.get(source.id) ?? ["quiet", ""];
-                  const notes = notesOf(view, reachOf.get(source.id), now);
-                  const on = !adding && chosen?.id === source.id;
-                  return (
-                    <button
-                      key={source.id}
-                      type="button"
-                      class="hp-h"
-                      data-host={source.id}
-                      aria-pressed={on ? "true" : "false"}
-                      onClick={() => {
-                        choose(source.id);
-                      }}
-                    >
-                      <span class="hp-h-top">
-                        <b title={source.name}>{source.name}</b>
-                        <span
-                          class={
-                            mark === "down"
-                              ? "hp-state down"
-                              : mark === "quiet" || mark === "done"
-                                ? "hp-state"
-                                : "hp-state need"
-                          }
-                        >
-                          {word}
-                        </span>
-                      </span>
-                      <span class="hp-kind">
-                        {view === undefined
-                          ? kindLine(source.kind)
-                          : `${kindLine(source.kind)}, ${plural(view.streams.length, "service")}`}
-                      </span>
-                      {notes.length > 0 && (
-                        <span class="hp-notes">
-                          {notes.map(([tone, text]) => (
-                            <span key={text} class={`hp-note ${tone}`}>
-                              {text}
-                            </span>
-                          ))}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-            <div class="hp-add">
+            <div class="hs-tools">
+              <Seg
+                label="Period"
+                value={period}
+                options={PERIODS}
+                onChange={(value) => {
+                  setInQuery("period", value, "24h");
+                }}
+              />
+              <Seg
+                label="What the cells show"
+                value={measure}
+                options={[
+                  ["trouble", "Trouble"],
+                  ["volume", "Volume"],
+                ]}
+                off={volumeKept ? [] : ["volume"]}
+                onChange={(value) => {
+                  setInQuery("measure", value, "trouble");
+                }}
+              />
               <button
+                ref={addButton}
                 type="button"
-                class="btn"
+                class="btn primary"
                 aria-expanded={adding ? "true" : "false"}
                 onClick={() => {
-                  setAdding(true);
+                  setAdding(!adding);
                 }}
               >
                 Add a host
               </button>
             </div>
-          </nav>
-          {adding || chosen === undefined ? (
-            adding ? (
-              <AddPanel
-                hasHome={hasHome}
-                networks={networks}
-                hosts={hosts}
-                add={found.add}
-                onAdded={(source) => {
-                  setAdding(false);
-                  added(source);
-                }}
-                onLeftWaiting={(name) => {
-                  setAdding(false);
-                  tell(
-                    `${name} waits for pairing. Continue pairing from its page when its agent runs.`,
-                  );
-                }}
-                onCancel={() => {
-                  setAdding(false);
-                }}
-              />
-            ) : (
-              <section class="hp-host hp-none">
-                <p class="hp-empty">
-                  No hosts yet. Add one to start watching its logs.
-                </p>
-              </section>
-            )
-          ) : chosen.kind === HOST_KIND ? (
-            <AgentHost
-              key={chosen.id}
-              source={chosen}
-              context={context}
-              hosts={hosts}
-              onChange={found.change}
-              onNetwork={(name) => {
-                tell(`The network of ${name} is saved.`);
-              }}
-              onRemove={remove}
-              onRevoked={(name, heard) => {
-                tell(
-                  heard
-                    ? `${name} is revoked.`
-                    : `${name} is revoked. ${AGENT_NOT_TOLD}`,
-                  !heard,
-                );
-              }}
-            />
-          ) : (
-            <HomeHost
-              key={chosen.id}
-              source={chosen}
-              context={context}
-              onChange={found.change}
-              onNetwork={(name) => {
-                tell(`The network of ${name} is saved.`);
-              }}
-              onReplaceToken={found.replaceToken}
-              onRemove={remove}
-              onTest={found.test}
-            />
           )}
-        </div>
-      )}
+        </header>
+        <p
+          ref={status}
+          tabIndex={-1}
+          role="status"
+          aria-live="polite"
+          class={warns ? "hs-said warn" : "hs-said"}
+        >
+          {notice}
+        </p>
+        {sources === null ? (
+          <div class="hs-state">
+            {found.error === null ? (
+              <p role="status" class="hs-note">
+                Loading the hosts.
+              </p>
+            ) : (
+              <>
+                <ErrorAlert message={found.error} />
+                <Button onClick={found.retry}>Try again</Button>
+              </>
+            )}
+          </div>
+        ) : sources.length === 0 ? (
+          <div class="hs-empty">
+            <b>Nothing is watched yet</b>
+            <p>No hosts yet. Add one to start watching its logs.</p>
+            <Button
+              onClick={() => {
+                setAdding(true);
+              }}
+            >
+              Add a host
+            </Button>
+          </div>
+        ) : (
+          <>
+            {period === "30d" && (
+              <Watch trouble={trouble} now={now} paneHref={paneHref} />
+            )}
+            <div class="hs-bar">
+              {services > 0 && (
+                <Seg
+                  label="Which services"
+                  value={only}
+                  options={[
+                    ["all", `All ${count(services)}`],
+                    ["look", `Changed or silent ${count(looked)}`],
+                  ]}
+                  onChange={setOnly}
+                />
+              )}
+              {!volumeKept && (
+                <p class="hs-note">
+                  Lines are kept by the hour for 7 days, so 30 days show trouble
+                  only.
+                </p>
+              )}
+            </div>
+            {dashboard.failed && (
+              <div class="hs-state">
+                <p class="hs-note" role="status">
+                  The services and their figures could not be read.
+                </p>
+                <Button
+                  onClick={() => {
+                    setRound((n) => n + 1);
+                  }}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
+            {measure === "trouble" && trouble.failed && (
+              <p class="hs-note" role="status">
+                {`The trouble of ${periodWords(period)} could not be read.`}
+              </p>
+            )}
+            {measure === "volume" && volumes.failed && (
+              <p class="hs-note" role="status">
+                {`The lines read in ${periodWords(period)} could not be read.`}
+              </p>
+            )}
+            <Matrix
+              groups={rows}
+              named={named}
+              axis={axisOf(period, spans)}
+              shows={shows}
+              sort={sort}
+              onSort={sortBy}
+              chosen={
+                adding || chosenHost === undefined
+                  ? null
+                  : {
+                      host: chosenHost.id,
+                      stream: chosenStream?.id ?? null,
+                    }
+              }
+              needs={asked.streams}
+              draw={draw}
+              paneHref={paneHref}
+              issuesHref={issuesHref}
+              onChoose={choose}
+              onFold={fold}
+            />
+            {measure === "trouble" && (
+              <p class="hs-note hs-key">
+                Darker is further above the usual rate. Amber is when something
+                needed you, red stripes when the host was out of reach, hatching
+                a maintenance window, and a mark above a cell an update.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {pane()}
     </div>
   );
 }

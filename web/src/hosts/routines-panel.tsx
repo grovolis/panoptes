@@ -1,12 +1,14 @@
-import { useEffect, useId, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
+import { Link } from "../router";
 import { UNDO_SHOWN_MS, useToast } from "../toast";
 import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
 import { reachFrame } from "./model";
 import {
   cadence,
   line,
+  type Mark,
   marks,
   marksLabel,
   type Routine,
@@ -19,7 +21,25 @@ type Shown =
   | { kind: "failed" }
   | { kind: "shown"; body: RoutinesBody };
 
-function useRoutines(id: number, now: number): [Shown, () => void] {
+// How a day's mark is drawn: filled where it ran, a ring where it ran late or
+// is running, a red ring for a miss, amber only for an overrun that needs
+// the owner, and faint on a day it was not due or could not be told.
+const DOTS: Record<Mark, string> = {
+  ok: "ok",
+  late: "late",
+  going: "late",
+  miss: "miss",
+  run: "hot",
+  unknown: "off",
+  "": "off",
+};
+
+// Read again whenever `refresh` changes; what was shown stays meanwhile.
+export function useRoutines(
+  id: number,
+  now: number,
+  refresh: unknown = 0,
+): [Shown, () => void] {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [asked, setAsked] = useState(0);
   const from = reachFrame(now).from;
@@ -35,13 +55,15 @@ function useRoutines(id: number, now: number): [Shown, () => void] {
         setShown({ kind: "shown", body });
       },
       () => {
-        if (!controller.signal.aborted) setShown({ kind: "failed" });
+        if (controller.signal.aborted) return;
+        // A read that fails behind what is shown leaves it there.
+        setShown((was) => (was.kind === "shown" ? was : { kind: "failed" }));
       },
     );
     return () => {
       controller.abort();
     };
-  }, [id, from, asked]);
+  }, [id, from, asked, refresh]);
   return [
     shown,
     () => {
@@ -84,7 +106,7 @@ function Editor(props: {
   const path = `/api/routines/${String(routine.id)}`;
   return (
     <form
-      class="hp-routine-edit"
+      class="hs-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy)
@@ -105,7 +127,7 @@ function Editor(props: {
         onChange={setOnMiss}
       />
       <ErrorAlert message={error} />
-      <div class="hp-acts">
+      <div class="hs-acts">
         <Button type="submit" primary disabled={busy}>
           Save
         </Button>
@@ -136,11 +158,11 @@ function Row(props: {
   const { routine, now } = props;
   const days = marks(routine, now);
   return (
-    <li class="hp-routine">
-      <span>
+    <li>
+      <div>
         <button
           type="button"
-          class="hp-routine-name"
+          class="hs-routine"
           aria-expanded={props.editing}
           onClick={() => {
             props.onEdit(!props.editing);
@@ -150,20 +172,11 @@ function Row(props: {
             {routine.name}, {cadence(routine.schedule)}
           </b>
         </button>
-        <small>{line(routine, now)}</small>
-      </span>
-      <span class="hp-dots" role="img" aria-label={marksLabel(days)}>
+        <p>{line(routine, now)}</p>
+      </div>
+      <span class="hs-dots" role="img" aria-label={marksLabel(days)}>
         {days.map((d) => (
-          <i
-            key={d.label}
-            class={
-              d.mark === "" || d.mark === "unknown"
-                ? "none"
-                : d.mark === "going"
-                  ? "late"
-                  : d.mark
-            }
-          />
+          <i key={d.label} class={DOTS[d.mark]} />
         ))}
       </span>
       {props.editing && (
@@ -182,13 +195,16 @@ function Row(props: {
 
 // "Routines it has learned": each routine the owner accepted, with its
 // cadence, a line on how it has run and a dot for each day of the week, and
-// those found and offered on the Learning page, not yet watched.
-export function Routines(props: { source: number; now: number }) {
-  const [shown, reload] = useRoutines(props.source, props.now);
+// those found and offered in Tuning, not yet watched.
+export function Routines(props: {
+  source: number;
+  now: number;
+  refresh?: unknown;
+}) {
+  const [shown, reload] = useRoutines(props.source, props.now, props.refresh);
   const [editing, setEditing] = useState<number | null>(null);
   const [forgotten, setForgotten] = useState<readonly number[]>([]);
   const toast = useToast();
-  const id = useId();
   const read = shown.kind === "shown" ? shown.body : null;
   const body =
     read === null
@@ -223,22 +239,22 @@ export function Routines(props: { source: number; now: number }) {
     });
   }
   return (
-    <section class="hp-routines" aria-labelledby={id}>
-      <div class="hp-sec">
-        <h3 id={id}>Routines it has learned</h3>
-        <span class="hp-aside">{weekWords(props.now)}</span>
-      </div>
+    <section>
+      <h3>
+        Routines it has learned{" "}
+        <span class="hs-aside">{weekWords(props.now)}</span>
+      </h3>
       {shown.kind === "failed" && (
-        <p class="hp-empty">The routines could not be read.</p>
+        <p class="hs-note">The routines could not be read.</p>
       )}
       {empty && (
-        <p class="hp-empty">
-          None yet. A job that logs on a schedule is offered on the Learning
-          page once it has run for two weeks.
+        <p class="hs-note">
+          None yet. A job that logs on a schedule is offered in{" "}
+          <Link href="/tuning">Tuning</Link> once it has run for two weeks.
         </p>
       )}
       {body !== null && !empty && (
-        <ul>
+        <ul class="hs-routines">
           {body.routines.map((routine) => (
             <Row
               key={routine.id}
@@ -255,16 +271,16 @@ export function Routines(props: { source: number; now: number }) {
             />
           ))}
           {body.offered.map((offered) => (
-            <li
-              key={`offered-${String(offered.suggestion_id)}`}
-              class="hp-routine"
-            >
-              <span>
+            <li key={`offered-${String(offered.suggestion_id)}`}>
+              <div>
                 <b>
                   {offered.name}, {cadence(offered.schedule)}
                 </b>
-                <small>Offered on the Learning page</small>
-              </span>
+                <p>
+                  Offered in <Link href="/tuning">Tuning</Link>, not yet
+                  accepted
+                </p>
+              </div>
             </li>
           ))}
         </ul>

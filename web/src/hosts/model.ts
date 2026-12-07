@@ -1,5 +1,6 @@
-import type { StreamView } from "../dashboard/dashboard";
-import { count, midnight, plural, times } from "../format";
+import { clock, count, midnight, plural, times } from "../format";
+import type { Kind } from "../ui";
+import type { HostReach, StreamView } from "./views";
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -102,12 +103,6 @@ function silentFor(lastMs: number | null, now: number): string {
   return `Silent for ${plural(Math.floor(hours / 24), "day")}`;
 }
 
-const CHANGED_TODAY: Record<string, string> = {
-  updated: "Updated today",
-  image_changed: "New image today",
-  created: "Recreated today",
-};
-
 const PLAIN: Record<string, string> = {
   reading: "Logging",
   attention: "Logging",
@@ -118,12 +113,12 @@ const PLAIN: Record<string, string> = {
 };
 
 // What the State column says: gone and silent from the hub's state, new
-// from when the stream was first seen, and a change made today from the
-// host's changes; anything else is how it is read.
+// from when the stream was first seen, and an update made today from the
+// hub's changes; anything else is how it is read.
 export function serviceState(
   stream: StreamView,
   hostFirst: number | null,
-  changes: HostChange[],
+  updatedToday: boolean,
   now: number,
 ): ServiceState {
   if (stream.state === "gone") return { word: "Gone", look: "gone" };
@@ -138,12 +133,7 @@ export function serviceState(
       look: "new",
     };
   }
-  const today = changes.find(
-    (c) => c.stream.id === stream.id && c.at_ms >= midnight(now) && !c.first,
-  );
-  if (today !== undefined && Object.hasOwn(CHANGED_TODAY, today.kind)) {
-    return { word: CHANGED_TODAY[today.kind] ?? "", look: "new" };
-  }
+  if (updatedToday) return { word: "Updated today", look: "new" };
   return { word: PLAIN[stream.state] ?? stream.state, look: "log" };
 }
 
@@ -177,24 +167,10 @@ export function weekParts(counts: Counts): [string, string][] {
   });
 }
 
-export type Stretch = { from: number; to: number; kind: "gap" | "mnt" };
-export type Reach = {
-  stretches: Stretch[];
-  days: { label: string; at: number }[];
-  words: string;
-};
+// The week's reach in words, and whether a window of maintenance fell in it.
+export type Reach = { words: string; maintenance: boolean };
 
-// A period, or a window of maintenance, as the hub returns it; a period
-// still going has no end.
-export type Period = { start_ms: number; end_ms: number | null };
-export type HostReach = {
-  source_id: number;
-  outages: Period[];
-  maintenance: Period[];
-};
-export type ReachBody = { from_ms: number; now_ms: number; hosts: HostReach[] };
-
-// The line's week: from midnight six days back to the coming midnight.
+// The week: from midnight six days back to the coming midnight.
 export function reachFrame(now: number): { from: number; to: number } {
   const from = midnight(midnight(now) - 6 * DAY + 2 * H);
   return { from, to: midnight(midnight(now) + DAY + 2 * H) };
@@ -233,32 +209,13 @@ export function lastOutage(
   };
 }
 
-// The week's periods out of reach and windows of maintenance as stretches
-// along the line, each a share of it, with each day named at its middle.
+// The week's periods out of reach in a sentence's words: none, one going
+// now, the one that is over, or how many with the last.
 export function reachOf(host: HostReach | undefined, now: number): Reach {
   const { from, to } = reachFrame(now);
-  const span = to - from;
-  const share = (ms: number) => Math.min(1, Math.max(0, (ms - from) / span));
-  const stretch = (p: Period, kind: Stretch["kind"]): Stretch => ({
-    from: share(p.start_ms),
-    to: share(p.end_ms ?? now),
-    kind,
-  });
-  const inWeek = (p: Period) =>
+  const inWeek = (p: { start_ms: number; end_ms: number | null }) =>
     (p.end_ms === null || p.end_ms >= from) && p.start_ms <= to;
   const outages = (host?.outages ?? []).filter(inWeek);
-  const stretches = [
-    ...(host?.maintenance ?? []).filter(inWeek).map((p) => stretch(p, "mnt")),
-    ...outages.map((p) => stretch(p, "gap")),
-  ];
-  const days: { label: string; at: number }[] = [];
-  for (let start = from; start < to; start = midnight(start + DAY + 2 * H)) {
-    const end = Math.min(midnight(start + DAY + 2 * H), to);
-    days.push({
-      label: (DAYS[new Date(start).getDay()] ?? "").slice(0, 3),
-      at: ((start + end) / 2 - from) / span,
-    });
-  }
   const last = lastOutage(host, now);
   let words = "In reach all week";
   if (outages.at(-1)?.end_ms === null) words = "Out of reach now";
@@ -267,7 +224,68 @@ export function reachOf(host: HostReach | undefined, now: number): Reach {
   } else if (last !== null) {
     words = `Out of reach for ${last.lasted} ${last.day}`;
   }
-  return { stretches, days, words };
+  return {
+    words,
+    maintenance: (host?.maintenance ?? []).some(inWeek),
+  };
+}
+
+// A host's state in the matrix and its pane: a mark's kind and a word.
+export type HostState = { kind: Kind; word: string };
+
+// What a host asks of the owner, most pressing first: out of reach, then
+// something of its own that needs them, then why it is not read, that it is
+// learning, and otherwise that it is quiet, with what can wait.
+export function hostState(
+  source: {
+    enabled: boolean;
+    state: string;
+    learning_until_ms: number;
+  },
+  found: { waiting: boolean; needs: number; canWait: number },
+  now: number,
+): HostState {
+  if (found.waiting) return { kind: "quiet", word: "Waiting for pairing" };
+  if (!source.enabled || source.state === "off") {
+    return { kind: "aside", word: "Not watched" };
+  }
+  if (source.state === "unreachable") {
+    return { kind: "serious", word: "Out of reach" };
+  }
+  if (found.needs > 0 || source.state === "attention") {
+    return { kind: "needs", word: "Needs you" };
+  }
+  if (source.state === "not_read") {
+    return { kind: "quiet", word: "Not read yet" };
+  }
+  if (source.state !== "healthy") return { kind: "quiet", word: source.state };
+  if (source.learning_until_ms > now) {
+    return {
+      kind: "quiet",
+      word: `Learning until ${clock(source.learning_until_ms, now)}`,
+    };
+  }
+  return {
+    kind: "quiet",
+    word:
+      found.canWait > 0 ? `Quiet, ${count(found.canWait)} can wait` : "Quiet",
+  };
+}
+
+// How an update reads on the cell it was made in: the versions it moved
+// between where the hub knows them, which are the source's own text.
+export function updateWords(change: {
+  stream: { name: string } | null;
+  from: string | null;
+  to: string | null;
+}): string {
+  const name = change.stream?.name ?? "A service";
+  if (change.from !== null && change.to !== null) {
+    return `${name} updated ${change.from} to ${change.to}`;
+  }
+  return change.to !== null
+    ? `${name} updated to ${change.to}`
+    : `${name} was updated`;
 }
 
 export type ChangeWords = { when: string; what: string; more: string };
@@ -314,14 +332,21 @@ export function changeWords(change: HostChange, now: number): ChangeWords {
 export type SortKey = "look" | "name" | "state" | "rate" | "issues";
 export type Sort = { key: SortKey; dir: 1 | -1 };
 
-export type Service = { stream: StreamView; state: ServiceState };
+export type Service = {
+  stream: StreamView;
+  state: ServiceState;
+  // An issue of its own needs the owner now.
+  needs?: boolean;
+};
 
-// Those that changed or went silent first, then by open issues and lines.
+// What needs the owner first, then those that changed or went silent, then
+// by open issues and lines.
 export function sortServices(rows: Service[], sort: Sort): Service[] {
   const value = (r: Service): number | string => {
     switch (sort.key) {
       case "look":
         return (
+          (r.needs === true ? -1e13 : 0) +
           (r.state.look === "log" ? 1 : 0) * 1e12 -
           r.stream.open_issues * 1e6 -
           r.stream.events_per_hour
@@ -329,7 +354,9 @@ export function sortServices(rows: Service[], sort: Sort): Service[] {
       case "name":
         return r.stream.name.toLocaleLowerCase("en-GB");
       case "state":
-        return `${r.state.look === "log" ? "1" : "0"}${r.state.word}`;
+        return r.needs === true
+          ? "0"
+          : `${r.state.look === "log" ? "2" : "1"}${r.state.word}`;
       case "rate":
         return r.stream.events_per_hour;
       case "issues":
@@ -342,4 +369,21 @@ export function sortServices(rows: Service[], sort: Sort): Service[] {
     const by = p < q ? -1 : p > q ? 1 : 0;
     return by * sort.dir || a.stream.name.localeCompare(b.stream.name, "en-GB");
   });
+}
+
+// How a service's state is shown in the matrix and its pane: a mark and a
+// word, or a quiet word alone for one that just logs. A service of a host
+// out of reach is not read, whatever it was doing; one that needs the owner
+// says so before what else is true of it.
+export function serviceShown(
+  state: ServiceState,
+  host: HostState,
+  needs: boolean,
+): { kind: Kind | null; word: string } {
+  if (state.look === "gone") return { kind: "aside", word: state.word };
+  if (host.kind === "serious") return { kind: "quiet", word: "Not read" };
+  if (needs) return { kind: "needs", word: "Needs you" };
+  if (state.look === "silent") return { kind: "ongoing", word: state.word };
+  if (state.look === "new") return { kind: "ok", word: state.word };
+  return { kind: null, word: state.word };
 }

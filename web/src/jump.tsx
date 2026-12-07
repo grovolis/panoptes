@@ -51,8 +51,7 @@ function placesOf(sources: PickerSource[]): Place[] {
         .map((stream) => ({
           label: `${stream.name} on ${source.name}`,
           kind: "Service",
-          // Its logs, until a service has a pane of its own on Hosts.
-          href: `/logs?stream=${String(stream.id)}`,
+          href: `/hosts/${String(source.id)}/services/${String(stream.id)}`,
         })),
     ),
   ];
