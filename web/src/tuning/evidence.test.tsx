@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { AFTERNOON, pinClock } from "../test-helpers";
+import { AFTERNOON, amberOrRedIn, pinClock } from "../test-helpers";
 import { Evidence, type Suggestion } from "./evidence";
 import type { Rule } from "./rule";
 
@@ -41,7 +41,7 @@ function dots(container: HTMLElement): { all: number; marked: number } {
   const drawn = container.querySelector(".tu-dots");
   return {
     all: drawn?.querySelectorAll("i").length ?? 0,
-    marked: drawn?.querySelectorAll("i.hot, i.miss").length ?? 0,
+    marked: drawn?.querySelectorAll("i.dark, i.miss").length ?? 0,
   };
 }
 
@@ -117,6 +117,9 @@ test("a calibration draws its alerts and those the owner quietened afterwards", 
   expect(screen.getByRole("figure")).toHaveTextContent(
     "After 5 of 6 alerts you quietened the issue: 4 muted and 1 ignored.",
   );
+  // What was quietened is told apart by shade: none of it needs the owner.
+  expect(container.querySelectorAll(".tu-dots i.dark")).toHaveLength(5);
+  expect(amberOrRedIn(container)).toEqual([]);
 });
 
 test("a calibration towards alerting draws the issues the owner pinned", () => {
@@ -162,6 +165,8 @@ test("a routine draws the runs it was judged on, the missed ones told apart", ()
   });
   expect(dots(container)).toEqual({ all: 14, marked: 1 });
   expect(container.querySelectorAll(".tu-dots i.miss")).toHaveLength(1);
+  // A run that did not come while the routine was only being learned.
+  expect(amberOrRedIn(container)).toEqual([]);
   expect(screen.getByRole("figure")).toHaveTextContent(
     "13 of 14 came on time. A run usually takes 4 minutes.",
   );

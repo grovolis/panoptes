@@ -89,13 +89,15 @@ function WeekGrid(props: { span: Span }) {
   );
 }
 
-// One dot for each of `total`, the first `marked` of them told apart. The
-// sentence under the dots says both numbers, so the dots are hidden from a
-// screen reader. Past what fits, a dot stands for several.
+// One dot for each of `total`, the first `marked` of them told apart: darker,
+// or a ring for a run that did not come. Neither is amber or red, since what
+// a suggestion was drawn from asks nothing of the owner. The sentence under
+// the dots says both numbers, so the dots are hidden from a screen reader.
+// Past what fits, a dot stands for several.
 function Dots(props: {
   total: number;
   marked: number;
-  mark: "hot" | "miss";
+  mark: "dark" | "miss";
   one: string;
   children: ComponentChildren;
 }) {
@@ -172,7 +174,7 @@ function Alerts(props: { view: Suggestion }) {
     return (
       <>
         <h3>Issues you pinned to alert in {when}</h3>
-        <Dots total={pinned} marked={0} mark="hot" one="issues">
+        <Dots total={pinned} marked={0} mark="dark" one="issues">
           {`${plural(pinned, "issue")} of this stream.`}
         </Dots>
       </>
@@ -191,7 +193,7 @@ function Alerts(props: { view: Suggestion }) {
   return (
     <>
       <h3>Alerts in {when}</h3>
-      <Dots total={alerts} marked={acted} mark="hot" one="alerts">
+      <Dots total={alerts} marked={acted} mark="dark" one="alerts">
         {`After ${count(acted)} of ${plural(alerts, "alert")} you quietened the issue${named.length === 0 ? "" : `: ${list(named)}`}.`}
       </Dots>
     </>

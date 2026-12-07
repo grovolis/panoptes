@@ -37,6 +37,20 @@ test("the dots and the week keep their colours under a forced palette", () => {
   expect(css).toMatch(/\.tu-week \{[^}]*forced-color-adjust: none;/);
 });
 
+test("a run that did not come is a ring in ink, in amber only where it needs the owner, and never red", () => {
+  expect(css).toMatch(
+    /\.tu-dots i\.miss \{ border: 2px solid var\(--ink-3\); background: none; \}/,
+  );
+  expect(css).toMatch(
+    /\.tu-dots i\.owed \{ border: 2px solid var\(--amber\); background: none; \}/,
+  );
+  expect(css).not.toMatch(/\.tu-dots[^{]*\{[^}]*var\(--red\)/);
+});
+
+test("the dots an evidence tells apart are the ramp's darkest, which asks nothing of the owner", () => {
+  expect(css).toMatch(/\.tu-dots i\.dark \{ background: var\(--d5\); \}/);
+});
+
 test("a field's edge is the rim, and the fold's summary is touch-sized on a touch screen", () => {
   expect(css).toMatch(/ \.input \{[^}]*border: 1px solid var\(--rim\);/);
   expect(css).toMatch(/ \.select \{[^}]*border: 1px solid var\(--rim\);/);

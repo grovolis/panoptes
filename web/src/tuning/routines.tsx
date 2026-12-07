@@ -39,8 +39,9 @@ function capital(words: string): string {
 }
 
 // A dot for each of the last seven days: filled for a day it ran or is
-// running, ringed in red for a miss, amber for a late run or one that has
-// overrun, faint on a day it was not due or could not be judged.
+// running, a ring in ink for a miss and in amber for one that needs the
+// owner, amber for a late run or one that has overrun, faint on a day it was
+// not due or could not be judged.
 function Week(props: { routine: Routine; now: number }) {
   const week = marks(props.routine, props.now);
   return (
@@ -51,8 +52,8 @@ function Week(props: { routine: Routine; now: number }) {
           class={
             day.mark === "ok" || day.mark === "going"
               ? undefined
-              : day.mark === "miss"
-                ? "miss"
+              : day.mark === "miss" || day.mark === "owed"
+                ? day.mark
                 : day.mark === "late" || day.mark === "run"
                   ? "hot"
                   : "off"

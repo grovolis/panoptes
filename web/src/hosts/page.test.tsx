@@ -1074,6 +1074,56 @@ test("the routines it has learned are listed with their dots, then those offered
   expect(within(pane()).getByText("Fri to Thu")).toBeInTheDocument();
 });
 
+test("a run that did not come is a ring in ink, and in amber only while it needs the owner", async () => {
+  const [vacuum] = ROUTINES.body.routines;
+  // It ran until Monday and has not run since.
+  const stopped = (issue: { id: number; needs_you: boolean } | null) => ({
+    body: {
+      ...ROUTINES.body,
+      routines: [
+        {
+          ...vacuum,
+          runs: vacuum?.runs.map((run, k) =>
+            k < 4
+              ? run
+              : { ...run, start_ms: null, end_ms: null, state: "missed" },
+          ),
+          issue,
+        },
+      ],
+      offered: [],
+    },
+  });
+  const drawn = () =>
+    [
+      ...within(pane()).getByRole("img", {
+        name: "Ran on 4 of the last 7 days, missed Tuesday, Wednesday and Thursday",
+      }).children,
+    ].map((i) => i.className);
+  await openAt("/hosts/1", {
+    "GET /api/sources/1/routines": [
+      stopped({ id: 9, needs_you: false }),
+      stopped({ id: 9, needs_you: true }),
+    ],
+  });
+  await vi.waitFor(() => {
+    expect(drawn()).toEqual(["ok", "ok", "ok", "ok", "miss", "miss", "miss"]);
+  });
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => {
+    expect(drawn()).toEqual(["ok", "ok", "ok", "ok", "owed", "owed", "owed"]);
+  });
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  expect(plain).toMatch(
+    /\.hs-dots \.miss \{ border: 2px solid var\(--ink-3\); background: none; \}/,
+  );
+  expect(plain).toMatch(
+    /\.hs-dots \.owed \{ border: 2px solid var\(--amber\); background: none; \}/,
+  );
+  // Red is for what is out of reach and for a hard rule: a miss is neither.
+  expect(plain).not.toMatch(/\.hs-dots[^{]*\{[^}]*var\(--red\)/);
+});
+
 test("a routine is renamed, told at once of a miss, and forgotten", async () => {
   const fetched = await openAt("/hosts/1", {
     "PATCH /api/routines/7": { status: 204 },

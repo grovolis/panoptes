@@ -4457,8 +4457,16 @@ button.iss-chip[aria-disabled="true"] {
   background: none;
 }
 
+/* A run that did not come is a ring in ink, and in amber only while it
+   needs the owner. It is never red, which is for what is out of reach and
+   for a hard rule. */
 .hs-dots .miss {
-  border: 2px solid var(--red);
+  border: 2px solid var(--ink-3);
+  background: none;
+}
+
+.hs-dots .owed {
+  border: 2px solid var(--amber);
   background: none;
 }
 
@@ -5898,11 +5906,13 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink);
 }
 
-/* Dots: one for each alert or run, the amber ones those the words name, a
-   red ring for a run that did not come, a faint one for a day not judged.
-   They keep their colours under a forced palette, as the charts do, since
-   the colours are all that tells them apart; the words beside them say the
-   same. */
+/* Dots: one for each alert or run, the darker ones those the words name, a
+   ring in ink for a run that did not come and in amber for one that needs
+   the owner, amber for a day's run that was late or has overrun, a faint one
+   for a day not judged. None is red, which is for what is out of reach and
+   for a hard rule. They keep their colours under a forced palette, as the
+   charts do, since the colours are all that tells them apart; the words
+   beside them say the same. */
 .tu-dots {
   display: flex;
   flex-wrap: wrap;
@@ -5928,8 +5938,17 @@ span.tu-dots {
   background: var(--amber);
 }
 
+.tu-dots i.dark {
+  background: var(--d5);
+}
+
 .tu-dots i.miss {
-  border: 2px solid var(--red);
+  border: 2px solid var(--ink-3);
+  background: none;
+}
+
+.tu-dots i.owed {
+  border: 2px solid var(--amber);
   background: none;
 }
 

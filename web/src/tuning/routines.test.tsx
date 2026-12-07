@@ -169,10 +169,11 @@ test("every host's routines are one table, with the week's runs as dots", async 
     }),
   ).toHaveValue("digest");
 
-  // A late run is amber and a missed one ringed; what needs the owner says
-  // so and opens its issue.
+  // A late run is amber, and so is the ring of the run that did not come,
+  // since it needs the owner; what needs the owner says so and opens its
+  // issue.
   expect(vacuum).toHaveTextContent("1 minute");
-  expect(dots(vacuum)).toEqual(["", "", "", "", "", "hot", "miss"]);
+  expect(dots(vacuum)).toEqual(["", "", "", "", "", "hot", "owed"]);
   expect(
     within(vacuum).getByRole("img", {
       name: "Ran on 6 of the last 7 days, missed Thursday",
@@ -194,6 +195,25 @@ test("every host's routines are one table, with the week's runs as dots", async 
   ).toHaveAttribute("aria-current", "page");
   expect(deletedClassesIn()).toEqual([]);
   expect(selectsOutOfSystem()).toEqual([]);
+});
+
+test("a run that did not come and can wait is a ring in ink", async () => {
+  const [db] = TWO_HOSTS;
+  const waiting = db?.routines.map((r) =>
+    r.id === 2 ? { ...r, issue: { id: 77, needs_you: false } } : r,
+  );
+  open({
+    "GET /api/tuning/routines": body([{ ...db, routines: waiting }]),
+  });
+  const shown = await panel();
+  const vacuum = within(shown).getAllByRole("row")[2] as HTMLElement;
+  expect(dots(vacuum)).toEqual(["", "", "", "", "", "hot", "miss"]);
+  expect(
+    within(vacuum).getByRole("img", {
+      name: "Ran on 6 of the last 7 days, missed Thursday",
+    }),
+  ).toBeVisible();
+  expect(vacuum.querySelector(".s-needs")).toBeNull();
 });
 
 test("those offered and not yet accepted are listed, each to decide under Suggestions", async () => {

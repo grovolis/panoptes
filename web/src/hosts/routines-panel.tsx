@@ -22,13 +22,15 @@ type Shown =
   | { kind: "shown"; body: RoutinesBody };
 
 // How a day's mark is drawn: filled where it ran, a ring where it ran late or
-// is running, a red ring for a miss, amber only for an overrun that needs
-// the owner, and faint on a day it was not due or could not be told.
+// is running, a ring in ink for a miss, amber only for a miss or an overrun
+// that needs the owner, and faint on a day it was not due or could not be
+// told. None is red, which is for what is out of reach and for a hard rule.
 const DOTS: Record<Mark, string> = {
   ok: "ok",
   late: "late",
   going: "late",
   miss: "miss",
+  owed: "owed",
   run: "hot",
   unknown: "off",
   "": "off",
