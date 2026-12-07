@@ -6189,6 +6189,11 @@ button.iss-chip[aria-disabled="true"] {
   margin-top: 12px;
 }
 
+/* What the card says is all there is, so it takes the width. */
+.tu-sugg.tu-whole {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .tu-txt {
   padding: 18px 20px;
 }

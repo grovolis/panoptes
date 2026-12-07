@@ -45,7 +45,7 @@ function dots(container: HTMLElement): { all: number; marked: number } {
   };
 }
 
-test("quiet hours are drawn as the week they would hold, with what was seen in words", () => {
+test("quiet hours are drawn as the week they would hold, with the share outside them", () => {
   const container = draw({
     kind: "quiet_hours",
     proposal: { weekdays: 127, start_minute: 175, minutes: 15 },
@@ -66,9 +66,11 @@ test("quiet hours are drawn as the week they would hold, with what was seen in w
   expect(grid.querySelectorAll("i.on")).toHaveLength(7 * 2);
   expect(within(grid).getByText("Mon")).toBeInTheDocument();
   expect(container).toHaveTextContent(
-    "Its problems came in bursts between 03:00 and 04:00 on 6 of the last 7 days. 8 % of them came at other times.",
+    "8 % of its problems came at other times.",
   );
-  expect(container).toHaveTextContent("Suggested 14:30.");
+  // The card's own sentence says when the bursts came, and the card when it was suggested.
+  expect(container).not.toHaveTextContent("came in bursts");
+  expect(container).not.toHaveTextContent("Suggested");
 });
 
 test("a weekly rhythm names its day, and an assistant's hours are drawn without one", () => {
@@ -86,9 +88,7 @@ test("a weekly rhythm names its day, and an assistant's hours are drawn without 
   expect(
     screen.getByRole("img", { name: "Wednesdays 01:00–02:00" }),
   ).toBeVisible();
-  expect(container).toHaveTextContent(
-    "Its problems came in bursts between 01:00 and 02:00 on 3 of the last 4 Wednesdays.",
-  );
+  expect(container).not.toHaveTextContent("came in bursts");
   const proposed = draw({
     kind: "mcp_quiet_hours",
     proposal: { weekdays: 1, start_minute: 0, minutes: 30 },
@@ -97,7 +97,7 @@ test("a weekly rhythm names its day, and an assistant's hours are drawn without 
   expect(
     within(proposed).getByRole("img", { name: "Mondays 00:00–00:30" }),
   ).toBeVisible();
-  expect(proposed).not.toHaveTextContent("came in bursts");
+  expect(proposed).not.toHaveTextContent("other times");
 });
 
 test("a calibration draws its alerts and those the owner quietened afterwards", () => {
@@ -167,9 +167,10 @@ test("a routine draws the runs it was judged on, the missed ones told apart", ()
   expect(container.querySelectorAll(".tu-dots i.miss")).toHaveLength(1);
   // A run that did not come while the routine was only being learned.
   expect(amberOrRedIn(container)).toEqual([]);
-  expect(screen.getByRole("figure")).toHaveTextContent(
-    "13 of 14 came on time. A run usually takes 4 minutes.",
-  );
+  const figure = screen.getByRole("figure");
+  expect(figure).toHaveTextContent("13 of 14 came on time.");
+  // How long a run takes is in the card's own sentence.
+  expect(figure).not.toHaveTextContent("usually takes");
 });
 
 test("more runs than there is room for are drawn several to a dot, and say so", () => {
@@ -180,37 +181,35 @@ test("more runs than there is room for are drawn several to a dot, and say so", 
   // Six runs to a dot: 56 dots, six of them for the 36 missed.
   expect(dots(container)).toEqual({ all: 56, marked: 6 });
   expect(screen.getByRole("figure")).toHaveTextContent(
-    "300 of 336 came on time. A run usually takes 1 minute. Each dot is 6 runs.",
+    "300 of 336 came on time. Each dot is 6 runs.",
   );
 });
 
-test("a fact says how many reasons it was drawn from and what it would be about", () => {
+test("a fact from the owner's reasons has nothing to draw that its card does not say", () => {
+  // The count of reasons is in the hub's sentence, and the scope in the card's tag.
   const container = draw({
     kind: "fact",
     proposal: { text: "Restarts nightly." },
     evidence: { event_ids: [4, 9, 12] },
   });
-  expect(
-    screen.getByRole("heading", { name: "From what you wrote" }),
-  ).toBeVisible();
-  expect(container).toHaveTextContent(
-    "3 reasons you gave when you resolved, muted or ignored an issue on web-1.",
-  );
-  expect(container).toHaveTextContent("It would be about caddy on web-1.");
+  expect(container).toBeEmptyDOMElement();
 });
 
-test("an upgrade says when it was and what came and went", () => {
+test("an upgrade says when it was, the patterns that came and went being in its sentence", () => {
   const container = draw({
     kind: "upgrade",
     evidence: { last_ms: AFTERNOON - 2 * DAY, new: 2, gone: 1 },
   });
   const facts = container.querySelector("dl");
   expect(facts).toHaveTextContent("Upgraded1 Dec 15:30");
-  expect(facts).toHaveTextContent("New log patterns2");
-  expect(facts).toHaveTextContent("Gone1");
+  expect(facts).not.toHaveTextContent("New log patterns");
+  expect(facts).not.toHaveTextContent("Gone");
+  expect(
+    draw({ kind: "upgrade", evidence: { new: 2, gone: 1 } }),
+  ).toBeEmptyDOMElement();
 });
 
-test("a reflection's fact says which week it was drawn from", () => {
+test("a reflection's fact has nothing to draw: its sentence names the week and the issues", () => {
   const container = draw({
     kind: "reflection",
     proposal: { action: "add", text: "Restarts nightly." },
@@ -220,10 +219,7 @@ test("a reflection's fact says which week it was drawn from", () => {
       issue_ids: [3, 4],
     },
   });
-  expect(container).toHaveTextContent("The week from 23 Nov to 29 Nov.");
-  expect(container).toHaveTextContent(
-    "2 issues of it and what you did with them.",
-  );
+  expect(container).toBeEmptyDOMElement();
 });
 
 const RULE: Rule = {
@@ -254,12 +250,12 @@ test("a rule gone quiet is shown as it is kept, as text, with what it took", () 
   expect(container).toHaveTextContent("Pattern, Every stream");
   expect(screen.getByText("deprecated.*<b>removed</b>").tagName).toBe("CODE");
   expect(container).not.toHaveTextContent("another");
-  expect(container).toHaveTextContent(
-    "It has ignored 412 lines, and none for 31 days.",
-  );
+  expect(container).toHaveTextContent("It has ignored 412 lines.");
+  // How long it has been quiet is the card's own sentence.
+  expect(container).not.toHaveTextContent("31 days");
 });
 
-test("the rules of a stream that has gone say when it was last listed", () => {
+test("the rules of a stream that has gone are drawn, when it was last listed being the card's sentence", () => {
   const container = draw(
     {
       kind: "stale_rule",
@@ -275,9 +271,7 @@ test("the rules of a stream that has gone say when it was last listed", () => {
     null,
   );
   expect(screen.getByRole("heading", { name: "The rules" })).toBeVisible();
-  expect(container).toHaveTextContent(
-    "Its stream was last listed 40 days ago.",
-  );
+  expect(container).not.toHaveTextContent("last listed");
 });
 
 test("a fact gone unused quotes its text, as text", () => {
@@ -292,18 +286,25 @@ test("a fact gone unused quotes its text, as text", () => {
   expect(screen.getByRole("heading", { name: "The fact" })).toBeVisible();
   expect(screen.getByText("Runs on the <i>old</i> disk.")).toBeVisible();
   expect(container.querySelector("p i")).toBeNull();
-  expect(container).toHaveTextContent("Not given to triage for 45 days.");
+  expect(container).not.toHaveTextContent("45 days");
 });
 
-test("an assistant's rule shows the pattern it would match, or the stream it would ignore", () => {
-  draw({
+test("a fact gone unused that its title quotes whole has nothing to draw", () => {
+  const container = draw({
+    kind: "stale_fact",
+    title: "Forget “Runs on the old disk.”",
+    proposal: { delete_facts: [4], texts: { 4: "Runs on the old disk." } },
+    evidence: { fact_id: 4, days: 45 },
+  });
+  expect(container).toBeEmptyDOMElement();
+});
+
+test("an assistant's rule draws the stream it would ignore, its pattern being the card's quote", () => {
+  const pattern = draw({
     kind: "mcp_ignore_rule",
     proposal: { kind: "regex", stream_id: 11, pattern: "WARN <overcommit>" },
   });
-  expect(
-    screen.getByRole("heading", { name: "The pattern it would match" }),
-  ).toBeVisible();
-  expect(screen.getByText("WARN <overcommit>").tagName).toBe("CODE");
+  expect(pattern).toBeEmptyDOMElement();
   const whole = draw({
     kind: "mcp_ignore_rule",
     proposal: { kind: "stream", stream_id: 11, pattern: null },
@@ -311,7 +312,7 @@ test("an assistant's rule shows the pattern it would match, or the stream it wou
   expect(whole).toHaveTextContent("Every line of caddy on web-1.");
 });
 
-test("an assistant's mute links the issue and says for how long", () => {
+test("an assistant's mute links the issue, how long being in its sentence", () => {
   const container = draw({
     kind: "mcp_snooze",
     proposal: { issue_id: 4, minutes: 120, title: "ERROR <n> retries" },
@@ -320,21 +321,20 @@ test("an assistant's mute links the issue and says for how long", () => {
     "href",
     "/issues/4",
   );
-  expect(container).toHaveTextContent("It would be muted for 2 hours.");
+  expect(container).not.toHaveTextContent("2 hours");
 });
 
-test("an assistant's fact says what it would be about, the whole hub when nothing is named", () => {
+test("an assistant's fact has nothing to draw: what it is about is the card's tag", () => {
   const container = draw({
     kind: "mcp_fact",
     proposal: { text: "The NAS sleeps at night." },
     source: null,
     stream: null,
   });
-  expect(container).toHaveTextContent("What it would be aboutThe whole hub");
+  expect(container).toBeEmptyDOMElement();
 });
 
-test("a kind with nothing kept to draw says only when it was suggested", () => {
+test("a kind with nothing kept to draw draws nothing", () => {
   const container = draw({ kind: "calibration", proposal: { pin: "digest" } });
-  expect(container.querySelector("h3, figure, .tu-week")).toBeNull();
-  expect(container).toHaveTextContent("Suggested 14:30.");
+  expect(container).toBeEmptyDOMElement();
 });
