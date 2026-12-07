@@ -3071,9 +3071,16 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 12px;
 }
 
-/* Beside the list with nothing chosen, the pane says what it is for. */
-.pane.iss-none {
-  border-left: 1px solid var(--line);
+/* With nothing chosen the list is a plain page's column, centred in the
+   room as a plain page is, and the pane takes its share once a row opens. */
+.page.split.issues.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page.split.issues.alone > .list {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
 }
 
 /* The pane of one issue. */
@@ -3657,10 +3664,6 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 @media (max-width: 1180px) {
-  .pane.iss-none {
-    display: none;
-  }
-
   .iss-scroll {
     overflow-x: auto;
   }
@@ -4632,10 +4635,16 @@ button.iss-chip[aria-disabled="true"] {
   background: var(--bg);
 }
 
-@media (max-width: 1180px) {
-  .hs-none {
-    display: none;
-  }
+/* With nothing chosen the list is a plain page's column, centred in the
+   room as a plain page is, and the pane takes its share once a row opens. */
+.page.split.hs.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page.split.hs.alone > .list {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
 }
 
 /* A phone: the matrix keeps a row's name and its state, and the strips are

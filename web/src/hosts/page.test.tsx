@@ -967,11 +967,23 @@ test("with more hosts than fit a screen, the services start folded", async () =>
 });
 
 test("J and K move through the rows, and a row opens its pane", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
   await openAt("/hosts");
   await settled();
-  expect(pane()).toHaveTextContent("Choose a host or a service");
+  // With nothing chosen there is no pane, and the list has the room.
+  expect(document.querySelector("aside.pane")).toBeNull();
+  expect(document.querySelector(".page.hs")).toHaveClass("alone");
+  const told = document.querySelector(".hs .list p.sr[aria-live]");
+  expect(told).toHaveTextContent("");
   fireEvent.keyDown(document.body, { key: "j" });
   expect(window.location.pathname).toBe("/hosts/1");
+  expect(document.querySelector(".page.hs")).not.toHaveClass("alone");
+  expect(told).toHaveTextContent(
+    "The chosen host or service is open beside the list. Escape closes it.",
+  );
+  // The list narrows, and the chosen row is kept in view.
+  expect(scrolled.mock.contexts).toContain(row("db-1"));
   expect(row("db-1")).toHaveClass("hs-sel");
   expect(within(row("db-1")).getByRole("link", { name: "db-1" })).toHaveFocus();
   expect(
@@ -992,14 +1004,33 @@ test("J and K move through the rows, and a row opens its pane", async () => {
   // A click on a row opens it too, and the pane closes with its button.
   fireEvent.click(row("worker").querySelectorAll("td")[1] as HTMLElement);
   expect(window.location.pathname).toBe("/hosts/2/services/12");
+  scrolled.mockClear();
   fireEvent.click(within(pane()).getByRole("button", { name: /^Close/ }));
   expect(window.location.pathname).toBe("/hosts");
-  expect(pane()).toHaveTextContent("Choose a host or a service");
-  // The keyboard is back on the row the pane was opened from.
+  expect(document.querySelector("aside.pane")).toBeNull();
+  expect(document.querySelector(".page.hs")).toHaveClass("alone");
+  expect(told).toHaveTextContent("");
+  // The keyboard is back on the row the pane was opened from, in view.
   expect(
     within(row("worker")).getByRole("link", { name: "worker" }),
   ).toHaveFocus();
+  expect(scrolled.mock.contexts).toContain(row("worker"));
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
+
+test.each(["/hosts", "/hosts?measure=volume"])(
+  "the list at %s says what a row and a cell open",
+  async (path) => {
+    await openAt(path);
+    await settled();
+    expect(
+      screen.getByText(
+        "A row opens its host or service beside the list, and a cell the issues of its row.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+  },
+);
 
 test("Enter on a row's name takes the keyboard into its pane, and Escape hands it back", async () => {
   await openAt("/hosts");
@@ -1029,7 +1060,7 @@ test("the keys stay off when the owner turned them off, and an unknown host open
   window.localStorage.setItem(KEYS, "off");
   await openAt("/hosts/99");
   await settled();
-  expect(pane()).toHaveTextContent("Choose a host or a service");
+  expect(document.querySelector("aside.pane")).toBeNull();
   fireEvent.keyDown(document.body, { key: "j" });
   expect(window.location.pathname).toBe("/hosts/99");
 });
@@ -1798,8 +1829,12 @@ test("the page keeps to the window: a phone's matrix is a name and a state, and 
   expect(phone?.[0]).toMatch(/\.hs-wide, \.hs-more \{ display: none; \}/);
   // The columns are of fixed widths, so a long name ends in an ellipsis.
   expect(plain).toMatch(/\.hs-matrix \{[^}]*table-layout: fixed;/);
+  // With nothing chosen the list is a plain page's column, centred.
   expect(plain).toMatch(
-    /@media \(max-width: 1180px\) \{ \.hs-none \{ display: none; \} \}/,
+    /\.page\.split\.hs\.alone \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+  );
+  expect(plain).toMatch(
+    /\.page\.split\.hs\.alone > \.list \{[^}]*max-width: 1320px;[^}]*margin: 0 auto;/,
   );
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(

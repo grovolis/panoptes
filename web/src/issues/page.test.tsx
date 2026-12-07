@@ -1577,20 +1577,31 @@ test("an old address that opened a row opens its issue's pane, and one that open
 });
 
 test("a row opens its issue's pane beside the list, which stays as it was, and Close returns to it", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
   const fetched = open("/issues?tab=ongoing&q=jobs", {
     "GET /api/issues/3": detail(JOBS),
     "GET /api/issues/31": detail(JOBS_2),
   });
   await listed("Failed jobs");
-  expect(
-    screen.getByRole("complementary", { name: "The chosen issue" }),
-  ).toHaveTextContent("Choose an issue");
+  // With nothing chosen there is no pane, and the list has the room.
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(document.querySelector(".page.issues")).toHaveClass("alone");
+  const told = document.querySelector(".issues .list p.sr[aria-live]");
+  expect(told).toHaveTextContent("");
   const reads = problemReads(fetched).length;
   fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
   const pane = await screen.findByRole("heading", {
     level: 2,
     name: "Failed jobs",
   });
+  expect(document.querySelector(".page.issues")).not.toHaveClass("alone");
+  // A screen reader hears that the pane opened, where the focus did not go.
+  expect(told).toHaveTextContent(
+    "The chosen issue is open beside the list. Escape closes it.",
+  );
+  // The list narrows, and the chosen row is kept in view.
+  expect(scrolled.mock.contexts).toContain(rowOf("Failed jobs"));
   expect(window.location.pathname + window.location.search).toBe(
     "/issues/3?tab=ongoing&q=jobs",
   );
@@ -1618,6 +1629,7 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   // The pane moved in place, so that Close is still one step back.
   expect(window.history.length).toBe(depth);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
+  scrolled.mockClear();
   key("Escape");
   await waitFor(() => {
     expect(window.location.pathname + window.location.search).toBe(
@@ -1625,6 +1637,12 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
     );
   });
   expect(problemReads(fetched)).toHaveLength(reads);
+  // The room goes back to the list, which keeps the row last open in view.
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(document.querySelector(".page.issues")).toHaveClass("alone");
+  expect(told).toHaveTextContent("");
+  expect(scrolled.mock.contexts).toContain(rowOf("Failed jobs"));
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
 
 test("with the pane open, J and K take it from row to row", async () => {
