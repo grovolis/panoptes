@@ -7,6 +7,7 @@ import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
+import { forgetKept } from "./kept";
 import { describeHealth, type HealthState, useHealth } from "./health";
 import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
@@ -520,9 +521,14 @@ function Screens() {
     api<AuthState>("GET", "/api/auth/state")
       .then(
         (state) => {
-          setScreen(screenFor(state, notice));
+          const next = screenFor(state, notice);
+          // Before the screen is drawn, so that nothing read in the session
+          // that ended is there for the next to draw.
+          if (next.kind !== "home") forgetKept();
+          setScreen(next);
         },
         () => {
+          forgetKept();
           setScreen({ kind: "unavailable" });
         },
       )

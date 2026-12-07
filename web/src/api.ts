@@ -1,3 +1,5 @@
+import { forgetKept } from "./kept";
+
 export type Health = {
   status: "ok" | "degraded";
   version: string;
@@ -110,7 +112,10 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 function refused(path: string, response: Response, data: unknown): ApiError {
-  if (response.status === 401 && !SIGN_IN.has(path)) signedOut?.();
+  if (response.status === 401 && !SIGN_IN.has(path)) {
+    forgetKept();
+    signedOut?.();
+  }
   return refusal(response.status, data);
 }
 
@@ -129,7 +134,12 @@ export async function api<T>(
   } catch {
     data = undefined;
   }
-  if (isRecord(data) && typeof data.csrf === "string") csrf = data.csrf;
+  if (isRecord(data) && typeof data.csrf === "string") {
+    // Each session has its own token, so a new one is another session,
+    // perhaps another account's, which must not see what this one read.
+    if (csrf !== undefined && data.csrf !== csrf) forgetKept();
+    csrf = data.csrf;
+  }
   if (!response.ok) throw refused(path, response, data);
   return data as T;
 }
