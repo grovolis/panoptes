@@ -247,6 +247,7 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage />,
+      whole: true,
     };
   }
   const host = match("/hosts/:id", path);
@@ -254,6 +255,15 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage id={host.id ?? ""} />,
+      whole: true,
+    };
+  }
+  const service = match("/hosts/:id/services/:stream", path);
+  if (service !== null) {
+    return {
+      current: "hosts",
+      body: <HostsPage id={service.id ?? ""} stream={service.stream ?? ""} />,
+      whole: true,
     };
   }
   if (match("/settings/sources", path) !== null) {

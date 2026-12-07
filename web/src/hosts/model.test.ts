@@ -1,19 +1,21 @@
 import { describe, expect, test } from "vitest";
 
-import type { StreamView } from "../dashboard/dashboard";
 import {
   changeWords,
   type HostChange,
   hostCounts,
-  type HostReach,
+  hostState,
   lastOutage,
   reachFrame,
   reachOf,
+  serviceShown,
   serviceState,
   sortServices,
+  updateWords,
   weekParts,
   weekTime,
 } from "./model";
+import type { HostReach, StreamView } from "./views";
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -61,7 +63,7 @@ function change(overrides: Partial<HostChange> = {}): HostChange {
 
 describe("a service's state", () => {
   test("logs as usual", () => {
-    expect(serviceState(stream(), HOST_FIRST, [], NOW)).toEqual({
+    expect(serviceState(stream(), HOST_FIRST, false, NOW)).toEqual({
       word: "Logging",
       look: "log",
     });
@@ -69,7 +71,7 @@ describe("a service's state", () => {
 
   test("is gone, without a time of its own", () => {
     expect(
-      serviceState(stream({ state: "gone" }), HOST_FIRST, [], NOW),
+      serviceState(stream({ state: "gone" }), HOST_FIRST, false, NOW),
     ).toEqual({
       word: "Gone",
       look: "gone",
@@ -81,7 +83,7 @@ describe("a service's state", () => {
       serviceState(
         stream({ state: "silent", last_event_ms: ms }),
         HOST_FIRST,
-        [],
+        false,
         NOW,
       ).word;
     expect(silent(at(27, 21, 2))).toBe("Silent for 6 days");
@@ -92,7 +94,7 @@ describe("a service's state", () => {
 
   test("is new since the day it appeared this week, after its host's first read", () => {
     const seen = (ms: number) =>
-      serviceState(stream({ first_seen_ms: ms }), HOST_FIRST, [], NOW);
+      serviceState(stream({ first_seen_ms: ms }), HOST_FIRST, false, NOW);
     expect(seen(at(30, 11, 20))).toEqual({
       word: "New since Monday",
       look: "new",
@@ -105,28 +107,25 @@ describe("a service's state", () => {
       serviceState(
         stream({ first_seen_ms: HOST_FIRST + 10 * 60_000 }),
         HOST_FIRST,
-        [],
+        false,
         NOW,
       ).look,
     ).toBe("log");
   });
 
-  test("says what changed in it today", () => {
-    const today = (c: HostChange) =>
-      serviceState(stream(), HOST_FIRST, [c], NOW);
-    expect(today(change())).toEqual({ word: "Recreated today", look: "new" });
-    expect(today(change({ kind: "updated" })).word).toBe("Updated today");
-    expect(today(change({ kind: "image_changed" })).word).toBe(
-      "New image today",
-    );
-    // Yesterday's change, or another stream's, says nothing.
-    expect(today(change({ at_ms: at(2, 23) })).look).toBe("log");
-    expect(today(change({ stream: { id: 2, name: "db" } })).look).toBe("log");
+  test("says that it was updated today, unless more is true of it", () => {
+    expect(serviceState(stream(), HOST_FIRST, true, NOW)).toEqual({
+      word: "Updated today",
+      look: "new",
+    });
+    expect(
+      serviceState(stream({ state: "silent" }), HOST_FIRST, true, NOW).look,
+    ).toBe("silent");
   });
 
   test("otherwise says how it is read", () => {
     const word = (state: string) =>
-      serviceState(stream({ state }), HOST_FIRST, [], NOW).word;
+      serviceState(stream({ state }), HOST_FIRST, false, NOW).word;
     expect(word("attention")).toBe("Logging");
     expect(word("unread")).toBe("Not read");
     expect(word("ignored")).toBe("Ignored");
@@ -161,7 +160,7 @@ test("the page's sentence names each count once, the first with what it counts",
   expect(weekParts({ new: 0, silent: 0, gone: 0 })).toEqual([]);
 });
 
-describe("the reach line", () => {
+describe("a host's reach over the week", () => {
   // Friday 27 November at midnight to the midnight after Thursday.
   const FROM = at(27, 0);
   const TO = new Date(2026, 11, 4).getTime();
@@ -172,27 +171,16 @@ describe("the reach line", () => {
     return { source_id: 1, outages, maintenance };
   }
 
-  test("draws the week from midnight six days back, each day named at its middle", () => {
+  test("is the week from midnight six days back", () => {
     expect(reachFrame(NOW)).toEqual({ from: FROM, to: TO });
-    const reach = reachOf(host([]), NOW);
-    expect(reach.days.map((d) => d.label)).toEqual([
-      "Fri",
-      "Sat",
-      "Sun",
-      "Mon",
-      "Tue",
-      "Wed",
-      "Thu",
-    ]);
-    expect(reach.days.map((d) => Math.round(d.at * 14))).toEqual([
-      1, 3, 5, 7, 9, 11, 13,
-    ]);
-    expect(reach.stretches).toEqual([]);
-    expect(reach.words).toBe("In reach all week");
+    expect(reachOf(host([]), NOW)).toEqual({
+      words: "In reach all week",
+      maintenance: false,
+    });
+    expect(reachOf(undefined, NOW).words).toBe("In reach all week");
   });
 
-  test("draws each period and window to the minute, and names the last period", () => {
-    const span = TO - FROM;
+  test("names the last period out of reach, and says there was maintenance", () => {
     const reach = reachOf(
       host(
         [{ start_ms: at(30, 9, 20), end_ms: at(30, 10) }],
@@ -200,19 +188,10 @@ describe("the reach line", () => {
       ),
       NOW,
     );
-    expect(reach.stretches).toEqual([
-      {
-        from: (at(29, 3) - FROM) / span,
-        to: (at(29, 4) - FROM) / span,
-        kind: "mnt",
-      },
-      {
-        from: (at(30, 9, 20) - FROM) / span,
-        to: (at(30, 10) - FROM) / span,
-        kind: "gap",
-      },
-    ]);
-    expect(reach.words).toBe("Out of reach for 40 minutes on Monday");
+    expect(reach).toEqual({
+      words: "Out of reach for 40 minutes on Monday",
+      maintenance: true,
+    });
     expect(
       lastOutage(host([{ start_ms: at(30, 9, 20), end_ms: at(30, 10) }]), NOW),
     ).toEqual({
@@ -221,15 +200,15 @@ describe("the reach line", () => {
     });
   });
 
-  test("clips what began before the week, and leaves out what ended before it", () => {
+  test("leaves out what ended before the week", () => {
     const reach = reachOf(
-      host([
-        { start_ms: at(20, 0), end_ms: at(21, 0) },
-        { start_ms: at(26, 22), end_ms: at(27, 2) },
-      ]),
+      host(
+        [{ start_ms: at(20, 0), end_ms: at(21, 0) }],
+        [{ start_ms: at(20, 0), end_ms: at(20, 1) }],
+      ),
       NOW,
     );
-    expect(reach.stretches.map((s) => [s.from, s.kind])).toEqual([[0, "gap"]]);
+    expect(reach).toEqual({ words: "In reach all week", maintenance: false });
   });
 
   test("says when a host is out of reach now, was today, or was more than once", () => {
@@ -252,10 +231,123 @@ describe("the reach line", () => {
       ).words,
     ).toBe("Out of reach 2 times this week, last for 1 minute yesterday");
   });
+});
 
-  test("is empty without the host", () => {
-    expect(reachOf(undefined, NOW).stretches).toEqual([]);
+describe("a host's state", () => {
+  const healthy = { enabled: true, state: "healthy", learning_until_ms: 0 };
+  const none = { waiting: false, needs: false, canWait: 0 };
+
+  test("is quiet when nothing asks for the owner, with what can wait", () => {
+    expect(hostState(healthy, none, NOW)).toEqual({
+      kind: "quiet",
+      word: "Quiet",
+    });
+    expect(hostState(healthy, { ...none, canWait: 3 }, NOW).word).toBe(
+      "Quiet, 3 can wait",
+    );
   });
+
+  test("is out of reach before anything else that is true of it", () => {
+    expect(
+      hostState(
+        { ...healthy, state: "unreachable" },
+        { ...none, needs: true },
+        NOW,
+      ),
+    ).toEqual({ kind: "serious", word: "Out of reach" });
+  });
+
+  test("needs the owner when an issue of its own does", () => {
+    expect(hostState(healthy, { ...none, needs: true }, NOW)).toEqual({
+      kind: "needs",
+      word: "Needs you",
+    });
+    expect(hostState({ ...healthy, state: "attention" }, none, NOW).kind).toBe(
+      "needs",
+    );
+  });
+
+  test("says why it is not read, and until when it learns", () => {
+    expect(hostState(healthy, { ...none, waiting: true }, NOW)).toEqual({
+      kind: "quiet",
+      word: "Waiting for pairing",
+    });
+    expect(
+      hostState({ ...healthy, enabled: false, state: "off" }, none, NOW),
+    ).toEqual({ kind: "aside", word: "Not watched" });
+    expect(hostState({ ...healthy, state: "not_read" }, none, NOW).word).toBe(
+      "Not read yet",
+    );
+    expect(
+      hostState({ ...healthy, learning_until_ms: at(3, 23, 30) }, none, NOW)
+        .word,
+    ).toBe("Learning until 23:30");
+    // A state the hub added later still shows, in its own word.
+    expect(hostState({ ...healthy, state: "paused" }, none, NOW).word).toBe(
+      "paused",
+    );
+  });
+});
+
+describe("how a service's state is shown", () => {
+  const quiet = { kind: "quiet" as const, word: "Quiet" };
+  const down = { kind: "serious" as const, word: "Out of reach" };
+  const logging = { word: "Logging", look: "log" as const };
+
+  test("a service that just logs has a word and no mark", () => {
+    expect(serviceShown(logging, quiet, false)).toEqual({
+      kind: null,
+      word: "Logging",
+    });
+  });
+
+  test("what needs the owner says so before what else is true", () => {
+    expect(
+      serviceShown({ word: "New today", look: "new" }, quiet, true),
+    ).toEqual({ kind: "needs", word: "Needs you" });
+  });
+
+  test("a service of a host out of reach is not read, unless it is gone", () => {
+    expect(serviceShown(logging, down, true)).toEqual({
+      kind: "quiet",
+      word: "Not read",
+    });
+    expect(serviceShown({ word: "Gone", look: "gone" }, down, false)).toEqual({
+      kind: "aside",
+      word: "Gone",
+    });
+  });
+
+  test("a stream the hub says needs the owner, or cannot read, says so", () => {
+    expect(serviceShown(logging, quiet, false, "attention")).toEqual({
+      kind: "needs",
+      word: "Needs you",
+    });
+    expect(
+      serviceShown({ word: "Not read", look: "log" }, quiet, false, "unread"),
+    ).toEqual({ kind: "needs", word: "Not read" });
+  });
+
+  test("silence is ongoing, and what is new or updated is fine", () => {
+    expect(
+      serviceShown({ word: "Silent for 6 days", look: "silent" }, quiet, false)
+        .kind,
+    ).toBe("ongoing");
+    expect(
+      serviceShown({ word: "Updated today", look: "new" }, quiet, false).kind,
+    ).toBe("ok");
+  });
+});
+
+test("an update names the versions it moved between, where the hub knows them", () => {
+  const stream = { name: "app" };
+  expect(updateWords({ stream, from: "2.4.0", to: "2.4.1" })).toBe(
+    "app updated 2.4.0 to 2.4.1",
+  );
+  expect(updateWords({ stream, from: null, to: "2.4.1" })).toBe(
+    "app updated to 2.4.1",
+  );
+  expect(updateWords({ stream, from: null, to: null })).toBe("app was updated");
 });
 
 test("a change is told in words", () => {
@@ -328,4 +420,17 @@ test("the services are ordered by what to look at, or by a column", () => {
   expect(names("rate", -1)).toEqual(["a", "b", "c"]);
   expect(names("issues", -1)).toEqual(["b", "a", "c"]);
   expect(names("state")).toEqual(["c", "a", "b"]);
+  // What needs the owner comes before what changed.
+  const needing = [
+    ...rows,
+    {
+      stream: stream({ id: 4, name: "d" }),
+      state: { word: "Logging", look: "log" as const },
+      needs: true,
+    },
+  ];
+  const first = (key: "look" | "state") =>
+    sortServices(needing, { key, dir: 1 })[0]?.stream.name;
+  expect(first("look")).toBe("d");
+  expect(first("state")).toBe("d");
 });

@@ -2,14 +2,22 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { hoursSince } from "../issues/hours";
 import { KEYS } from "../issues/keys";
 import css from "../style.css?raw";
-import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  deletedClassesIn,
+  selectsOutOfSystem,
+  signedInRoutes,
+  stubApi,
+} from "../test-helpers";
 
 // Thursday 3 December 2026 at 22:47.
 const H = 3_600_000;
 const NOW = new Date(2026, 11, 3, 22, 47).getTime();
+const HOUR = NOW - (NOW % H);
+// The hub's hours over the 30 days, the current one last.
+const HOURS = 721;
+const FIRST_HOUR = HOUR - (HOURS - 1) * H;
 const at = (day: number, hour: number, minute = 0) =>
   new Date(2026, day <= 3 ? 11 : 10, day, hour, minute).getTime();
 const FIRST_READ = new Date(2026, 9, 14, 10, 10).getTime();
@@ -124,23 +132,6 @@ const DB_STREAMS = [
   stream(5, "runner", { events_per_hour: 14 }),
 ];
 
-function lanes(marks: Record<number, Record<number, string>> = {}) {
-  const first = at(30, 23);
-  return {
-    body: {
-      first_hour_ms: first,
-      hours: 72,
-      lanes: [1, 2].map((id) => ({
-        source_id: id,
-        events: [],
-        marks: Array.from({ length: 72 }, (_, i) => marks[id]?.[i] ?? null),
-        need: null,
-        can_wait: id === 2 ? 3 : 0,
-      })),
-    },
-  };
-}
-
 const ROUTINES = {
   body: {
     from_ms: at(27, 0),
@@ -210,6 +201,107 @@ const CHANGES = {
   },
 };
 
+function troubleIssue(id: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    title: `issue ${String(id)}`,
+    topic: null,
+    kind: "log",
+    level: 40,
+    status: "open",
+    bucket: "live",
+    flapping: false,
+    source: { id: 1, name: "db-1" },
+    stream: { id: 1, name: "postgres" },
+    seen: [],
+    counts: [],
+    baseline_per_hour: null,
+    needs_from_ms: null,
+    ...overrides,
+  };
+}
+
+const TROUBLE = {
+  body: {
+    first_hour_ms: FIRST_HOUR,
+    hours: HOURS,
+    issues: [
+      troubleIssue(41, {
+        topic: "Database refuses connections",
+        bucket: "needs",
+        seen: [HOURS - 3, HOURS - 2, HOURS - 1],
+        counts: [4, 9, 12],
+        needs_from_ms: HOUR + 5 * 60_000,
+      }),
+      troubleIssue(42, {
+        title: "upstream timed out",
+        bucket: "wait",
+        source: { id: 2, name: "web-1" },
+        stream: { id: 11, name: "app" },
+        seen: [HOURS - 6],
+        counts: [3],
+        baseline_per_hour: 3,
+      }),
+    ],
+    more: 0,
+    maintenance: [],
+    services: 7,
+  },
+};
+
+const UPDATES = {
+  body: {
+    since_ms: at(27, 0),
+    now_ms: NOW,
+    more: false,
+    changes: [
+      {
+        kind: "service_updated",
+        at_ms: at(3, 20, 14),
+        source: { id: 1, name: "db-1" },
+        stream: { id: 5, name: "runner" },
+        issue_id: null,
+        title: null,
+        topic: null,
+        bucket: null,
+        reason: null,
+        image: "runner:2",
+        from: "1",
+        to: "2",
+        since_ms: null,
+      },
+      {
+        kind: "issue_new",
+        at_ms: at(3, 20, 30),
+        source: { id: 1, name: "db-1" },
+        stream: { id: 1, name: "postgres" },
+        issue_id: 41,
+        title: "issue 41",
+        topic: null,
+        bucket: "needs",
+        reason: "new",
+        image: null,
+        from: null,
+        to: null,
+        since_ms: null,
+      },
+    ],
+  },
+};
+
+function hoursOf(streams: Record<number, (i: number) => number>, n = 24) {
+  return {
+    body: {
+      first_hour_ms: HOUR - (n - 1) * H,
+      hours: n,
+      streams: Object.entries(streams).map(([id, lines]) => ({
+        id: Number(id),
+        events: Array.from({ length: n }, (_, i) => lines(i)),
+      })),
+    },
+  };
+}
+
 async function openAt(path: string, routes: Routes = {}) {
   const fetched = stubApi(
     signedInRoutes({
@@ -229,7 +321,7 @@ async function openAt(path: string, routes: Routes = {}) {
       "GET /api/dashboard": {
         body: {
           sources: [
-            view(1, "db-1", DB_STREAMS),
+            view(1, "db-1", DB_STREAMS, { open_issues: 13 }),
             view(
               2,
               "web-1",
@@ -249,7 +341,6 @@ async function openAt(path: string, routes: Routes = {}) {
           ],
         },
       },
-      "GET /api/sources/lanes": lanes(),
       "GET /api/sources/reach": {
         body: {
           from_ms: at(27, 0),
@@ -265,6 +356,21 @@ async function openAt(path: string, routes: Routes = {}) {
           ],
         },
       },
+      "GET /api/issues/trouble": TROUBLE,
+      "GET /api/sources/lanes": {
+        body: {
+          first_hour_ms: HOUR,
+          hours: 1,
+          lanes: [1, 2, 3].map((id) => ({
+            source_id: id,
+            events: [0],
+            marks: [null],
+            need: null,
+            can_wait: id === 2 ? 3 : 0,
+          })),
+        },
+      },
+      "GET /api/changes": UPDATES,
       "GET /api/sources/1/changes": CHANGES,
       "GET /api/sources/1/routines": ROUTINES,
       "GET /api/sources/2/routines": {
@@ -282,25 +388,45 @@ async function openAt(path: string, routes: Routes = {}) {
   return fetched;
 }
 
-function host(): HTMLElement {
-  const found = document.querySelector<HTMLElement>(".hp-host");
-  if (found === null) throw new Error("no host shown");
+function matrix(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(".hs-matrix");
+  if (found === null) throw new Error("no matrix");
   return found;
 }
 
-function rosterButton(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>(".hp-h")].find(
-    (b) => b.querySelector("b")?.textContent === name,
+function row(name: string): HTMLElement {
+  const found = [
+    ...matrix().querySelectorAll<HTMLElement>("tr[data-row]"),
+  ].find((tr) => tr.querySelector(".hs-name")?.textContent === name);
+  if (found === undefined) throw new Error(`no row ${name}`);
+  return found;
+}
+
+function names(): string[] {
+  return [...matrix().querySelectorAll("tr[data-row] .hs-name")].map(
+    (a) => a.textContent,
   );
-  if (found === undefined) throw new Error(`no host ${name}`);
+}
+
+function pane(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("aside.pane");
+  if (found === null) throw new Error("no pane");
   return found;
 }
 
-function serviceNames(): string[] {
-  return [...host().querySelectorAll(".hp-svc span")].map((s) => s.textContent);
+function strip(of: HTMLElement): HTMLElement {
+  const found = of.querySelector<HTMLElement>(".cellstrip");
+  if (found === null) throw new Error("no strip");
+  return found;
 }
 
-test("the title says every host is read, and the sentence what is new, silent or gone", async () => {
+async function settled() {
+  await vi.waitFor(() => {
+    expect(names()).toContain("postgres");
+  });
+}
+
+test("the heading says every host is read, and under it how the week has drifted", async () => {
   await openAt("/hosts");
   expect(
     await screen.findByRole("heading", {
@@ -308,7 +434,7 @@ test("the title says every host is read, and the sentence what is new, silent or
       name: "Every host is being read.",
     }),
   ).toBeInTheDocument();
-  const sum = document.querySelector(".hp-sum");
+  const sum = document.querySelector(".hs-lede");
   await vi.waitFor(() => {
     expect(sum).toHaveTextContent(
       "3 hosts and 7 services on 2 networks. 2 services are new this week, 1 is silent and 1 is gone; web-1 was out of reach for 40 minutes on Tuesday.",
@@ -321,164 +447,351 @@ test("the title says every host is read, and the sentence what is new, silent or
   expect(deletedClassesIn()).toEqual([]);
 });
 
-test("the roster notes what is new, silent or gone on each host, and an outage that is over", async () => {
-  await openAt("/hosts");
-  await vi.waitFor(() => {
-    expect(rosterButton("db-1").querySelector(".hp-notes")).toHaveTextContent(
-      "1 new1 silent1 gone",
-    );
-  });
-  expect(
-    within(rosterButton("db-1")).getByText(
-      "Docker, through an agent, 5 services",
-    ),
-  ).toBeInTheDocument();
-  const web = rosterButton("web-1");
-  expect(within(web).getByText("1 new")).toHaveClass("hp-note", "new");
-  expect(within(web).getByText("out of reach on Tuesday")).toBeInTheDocument();
-  expect(within(web).getByText("Quiet, 3 can wait")).toHaveClass("hp-state");
-  expect(rosterButton("files-1").querySelector(".hp-notes")).toBeNull();
-  expect(rosterButton("db-1")).toHaveAttribute("aria-pressed", "true");
-});
-
-test("the chosen host shows its figures, its reach and its services", async () => {
-  await openAt("/hosts");
-  await vi.waitFor(() => {
-    expect(serviceNames()).toHaveLength(5);
-  });
-  const shown = host();
-  expect(
-    within(shown).getByRole("heading", { level: 2, name: "db-1" }),
-  ).toBeInTheDocument();
-  expect(
-    within(shown).getByText(
-      "Docker, through an agent on the Office network. Docker 27.3, kernel 6.12.8.",
-    ),
-  ).toBeInTheDocument();
-  const facts = [...shown.querySelectorAll(".hp-facts > div")].map(
-    (d) => d.textContent,
-  );
-  expect(facts).toEqual([
-    "22:47Last read",
-    "2,446Lines an hour",
-    "5, 1 silentServices",
-    "14 OctoberWatched since",
-  ]);
-  expect(
-    within(shown).getByRole("img", {
-      name: "db-1: In reach all week.",
-    }),
-  ).toBeInTheDocument();
-  expect(shown.querySelector(".hp-tail")).toHaveTextContent(
-    "In reach all week",
-  );
-  expect(
-    [...shown.querySelectorAll(".hp-day")].map((d) => d.textContent),
-  ).toEqual(["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]);
-  // What changed or went silent first, then by open issues and lines.
-  await vi.waitFor(() => {
-    expect(serviceNames()).toEqual([
-      "wal-archiver",
-      "exporter",
-      "runner",
-      "pgadmin",
-      "postgres",
-    ]);
-  });
-  const states = [...shown.querySelectorAll(".hp-st")].map((s) => [
-    s.textContent,
-    s.className,
-  ]);
-  expect(states).toEqual([
-    ["Silent for 6 days", "hp-st silent"],
-    ["New since Monday", "hp-st new"],
-    ["Recreated today", "hp-st new"],
-    ["Gone", "hp-st gone"],
-    ["Logging", "hp-st log"],
-  ]);
-  const postgres = within(shown).getByRole("link", { name: "postgres" });
-  expect(postgres).toHaveAttribute("href", "/logs?stream=1");
-  expect(postgres.closest("td")).toHaveTextContent("postgrespostgres:17.7");
-  expect(
-    within(shown).getByRole("link", { name: "12 open issues of postgres" }),
-  ).toHaveAttribute("href", "/issues?view=table&stream=1");
-  expect(shown.querySelector("tr.hp-gone")).toHaveTextContent("pgadmin");
-  const times = [...shown.querySelectorAll(".hp-last time")].map(
-    (t) => t.textContent,
-  );
-  expect(times).toEqual(["Fri 21:02", "22:46", "22:46", "Tue 16:40", "22:46"]);
-  // The last line's text ships later.
-  expect(
-    within(shown)
-      .getAllByRole("columnheader")
-      .map((c) => c.textContent),
-  ).toEqual([
-    "Service",
-    "State",
-    "Lines an hour",
-    "Open issues",
-    "Last 7 days",
-    "Last line",
-  ]);
-});
-
-test("each service's last seven days are a bar a day, from one read of the host's hours", async () => {
-  // From Friday's midnight to the current hour, 22:00 today: 6 * 24 + 23,
-  // and one more where the hub's hours begin half an hour before midnight.
-  const hours = hoursSince(NOW, 7);
-  const first = NOW - (NOW % H) - (hours - 1) * H;
-  const events = (byDay: number[]) =>
-    Array.from({ length: hours }, (_, i) =>
-      i % 24 === 12 ? (byDay[Math.floor(i / 24)] ?? 0) : 0,
-    );
-  const fetched = await openAt("/hosts", {
-    "GET /api/sources/1/hours": {
+test("the heading names a host that is out of reach, or not being read", async () => {
+  await openAt("/hosts", {
+    "GET /api/sources": {
       body: {
-        first_hour_ms: first,
-        hours,
-        streams: [
-          { id: 1, events: events([5, 6, 5, 6, 7, 7, 9]) },
-          { id: 5, events: events([0, 0, 0, 0, 0, 0, 0]) },
+        sources: [
+          source(1, "db-1", { state: "unreachable", error: "No route." }),
+          source(2, "web-1"),
         ],
       },
     },
   });
-  const postgres = await screen.findByRole("img", {
-    name: "45 lines on 7 days of the last 7",
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "db-1 is out of reach.",
+    }),
+  ).toBeInTheDocument();
+  await settled();
+  expect(within(row("db-1")).getByText("Out of reach")).toHaveClass(
+    "state",
+    "s-serious",
+  );
+  // What a host out of reach runs is not read, whatever it was doing.
+  expect(within(row("postgres")).getByText("Not read")).toBeInTheDocument();
+  expect(row("postgres").querySelector(".hs-num")).toHaveTextContent("");
+});
+
+test("the matrix has a row for each network, host and service, with its state and figures", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(
+    within(matrix())
+      .getAllByRole("columnheader")
+      .map((c) => c.textContent),
+  ).toEqual([
+    "Host and service",
+    "State",
+    "Lines an hour",
+    "Open issues",
+    expect.stringMatching(/^Trouble over the last 24 hours/),
+  ]);
+  expect(
+    [...matrix().querySelectorAll(".hs-network th")].map(
+      (th) => th.textContent,
+    ),
+  ).toEqual(["Office", "Warehouse"]);
+  // A host that needs the owner leads its network.
+  expect(names().filter((n) => n.includes("-1"))).toEqual([
+    "db-1",
+    "web-1",
+    "files-1",
+  ]);
+  const db = row("db-1");
+  expect(within(db).getByText("Needs you")).toHaveClass("state", "s-needs");
+  expect(db).toHaveTextContent("Docker, through an agent, 5 services");
+  expect(db.querySelector(".hs-num")).toHaveTextContent("2,446");
+  expect(
+    within(db).getByRole("link", { name: "13 open issues on db-1" }),
+  ).toHaveAttribute("href", "/issues?source=1");
+  expect(within(row("web-1")).getByText("Quiet, 3 can wait")).toHaveClass(
+    "s-quiet",
+  );
+  expect(row("files-1")).toHaveTextContent("Docker, on the hub, 0 services");
+
+  // What needs the owner first, then what changed or went silent.
+  expect(names().slice(1, 6)).toEqual([
+    "postgres",
+    "wal-archiver",
+    "exporter",
+    "runner",
+    "pgadmin",
+  ]);
+  const states = names()
+    .slice(1, 6)
+    .map((name) => {
+      const cell = row(name).querySelectorAll("td")[1];
+      return [cell?.textContent, cell?.firstElementChild?.className];
+    });
+  expect(states).toEqual([
+    ["Needs you", "state s-needs"],
+    ["Silent for 6 days", "state s-ongoing"],
+    ["New since Monday", "state s-ok"],
+    ["Updated today", "state s-ok"],
+    ["Gone", "state s-aside"],
+  ]);
+  expect(within(row("worker")).getByText("Logging")).toHaveClass("hs-tag");
+  const postgres = row("postgres");
+  expect(postgres).toHaveTextContent("postgres:17.7");
+  expect(postgres.querySelector(".hs-num")).toHaveTextContent("1,480");
+  expect(
+    within(postgres).getByRole("link", {
+      name: "12 open issues of postgres",
+    }),
+  ).toHaveAttribute("href", "/issues?stream=1");
+  expect(row("pgadmin")).toHaveClass("hs-gone");
+  expect(
+    within(row("postgres")).getByRole("link", { name: "postgres" }),
+  ).toHaveAttribute("href", "/hosts/1/services/1");
+});
+
+test("a row's strip shades its trouble, in amber where it needed the owner, and a cell says what was in it", async () => {
+  await openAt("/hosts");
+  await settled();
+  const cells = await vi.waitFor(() => {
+    const found = [...strip(row("postgres")).children];
+    expect(found[23]).toHaveClass("a3");
+    return found;
+  });
+  expect(cells).toHaveLength(24);
+  expect(cells[21]).toHaveClass("v3");
+  expect(cells[22]).toHaveClass("v3");
+  expect(cells[20]?.className).toBe("");
+  expect(cells[23]).toHaveAttribute("href", "/issues?stream=1");
+  expect(cells[23]).toHaveAttribute(
+    "data-tip",
+    "22:00. Database refuses connections",
+  );
+  expect(strip(row("postgres"))).toHaveAccessibleName(
+    "postgres: Trouble in 3 of the last 24 hours, needs you.",
+  );
+  // The host's own strip is the highest of its services', with their updates.
+  const host = [...strip(row("db-1")).children];
+  expect(host[23]).toHaveClass("a3");
+  expect(host[23]).toHaveAttribute("href", "/issues?source=1");
+  expect(host[21]).toHaveClass("chg");
+  expect(host[21]).toHaveAttribute(
+    "data-tip",
+    "20:00. runner updated 1 to 2. Database refuses connections",
+  );
+  expect(strip(row("runner")).children[21]).toHaveClass("chg");
+  // At its usual rate, a known problem stays faint.
+  expect(strip(row("app")).children[18]).toHaveClass("v1");
+  expect(strip(row("worker"))).toHaveAccessibleName(
+    "worker: No trouble in the last 24 hours.",
+  );
+});
+
+test("the period is kept in the query: 7 days are a cell for six hours, with outages and maintenance", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(screen.getByRole("button", { name: "24 hours" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  expect(window.location.search).toBe("?period=7d");
+  const cells = await vi.waitFor(() => {
+    const found = [...strip(row("web-1")).children];
+    expect(found).toHaveLength(28);
+    return found;
   });
   expect(
-    [...postgres.querySelectorAll<HTMLElement>("i")].map((i) => i.style.height),
-  ).toEqual(["10px", "12px", "10px", "12px", "14px", "14px", "18px"]);
-  const quiet = screen.getAllByRole("img", {
-    name: "No lines in the last 7 days",
+    [...matrix().querySelectorAll(".hs-ax span")].map((s) => s.textContent),
+  ).toEqual(["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]);
+  expect(cells[17]).toHaveClass("down");
+  expect(cells[17]).toHaveAttribute(
+    "data-tip",
+    "Tue 06:00 to 12:00. Out of reach for 40 minutes",
+  );
+  expect(cells[20]).toHaveClass("maint");
+  // A row keeps the period in its address, and 24 hours is the plain one.
+  expect(
+    within(row("web-1")).getByRole("link", { name: "web-1" }),
+  ).toHaveAttribute("href", "/hosts/2?period=7d");
+  fireEvent.click(screen.getByRole("button", { name: "24 hours" }));
+  expect(window.location.search).toBe("");
+});
+
+test("30 days name the one to watch, with how the others have gone, and show trouble only", async () => {
+  await openAt("/hosts?period=30d&measure=volume");
+  await settled();
+  const lead = await screen.findByRole("region", { name: "Where it hurts" });
+  expect(lead.querySelector(".hs-lead")).toHaveTextContent(
+    "postgres on db-1 is the one to watch. It had trouble on 1 of the last 7 days.",
+  );
+  expect([...lead.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "postgres on db-1Needs you",
+    "app on web-1New this week",
+  ]);
+  expect(
+    within(lead).getByRole("link", { name: "app on web-1" }),
+  ).toHaveAttribute("href", "/hosts/2/services/11?period=30d&measure=volume");
+  expect(lead).toHaveTextContent(
+    "5 other services had no trouble in the last 30 days.",
+  );
+  expect(strip(row("postgres")).children).toHaveLength(30);
+  expect(strip(row("postgres")).children[29]).toHaveClass("a3");
+  // No lines are kept that far back, so the switch says so and stays off.
+  expect(screen.getByRole("button", { name: "Volume" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Trouble" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    screen.getByText(
+      "Lines are kept by the hour for 7 days, so 30 days show trouble only.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("the trouble is asked no further back than the period shown", async () => {
+  const fetched = await openAt("/hosts");
+  await settled();
+  const asked = () =>
+    fetched.to("GET /api/issues/trouble").map((c) => c.path.split("=")[1]);
+  expect(asked()).toEqual(["24"]);
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  await vi.waitFor(() => {
+    expect(asked()).toHaveLength(2);
   });
-  expect(quiet.length).toBeGreaterThan(0);
-  expect(quiet[0]?.querySelector("i")?.className).toBe("z");
+  // From the page's midnight 29 days back to the current hour.
+  expect(Number(asked()[1])).toBeGreaterThan(29 * 24);
+  expect(Number(asked()[1])).toBeLessThanOrEqual(HOURS);
+});
+
+test("the day's trouble says nothing of the 30 days while they are being read", async () => {
+  const day = {
+    body: {
+      ...TROUBLE.body,
+      first_hour_ms: HOUR - 23 * H,
+      hours: 24,
+      issues: [],
+    },
+  };
+  await openAt("/hosts", {
+    "GET /api/issues/trouble": (call) =>
+      call.path.endsWith("=24") ? day : { hang: true },
+  });
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  expect(
+    await screen.findByText("Reading the last 30 days."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Where it hurts" })).toBeNull();
+});
+
+test("a host the hub says needs the owner says so, whatever the trouble read holds", async () => {
+  await openAt("/hosts", {
+    "GET /api/issues/trouble": { body: { ...TROUBLE.body, issues: [] } },
+    "GET /api/sources/lanes": {
+      body: {
+        first_hour_ms: HOUR,
+        hours: 1,
+        lanes: [
+          {
+            source_id: 2,
+            events: [0],
+            marks: [null],
+            need: { reason: "new", title: "disk nearly full", stream: "app" },
+            can_wait: 0,
+          },
+        ],
+      },
+    },
+  });
+  await settled();
+  expect(await within(row("web-1")).findByText("Needs you")).toHaveClass(
+    "s-needs",
+  );
+  expect(within(row("db-1")).getByText("Quiet")).toHaveClass("s-quiet");
+});
+
+test("the lead is left out of the shorter periods, and says so when nothing had trouble", async () => {
+  await openAt("/hosts", {
+    "GET /api/issues/trouble": {
+      body: { ...TROUBLE.body, issues: [], services: 7 },
+    },
+  });
+  await settled();
+  expect(screen.queryByRole("region", { name: "Where it hurts" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  const lead = await screen.findByRole("region", { name: "Where it hurts" });
+  expect(lead).toHaveTextContent(
+    "Nothing had trouble of its own in the last 30 days.",
+  );
+  expect(lead).toHaveTextContent(
+    "7 other services had no trouble in the last 30 days.",
+  );
+});
+
+test("volume shades the lines read, from one read of each host's hours", async () => {
+  const fetched = await openAt("/hosts", {
+    "GET /api/sources/1/hours": hoursOf({
+      1: (i) => (i === 23 ? 1000 : 10),
+      5: () => 0,
+    }),
+    "GET /api/sources/2/hours": hoursOf({ 11: () => 5, 12: () => 5 }),
+    "GET /api/sources/3/hours": { status: 500, body: { detail: "Busy." } },
+  });
+  await settled();
+  expect(fetched.calls.some((c) => c.path.includes("/hours"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Volume" }));
+  expect(window.location.search).toBe("?measure=volume");
+  await vi.waitFor(() => {
+    expect(strip(row("postgres"))).toHaveAccessibleName(
+      "postgres: 1,230 lines read in the last 24 hours.",
+    );
+  });
+  const cells = [...strip(row("postgres")).children];
+  expect(cells[23]).toHaveClass("v5");
+  expect(cells[22]).toHaveClass("v1");
+  expect(cells[23]).toHaveAttribute("data-tip", "22:00. 1,000 lines");
+  expect(cells[23]).not.toHaveAttribute("href");
+  expect(strip(row("db-1"))).toHaveAccessibleName(
+    "db-1: 1,230 lines read in the last 24 hours.",
+  );
+  expect(strip(row("runner"))).toHaveAccessibleName(
+    "runner: No lines read in the last 24 hours.",
+  );
+  expect(strip(row("files-1"))).toHaveAccessibleName(
+    "files-1: The lines read in the last 24 hours are not known.",
+  );
+  expect(
+    within(matrix()).getAllByRole("columnheader").at(-1),
+  ).toHaveTextContent(/^Lines read over the last 24 hours/);
   expect(
     fetched.calls
       .filter((c) => c.path.startsWith("/api/sources/1/hours"))
       .map((c) => c.path),
-  ).toEqual([`/api/sources/1/hours?hours=${String(hours)}`]);
+  ).toEqual(["/api/sources/1/hours?hours=24"]);
+  // A week of them is asked from the page's midnight six days back.
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  await vi.waitFor(() => {
+    expect(
+      fetched.calls.filter((c) => c.path.startsWith("/api/sources/1/hours")),
+    ).toHaveLength(2);
+  });
+  expect(window.location.search).toBe("?measure=volume&period=7d");
 });
 
-test("the services can be narrowed to those that changed or went silent, and sorted", async () => {
+test("the services are sorted within their host, and narrowed to those that changed or went silent", async () => {
   await openAt("/hosts");
-  await vi.waitFor(() => {
-    expect(serviceNames()).toHaveLength(5);
-  });
-  const all = screen.getByRole("button", { name: "All 5" });
-  const looked = await screen.findByRole("button", {
-    name: "Changed or silent 4",
-  });
+  await settled();
+  const own = () => names().slice(1, names().indexOf("web-1"));
+  const all = screen.getByRole("button", { name: "All 7" });
+  const looked = screen.getByRole("button", { name: "Changed or silent 5" });
   expect(all).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(looked);
-  expect(looked).toHaveAttribute("aria-pressed", "true");
-  expect(serviceNames()).not.toContain("postgres");
+  expect(own()).toEqual(["wal-archiver", "exporter", "runner", "pgadmin"]);
+  expect(names()).not.toContain("worker");
   fireEvent.click(all);
-  const byName = screen.getByRole("button", { name: "Service" });
+  const byName = screen.getByRole("button", { name: "Host and service" });
   fireEvent.click(byName);
   expect(byName.closest("th")).toHaveAttribute("aria-sort", "ascending");
-  expect(serviceNames()).toEqual([
+  expect(own()).toEqual([
     "exporter",
     "pgadmin",
     "postgres",
@@ -487,17 +800,241 @@ test("the services can be narrowed to those that changed or went silent, and sor
   ]);
   fireEvent.click(byName);
   expect(byName.closest("th")).toHaveAttribute("aria-sort", "descending");
+  expect(own()[0]).toBe("wal-archiver");
   const byRate = screen.getByRole("button", { name: "Lines an hour" });
   fireEvent.click(byRate);
   expect(byRate.closest("th")).toHaveAttribute("aria-sort", "descending");
   expect(byName.closest("th")).not.toHaveAttribute("aria-sort");
-  expect(serviceNames()[0]).toBe("postgres");
+  expect(own().slice(0, 2)).toEqual(["postgres", "exporter"]);
+  fireEvent.click(screen.getByRole("button", { name: "Open issues" }));
+  expect(own().slice(0, 2)).toEqual(["postgres", "wal-archiver"]);
+  fireEvent.click(screen.getByRole("button", { name: "State" }));
+  expect(own()[0]).toBe("postgres");
+  // The hosts keep their order whatever the services' is.
+  expect(names().filter((n) => n.includes("-1"))).toEqual([
+    "db-1",
+    "web-1",
+    "files-1",
+  ]);
+});
+
+test("a host's services fold away, and with many hosts they start folded", async () => {
+  await openAt("/hosts");
+  await settled();
+  const fold = within(row("db-1")).getByRole("button", {
+    name: "The services of db-1",
+  });
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(fold);
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(names()).not.toContain("postgres");
+  expect(names()).toContain("worker");
+  fireEvent.click(fold);
+  expect(names()).toContain("postgres");
+  // A host with nothing under it has nothing to fold.
+  expect(within(row("files-1")).queryByRole("button")).toBeNull();
+});
+
+test("with more hosts than fit a screen, the services start folded", async () => {
+  const many = Array.from({ length: 9 }, (_, i) => i + 1);
+  await openAt("/hosts", {
+    "GET /api/sources": {
+      body: { sources: many.map((id) => source(id, `host-${String(id)}`)) },
+    },
+    "GET /api/dashboard": {
+      body: {
+        sources: many.map((id) =>
+          view(id, `host-${String(id)}`, [
+            stream(id * 10, `app-${String(id)}`),
+          ]),
+        ),
+      },
+    },
+  });
+  const fold = await screen.findByRole("button", {
+    name: "The services of host-3",
+  });
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(names()).toHaveLength(9);
+  fireEvent.click(fold);
+  expect(names()).toContain("app-3");
+  expect(names()).toHaveLength(10);
+});
+
+test("J and K move through the rows, and a row opens its pane", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(pane()).toHaveTextContent("Choose a host or a service");
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(window.location.pathname).toBe("/hosts/1");
+  expect(row("db-1")).toHaveClass("hs-sel");
+  expect(within(row("db-1")).getByRole("link", { name: "db-1" })).toHaveFocus();
+  expect(
+    await within(pane()).findByRole("heading", { level: 2, name: "db-1" }),
+  ).toBeInTheDocument();
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(window.location.pathname).toBe("/hosts/1/services/1");
+  expect(row("postgres")).toHaveClass("hs-sel");
+  expect(
+    within(row("postgres")).getByRole("link", { name: "postgres" }),
+  ).toHaveAttribute("aria-current", "true");
+  fireEvent.keyDown(document.body, { key: "K" });
+  fireEvent.keyDown(document.body, { key: "k" });
+  expect(window.location.pathname).toBe("/hosts/1");
+  // Not with a modifier, nor while typing.
+  fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+  expect(window.location.pathname).toBe("/hosts/1");
+  // A click on a row opens it too, and the pane closes with its button.
+  fireEvent.click(row("worker").querySelectorAll("td")[1] as HTMLElement);
+  expect(window.location.pathname).toBe("/hosts/2/services/12");
+  fireEvent.click(within(pane()).getByRole("button", { name: /^Close/ }));
+  expect(window.location.pathname).toBe("/hosts");
+  expect(pane()).toHaveTextContent("Choose a host or a service");
+  // The keyboard is back on the row the pane was opened from.
+  expect(
+    within(row("worker")).getByRole("link", { name: "worker" }),
+  ).toHaveFocus();
+});
+
+test("Enter on a row's name takes the keyboard into its pane, and Escape hands it back", async () => {
+  await openAt("/hosts");
+  await settled();
+  const name = within(row("web-1")).getByRole("link", { name: "web-1" });
+  name.focus();
+  // As the browser sends Enter on a link: a click with no pointer behind it.
+  fireEvent.click(name, { detail: 0 });
+  await vi.waitFor(() => {
+    expect(pane()).toHaveAccessibleName("The chosen host");
+    expect(pane()).toHaveFocus();
+  });
+  fireEvent.keyDown(pane(), { key: "Escape" });
+  expect(window.location.pathname).toBe("/hosts");
+  expect(
+    within(row("web-1")).getByRole("link", { name: "web-1" }),
+  ).toHaveFocus();
+  // A pointer's click leaves the keyboard where it was.
+  fireEvent.click(name, { detail: 1 });
+  await vi.waitFor(() => {
+    expect(pane()).toHaveAccessibleName("The chosen host");
+  });
+  expect(pane()).not.toHaveFocus();
+});
+
+test("the keys stay off when the owner turned them off, and an unknown host opens nothing", async () => {
+  window.localStorage.setItem(KEYS, "off");
+  await openAt("/hosts/99");
+  await settled();
+  expect(pane()).toHaveTextContent("Choose a host or a service");
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(window.location.pathname).toBe("/hosts/99");
+});
+
+test("a host's pane shows its state, where it is, its reach, its trouble and its facts", async () => {
+  await openAt("/hosts/2?period=7d");
+  const shown = await vi.waitFor(() => {
+    const found = pane();
+    expect(found).toHaveAccessibleName("The chosen host");
+    return found;
+  });
+  expect(
+    within(shown).getByRole("heading", { level: 2, name: "web-1" }),
+  ).toBeInTheDocument();
+  expect(
+    await within(shown).findByText(
+      "Docker, through an agent on the Office network. Docker 27.3, kernel 6.12.8.",
+    ),
+  ).toBeInTheDocument();
+  expect(shown.querySelector("header .state")).toHaveTextContent(
+    "Quiet, 3 can wait",
+  );
+  const reach = await within(shown).findByRole("img", {
+    name: "web-1: Out of reach for 40 minutes on Tuesday, with maintenance.",
+  });
+  expect(reach.children).toHaveLength(28);
+  expect(reach.children[17]).toHaveClass("down");
+  expect(reach.children[20]).toHaveClass("maint");
+  expect(reach.children[16]).toHaveClass("v3");
+  expect(
+    within(shown).getByText("Out of reach for 40 minutes on Tuesday."),
+  ).toBeInTheDocument();
+  // Its trouble is of the last 24 hours, whatever the matrix shows.
+  const trouble = await within(shown).findByRole("group", {
+    name: "Trouble in 1 of the last 24 hours.",
+  });
+  expect(trouble.children).toHaveLength(24);
+  expect(trouble.children[18]).toHaveAttribute("href", "/issues?source=2");
+  const facts = [...shown.querySelectorAll(".hs-kv")][0];
+  expect(
+    [...(facts?.querySelectorAll("dt") ?? [])].map((dt) => [
+      dt.textContent,
+      dt.nextElementSibling?.textContent,
+    ]),
+  ).toEqual([
+    ["Last read", "22:47"],
+    ["Lines an hour", "904"],
+    ["Services", "2"],
+    ["Watched since", "14 October"],
+    ["Learning", "Finished"],
+  ]);
+  expect(
+    await within(shown).findByText("Nothing changed in what it runs."),
+  ).toBeInTheDocument();
+  expect(
+    await within(shown).findByText(/^None yet\. A job that logs on a schedule/),
+  ).toBeInTheDocument();
+  expect(deletedClassesIn()).toEqual([]);
+  // Escape closes it, and the period stays.
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(window.location.pathname + window.location.search).toBe(
+    "/hosts?period=7d",
+  );
+});
+
+test("a host that is learning, or out of reach, says so with since or until when", async () => {
+  await openAt("/hosts/1", {
+    "GET /api/sources": {
+      body: {
+        sources: [
+          source(1, "db-1", { state: "unreachable", error: "No route." }),
+          source(2, "web-1", { learning_until_ms: at(3, 23, 30) }),
+        ],
+      },
+    },
+    "GET /api/sources/reach": {
+      body: {
+        from_ms: at(27, 0),
+        now_ms: NOW,
+        hosts: [
+          {
+            source_id: 1,
+            outages: [{ start_ms: at(3, 21, 40), end_ms: null }],
+            maintenance: [],
+          },
+          { source_id: 2, outages: [], maintenance: [] },
+        ],
+      },
+    },
+  });
+  expect(
+    await within(pane()).findByText("Out of reach since 21:40"),
+  ).toHaveClass("state", "s-serious");
+  expect(within(pane()).getByText("No route.")).toHaveClass("hs-error", "down");
+  expect(within(pane()).getByText("Out of reach now.")).toBeInTheDocument();
+  fireEvent.click(within(row("web-1")).getByRole("link", { name: "web-1" }));
+  expect(
+    await within(pane()).findByText("Learning until 23:30"),
+  ).toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(
+      [...pane().querySelectorAll(".hs-kv dd")].map((dd) => dd.textContent),
+    ).toContain("Until 23:30");
+  });
 });
 
 test("what changed on the host is listed, newest first, in words", async () => {
-  await openAt("/hosts");
+  await openAt("/hosts/1");
   const items = await vi.waitFor(() => {
-    const found = [...host().querySelectorAll(".hp-changes li")];
+    const found = [...pane().querySelectorAll(".hs-hist li")];
     expect(found).toHaveLength(2);
     return found;
   });
@@ -507,102 +1044,53 @@ test("what changed on the host is listed, newest first, in words", async () => {
   ]);
 });
 
-test("a host is chosen by its address, and the keys move between hosts", async () => {
-  await openAt("/hosts/2");
-  await vi.waitFor(() => {
-    expect(rosterButton("web-1")).toHaveAttribute("aria-pressed", "true");
-  });
-  const shown = host();
+test("a host whose changes and routines cannot be read says so", async () => {
+  await openAt("/hosts/3");
   expect(
-    within(shown).getByRole("img", {
-      name: "web-1: Out of reach for 40 minutes on Tuesday, with maintenance.",
-    }),
+    await within(pane()).findByText("What changed could not be read."),
   ).toBeInTheDocument();
   expect(
-    await within(shown).findByText("Nothing changed in what it runs."),
+    await within(pane()).findByText("The routines could not be read."),
   ).toBeInTheDocument();
-  fireEvent.keyDown(document.body, { key: "j" });
-  expect(window.location.pathname).toBe("/hosts/3");
-  expect(rosterButton("files-1")).toHaveFocus();
-  expect(
-    await within(host()).findByText("What changed could not be read."),
-  ).toBeInTheDocument();
-  expect(within(host()).getByText("No services yet.")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^All/ })).toBeNull();
-  fireEvent.keyDown(document.body, { key: "k" });
-  fireEvent.keyDown(document.body, { key: "k" });
-  fireEvent.keyDown(document.body, { key: "k" });
-  expect(window.location.pathname).toBe("/hosts/1");
-  // Not while typing, nor with a modifier.
-  fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
-  expect(window.location.pathname).toBe("/hosts/1");
-});
-
-test("the keys stay off when the owner turned them off, and an unknown host shows the first", async () => {
-  window.localStorage.setItem(KEYS, "off");
-  await openAt("/hosts/99");
-  await vi.waitFor(() => {
-    expect(rosterButton("db-1")).toHaveAttribute("aria-pressed", "true");
-  });
-  fireEvent.keyDown(document.body, { key: "j" });
-  expect(window.location.pathname).toBe("/hosts/99");
-});
-
-test("a hub with no hosts says so and offers to add one", async () => {
-  await openAt("/hosts", {
-    "GET /api/sources": { body: { sources: [] } },
-    "GET /api/dashboard": { body: { sources: [] } },
-  });
-  expect(
-    await screen.findByRole("heading", { level: 1, name: "No hosts yet." }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText("No hosts yet. Add one to start watching its logs."),
-  ).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Add a host" })).toHaveLength(2);
-});
-
-test("the page keeps to the window on a phone: the table scrolls inside its box", () => {
-  const plain = css.replace(/\s+/g, " ");
-  expect(plain).toMatch(/\.hp-tablewrap \{ overflow-x: auto; \}/);
-  expect(plain).toMatch(
-    /@media \(max-width: 1180px\) \{ \.hp-split \{ grid-template-columns: minmax\(0, 1fr\); \}/,
-  );
 });
 
 test("the routines it has learned are listed with their dots, then those offered", async () => {
-  await openAt("/hosts");
+  await openAt("/hosts/1");
   const items = await vi.waitFor(() => {
-    const found = [...host().querySelectorAll(".hp-routines li")];
+    const found = [...pane().querySelectorAll(".hs-routines li")];
     expect(found).toHaveLength(2);
     return found;
   });
   expect(items.map((li) => li.textContent)).toEqual([
     "Vacuum, every night at 03:30Ran 7 of the last 7 nights",
-    "Backup, every evening at about 19:10Offered on the Tuning page",
+    "Backup, every evening at about 19:10Offered in Tuning, not yet accepted",
   ]);
-  expect(
-    within(host()).getByRole("img", { name: "Ran on 7 of the last 7 days" }),
-  ).toBeInTheDocument();
+  const dots = within(pane()).getByRole("img", {
+    name: "Ran on 7 of the last 7 days",
+  });
+  expect([...dots.children].map((i) => i.className)).toEqual(
+    Array.from({ length: 7 }, () => "ok"),
+  );
+  expect(within(pane()).getByText("Fri to Thu")).toBeInTheDocument();
 });
 
 test("a routine is renamed, told at once of a miss, and forgotten", async () => {
-  const fetched = await openAt("/hosts", {
+  const fetched = await openAt("/hosts/1", {
     "PATCH /api/routines/7": { status: 204 },
     "DELETE /api/routines/7": { status: 204 },
   });
   fireEvent.click(
-    await within(host()).findByRole("button", {
+    await within(pane()).findByRole("button", {
       name: "Vacuum, every night at 03:30",
     }),
   );
-  fireEvent.input(within(host()).getByLabelText("Name"), {
+  fireEvent.input(within(pane()).getByLabelText("Name"), {
     target: { value: "Nightly vacuum" },
   });
-  fireEvent.change(within(host()).getByLabelText("When a run does not come"), {
+  fireEvent.change(within(pane()).getByLabelText("When a run does not come"), {
     target: { value: "alert" },
   });
-  fireEvent.click(within(host()).getByRole("button", { name: "Save" }));
+  fireEvent.click(within(pane()).getByRole("button", { name: "Save" }));
   await vi.waitFor(() => {
     expect(fetched.calls.find((c) => c.method === "PATCH")?.body).toEqual({
       name: "Nightly vacuum",
@@ -610,17 +1098,17 @@ test("a routine is renamed, told at once of a miss, and forgotten", async () => 
     });
   });
   fireEvent.click(
-    await within(host()).findByRole("button", {
+    await within(pane()).findByRole("button", {
       name: "Vacuum, every night at 03:30",
     }),
   );
   fireEvent.click(
-    within(host()).getByRole("button", { name: "Forget this routine" }),
+    within(pane()).getByRole("button", { name: "Forget this routine" }),
   );
   // It leaves the list at once, and is forgotten once its Undo has gone.
   await vi.waitFor(() => {
     expect(
-      within(host()).queryByRole("button", {
+      within(pane()).queryByRole("button", {
         name: "Vacuum, every night at 03:30",
       }),
     ).toBeNull();
@@ -634,20 +1122,20 @@ test("a routine is renamed, told at once of a miss, and forgotten", async () => 
 });
 
 test("forgetting a routine is undone from its toast, and nothing is deleted", async () => {
-  const fetched = await openAt("/hosts", {
+  const fetched = await openAt("/hosts/1", {
     "DELETE /api/routines/7": { status: 204 },
   });
   fireEvent.click(
-    await within(host()).findByRole("button", {
+    await within(pane()).findByRole("button", {
       name: "Vacuum, every night at 03:30",
     }),
   );
   fireEvent.click(
-    within(host()).getByRole("button", { name: "Forget this routine" }),
+    within(pane()).getByRole("button", { name: "Forget this routine" }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect(
-    await within(host()).findByRole("button", {
+    await within(pane()).findByRole("button", {
       name: "Vacuum, every night at 03:30",
     }),
   ).toBeInTheDocument();
@@ -655,15 +1143,426 @@ test("forgetting a routine is undone from its toast, and nothing is deleted", as
   expect(fetched.calls.some((c) => c.method === "DELETE")).toBe(false);
 });
 
-test("a host without routines says so, and one whose routines fail says that", async () => {
-  await openAt("/hosts/2");
+const TOLD: Routes = {
+  "GET /api/issues/table": {
+    body: {
+      issues: [
+        {
+          id: 41,
+          title: "issue 41",
+          topic: "Database refuses connections",
+          hard_rule: false,
+          first_seen_ms: at(3, 20, 30),
+          bucket: "needs",
+        },
+        {
+          id: 40,
+          title: "checkpoint took long",
+          topic: null,
+          hard_rule: false,
+          first_seen_ms: at(30, 9, 5),
+          bucket: "live",
+        },
+      ],
+      total: 12,
+      offset: 0,
+      groups: [],
+      now_ms: NOW,
+    },
+  },
+  "GET /api/facts": {
+    body: {
+      facts: [
+        {
+          id: 1,
+          scope: "stream",
+          source_id: 1,
+          stream_id: 1,
+          text: "postgres is restarted every Sunday at 03:00.",
+        },
+        {
+          id: 2,
+          scope: "source",
+          source_id: 1,
+          stream_id: null,
+          text: "db-1 is the primary.",
+        },
+        {
+          id: 3,
+          scope: "stream",
+          source_id: 1,
+          stream_id: 2,
+          text: "Another's.",
+        },
+        {
+          id: 4,
+          scope: "hub",
+          source_id: null,
+          stream_id: null,
+          text: "The hub's.",
+        },
+      ],
+    },
+  },
+  "GET /api/ignore-rules": {
+    body: {
+      rules: [
+        {
+          id: 5,
+          kind: "regex",
+          value: "checkpoint complete",
+          stream: { id: 1, name: "postgres" },
+          note: null,
+        },
+        { id: 6, kind: "regex", value: "elsewhere", stream: null, note: null },
+      ],
+    },
+  },
+  "GET /api/quiet-hours": {
+    body: {
+      zone: "UTC",
+      quiet_hours: [
+        {
+          id: 8,
+          scope: "stream",
+          source_id: 1,
+          stream_id: 1,
+          weekdays: 0b0011111,
+          start_minute: 22 * 60,
+          minutes: 8 * 60,
+        },
+      ],
+    },
+  },
+  "GET /api/sources/1/hours": hoursOf({
+    1: (i) => (i === 23 ? 1000 : 10),
+    5: (i) => (i === 21 ? 40 : 0),
+  }),
+  "GET /api/sources/1/routines": {
+    body: {
+      ...ROUTINES.body,
+      routines: ROUTINES.body.routines.map((r) => ({
+        ...r,
+        stream: { id: 1, name: "postgres" },
+      })),
+    },
+  },
+};
+
+test("a service's pane shows its state, what runs, its lines, its trouble and its open issues", async () => {
+  await openAt("/hosts/1/services/1", TOLD);
+  const shown = await vi.waitFor(() => {
+    const found = pane();
+    expect(found).toHaveAccessibleName("The chosen service");
+    return found;
+  });
   expect(
-    await within(host()).findByText(
-      /^None yet\. A job that logs on a schedule/,
+    within(shown).getByRole("heading", { level: 2, name: "postgres" }),
+  ).toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(shown.querySelector("header .state")).toHaveTextContent("Needs you");
+  });
+  const sub = shown.querySelector(".hs-sub");
+  expect(sub).toHaveTextContent("On db-1. postgres:17.7");
+  expect(within(shown).getByRole("link", { name: "db-1" })).toHaveAttribute(
+    "href",
+    "/hosts/1",
+  );
+  expect(
+    within(shown).getByRole("link", { name: "Read its logs" }),
+  ).toHaveAttribute("href", "/logs?stream=1");
+  const bars = await within(shown).findByRole("img", {
+    name: "1,230 lines read in the last 24 hours",
+  });
+  expect(bars.querySelectorAll("rect")).toHaveLength(24);
+  expect(
+    within(shown).getByText("About 1,480 an hour. Last line at 22:46."),
+  ).toBeInTheDocument();
+  const trouble = within(shown).getByRole("group", {
+    name: "Trouble in 3 of the last 24 hours, needs you.",
+  });
+  expect(trouble.children[23]).toHaveClass("a3");
+  const issues = await vi.waitFor(() => {
+    const found = [...shown.querySelectorAll(".hs-issues li")];
+    expect(found).toHaveLength(2);
+    return found;
+  });
+  expect(issues.map((li) => li.textContent)).toEqual([
+    "Database refuses connectionsSince 20:30Needs you",
+    "checkpoint took longSince 30 Nov 09:05Ongoing",
+  ]);
+  expect(
+    within(shown).getByRole("link", { name: "Database refuses connections" }),
+  ).toHaveAttribute("href", "/issues/41");
+  expect(
+    within(shown).getByRole("link", { name: "All 12 in Issues" }),
+  ).toHaveAttribute("href", "/issues?stream=1");
+  expect(deletedClassesIn()).toEqual([]);
+  expect(selectsOutOfSystem()).toEqual([]);
+});
+
+test("a service's pane shows its routine and what Panoptes has been told about it", async () => {
+  await openAt("/hosts/1/services/1", TOLD);
+  const shown = pane();
+  expect(
+    await within(shown).findByText("Vacuum, every night at 03:30."),
+  ).toBeInTheDocument();
+  expect(
+    within(shown).getByRole("link", { name: "Change what a missed run does" }),
+  ).toHaveAttribute("href", "/hosts/1");
+  const told = await vi.waitFor(() => {
+    const found = [...shown.querySelectorAll(".hs-told li")];
+    expect(found).toHaveLength(4);
+    return found;
+  });
+  expect(
+    told.map((li) => [
+      li.querySelector("span")?.textContent,
+      li.querySelector("a")?.textContent,
+      li.querySelector("a")?.getAttribute("href"),
+    ]),
+  ).toEqual([
+    ["postgres is restarted every Sunday at 03:00.", "Fact", "/tuning/facts"],
+    ["db-1 is the primary. (all of db-1)", "Fact", "/tuning/facts"],
+    [
+      "Lines matching checkpoint complete are ignored",
+      "Ignore rule",
+      "/tuning/rules",
+    ],
+    [
+      "Mondays, Tuesdays, Wednesdays, Thursdays and Fridays 22:00 to 06:00",
+      "Quiet hours",
+      "/tuning/quiet-hours",
+    ],
+  ]);
+});
+
+test("a service nothing was said about says so, and one without a routine has no such section", async () => {
+  await openAt("/hosts/2/services/12", {
+    "GET /api/issues/table": {
+      body: { issues: [], total: 0, offset: 0, groups: [], now_ms: NOW },
+    },
+    "GET /api/ignore-rules": { body: { rules: [] } },
+  });
+  const shown = pane();
+  expect(
+    await within(shown).findByText(
+      /^No facts, ignore rules or quiet hours name this service\./,
     ),
   ).toBeInTheDocument();
-  fireEvent.keyDown(document.body, { key: "j" });
   expect(
-    await within(host()).findByText("The routines could not be read."),
+    within(shown).getByRole("link", { name: "Add a fact" }),
+  ).toHaveAttribute("href", "/tuning/facts");
+  expect(await within(shown).findByText("None.")).toBeInTheDocument();
+  expect(within(shown).queryByText("Its routine")).toBeNull();
+  expect(shown.querySelector("header .hs-tag")).toHaveTextContent("Logging");
+  expect(
+    await within(shown).findByText("Its lines by the hour could not be read."),
   ).toBeInTheDocument();
+});
+
+test("an update is marked on the service's lines, with its time", async () => {
+  await openAt("/hosts/1/services/5", TOLD);
+  const bars = await within(pane()).findByRole("img", {
+    name: "40 lines read in the last 24 hours. runner updated 1 to 2, 20:14",
+  });
+  expect(bars.querySelector(".mk-text")).toHaveTextContent(
+    "runner updated 1 to 2, 20:14",
+  );
+  expect(pane().querySelector("header .state")).toHaveTextContent(
+    "Updated today",
+  );
+});
+
+test("the severity of everything on a service is chosen in its pane, with where the choice came from", async () => {
+  const fetched = await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "GET /api/dashboard": {
+      body: {
+        sources: [
+          view(1, "db-1", [
+            stream(1, "postgres", { pin: "digest", pin_origin: "suggestion" }),
+          ]),
+        ],
+      },
+    },
+    "POST /api/streams/1/pin": { body: { id: 1, pin: "alert" } },
+  });
+  const select = await within(pane()).findByLabelText(
+    "Severity for everything on postgres",
+  );
+  expect(select).toHaveValue("digest");
+  expect(
+    within(pane()).getByText(/^Set from a suggestion you accepted\./),
+  ).toBeInTheDocument();
+  expect(
+    within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["As assessed", "Always alert", "Digest only", "Noise"]);
+  fireEvent.change(select, { target: { value: "alert" } });
+  await vi.waitFor(() => {
+    expect(fetched.to("POST /api/streams/1/pin")[0]?.body).toEqual({
+      pin: "alert",
+    });
+  });
+  expect(
+    await screen.findByText("Everything on postgres is now always alert."),
+  ).toBeInTheDocument();
+  expect(within(pane()).getByText(/^Set by you\./)).toBeInTheDocument();
+  fireEvent.change(select, { target: { value: "" } });
+  await vi.waitFor(() => {
+    expect(fetched.to("POST /api/streams/1/pin")[1]?.body).toEqual({
+      pin: null,
+    });
+  });
+  expect(
+    await within(pane()).findByText(/^Each issue is assessed on its own\./),
+  ).toBeInTheDocument();
+});
+
+test("a refused severity keeps the one it had and shows why", async () => {
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "POST /api/streams/1/pin": {
+      status: 404,
+      body: { detail: "No such stream." },
+    },
+  });
+  const select = await within(pane()).findByLabelText(
+    "Severity for everything on postgres",
+  );
+  fireEvent.change(select, { target: { value: "ignore" } });
+  expect(
+    await within(pane()).findByText("No such stream."),
+  ).toBeInTheDocument();
+  expect(select).toHaveValue("");
+});
+
+test("a hub with no hosts says so and offers to add one", async () => {
+  await openAt("/hosts", {
+    "GET /api/sources": { body: { sources: [] } },
+    "GET /api/dashboard": { body: { sources: [] } },
+  });
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "No hosts yet." }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("No hosts yet. Add one to start watching its logs."),
+  ).toBeInTheDocument();
+  expect(document.querySelector(".hs-matrix")).toBeNull();
+  const offers = screen.getAllByRole("button", { name: "Add a host" });
+  expect(offers).toHaveLength(2);
+  fireEvent.click(offers[1] as HTMLElement);
+  expect(pane()).toHaveAccessibleName("Add a host");
+});
+
+test("hosts that cannot be read say so, and Try again reads them", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/sources": [
+        { status: 500, body: { detail: "The hub is busy." } },
+        { body: { sources: [source(1, "db-1")] } },
+      ],
+    }),
+  );
+  window.history.replaceState(null, "", "/hosts");
+  render(<App />);
+  expect(await screen.findByText("The hub is busy.")).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Hosts" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Every host is being read.",
+    }),
+  ).toBeInTheDocument();
+  expect(fetched.to("GET /api/sources")).toHaveLength(2);
+});
+
+test("the page stands without the services, the trouble or the reach, and says what it could not read", async () => {
+  const fetched = await openAt("/hosts", {
+    "GET /api/dashboard": [
+      { status: 500, body: { detail: "Busy." } },
+      { body: { sources: [view(1, "db-1", DB_STREAMS)] } },
+    ],
+    "GET /api/issues/trouble": { status: 500, body: { detail: "Busy." } },
+    "GET /api/sources/reach": { status: 500, body: { detail: "Busy." } },
+  });
+  expect(
+    await screen.findByText(
+      "The services and their figures could not be read.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByText(
+      "The trouble of the last 24 hours could not be read.",
+    ),
+  ).toBeInTheDocument();
+  expect(document.querySelector(".hs-lede")).toHaveTextContent(
+    "3 hosts on 2 networks.",
+  );
+  expect(names()).toEqual(["db-1", "web-1", "files-1"]);
+  expect(row("db-1")).toHaveTextContent("Docker, through an agent");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await settled();
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
+  expect(
+    screen.queryByText("The services and their figures could not be read."),
+  ).toBeNull();
+});
+
+test("a page left open reads again when the window comes back", async () => {
+  const fetched = await openAt("/hosts");
+  await settled();
+  const reads = () =>
+    [
+      "sources",
+      "dashboard",
+      "issues/trouble",
+      "changes",
+      "sources/reach",
+      "sources/lanes",
+    ].map((path) => fetched.to(`GET /api/${path}`).length);
+  expect(reads()).toEqual([1, 1, 1, 1, 1, 1]);
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(reads()).toEqual([2, 2, 2, 2, 2, 2]);
+  });
+  // What was shown stays while it is read again.
+  expect(names()).toContain("postgres");
+});
+
+test("an open pane reads its own parts again with the page", async () => {
+  const fetched = await openAt("/hosts/1");
+  await vi.waitFor(() => {
+    expect(pane().querySelectorAll(".hs-routines li")).toHaveLength(2);
+  });
+  const reads = () =>
+    ["changes", "routines"].map(
+      (part) => fetched.to(`GET /api/sources/1/${part}`).length,
+    );
+  expect(reads()).toEqual([1, 1]);
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(reads()).toEqual([2, 2]);
+  });
+  expect(pane().querySelectorAll(".hs-routines li")).toHaveLength(2);
+});
+
+test("the page keeps to the window: a phone's matrix is a name and a state, and the pane's lists wrap", () => {
+  const plain = css.replace(/\s+/g, " ");
+  const phone = /@media \(max-width: 820px\) \{ \.hs-head \{[^@]*/.exec(plain);
+  expect(phone?.[0]).toMatch(/\.hs-wide, \.hs-more \{ display: none; \}/);
+  // The columns are of fixed widths, so a long name ends in an ellipsis.
+  expect(plain).toMatch(/\.hs-matrix \{[^}]*table-layout: fixed;/);
+  expect(plain).toMatch(
+    /@media \(max-width: 1180px\) \{ \.hs-none \{ display: none; \} \}/,
+  );
+  expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
+  expect(plain).toMatch(
+    /@media \(pointer: coarse\) \{ \.hs \.btn, \.hs-sort, \.hs-routine \{ min-height: 44px; \}/,
+  );
 });

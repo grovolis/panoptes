@@ -4,9 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { passkeysWork } from "../auth/webauthn";
 import {
-  ConfirmBox,
   Leftover,
-  RowButton,
   SecretField,
   refusedFields,
   take,
@@ -14,8 +12,8 @@ import {
 } from "../settings/channels";
 import { FactorField, takeFactor } from "../settings/factor";
 import { Button, CopyButton, ErrorAlert, TextField, useAction } from "../ui";
-import { NetworkBox, NetworkField } from "./frame";
-import { type HostContext, HostPanel } from "./panel";
+import { ActButton, Box, NetworkBox, NetworkField } from "./frame";
+import { type HostContext, HostPane } from "./host-pane";
 import type { Source } from "./sources";
 
 export const HOST_KIND = "docker_agent";
@@ -107,10 +105,10 @@ export type Hosts = ReturnType<typeof useHosts>;
 function Snippet(props: { text: string }) {
   return (
     <>
-      <pre class="snippet" tabIndex={0} aria-label="Compose snippet">
+      <pre class="hs-snippet" tabIndex={0} aria-label="Compose snippet">
         {props.text}
       </pre>
-      <div class="actions">
+      <div class="hs-acts">
         <CopyButton text={props.text} label="Copy the snippet" />
       </div>
     </>
@@ -200,7 +198,7 @@ function PairSteps(props: {
       : `${address.trim()}:${String(props.port)}`;
   return (
     <form
-      class="pair"
+      class="hs-form"
       aria-label={`Pair ${props.name}`}
       noValidate
       onSubmit={read}
@@ -217,10 +215,10 @@ function PairSteps(props: {
         }}
       />
       {found !== null && (
-        <div class="pair-found">
+        <div class="hs-found">
           <p>The agent at {where} shows this fingerprint:</p>
-          <code class="fingerprint">{found}</code>
-          <p class="hint">
+          <code class="hs-print">{found}</code>
+          <p class="hs-note">
             Compare it with the fingerprint the agent writes in its log when it
             starts, which <code>docker compose logs panoptes-agent</code> on the
             host shows. Go on only if the two are the same.
@@ -228,8 +226,8 @@ function PairSteps(props: {
         </div>
       )}
       {moving && (
-        <div class="stack">
-          <p class="notice">
+        <div class="hs-form">
+          <p class="hs-said warn">
             This host is paired at {props.pairedAt}. Moving it sends its token
             to the agent at {address.trim()}, so confirm that it is you.
           </p>
@@ -254,7 +252,7 @@ function PairSteps(props: {
       )}
       <ErrorAlert message={error} />
       <Leftover errors={errors} shown={["address"]} />
-      <div class="actions">
+      <div class="hs-acts">
         {found === null ? (
           <Button type="submit" primary disabled={busy}>
             Read the fingerprint
@@ -284,8 +282,15 @@ export function AddHostForm(props: {
   // The Hosts page asks for a network; a caller that does not leaves it out.
   network?: boolean;
   networks?: string[];
+  // Told the name of the host that would be left waiting were the form closed
+  // now, and null while there is none.
+  onWaiting?: (name: string | null) => void;
 }) {
   const [step, setStep] = useState<Step>({ at: "name" });
+  const waitingName = step.at === "name" ? null : step.name;
+  useEffect(() => {
+    props.onWaiting?.(waitingName);
+  }, [waitingName]);
   const [name, setName] = useState("");
   const [port, setPort] = useState(AGENT_PORT);
   const [network, setNetwork] = useState("");
@@ -336,8 +341,8 @@ export function AddHostForm(props: {
 
   if (step.at === "pair") {
     return (
-      <div class="body stack narrow-form">
-        <p class="hint">Step 2 of 2</p>
+      <div class="hs-form">
+        <p class="hs-step">Step 2 of 2</p>
         <p>
           Where the hub reaches {step.name}. It reads the agent's certificate
           without sending the token, and shows its fingerprint.
@@ -361,13 +366,7 @@ export function AddHostForm(props: {
   }
 
   return (
-    <form
-      // The snippet's lines are long, so its step takes the panel's width.
-      class={step.at === "name" ? "body stack narrow-form" : "body stack"}
-      aria-label="Add host"
-      noValidate
-      onSubmit={submit}
-    >
+    <form class="hs-form" aria-label="Add host" noValidate onSubmit={submit}>
       {step.at === "name" ? (
         <>
           <p>
@@ -400,7 +399,7 @@ export function AddHostForm(props: {
           )}
           <ErrorAlert message={error} />
           <Leftover errors={errors} shown={["name", "port", "network"]} />
-          <div class="actions">
+          <div class="hs-acts">
             <Button type="submit" primary disabled={busy}>
               Add host
             </Button>
@@ -408,15 +407,15 @@ export function AddHostForm(props: {
         </>
       ) : (
         <>
-          <p class="hint">Step 1 of 2</p>
+          <p class="hs-step">Step 1 of 2</p>
           <p>
             Save this as <code>compose.yaml</code> on {step.name} and start it
             with <code>docker compose up -d</code>. It holds the host's token,
-            so keep it to yourself. Until the host is paired, its page can show
+            so keep it to yourself. Until the host is paired, its pane can show
             it again.
           </p>
           <Snippet text={step.text} />
-          <div class="actions">
+          <div class="hs-acts">
             <Button
               primary
               onClick={() => {
@@ -548,43 +547,54 @@ export function AgentHost(props: {
 
   let conn: ComponentChildren;
   if (isWaiting) {
-    conn =
-      host?.port == null
-        ? "Waiting for pairing. Start the agent on the host with its snippet, then continue with the host's address."
-        : `Waiting for pairing, on port ${String(host.port)}. Start the agent on the host with its snippet, then continue with the host's address.`;
+    conn = (
+      <p>
+        {host?.port == null
+          ? "Waiting for pairing. Start the agent on the host with its snippet, then continue with the host's address."
+          : `Waiting for pairing, on port ${String(host.port)}. Start the agent on the host with its snippet, then continue with the host's address.`}
+      </p>
+    );
   } else {
-    const at =
-      host.address === null
-        ? ""
-        : host.port === null
-          ? ` at ${host.address}`
-          : ` at ${host.address}, port ${String(host.port)}`;
     conn = (
       <>
-        {`Paired with its agent${at}.`}
-        {host.fingerprint !== null && (
-          <>
-            {" Fingerprint "}
-            <code class="fingerprint">{host.fingerprint}</code>.
-          </>
-        )}
-        {host.docker_api !== null && ` Docker API ${host.docker_api}.`}
-        {" The agent can only relay logs and health."}
+        <dl class="hs-kv">
+          <dt>Address</dt>
+          <dd class="mono">{host.address ?? "Not known"}</dd>
+          {host.port !== null && (
+            <>
+              <dt>Port</dt>
+              <dd class="mono">{String(host.port)}</dd>
+            </>
+          )}
+          {host.fingerprint !== null && (
+            <>
+              <dt>Fingerprint</dt>
+              <dd>
+                <code class="hs-print">{host.fingerprint}</code>
+              </dd>
+            </>
+          )}
+          {host.docker_api !== null && (
+            <>
+              <dt>Docker API</dt>
+              <dd>{host.docker_api}</dd>
+            </>
+          )}
+        </dl>
+        <p class="hs-note">The agent can only relay logs and health.</p>
       </>
     );
   }
 
   return (
-    <HostPanel
+    <HostPane
       source={source}
-      view={context.view}
-      reach={context.reach}
-      now={context.now}
+      context={context}
       waiting={isWaiting}
       acts={
         <>
           {isWaiting && (
-            <RowButton
+            <ActButton
               label={`Continue pairing ${source.name}`}
               primary
               expanded={open === "pair"}
@@ -594,9 +604,9 @@ export function AgentHost(props: {
               }}
             >
               Continue pairing
-            </RowButton>
+            </ActButton>
           )}
-          <RowButton
+          <ActButton
             label={`Move ${source.name} to another network`}
             expanded={open === "network"}
             buttonRef={triggers.network}
@@ -605,9 +615,9 @@ export function AgentHost(props: {
             }}
           >
             Move to another network
-          </RowButton>
+          </ActButton>
           {!isWaiting && (
-            <RowButton
+            <ActButton
               label={
                 source.enabled
                   ? `Stop watching ${source.name}`
@@ -619,7 +629,7 @@ export function AgentHost(props: {
               }}
             >
               {source.enabled ? "Stop watching" : "Watch again"}
-            </RowButton>
+            </ActButton>
           )}
         </>
       }
@@ -629,7 +639,7 @@ export function AgentHost(props: {
             <ErrorAlert message={acting.error} />
           )}
           {open === "pair" && (
-            <ConfirmBox
+            <Box
               title={
                 isWaiting
                   ? `Pair ${source.name}`
@@ -652,7 +662,7 @@ export function AgentHost(props: {
                 }}
                 onCancel={close}
               />
-            </ConfirmBox>
+            </Box>
           )}
           {open === "network" && (
             <NetworkBox
@@ -665,11 +675,12 @@ export function AgentHost(props: {
           )}
         </>
       }
+      connTitle="Agent"
       conn={conn}
       connActs={
         isWaiting ? (
           <>
-            <RowButton
+            <ActButton
               label={`Show the snippet again for ${source.name}`}
               expanded={open === "snippet"}
               buttonRef={triggers.snippet}
@@ -678,8 +689,8 @@ export function AgentHost(props: {
               }}
             >
               Show the snippet again
-            </RowButton>
-            <RowButton
+            </ActButton>
+            <ActButton
               label={`Remove ${source.name}`}
               expanded={open === "remove"}
               buttonRef={triggers.remove}
@@ -688,11 +699,11 @@ export function AgentHost(props: {
               }}
             >
               Remove
-            </RowButton>
+            </ActButton>
           </>
         ) : (
           <>
-            <RowButton
+            <ActButton
               label={`Check the fingerprint again for ${source.name}`}
               primary={changed}
               expanded={open === "pair"}
@@ -702,8 +713,8 @@ export function AgentHost(props: {
               }}
             >
               Check the fingerprint again
-            </RowButton>
-            <RowButton
+            </ActButton>
+            <ActButton
               label={`Revoke ${source.name}`}
               expanded={open === "revoke"}
               buttonRef={triggers.revoke}
@@ -712,30 +723,30 @@ export function AgentHost(props: {
               }}
             >
               Revoke
-            </RowButton>
+            </ActButton>
           </>
         )
       }
       connBoxes={
         <>
           {open === "snippet" && snippet !== null && (
-            <ConfirmBox title={`Snippet for ${source.name}`} onCancel={close}>
+            <Box title={`Snippet for ${source.name}`} onCancel={close}>
               <Snippet text={snippet} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button quiet onClick={close}>
                   Hide the snippet
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
           {open === "remove" && (
-            <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
+            <Box title={`Remove ${source.name}?`} onCancel={close}>
               <p>
                 Its token is deleted, so an agent started with its snippet can
                 no longer be paired with this hub.
               </p>
               <ErrorAlert message={acting.error} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={remove}>
                   Remove the host
                 </Button>
@@ -743,17 +754,17 @@ export function AgentHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
           {open === "revoke" && (
-            <ConfirmBox title={`Revoke ${source.name}?`} onCancel={close}>
+            <Box title={`Revoke ${source.name}?`} onCancel={close}>
               <p>
                 The hub forgets the host's token and tells its agent to refuse
                 it from now on. The host is removed with its streams and every
                 issue found in them. To watch it again, add it again.
               </p>
               <ErrorAlert message={acting.error} />
-              <div class="actions">
+              <div class="hs-acts">
                 <Button primary disabled={acting.busy} onClick={revoke}>
                   Revoke the host
                 </Button>
@@ -761,7 +772,7 @@ export function AgentHost(props: {
                   Cancel
                 </Button>
               </div>
-            </ConfirmBox>
+            </Box>
           )}
         </>
       }

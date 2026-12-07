@@ -57,8 +57,9 @@ TOKEN = f"Must be 1 to {MAX_TOKEN} ASCII letters, digits or symbols, with no spa
 SWITCH = "Must be true or false."
 HOURS = f"hours must be a whole number from 1 to {MAX_LANE_HOURS}."
 _DAY_MS = 86_400_000
-# A week, and a day more for a page whose midnight six days back is further than seven days ago.
-REACH_DAYS = 8
+# The 30 days the hosts page can show, and a day more for a page whose midnight 29 days back is
+# further than 30 days ago. What the hub keeps of them is bounded by `keep_runs_days`.
+REACH_DAYS = 31
 REACH_FROM = f"from_ms must be within the last {REACH_DAYS} days."
 RATES = "rates must be 0 or 1."
 NEEDED = "Needed."
@@ -312,7 +313,7 @@ async def source_lanes(request: Request) -> JSONResponse:
 @router.get("/api/sources/reach")
 async def source_reach(request: Request) -> JSONResponse:
     """Each host's periods out of reach and its windows of maintenance since `from_ms`, which the
-    page sends as its own midnight six days back, the last seven days unless sent."""
+    page sends as its own midnight of the first day it shows, the last seven days unless sent."""
     now_ms: int = request.app.state.clock()
     from_ms = whole_number(request, "from_ms", now_ms - REACH_DAYS * _DAY_MS, now_ms, REACH_FROM)
     if from_ms is None:

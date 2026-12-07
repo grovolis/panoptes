@@ -132,7 +132,11 @@ test("it reads the hosts and their services once, and finds them by name, case i
       .getAllByRole("option")
       .map((o) => o.querySelector("a")?.getAttribute("href"));
   type("db-1");
-  expect(hrefs()).toEqual(["/hosts/3", "/logs?stream=31", "/logs?stream=32"]);
+  expect(hrefs()).toEqual([
+    "/hosts/3",
+    "/hosts/3/services/31",
+    "/hosts/3/services/32",
+  ]);
 });
 
 test("from two letters on it asks the hub for the open issues of that name", async () => {

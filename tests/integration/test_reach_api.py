@@ -1,5 +1,5 @@
 """The history of reach: the periods each host was out of reach, and its windows of maintenance,
-over the hosts page's week."""
+over the hosts page's week or its 30 days."""
 
 from typing import Any
 
@@ -11,7 +11,7 @@ from accounts import Clock, Owner, sign_in
 from panoptes.db import schema
 from seed import DAY, MIN, H, Seed
 
-BOUNDS = "from_ms must be within the last 8 days."
+BOUNDS = "from_ms must be within the last 31 days."
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ async def test_the_week_is_the_last_seven_days_unless_asked(
 
 
 @pytest.mark.parametrize("value", ["x", "-1", "0", str(10**20)])
-async def test_a_start_outside_the_last_eight_days_is_refused(
+async def test_a_start_outside_the_last_31_days_is_refused(
     signed_in: AsyncClient, seed: Seed, value: str
 ) -> None:
     r = await signed_in.get("/api/sources/reach", params={"from_ms": value})
@@ -102,6 +102,30 @@ async def test_a_start_outside_the_last_eight_days_is_refused(
     assert BOUNDS in r.text
 
 
-async def test_a_start_eight_days_back_is_taken(signed_in: AsyncClient, seed: Seed) -> None:
-    body = await reach(signed_in, from_ms=seed.now_ms - 8 * DAY)
-    assert body["from_ms"] == seed.now_ms - 8 * DAY
+async def test_a_start_31_days_back_is_taken(signed_in: AsyncClient, seed: Seed) -> None:
+    body = await reach(signed_in, from_ms=seed.now_ms - 31 * DAY)
+    assert body["from_ms"] == seed.now_ms - 31 * DAY
+
+
+async def test_a_start_a_day_further_back_is_refused(signed_in: AsyncClient, seed: Seed) -> None:
+    r = await signed_in.get("/api/sources/reach", params={"from_ms": seed.now_ms - 32 * DAY})
+    assert r.status_code == 422
+    assert BOUNDS in r.text
+
+
+async def test_the_30_days_hold_a_period_that_ended_weeks_ago(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    alpha = await seed.source("alpha")
+    await seed.insert(
+        schema.outages, source_id=alpha, start_ms=now - 20 * DAY, end_ms=now - 20 * DAY + H
+    )
+    body = await reach(signed_in, from_ms=now - 30 * DAY)
+    assert body["hosts"] == [
+        {
+            "source_id": alpha,
+            "outages": [{"start_ms": now - 20 * DAY, "end_ms": now - 20 * DAY + H}],
+            "maintenance": [],
+        }
+    ]
