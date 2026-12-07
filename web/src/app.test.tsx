@@ -244,7 +244,7 @@ test("unknown paths show No such page inside the shell", async () => {
   ).not.toBeInTheDocument();
   fireEvent.click(within(side).getByRole("link", { name: "Today" }));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(window.location.pathname).toBe("/");
 });

@@ -193,6 +193,36 @@ async def test_the_pickers_list_each_source_with_its_streams_and_nothing_more(
     }
 
 
+async def test_the_pickers_list_gives_each_stream_its_lines_an_hour_when_asked(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    host = await seed.source("alpha")
+    app = await seed.stream(host, "app")
+    quiet = await seed.stream(host, "quiet")
+    hour_ms = 3_600_000
+    current = clock.now_ms - clock.now_ms % hour_ms
+    for at, events in ((current, 40), (current - hour_ms, 120), (current - 2 * hour_ms, 999)):
+        await seed.insert(
+            schema.stream_hours, stream_id=app, hour_ms=at, events=events, candidates=0
+        )
+    r = await signed_in.get(f"{SOURCES}/streams?rates=1")
+    assert r.status_code == 200
+    # As the dashboard counts them: this clock hour, and the share of the one before that the
+    # last sixty minutes still cover.
+    covered = 1 - (clock.now_ms % hour_ms) / hour_ms
+    assert r.json()["sources"][0]["streams"] == [
+        {"id": app, "name": "app", "gone": False, "events_per_hour": 40 + round(120 * covered)},
+        {"id": quiet, "name": "quiet", "gone": False, "events_per_hour": 0},
+    ]
+    for unasked in ("", "?rates=0"):
+        plain = (await signed_in.get(f"{SOURCES}/streams{unasked}")).json()
+        assert plain["sources"][0]["streams"][0] == {"id": app, "name": "app", "gone": False}
+    refused = await signed_in.get(f"{SOURCES}/streams?rates=yes")
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "rates must be 0 or 1."
+
+
 async def test_the_pickers_list_needs_a_session(client: AsyncClient) -> None:
     assert (await client.get(f"{SOURCES}/streams")).status_code == 401
 

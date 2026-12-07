@@ -1,0 +1,326 @@
+import { useId, useRef, useState } from "preact/hooks";
+
+import { api } from "../api";
+import { Bullet, Strip } from "../charts";
+import { clock, count, plural, rate } from "../format";
+import { Link } from "../router";
+import { useToast } from "../toast";
+import { Button, messageOf, State } from "../ui";
+import {
+  type Change,
+  changeRow,
+  type HandledBody,
+  handledRows,
+  issueName,
+  type Problem,
+  rateNow,
+  type Suggestion,
+  type SuggestionsBody,
+  lookedWords,
+  trendWords,
+  whereOf,
+} from "./model";
+import type { Beside } from "./reads";
+
+const NOT_READ =
+  "This could not be read. It is read again with the hub's next read.";
+
+// What was dealt with without the owner. On a day with nothing needing them
+// it stands where the needs would; otherwise it sits in the right column.
+export function Handled(props: {
+  handled: Beside<HandledBody>;
+  now: number;
+  today: boolean;
+}) {
+  const id = useId();
+  const { body, failed } = props.handled;
+  const rows = body === null ? [] : handledRows(body, props.now);
+  return (
+    <section
+      class={props.today ? "section first" : "section"}
+      aria-labelledby={id}
+    >
+      <div class="heading">
+        <h2 class="h2" id={id}>
+          {props.today ? "Handled without you today" : "Handled without you"}
+        </h2>
+      </div>
+      {rows.length > 0 ? (
+        <ul class="calm">
+          {rows.map((row) => (
+            <li key={row.key}>
+              <Link href={row.href}>
+                <b>{`${row.time}, ${row.title}`}</b>
+                <span class="sub">{row.note}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="calm none sub">
+          {body === null
+            ? failed
+              ? NOT_READ
+              : "Reading what was handled."
+            : "Nothing has had to be handled in the last 24 hours: no maintenance, and no alert that resolved by itself."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// The most changes listed before the rest are folded away.
+const FIRST_CHANGES = 10;
+
+export function Changes(props: {
+  changes: Beside<{ changes: Change[]; more: boolean }>;
+  // When the owner last looked; null where they never did.
+  since: number | null;
+  // The time the list starts from.
+  from: number;
+  // Whether the hub has said when they last looked.
+  known: boolean;
+  now: number;
+}) {
+  const id = useId();
+  const [all, setAll] = useState(false);
+  const { body, failed } = props.changes;
+  const rows = (body?.changes ?? [])
+    .filter((change) => change.at_ms > props.from)
+    .flatMap((change, at) => {
+      const row = changeRow(change, at);
+      return row === null ? [] : [row];
+    });
+  const shown = all ? rows : rows.slice(0, FIRST_CHANGES);
+  const folded = rows.length - shown.length;
+  return (
+    <section class="section" aria-labelledby={id}>
+      <div class="heading">
+        <h2 class="h2" id={id}>
+          {props.since === null
+            ? "Changed in the last 24 hours"
+            : "Changed since you last looked"}
+        </h2>
+        {props.since !== null && (
+          <span class="sub">{lookedWords(props.since, props.now)}</span>
+        )}
+      </div>
+      {body === null ? (
+        <p class="sub">
+          {failed ? NOT_READ : props.known ? "Reading what changed." : ""}
+        </p>
+      ) : rows.length === 0 ? (
+        <p class="sub">
+          {props.since === null
+            ? "Nothing has changed in the last 24 hours."
+            : "Nothing has changed since you last looked."}
+        </p>
+      ) : (
+        <>
+          <ul class="changes">
+            {shown.map((row) => (
+              <li key={row.key}>
+                <State kind={row.kind}>{row.word}</State>
+                <Link href={row.href}>{row.text}</Link>
+                <span class="sub">{clock(row.atMs, props.now)}</span>
+              </li>
+            ))}
+          </ul>
+          {folded > 0 && (
+            <p class="foot">
+              <Button
+                quiet
+                onClick={() => {
+                  setAll(true);
+                }}
+              >
+                {`Show ${count(folded)} more`}
+              </Button>
+            </p>
+          )}
+          {body.more && folded === 0 && (
+            <p class="sub foot">Older changes are not listed.</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// The most ongoing problems listed, with the way to them all.
+export const MAX_KNOWN = 5;
+
+function knownWords(problem: Problem, now: number): string {
+  const where = whereOf(problem.lead.source, problem.lead.stream);
+  const patterns =
+    problem.members > 1 ? `, ${count(problem.members)} patterns` : "";
+  return `${where}${patterns}. ${trendWords(problem, now)}.`;
+}
+
+// Now against usual for what is counted; for a condition that holds or does
+// not, the hours it held.
+function KnownChart(props: { problem: Problem }) {
+  const { problem } = props;
+  const held = problem.lead.present ?? null;
+  if (problem.lead.kind === "observation" && held !== null) {
+    const hours = held.filter(Boolean).length;
+    return (
+      <Strip
+        thin
+        cells={held.map((on) => ({ level: on ? 2 : 0 }))}
+        label={`It held in ${plural(hours, "hour")} of the last 24`}
+      />
+    );
+  }
+  const now = rateNow(problem.last_day);
+  const usual = problem.baseline_per_hour ?? 0;
+  return (
+    <Bullet
+      now={now}
+      usual={usual}
+      label={
+        usual > 0
+          ? `${count(now)} an hour now, usually ${rate(usual)}`
+          : `${count(now)} an hour now, with no usual rate yet`
+      }
+    />
+  );
+}
+
+export function Known(props: {
+  ongoing: Beside<{ problems: Problem[]; tabs: Record<string, number> }>;
+  now: number;
+}) {
+  const id = useId();
+  const { body, failed } = props.ongoing;
+  const total = body?.tabs.ongoing ?? 0;
+  const problems = (body?.problems ?? []).slice(0, MAX_KNOWN);
+  return (
+    <section class="section" aria-labelledby={id}>
+      <div class="heading">
+        <h2 class="h2" id={id}>
+          Carrying on as usual
+        </h2>
+        {total > 0 && (
+          <Link class="more" href="/issues?tab=ongoing">
+            {`All ${count(total)}`}
+          </Link>
+        )}
+      </div>
+      {body === null ? (
+        <p class="sub">{failed ? NOT_READ : "Reading the known problems."}</p>
+      ) : problems.length === 0 ? (
+        <p class="sub">No known problem is going on.</p>
+      ) : (
+        <ul class="known">
+          {problems.map((problem) => (
+            <li key={problem.lead.id}>
+              <Link href={`/issues/${String(problem.lead.id)}`}>
+                <b>{issueName(problem.lead)}</b>
+                <span class="sub">{knownWords(problem, props.now)}</span>
+              </Link>
+              <KnownChart problem={problem} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+type Decision = "accept" | "dismiss";
+
+const DONE: Record<Decision, string> = {
+  accept: "Accepted.",
+  dismiss: "Dismissed.",
+};
+
+function decisionPath(id: number, what: string): string {
+  return `/api/suggestions/${String(id)}/${what}`;
+}
+
+// The first open suggestion, decided here; the rest are on Tuning.
+export function Waiting(props: {
+  suggestions: Beside<SuggestionsBody>;
+  onDecided: () => void;
+}) {
+  const id = useId();
+  const toast = useToast();
+  const busy = useRef(false);
+  const body = props.suggestions.body;
+  const first = body?.open[0];
+  if (body === null || first === undefined) return null;
+
+  function decide(view: Suggestion, what: Decision) {
+    if (busy.current) return;
+    busy.current = true;
+    api<Suggestion>("POST", decisionPath(view.id, what), {
+      revision: view.revision,
+    })
+      .then(
+        (decided) => {
+          toast(
+            DONE[what],
+            decided.undoable
+              ? () => {
+                  // The decision as the hub committed it: the revision from
+                  // before it would be refused.
+                  api<Suggestion>("POST", decisionPath(decided.id, "undo"), {
+                    revision: decided.revision,
+                  })
+                    .then(
+                      (undone) => {
+                        toast(undone.said ?? "Undone.");
+                      },
+                      (caught: unknown) => {
+                        toast(messageOf(caught));
+                      },
+                    )
+                    .finally(props.onDecided);
+                }
+              : undefined,
+          );
+        },
+        (caught: unknown) => {
+          // A refusal means the list has moved on since it was read.
+          toast(messageOf(caught));
+        },
+      )
+      .finally(() => {
+        busy.current = false;
+        props.onDecided();
+      });
+  }
+
+  return (
+    <section class="section waiting" aria-labelledby={id}>
+      <div class="heading">
+        <h2 class="h2" id={id}>
+          A suggestion is waiting
+        </h2>
+        <Link class="more" href="/tuning">
+          {`All ${count(body.open_total)}`}
+        </Link>
+      </div>
+      <p class="what-for">{first.title}</p>
+      <p class="sub">{first.why}</p>
+      <div class="acts">
+        <Button
+          primary
+          onClick={() => {
+            decide(first, "accept");
+          }}
+        >
+          Accept
+        </Button>
+        <Button
+          onClick={() => {
+            decide(first, "dismiss");
+          }}
+        >
+          Dismiss
+        </Button>
+      </div>
+    </section>
+  );
+}

@@ -329,12 +329,14 @@ export function State(
 }
 
 // A choice of a few, one of them pressed: a group of toggle buttons, named
-// for what they choose between.
+// for what they choose between. With `again`, pressing the pressed one is
+// passed on too, for a choice that reads again from now, as a period does.
 export function Seg<T extends string>(props: {
   label: string;
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (value: T) => void;
+  again?: boolean;
 }) {
   return (
     <div class="seg" role="group" aria-label={props.label}>
@@ -344,7 +346,8 @@ export function Seg<T extends string>(props: {
           type="button"
           aria-pressed={value === props.value}
           onClick={() => {
-            if (value !== props.value) props.onChange(value);
+            if (value !== props.value || props.again === true)
+              props.onChange(value);
           }}
         >
           {words}

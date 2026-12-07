@@ -8532,6 +8532,750 @@ svg.bars .mk-text {
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
 
+/* The head: the verdict as the heading, its line of facts, and to the right
+   the day with the way to the earlier ones. */
+.today .head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.today .verdict {
+  font-family: var(--display);
+  font-size: 34px;
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.today .lede {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.today .tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 32px;
+}
+
+.today .date {
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.today .sub {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.today .h2 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* Links here are ink: what is a link is said by its underline or its place,
+   never by a colour, which is kept for what needs the owner. */
+.today a {
+  color: inherit;
+}
+
+.today a.more,
+.today .lede a,
+.today .note a,
+.today .sieve .cost a,
+.today p.sub a {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.today a.more {
+  font-size: 13px;
+}
+
+.today a.more:hover,
+.today .lede a:hover,
+.today .note a:hover,
+.today .sieve .cost a:hover,
+.today p.sub a:hover {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+
+/* The buttons of the page, at the design's size. */
+.today .btn {
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.today a.btn.primary,
+.today a.btn.primary:hover {
+  color: var(--bg);
+}
+
+/* What the owner should know beside the verdict, each a state and a
+   sentence. */
+.today .notes {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.today .note {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  max-width: 96ch;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* The first read failed: what the hub said, and the way to ask again. */
+.today .failed {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  color: var(--red);
+  font-weight: 550;
+}
+
+/* What needs the owner: one panel, a block for each thing. */
+.today .needs {
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.today .need {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 36px;
+  padding: 20px 22px;
+  border-top: 1px solid var(--line);
+}
+
+.today .need:first-child {
+  border-top: 0;
+}
+
+.today .need .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.today .need h3 {
+  margin: 8px 0 6px;
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.today .need h3 a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.today .need p {
+  max-width: 72ch;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.today .need .next {
+  margin-top: 10px;
+  color: var(--ink);
+}
+
+.today .need .next b {
+  font-weight: 650;
+}
+
+/* The issues that began with it, under a dashed line. */
+.today .need .with {
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px dashed var(--line-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  list-style: none;
+}
+
+.today .need .with li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 2px 0;
+}
+
+.today .need .with li:first-child,
+.today .need .with span {
+  color: var(--ink-3);
+}
+
+.today .need .acts,
+.today .waiting .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.today .need .cap {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.today .and-more {
+  margin-top: 10px;
+}
+
+/* Handled without the owner: a sunk panel of what happened and what came of
+   it, each a way to it. */
+.today .calm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  margin: 0;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-sunk);
+  list-style: none;
+}
+
+.today .calm a {
+  display: grid;
+  gap: 2px;
+  max-width: 44ch;
+}
+
+.today .calm a:hover {
+  text-decoration: none;
+}
+
+.today .calm a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.today .calm b {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.today .section {
+  margin-top: 36px;
+}
+
+.today .section.first {
+  margin-top: 0;
+}
+
+.today .section > .heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+
+.today .section > .heading > .sub {
+  margin-left: auto;
+}
+
+/* The day's lines narrowing to its alerts: the drawing, the six stages under
+   it, and what the day cost. */
+.today .sieve {
+  padding: 20px 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.today .sieve svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* Shades that say how much, which a forced palette would otherwise erase. */
+  forced-color-adjust: none;
+}
+
+.today .sieve .flow {
+  fill: var(--d2);
+}
+
+.today .sieve .node {
+  fill: var(--d4);
+}
+
+.today .sieve .gone {
+  fill: var(--d0);
+}
+
+.today .sieve .last {
+  fill: var(--amber);
+}
+
+.today .sieve .parts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-top: 4px;
+}
+
+.today .sieve .part {
+  display: block;
+  padding-right: 14px;
+  border-radius: 6px;
+}
+
+.today .sieve .part:hover {
+  text-decoration: none;
+}
+
+.today .sieve .part b {
+  display: block;
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.today .sieve .part span {
+  display: block;
+  margin: 3px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.today .sieve .part:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.today .sieve .part small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.today .sieve .cost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.today .sieve .cost b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+/* The month's spend against its cap. */
+.today .gauge {
+  display: inline-block;
+  width: 120px;
+  height: 6px;
+  margin: 0 0 0 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--d0);
+  vertical-align: middle;
+  forced-color-adjust: none;
+}
+
+.today .gauge i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--d4);
+}
+
+/* The 24 hours, host by host: a name, its cells and its state in a row,
+   under the hours and the lines read in each. */
+.today .day {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.today .day .axis {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.today .day .vol {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 2px;
+  height: 44px;
+  forced-color-adjust: none;
+}
+
+.today .day .vol i {
+  position: relative;
+  min-height: 1px;
+  border-radius: 2px 2px 0 0;
+  background: var(--d1);
+}
+
+.today .day .vol b {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 1px 1px 0 0;
+  background: var(--d4);
+}
+
+.today .day .network {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.today .day .who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.today .day .who small {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.today .day .tail .state {
+  white-space: normal;
+}
+
+.today .legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.today .legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.today .legend i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  forced-color-adjust: none;
+}
+
+.today .legend .k-usual {
+  background: var(--d1);
+}
+
+.today .legend .k-above {
+  background: var(--d3);
+}
+
+.today .legend .k-needs {
+  background: var(--amber);
+}
+
+.today .legend .k-down {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--red) 0 2px,
+    transparent 2px 4px
+  );
+}
+
+.today .legend .k-maint {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--d2) 0 2px,
+    var(--d0) 2px 5px
+  );
+}
+
+/* The mark a cell carries above it, drawn the same way. */
+.today .legend .k-changed {
+  width: 8px;
+  height: 4px;
+  border: 4px solid transparent;
+  border-top-color: var(--ink);
+  border-radius: 0;
+}
+
+/* What changed, and beside it what carries on, what was handled and what is
+   suggested. */
+.today .cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 40px;
+}
+
+.today .changes,
+.today .known {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today .changes > li,
+.today .known > li {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.today .changes > li:first-child,
+.today .known > li:first-child {
+  border-top: 0;
+}
+
+.today .changes > li {
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+}
+
+.today .changes > li > a {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.today .changes > li > .sub {
+  white-space: nowrap;
+}
+
+.today .changes .state {
+  white-space: normal;
+}
+
+.today .known > li {
+  grid-template-columns: minmax(0, 1fr) 110px;
+}
+
+.today .known a {
+  display: grid;
+  gap: 1px;
+}
+
+.today .known a:hover {
+  text-decoration: none;
+}
+
+.today .known a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.today .known b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.today .foot {
+  margin-top: 8px;
+}
+
+.today .waiting .what-for {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.today .waiting .sub {
+  margin-top: 4px;
+}
+
+.today .waiting .acts {
+  margin-top: 10px;
+}
+
+.today .waiting .btn {
+  min-height: 28px;
+  padding: 0 10px;
+}
+
+@media (max-width: 1180px) {
+  .today .cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .today .need {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A phone: the head in a column, the stages two by two without the drawing,
+   and each host's name and state over its cells. The frame's own block at
+   this width is the one its tests look for, so this one is worded apart. */
+@media all and (max-width: 820px) {
+  .today .head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .today .verdict {
+    font-size: 27px;
+  }
+
+  .today .tools {
+    justify-content: flex-start;
+  }
+
+  .today .need {
+    gap: 20px;
+    padding: 16px;
+  }
+
+  .today .btn {
+    min-height: 40px;
+  }
+
+  .today .sieve {
+    padding: 16px;
+  }
+
+  .today .sieve svg {
+    display: none;
+  }
+
+  .today .sieve .parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 0;
+    margin-top: 0;
+  }
+
+  /* Dense, so that a host's state fills the place beside its name, above
+     the cells that take the whole row after it. */
+  .today .day {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-flow: row dense;
+    gap: 4px 12px;
+  }
+
+  .today .day .blank {
+    display: none;
+  }
+
+  .today .day .tail {
+    justify-self: end;
+  }
+
+  .today .day .axis,
+  .today .day .vol,
+  .today .day .cellstrip {
+    grid-column: 1 / -1;
+  }
+
+  .today .day .axis span:nth-child(even) {
+    visibility: hidden;
+  }
+
+  .today .day .who,
+  .today .day .who + .cellstrip + .tail {
+    margin-top: 10px;
+  }
+
+  .today .day .network {
+    margin-top: 16px;
+  }
+
+  .today .changes > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .today .changes > li > a {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .today .note {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* On a touch screen every link and button of the page is a 44 px target. */
+@media (pointer: coarse) {
+  .today .btn,
+  .today .waiting .btn {
+    min-height: 44px;
+  }
+
+  .today a.more,
+  .today .day .who,
+  .today .changes > li > a,
+  .today .need .with a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .today .sieve .part,
+  .today .calm a,
+  .today .known a {
+    align-content: center;
+    min-height: 44px;
+  }
+}
+
 /* Issues.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
@@ -8543,6 +9287,768 @@ svg.bars .mk-text {
 /* Logs.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
+
+/* The services under their hosts and, beside them, the reader. Each scrolls
+   on its own, so that the list stays where it is while lines are read. */
+.logs {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  height: 100vh;
+}
+
+.logs-tree {
+  padding: 20px 12px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+
+.logs-find,
+.logs-search {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+.logs-find {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.logs-search {
+  width: 220px;
+}
+
+.logs-find::placeholder,
+.logs-search::placeholder {
+  color: var(--ink-3);
+}
+
+.logs-host {
+  padding: 10px 8px 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.logs-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logs-tree li a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.logs-tree li a:hover {
+  background: var(--bg-sunk);
+  text-decoration: none;
+}
+
+.logs-tree li a > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logs-tree .rate {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.logs-tree li a[aria-current="true"] {
+  background: var(--select);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* On the chosen one's ground the third ink is too faint for small text. */
+.logs-tree li a[aria-current="true"] .rate {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.logs-none {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.logs-reader {
+  padding: 24px 28px 48px;
+  overflow: auto;
+}
+
+.logs-picker {
+  margin-bottom: 16px;
+}
+
+.logs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 8px;
+}
+
+.logs-head > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.logs-head h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.logs-lede {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+/* The period on a line of its own, over the view and Follow live, whatever
+   the length of the sentence beside them. */
+.logs-tools {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+
+.logs-tools > :first-child {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+/* The page's buttons are the design's: 32 px, in the small size, and flat. */
+.logs .btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-color: var(--line-2);
+  background: var(--bg-raise);
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.logs .btn:hover {
+  border-color: var(--ink-3);
+  text-decoration: none;
+}
+
+.logs .btn[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.logs .btn[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+}
+
+.logs-note,
+.logs-status,
+.logs-foot {
+  max-width: 100ch;
+  font-size: 13px;
+}
+
+.logs-note {
+  margin-bottom: 8px;
+  color: var(--ink-3);
+}
+
+.logs-status {
+  margin: 8px 0;
+  color: var(--ink-2);
+}
+
+.logs-foot {
+  margin-top: 14px;
+  color: var(--ink-3);
+}
+
+.logs-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+/* The stream's lines each hour, a bar an hour, coloured by the worst the
+   hour held. The bar's whole column is the target. */
+.logs-hours {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+  height: 64px;
+  margin-top: 14px;
+}
+
+.logs-hours button {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.logs-hours i,
+.logs-legend i {
+  display: block;
+  border-radius: 2px;
+  background: var(--d1);
+  /* Colours that say what an hour held, which a forced palette would erase. */
+  forced-color-adjust: none;
+}
+
+.logs-hours i {
+  width: 100%;
+}
+
+.logs-hours .cap-warning i,
+.logs-legend .cap-warning {
+  background: var(--d3);
+}
+
+.logs-hours .cap-error i,
+.logs-legend .cap-error {
+  background: var(--d5);
+}
+
+.logs-hours .cap-needs i,
+.logs-legend .cap-needs {
+  background: var(--amber);
+}
+
+.logs-hours button:hover i,
+.logs-hours button[aria-pressed="true"] i {
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+
+.logs-hours button[aria-pressed="true"] {
+  background: var(--select);
+}
+
+.logs-axis {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.logs-axis span {
+  grid-column: span 3;
+}
+
+.logs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 8px 0 16px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.logs-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.logs-legend i {
+  width: 12px;
+  height: 12px;
+}
+
+/* What the lines are narrowed to, with the way back. */
+.logs-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  font-size: 13px;
+}
+
+.logs-scope > span {
+  min-width: 0;
+}
+
+.logs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.logs-levels {
+  display: contents;
+}
+
+.logs-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.logs-chip:hover {
+  border-color: var(--ink-3);
+}
+
+.logs-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* A line: a coloured edge, its time, level and text in the mono face, and in
+   the margin what became of it. The text keeps to one line until the line is
+   opened, and then wraps within its own column. */
+.logs-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logline {
+  display: grid;
+  grid-template-columns: 4px minmax(0, 1fr) 280px;
+  align-items: baseline;
+  gap: 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.logline:hover,
+.logline.open {
+  background: var(--bg-sunk);
+}
+
+.logline > i {
+  grid-row: 1 / span 3;
+  align-self: stretch;
+  border-radius: 2px;
+  forced-color-adjust: none;
+}
+
+.logline > button {
+  display: grid;
+  grid-template-columns: 70px 62px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 12px;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  text-align: left;
+  cursor: pointer;
+}
+
+.logline > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.logline time,
+.logline .level,
+.logs-patterns .level {
+  color: var(--ink-3);
+}
+
+.logline .text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.logline.open .text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.logline .made {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way to a line's issue, underlined so that it is not told by colour. */
+.logline .made a,
+.logs-patterns .made a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.logline .made a:hover,
+.logs-patterns .made a:hover {
+  text-decoration-color: currentcolor;
+}
+
+.logs-patterns .made {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.m-known > i,
+.m-known .pattern i {
+  background: var(--d1);
+}
+
+.m-new > i,
+.m-new .pattern i {
+  background: var(--d5);
+}
+
+.m-new .made {
+  color: var(--ink);
+}
+
+.m-issue > i,
+.m-issue .pattern i {
+  background: var(--d3);
+}
+
+.m-issue .made {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* Amber only where the line's issue needs the owner. */
+.m-needs > i,
+.m-needs .pattern i {
+  background: var(--amber);
+}
+
+.m-needs .made {
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+
+.logline.m-ignored time,
+.logline.m-ignored .text,
+.m-ignored .pattern {
+  color: var(--ink-3);
+}
+
+/* A part of a pattern that varies, and what the hub redacted. */
+.logs-tok {
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink-2);
+}
+
+.logs-detail {
+  grid-column: 2 / -1;
+  padding: 4px 0 12px 156px;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.logs-detail p {
+  margin-bottom: 10px;
+  color: var(--ink-2);
+}
+
+.logs-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.logs-what .level {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.logs-what .made {
+  white-space: normal;
+}
+
+.logs-pattern {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.logs-detail .logs-pattern {
+  margin-bottom: 6px;
+}
+
+.logs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The lines folded to their patterns. The table keeps its columns and, where
+   there is no room for them, scrolls within its own box. */
+.logs-scroll {
+  /* Positioned, so that the words for a screen reader in the table's head
+     stay within the box when it scrolls sideways. */
+  position: relative;
+  overflow-x: auto;
+}
+
+.logs-patterns {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.logs-patterns th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.logs-patterns td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.logs-patterns th:first-child,
+.logs-patterns td:first-child {
+  padding-left: 0;
+}
+
+.logs-patterns th:last-child,
+.logs-patterns td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.logs-patterns .pattern {
+  width: 40%;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.logs-patterns .pattern > div {
+  display: flex;
+  gap: 12px;
+}
+
+.logs-patterns .pattern i {
+  flex: none;
+  width: 4px;
+  border-radius: 2px;
+  forced-color-adjust: none;
+}
+
+.logs-patterns .level {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.logs-patterns .lines {
+  text-align: right;
+}
+
+.logs-patterns .lines,
+.logs-patterns .level,
+.logs-patterns .seen {
+  white-space: nowrap;
+}
+
+/* The pattern's share of the lines, as a bar in a track of its own width:
+   a cell's own would give way to its neighbours. */
+.logs-patterns .share span {
+  display: block;
+  width: 72px;
+  height: 6px;
+  border-radius: 4px;
+  background: var(--d0);
+  forced-color-adjust: none;
+}
+
+.logs-patterns .share i {
+  display: block;
+  min-width: 2px;
+  height: 6px;
+  border-radius: 4px;
+  background: var(--d3);
+}
+
+/* With less room a line's margin goes under its text. */
+@media (max-width: 1279px) {
+  .logline {
+    grid-template-columns: 4px minmax(0, 1fr);
+  }
+
+  .logline > .made {
+    grid-column: 2;
+    padding: 0 0 4px 156px;
+    white-space: normal;
+  }
+
+  .logs-patterns .share {
+    display: none;
+  }
+}
+
+/* With no room for the list the services are a select over the reader, and
+   the page scrolls as one. */
+@media (max-width: 1080px) {
+  .logs {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .logs-reader {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 820px) {
+  .logs-reader {
+    padding: 20px 16px 32px;
+  }
+
+  .logs-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .logs-tools {
+    justify-content: start;
+  }
+
+  .logs-tools > :first-child {
+    justify-self: start;
+  }
+
+  .logs .btn {
+    min-height: 40px;
+  }
+
+  .logs-search {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .logs-axis span:nth-child(even) {
+    visibility: hidden;
+  }
+
+  .logline > button {
+    grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .logs-detail {
+    padding-left: 0;
+  }
+
+  /* Its own width, which a least width would not give its columns their
+     shares of. */
+  .logs-patterns {
+    width: max(100%, 680px);
+  }
+}
+
+@media (pointer: coarse) {
+  .logs .btn,
+  .logs-chip,
+  .logs-tree li a,
+  .logs-find,
+  .logs-search {
+    min-height: 44px;
+  }
+
+  /* Smaller, and a phone's browser zooms in on the field. */
+  .logs-find,
+  .logs-search {
+    font-size: 16px;
+  }
+
+  .logline > button {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .logs-tree li a[aria-current="true"],
+  .logs-chip[aria-pressed="true"],
+  .logs .btn[aria-pressed="true"],
+  .logs-hours button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
 
 /* Tuning.
    Styles that only this part of the app uses go between this comment and

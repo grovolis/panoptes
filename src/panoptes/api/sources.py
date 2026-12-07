@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.agent.keys import fingerprint
-from panoptes.api.params import path_id, whole_number
+from panoptes.api.params import choice, path_id, whole_number
 from panoptes.api.settings import INVALID_REQUEST, INVALID_SETTINGS, MAX_FIELDS, read_body
 from panoptes.crypto import SecretUnreadable
 from panoptes.pipeline.redact import Redactor
@@ -60,6 +60,7 @@ _DAY_MS = 86_400_000
 # A week, and a day more for a page whose midnight six days back is further than seven days ago.
 REACH_DAYS = 8
 REACH_FROM = f"from_ms must be within the last {REACH_DAYS} days."
+RATES = "rates must be 0 or 1."
 NEEDED = "Needed."
 NOT_USED_HERE = "Holds a field that is not used here."
 # The key a refusal names for fields a route does not take, which are never named themselves,
@@ -288,9 +289,11 @@ async def list_sources(request: Request) -> JSONResponse:
 # and answer that GET is not allowed.
 @router.get("/api/sources/streams")
 async def source_streams(request: Request) -> JSONResponse:
-    """Every source with its streams, as the pages' pickers name them."""
+    """Every source with its streams, as the pages' pickers name them; with `rates=1`, each
+    stream with its lines in the last hour too."""
+    rates = choice(request, "rates", ("0", "1"), RATES) == "1"
     async with request.app.state.engine.connect() as conn:
-        found = await picker_sources(conn)
+        found = await picker_sources(conn, request.app.state.clock() if rates else None)
     return JSONResponse({"sources": [asdict(source) for source in found]})
 
 

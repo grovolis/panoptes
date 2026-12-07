@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, onSignedOut } from "./api";
 import { Connect } from "./auth/connect";
 import { SignIn } from "./auth/sign-in";
-import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
@@ -28,6 +27,7 @@ import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
 import { isTab, Tuning } from "./tuning/page";
@@ -118,7 +118,13 @@ function Redirect(props: { to: string }) {
   return null;
 }
 
-type Page = { current: Section | null; body: ComponentChildren };
+type Page = {
+  current: Section | null;
+  body: ComponentChildren;
+  // The page lays out the whole of the main area itself, as the logs do with
+  // their list of services beside the reader.
+  whole?: boolean;
+};
 
 function pageFor(
   path: string,
@@ -133,10 +139,11 @@ function pageFor(
     return {
       current: "today",
       body: (
-        <Dashboard
+        <Today
           recoveryCodesLeft={recoveryCodesLeft}
           onNeeds={onNeeds}
           onRun={onRun}
+          onSuggestions={onSuggestions}
         />
       ),
     };
@@ -156,7 +163,7 @@ function pageFor(
     };
   }
   if (match("/logs", path) !== null) {
-    return { current: "logs", body: <Logs /> };
+    return { current: "logs", body: <Logs />, whole: true };
   }
   if (match("/digests", path) !== null) {
     // The digests are earlier days of Today.
@@ -583,7 +590,11 @@ function Screens() {
         >
           <RunContext.Provider value={run}>
             {/* The pages not yet rebuilt expect the old page box around them. */}
-            <div class="page">{page.body}</div>
+            {page.whole === true ? (
+              page.body
+            ) : (
+              <div class="page">{page.body}</div>
+            )}
           </RunContext.Provider>
         </Shell>
       );

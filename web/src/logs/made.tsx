@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 
 import { count } from "../format";
 import { Link } from "../router";
+import { CopyButton } from "../ui";
 
 export type MadeKind = "ignored" | "issue" | "harmless" | "new" | "known";
 export type Made = { kind: MadeKind; rule?: number; issue?: number };
@@ -81,32 +82,42 @@ export function worth(made: Made | undefined): boolean {
   return made !== undefined && WORTH.has(made.kind);
 }
 
-const TYPES: Record<number, string> = {
-  10: "info",
+// The level as a line's own word.
+const LEVEL_WORDS: Record<number, string> = {
+  10: "debug",
   20: "info",
   30: "warning",
   40: "error",
-  50: "error",
+  50: "critical",
 };
+
+export function levelWord(level: number | null): string {
+  return level === null ? "" : (LEVEL_WORDS[level] ?? "");
+}
 
 function issueOf(made: Made | undefined, named: Named): LineIssue | null {
   if (made?.issue === undefined) return null;
   return named.issues[String(made.issue)] ?? null;
 }
 
-// The classes of a line or a pattern's row: dimmed when nothing came of it,
-// marked at its edge in its issue's colour, and amber where that issue needs
-// the owner.
-export function madeClasses(made: Made | undefined, named: Named): string {
+// The class of a line or a pattern's row, which colours its edge and its
+// margin by what became of it: amber only where its issue needs the owner.
+export function madeClass(made: Made | undefined, named: Named): string {
   if (made === undefined) return "";
-  if (made.kind === "ignored" || made.kind === "known") return " dim";
-  if (made.kind !== "issue") return "";
-  const issue = issueOf(made, named);
-  if (issue?.needs) return " issue need";
-  return ` issue lv-${TYPES[issue?.level ?? 30] ?? "warning"}`;
+  switch (made.kind) {
+    case "issue":
+      return issueOf(made, named)?.needs === true ? " m-needs" : " m-issue";
+    case "harmless":
+    case "new":
+      return " m-new";
+    case "ignored":
+      return " m-ignored";
+    default:
+      return " m-known";
+  }
 }
 
-// What Panoptes made of a line, in words, with a mark for an issue's.
+// What Panoptes made of a line, in words; an issue's are the way to it.
 export function MadeWords(props: {
   made: Made | undefined;
   named: Named;
@@ -115,34 +126,29 @@ export function MadeWords(props: {
   if (made === undefined) return null;
   switch (made.kind) {
     case "issue": {
-      const issue = issueOf(made, named);
-      return (
-        <span class="lg-made strong">
-          <i aria-hidden="true" />
-          Part of: {issue?.name ?? "an open issue"}
-        </span>
+      const words = `Part of: ${issueOf(made, named)?.name ?? "an open issue"}`;
+      return made.issue === undefined ? (
+        <>{words}</>
+      ) : (
+        <Link href={`/issues/${String(made.issue)}`}>{words}</Link>
       );
     }
     case "harmless":
-      return (
-        <span class="lg-made strong">
-          New, sent to the model, judged harmless
-        </span>
-      );
+      return <>New, sent to the model, judged harmless</>;
     case "new":
-      return <span class="lg-made strong">New, not yet judged</span>;
+      return <>New, not yet judged</>;
     case "ignored": {
       const note = named.rules[String(made.rule)]?.note ?? null;
       return (
-        <span class="lg-made">
+        <>
           {note === null
             ? "Ignored by one of your rules"
             : `Ignored by your rule: ${note}`}
-        </span>
+        </>
       );
     }
     default:
-      return <span class="lg-made">Seen before, nothing new</span>;
+      return <>Seen before, nothing new</>;
   }
 }
 
@@ -156,13 +162,13 @@ export function PatternText(props: { text: string }) {
         const token = /^<([a-z]+)>$/.exec(part)?.[1];
         if (part === "[redacted]")
           return (
-            <span key={index} class="lg-tok">
+            <span key={index} class="logs-tok">
               redacted
             </span>
           );
         if (token !== undefined)
           return (
-            <span key={index} class="lg-tok">
+            <span key={index} class="logs-tok">
               {token}
             </span>
           );
@@ -218,39 +224,37 @@ export function seenWords(ms: number | null, now: number): string {
     : `${date} ${String(at.getFullYear())}`;
 }
 
-// A line opened in place: its pattern, how many share it, and what to do.
-export function Opened(props: {
+// A chosen line, opened in place: its pattern, how many share it and since
+// when, and what to do. `what` is its level and what became of it, where the
+// line itself has no room to say so.
+export function Detail(props: {
   text: string;
   pattern: Pattern | undefined;
   made: Made | undefined;
   period: string;
   now: number;
+  what?: JSX.Element | undefined;
   onPattern: () => void;
 }) {
   const { pattern, made } = props;
   return (
-    <div class="lg-more">
+    <div class="logs-detail">
+      {props.what}
       {pattern !== undefined && (
         <>
-          <div class="lg-pat-text">
+          <div class="logs-pattern">
             <PatternText text={pattern.text} />
           </div>
           <p>
-            {pattern.lines === 1 ? (
-              <>
-                This is <b>the only line</b>
-              </>
-            ) : (
-              <>
-                This line is one of <b>{count(pattern.lines)}</b>
-              </>
-            )}{" "}
+            {pattern.lines === 1
+              ? "This is the only line"
+              : `This line is one of ${count(pattern.lines)}`}{" "}
             with this pattern {props.period}. The pattern was first seen{" "}
             {seenWords(pattern.first_seen_ms, props.now)}.
           </p>
         </>
       )}
-      <div class="lg-acts">
+      <div class="logs-acts">
         {made?.issue !== undefined && made.kind === "issue" && (
           <Link class="btn" href={`/issues/${String(made.issue)}`}>
             Open the issue
@@ -264,22 +268,12 @@ export function Opened(props: {
         <Link class="btn" href="/tuning/rules">
           {made?.kind === "ignored" ? "Open the rule" : "Add an ignore rule"}
         </Link>
-        <CopyButton text={props.text} />
+        <CopyButton
+          text={props.text}
+          label="Copy the line"
+          copied="Copied the line."
+        />
       </div>
     </div>
-  );
-}
-
-function CopyButton(props: { text: string }) {
-  const copy = () => {
-    // Offered only where the browser lets a page write to the clipboard, which
-    // is over HTTPS or on this machine.
-    if ("clipboard" in navigator)
-      void navigator.clipboard.writeText(props.text).catch(() => undefined);
-  };
-  return (
-    <button type="button" class="btn" onClick={copy}>
-      Copy the line
-    </button>
   );
 }
