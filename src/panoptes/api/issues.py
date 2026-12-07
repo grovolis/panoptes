@@ -33,7 +33,7 @@ from panoptes.store.views import (
     table_page,
 )
 from panoptes.triage.actions import Action, fits
-from panoptes.triage.agent_text import AgentFacts, agent_text
+from panoptes.triage.agent_text import AgentFacts, agent_text, group_text
 from panoptes.triage.assess import ALREADY_ASSESSING, assess_issue
 
 NO_SUCH_ISSUE = "No such issue."
@@ -108,32 +108,48 @@ def _level_name(level: int | None) -> str | None:
         return None
 
 
+def _agent_facts(found: IssueDetail, *, topic: bool = False) -> AgentFacts:
+    """An issue's facts for its agent's text, with the model's reading only where a model wrote
+    it, not a template or a fallback."""
+    verdict = found.verdict if isinstance(found.verdict, dict) else {}
+    read = verdict.get("by") == "model"
+    row = found.issue
+    last_hour = found.hours[-1].count if found.hours else 0
+    usual = found.baseline_per_hour
+    return AgentFacts(
+        source_kind=found.source_kind,
+        issue_kind=row.kind,
+        level=_level_name(row.level),
+        count=row.count,
+        first_seen_ms=row.first_seen_ms,
+        last_seen_ms=row.last_seen_ms,
+        rate_vs_baseline=last_hour / usual if usual else None,
+        source_name=row.source.name,
+        network=found.network,
+        stream_name=None if row.stream is None else row.stream.name,
+        image=found.image,
+        title=row.title,
+        changes=[(c.at_ms, c.kind, c.detail) for c in found.changes],
+        summary=str(verdict.get("summary") or "") if read else None,
+        cause=str(verdict.get("cause") or "") if read else None,
+        next_step=str(verdict.get("next_step") or "") if read else None,
+        samples=[s.text for s in found.samples],
+        topic=(row.topic or None) if topic else None,
+    )
+
+
 def _agent_details(found: IssueDetail) -> str | None:
     verdict = found.verdict
     if _shown_action(found) is not Action.FIX or not isinstance(verdict, dict):
         return None
-    row = found.issue
-    last_hour = found.hours[-1].count if found.hours else 0
-    usual = found.baseline_per_hour
+    facts = _agent_facts(found)
+    # A fix is the model's own suggestion, so its reading is always given, as it always was.
     return agent_text(
-        AgentFacts(
-            source_kind=found.source_kind,
-            issue_kind=row.kind,
-            level=_level_name(row.level),
-            count=row.count,
-            first_seen_ms=row.first_seen_ms,
-            last_seen_ms=row.last_seen_ms,
-            rate_vs_baseline=last_hour / usual if usual else None,
-            source_name=row.source.name,
-            network=found.network,
-            stream_name=None if row.stream is None else row.stream.name,
-            image=found.image,
-            title=row.title,
-            changes=[(c.at_ms, c.kind, c.detail) for c in found.changes],
+        dataclasses.replace(
+            facts,
             summary=str(verdict.get("summary") or ""),
             cause=str(verdict.get("cause") or ""),
             next_step=str(verdict.get("next_step") or ""),
-            samples=[s.text for s in found.samples],
         )
     )
 
@@ -441,6 +457,50 @@ async def issue_problems(request: Request) -> JSONResponse:
             "tab": tab or "needs",
             "tabs": page.tabs,
             "now_ms": now_ms,
+        }
+    )
+
+
+# The issues of a group a report holds: enough for any group seen so far, and a bound on the
+# reads and on the text the owner pastes.
+MAX_GROUP_DETAILS = 100
+# As many as a row of the table carries for an action on its whole problem.
+MAX_GROUP_IDS = 1_000
+GROUP_IDS = f"ids must list 1 to {MAX_GROUP_IDS} issues."
+
+
+class GroupIds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[StrictInt]
+
+
+@router.post("/api/issues/agent-details")
+async def group_agent_details(request: Request, body: GroupIds) -> JSONResponse:
+    """One text for the owner's own agent about a group of related issues, each in a section of
+    its own, built as an issue's alone is but whatever the model suggested. The ids are those the
+    group's row lists, so that the report holds what the owner sees as the group."""
+    wanted = list(dict.fromkeys(body.ids))
+    if not 1 <= len(wanted) <= MAX_GROUP_IDS or not all(1 <= i <= MAX_ID for i in wanted):
+        raise HTTPException(status_code=422, detail=GROUP_IDS)
+    now_ms = request.app.state.clock()
+    sections: list[AgentFacts] = []
+    unread = 0
+    async with request.app.state.engine.connect() as conn:
+        for issue_id in wanted:
+            if len(sections) == MAX_GROUP_DETAILS:
+                break
+            found = await issue_detail(conn, issue_id, now_ms=now_ms)
+            if found is None:
+                # Forgotten by housekeeping since the row was read.
+                unread += 1
+                continue
+            sections.append(_agent_facts(found, topic=True))
+    return JSONResponse(
+        {
+            "text": group_text(sections, members=len(wanted), unread=unread) if sections else None,
+            "members": len(wanted),
+            "included": len(sections),
+            "unread": unread,
         }
     )
 

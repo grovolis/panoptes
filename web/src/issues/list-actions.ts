@@ -2,6 +2,7 @@ import { api } from "../api";
 import { count, plural } from "../format";
 import { messageOf } from "../ui";
 import type { IssueRow, Pin } from "./issue";
+import type { Problem } from "./problems";
 
 export type ListAction =
   | { kind: "resolve" }
@@ -189,27 +190,90 @@ function detailsOf(issue: IssueRow): Promise<string> {
 // Safari lets a page write to the clipboard only within the click itself, so
 // the write is asked for at once with the text still on its way; a browser
 // without ClipboardItem writes it once it has come.
-export function copyDetails(issue: IssueRow): Promise<string> {
-  const text = detailsOf(issue);
-  let done: Promise<void>;
+function writeLater(text: Promise<string>): Promise<void> {
   try {
-    done =
-      typeof ClipboardItem === "undefined"
-        ? text.then((t) => navigator.clipboard.writeText(t))
-        : navigator.clipboard.write([
-            new ClipboardItem({
-              "text/plain": text.then(
-                (t) => new Blob([t], { type: "text/plain" }),
-              ),
-            }),
-          ]);
+    return typeof ClipboardItem === "undefined"
+      ? text.then((t) => navigator.clipboard.writeText(t))
+      : navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": text.then(
+              (t) => new Blob([t], { type: "text/plain" }),
+            ),
+          }),
+        ]);
   } catch {
-    done = Promise.reject(new Error("No clipboard."));
+    return Promise.reject(new Error("No clipboard."));
   }
+}
+
+export function copyDetails(issue: IssueRow): Promise<string> {
   // No clipboard on a page served over plain HTTP from another machine.
-  return done.then(
+  return writeLater(detailsOf(issue)).then(
     () => COPIED_DETAILS,
     () => CANNOT_COPY_DETAILS,
+  );
+}
+
+// The hub's report on a group of related issues, with how many it holds of
+// those asked for and how many it could not read.
+export type GroupDetails = {
+  text: string | null;
+  members: number;
+  included: number;
+  unread: number;
+};
+
+export const COPY_GROUP = "Copy for your agent";
+
+// What became of a group's copy, counted against the issues the row says it
+// holds, which may be more than the ids it carries.
+export function groupCopiedText(found: GroupDetails, members: number): string {
+  const total = Math.max(members, found.members);
+  if (found.included === total) {
+    return `Copied the details of all ${count(total)} issues for your agent.`;
+  }
+  const parts = [
+    `Copied the details of ${count(found.included)} of ${count(total)} issues for your agent.`,
+  ];
+  if (found.unread > 0) {
+    parts.push(
+      found.unread === 1
+        ? "1 could not be read."
+        : `${count(found.unread)} could not be read.`,
+    );
+  }
+  const left = total - found.included - found.unread;
+  if (left > 0) parts.push(`${count(left)} left out to keep it short.`);
+  return parts.join(" ");
+}
+
+const NOTHING_READ =
+  "None of these issues could be read, so nothing was copied.";
+const CANNOT_COPY_GROUP =
+  "The details could not be copied: this browser gave the page no clipboard.";
+
+// Every issue of a problem in one report, asked of the hub by the ids its row
+// carries, in the row's own order.
+export function copyGroupDetails(problem: Problem): Promise<string> {
+  const asked = api<GroupDetails>("POST", "/api/issues/agent-details", {
+    ids: problem.ids,
+  });
+  const text = asked.then((found) => {
+    if (found.text === null) throw new Error(NOTHING_READ);
+    return found.text;
+  });
+  return writeLater(text).then(
+    () => asked.then((found) => groupCopiedText(found, problem.members)),
+    // A failure to read the report is told as the hub or the page said it;
+    // otherwise the clipboard refused.
+    () =>
+      text.then(
+        () => CANNOT_COPY_GROUP,
+        (caught: unknown) =>
+          caught instanceof Error && caught.message === NOTHING_READ
+            ? NOTHING_READ
+            : messageOf(caught),
+      ),
   );
 }
 

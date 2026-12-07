@@ -1152,3 +1152,97 @@ async def test_a_window_nothing_settled_hides_nothing_past_its_limit_and_grace(
     assert (await ids(signed_in, bucket="needs"))[0] == [past]
     assert (await ids(signed_in, bucket="live"))[0] == [inside]
     assert (await signed_in.get("/api/dashboard")).json()["verdict"]["needs"] == 1
+
+
+async def group_details(client: AsyncClient, ids: list[int]) -> Any:
+    r = await client.post(
+        "/api/issues/agent-details", json={"ids": ids}, headers=await csrf_headers(client)
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_group_report_holds_every_issue_whatever_the_model_suggested(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source("nas")
+    app = await seed.stream(source, "app")
+    fix = await seed.issue(
+        source, app, "ERROR fix", topic="Disk full", status="open", verdict=VERDICT
+    )
+    mute = await seed.issue(
+        source,
+        app,
+        "ERROR mute",
+        topic="Disk full",
+        status="open",
+        verdict=VERDICT | {"action": "mute_day", "summary": "Muted reading"},
+    )
+    fallback = await seed.issue(
+        source,
+        app,
+        "ERROR fallback",
+        topic="Disk full",
+        status="open",
+        verdict=VERDICT | {"by": "fallback", "summary": "Triage failed"},
+    )
+    unread = await seed.issue(source, app, "ERROR unread", topic="Disk full")
+    await seed.insert(
+        schema.issue_samples, issue_id=mute, at_ms=seed.now_ms - H, slot="first", text="a sample"
+    )
+    body = await group_details(signed_in, [fix, mute, fallback, unread, fix])
+    assert body["members"] == 4 and body["included"] == 4 and body["unread"] == 0
+    text = body["text"]
+    sections = text.split("## Issue ")[1:]
+    assert [s.split("\n", 1)[0] for s in sections] == ["1 of 4", "2 of 4", "3 of 4", "4 of 4"]
+    for section, title in zip(
+        sections, ("ERROR fix", "ERROR mute", "ERROR fallback", "ERROR unread"), strict=True
+    ):
+        assert title in section.split("untrusted", 1)[1]
+    assert "Disk full" in sections[0] and "Muted reading" in sections[1]
+    assert "a sample" in sections[1].split("untrusted", 1)[1]
+    # A reading the model did not write is not passed off as one.
+    assert "Triage failed" not in sections[2]
+    assert "No language model has read these logs." in sections[3]
+
+
+async def test_a_group_report_says_which_issues_it_could_not_read(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    one = await seed.issue(source, None, "ERROR one", status="open")
+    body = await group_details(signed_in, [one, 999_999])
+    assert body["members"] == 2 and body["included"] == 1 and body["unread"] == 1
+    assert "could not read 1 of them" in body["text"]
+    gone = await group_details(signed_in, [999_998])
+    assert gone == {"text": None, "members": 1, "included": 0, "unread": 1}
+
+
+async def test_a_group_report_is_bounded(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from panoptes.api import issues as issues_api
+
+    monkeypatch.setattr(issues_api, "MAX_GROUP_DETAILS", 2)
+    source = await seed.source()
+    made = [await seed.issue(source, None, f"ERROR {n}", status="open") for n in range(3)]
+    body = await group_details(signed_in, made)
+    assert body["members"] == 3 and body["included"] == 2
+    assert "other 1 were left out" in body["text"]
+
+
+@pytest.mark.parametrize("ids", [[], [0], [-1], [2**63], list(range(1, 1002)), ["1"], [1.5]])
+async def test_a_group_report_refuses_what_cannot_be_a_group(
+    signed_in: AsyncClient, ids: list[Any]
+) -> None:
+    r = await signed_in.post(
+        "/api/issues/agent-details", json={"ids": ids}, headers=await csrf_headers(signed_in)
+    )
+    assert r.status_code == 422
+
+
+async def test_a_group_report_needs_the_csrf_token(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    one = await seed.issue(source, None, "ERROR one")
+    r = await signed_in.post("/api/issues/agent-details", json={"ids": [one]})
+    assert r.status_code == 403

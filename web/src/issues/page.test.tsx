@@ -436,6 +436,95 @@ test("a row is the problem's name and place, its state, since when, its rate, it
   ).toBeInTheDocument();
 });
 
+test("a row of several patterns copies one report of them all for the owner's agent", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/agent-details": {
+      body: { text: "the report", members: 3, included: 3, unread: 0 },
+    },
+  });
+  await listed("Failed jobs");
+  // A row of one issue has its own pane to copy from.
+  expect(
+    within(rowOf("Upstream timeouts to the billing API")).queryByRole(
+      "button",
+      { name: /Copy for your agent/ },
+    ),
+  ).toBeNull();
+  fireEvent.click(
+    within(rowOf("Failed jobs")).getByRole("button", {
+      name: "Copy for your agent: Failed jobs, 3 patterns",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "Copied the details of all 3 issues for your agent.",
+    );
+  });
+  expect(writeText).toHaveBeenCalledWith("the report");
+  const asked = fetched.calls.filter(
+    (call) => call.path === "/api/issues/agent-details",
+  );
+  expect(asked.map((call) => call.body)).toEqual([{ ids: [3, 31, 32] }]);
+  // The copy opens no pane.
+  expect(window.location.pathname).toBe("/issues");
+});
+
+test("a group's copy says what it could not read, and that nothing was copied when it read none", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  open("/issues?tab=ongoing", {
+    "POST /api/issues/agent-details": [
+      { body: { text: "part", members: 3, included: 2, unread: 1 } },
+      { body: { text: null, members: 3, included: 0, unread: 3 } },
+    ],
+  });
+  await listed("Failed jobs");
+  const copy = () => {
+    fireEvent.click(
+      within(rowOf("Failed jobs")).getByRole("button", {
+        name: /Copy for your agent/,
+      }),
+    );
+  };
+  copy();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "Copied the details of 2 of 3 issues for your agent. 1 could not be read.",
+    );
+  });
+  copy();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "None of these issues could be read, so nothing was copied.",
+    );
+  });
+  expect(writeText).toHaveBeenCalledTimes(1);
+});
+
+test("a group's copy without a clipboard says so", async () => {
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  open("/issues?tab=ongoing", {
+    "POST /api/issues/agent-details": {
+      body: { text: "the report", members: 3, included: 3, unread: 0 },
+    },
+  });
+  await listed("Failed jobs");
+  fireEvent.click(
+    within(rowOf("Failed jobs")).getByRole("button", {
+      name: /Copy for your agent/,
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "The details could not be copied: this browser gave the page no clipboard.",
+    );
+  });
+});
+
 test("with nothing that needs the owner, the page opens on the first tab that holds anything", async () => {
   const fetched = open("/issues", {
     "GET /api/issues/problems": problemsOf({ ...BY_TAB, needs: [] }),
