@@ -3,6 +3,7 @@ import { useEffect, useId } from "preact/hooks";
 
 import { clock, count, every, midnight, plural } from "../format";
 import { learningGroups } from "./learning";
+import { useMedia } from "../media";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
 import { Button, State, useTitle } from "../ui";
@@ -40,6 +41,9 @@ import {
   useLooked,
 } from "./reads";
 import { Sieve } from "./sieve";
+
+// Where the stylesheet gives the funnel's drawing way to its figures.
+const PHONE = "(max-width: 820px)";
 
 // "5 hosts and 96 services, read every 5 min. Last read 22:47."
 function readLine(verdict: Verdict, intervalS: number, now: number): string {
@@ -193,6 +197,9 @@ export function Today(props: {
   onSuggestions?: (n: number) => void;
 }) {
   useTitle("Today");
+  // A phone shows the stages' figures without the drawing, so its aside
+  // says nothing of widths.
+  const phone = useMedia(PHONE);
   const { loaded, error, now, load, round } = useDashboard(
     props.onNeeds,
     props.onRun,
@@ -356,26 +363,6 @@ export function Today(props: {
           )}
 
           <Section
-            title="What Panoptes did with today's lines"
-            aside={
-              <span class="sub">
-                Since midnight. Widths are drawn on a compressed scale.
-              </span>
-            }
-          >
-            <Sieve
-              stages={stagesOf(
-                body.pipeline,
-                digestWords(body.next_digest_ms, now),
-                alertNames(handled.body, midnight(now)),
-              )}
-              pipeline={body.pipeline}
-              model={body.model}
-              spend={spend.body}
-            />
-          </Section>
-
-          <Section
             title="The last 24 hours, host by host"
             aside={
               <Link class="more" href="/hosts">
@@ -392,6 +379,28 @@ export function Today(props: {
               timeline={timeline}
               changes={changes.body?.changes ?? []}
               now={now}
+            />
+          </Section>
+
+          <Section
+            title="What Panoptes did with today's lines"
+            aside={
+              <span class="sub">
+                {phone
+                  ? "Since midnight."
+                  : "Since midnight. Widths are drawn on a compressed scale."}
+              </span>
+            }
+          >
+            <Sieve
+              stages={stagesOf(
+                body.pipeline,
+                digestWords(body.next_digest_ms, now),
+                alertNames(handled.body, midnight(now)),
+              )}
+              pipeline={body.pipeline}
+              model={body.model}
+              spend={spend.body}
             />
           </Section>
 

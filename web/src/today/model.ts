@@ -816,7 +816,9 @@ export function stagesOf(
 }
 
 export const SIEVE_WIDTH = 1200;
-export const SIEVE_HEIGHT = 132;
+// A band across the page: the drawing's shape is the same most days, so it
+// takes little of it.
+export const SIEVE_HEIGHT = 44;
 
 // How tall a stage is drawn: on a cube-root scale, so that the alerts still
 // show beside a hundred thousand lines.

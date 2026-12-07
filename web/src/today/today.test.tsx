@@ -524,6 +524,73 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
   }
 });
 
+test("the hosts' 24 hours come before what was done with the day's lines, whatever the day", async () => {
+  const days: [Body, Body[], string][] = [
+    [{ state: "quiet" }, [], "Nothing needs you."],
+    [
+      { state: "attention", needs: 1, things: 1 },
+      [need()],
+      "One thing needs you.",
+    ],
+    [
+      {
+        state: "learning",
+        learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
+      },
+      [],
+      "Learning what normal looks like.",
+    ],
+    [
+      { state: "reading", last_run_ms: null, next_run_ms: null },
+      [],
+      "Reading your hosts.",
+    ],
+  ];
+  for (const [verdict, needs, sentence] of days) {
+    open(dashboard({ verdict, needs }));
+    await screen.findByRole("heading", { level: 1, name: sentence });
+    const hosts = region("The last 24 hours, host by host");
+    const lines = region("What Panoptes did with today's lines");
+    expect(
+      hosts.compareDocumentPosition(lines) & Node.DOCUMENT_POSITION_FOLLOWING,
+      sentence,
+    ).toBeTruthy();
+    cleanup();
+  }
+});
+
+test("the funnel is a slim band, whose aside explains the widths only where they are drawn", async () => {
+  // Figures a size down from the headings', so the block reads as a band.
+  expect(css).toMatch(/\.today \.sieve \.part b \{[^}]*font-size: 20px;/);
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  expect(
+    region("What Panoptes did with today's lines").querySelector(
+      ".heading > .sub",
+    ),
+  ).toHaveTextContent(
+    /^Since midnight\. Widths are drawn on a compressed scale\.$/,
+  );
+  cleanup();
+
+  // On a phone the drawing gives way to its figures, so there are no widths.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 820px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  const day = region("What Panoptes did with today's lines");
+  expect(within(day).getByText("Since midnight.")).toBeVisible();
+  expect(within(day).queryByText(/compressed scale/)).toBeNull();
+  vi.unstubAllGlobals();
+});
+
 test("the sidebar counts down to the next read the dashboard gave", async () => {
   open(dashboard());
   const count = await screen.findByText(/^Next read in 4:\d\d$/);
@@ -936,8 +1003,11 @@ test("a quiet day says what carries on and shows what was handled where the need
   expect(links[1]).toHaveTextContent(
     "Home Assistant Core updated123 issues began and stopped with it. No alert.",
   );
-  // It leads the page, before the day's lines.
+  // It leads the page, before the hosts' 24 hours and then the day's lines.
   expect(today.nextElementSibling).toBe(
+    region("The last 24 hours, host by host"),
+  );
+  expect(today.nextElementSibling?.nextElementSibling).toBe(
     region("What Panoptes did with today's lines"),
   );
   expect(screen.queryByRole("region", { name: "What needs you" })).toBeNull();
