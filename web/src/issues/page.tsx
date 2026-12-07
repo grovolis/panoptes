@@ -24,6 +24,7 @@ import {
   TABS,
 } from "./address";
 import type { IssueDetail, IssueRow } from "./issue";
+import { OpenIssue } from "./issue-link";
 import { IssuePane } from "./issue-pane";
 import { typing, useFinePointer, useKeysSetting } from "./keys";
 import { MAX_SEARCH } from "./kinds";
@@ -731,6 +732,8 @@ export function IssuesPage(props: {
     void withIssues(from, (rows) => {
       if (rows.some((row) => fits(row, { kind: "ignore" }))) {
         setAsking({ what: "ignore", rows });
+      } else {
+        toast("None of these is a log pattern, so there is no rule to add.");
       }
     });
   }
@@ -927,6 +930,8 @@ export function IssuesPage(props: {
     asking?.what === "ignore"
       ? asking.rows.filter((row) => fits(row, { kind: "ignore" }))
       : [];
+  const skipping =
+    asking?.what === "ignore" ? asking.rows.length - ignoring.length : 0;
   const paneProblem =
     id === undefined
       ? undefined
@@ -988,12 +993,10 @@ export function IssuesPage(props: {
         }}
       >
         {ignoring.length === 1
-          ? `Panoptes stops raising this pattern on ${ignoring[0]?.stream?.name ?? ""} and resolves its issue. `
-          : `Panoptes stops raising each pattern on its service and resolves its issue.${
-              asking.rows.length > ignoring.length
-                ? ` ${count(asking.rows.length - ignoring.length)} selected ${asking.rows.length - ignoring.length === 1 ? "is" : "are"} not a log pattern and will be skipped.`
-                : ""
-            } `}
+          ? `Panoptes stops raising this pattern on ${ignoring[0]?.stream?.name ?? ""} and resolves its issue.`
+          : "Panoptes stops raising each pattern on its service and resolves its issue."}
+        {skipping > 0 &&
+          ` ${count(skipping)} selected ${skipping === 1 ? "is" : "are"} not a log pattern and will be skipped.`}{" "}
         <RulesWhere many={ignoring.length !== 1} />
       </Ask>
     );
@@ -1324,46 +1327,48 @@ export function IssuesPage(props: {
 
   return (
     <div class="page split issues" aria-busy={busy ? "true" : undefined}>
-      {!covered && list}
-      {id === undefined ? (
-        <aside class="pane iss-none" aria-label="The chosen issue">
-          <div class="iss-empty">
-            <b>Choose an issue</b>
-            <p>
-              Its assessment, activity, log lines and history open here.
-              {keys &&
-                " J and K move through the list, E resolves and M mutes for a day."}
-            </p>
-          </div>
-        </aside>
-      ) : (
-        <IssuePane
-          id={id}
-          now={now}
-          keys={keys}
-          busy={busy}
-          refresh={refresh}
-          reloader={paneReload}
-          problem={
-            paneProblem === undefined
-              ? null
-              : {
-                  patterns: paneProblem.patterns,
-                  members: paneProblem.members,
-                }
-          }
-          hrefOf={(issue) => address(filters, issue)}
-          onClose={close}
-          onAct={(issues, action) => {
-            void act(issues, action);
-          }}
-          run={runLocked}
-          onIssue={(issue) => {
-            paneIssue.current = issue;
-            setPaneName(issue === null ? null : issueName(issue));
-          }}
-        />
-      )}
+      <OpenIssue.Provider value={open}>
+        {!covered && list}
+        {id === undefined ? (
+          <aside class="pane iss-none" aria-label="The chosen issue">
+            <div class="iss-empty">
+              <b>Choose an issue</b>
+              <p>
+                Its assessment, activity, log lines and history open here.
+                {keys &&
+                  " J and K move through the list, E resolves and M mutes for a day."}
+              </p>
+            </div>
+          </aside>
+        ) : (
+          <IssuePane
+            id={id}
+            now={now}
+            keys={keys}
+            busy={busy}
+            refresh={refresh}
+            reloader={paneReload}
+            problem={
+              paneProblem === undefined
+                ? null
+                : {
+                    patterns: paneProblem.patterns,
+                    members: paneProblem.members,
+                  }
+            }
+            hrefOf={(issue) => address(filters, issue)}
+            onClose={close}
+            onAct={(issues, action) => {
+              void act(issues, action);
+            }}
+            run={runLocked}
+            onIssue={(issue) => {
+              paneIssue.current = issue;
+              setPaneName(issue === null ? null : issueName(issue));
+            }}
+          />
+        )}
+      </OpenIssue.Provider>
     </div>
   );
 }

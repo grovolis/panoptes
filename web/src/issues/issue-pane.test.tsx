@@ -637,7 +637,7 @@ test("a verdict with no next step shows none, and a digest or noise verdict is n
   open(
     detail({
       severity: "ignore",
-      assessment: { ...VERDICT, next_step: "   ", cause: null },
+      assessment: { ...VERDICT, next_step: "   ", cause: "" },
     }),
   );
   await shown();

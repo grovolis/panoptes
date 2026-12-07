@@ -3,10 +3,10 @@ import { useEffect, useRef } from "preact/hooks";
 
 import { Strip } from "../charts";
 import { count } from "../format";
-import { Link } from "../router";
 import { State } from "../ui";
 import type { Sort, SortKey, TabName } from "./address";
 import type { IssueRow } from "./issue";
+import { IssueLink } from "./issue-link";
 import { rowSuggestion } from "./list-actions";
 import { dayOf, type Problem } from "./problems";
 import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
@@ -213,28 +213,15 @@ export function ProblemTable(props: {
           />
         </td>
         <td>
-          <Link
+          <IssueLink
             class="iss-t"
+            id={lead.id}
             href={props.hrefOf(lead.id)}
-            data-row={String(lead.id)}
-            aria-current={on ? "true" : undefined}
-            onClick={(event) => {
-              if (
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              ) {
-                return;
-              }
-              // The page opens it, keeping the list's place.
-              event.preventDefault();
-              props.onOpen(lead.id);
-            }}
+            current={on}
+            row
           >
             {name}
-          </Link>
+          </IssueLink>
           <span class="iss-w">
             {placeOf(lead)}
             {problem.members > 1 && `, ${count(problem.members)} patterns`}

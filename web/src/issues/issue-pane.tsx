@@ -27,6 +27,7 @@ import {
   type Sample,
   severityWord,
 } from "./issue";
+import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
 import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
@@ -202,6 +203,11 @@ export function marksOf(issue: IssueDetail): BarMark[] {
     }));
 }
 
+// A part of a verdict the model left out or left blank says nothing.
+function said(part: string | null): part is string {
+  return part !== null && part.trim() !== "";
+}
+
 function when(at: number | null): string {
   return at === null ? "" : ` ${clock(at)}.`;
 }
@@ -370,15 +376,16 @@ function Together(props: {
       <ul class="iss-members">
         {members.map((member) => (
           <li key={member.id}>
-            <Link
+            <IssueLink
+              id={member.id}
               href={props.hrefOf(member.id)}
-              aria-current={member.id === props.issue.id ? "true" : undefined}
+              current={member.id === props.issue.id}
             >
               <span class="iss-t">{issueName(member)}</span>
               <span class="iss-w">
                 {`${placeOf(member)}, since ${dayClock(member.first_seen_ms, now)}`}
               </span>
-            </Link>
+            </IssueLink>
             <Strip
               thin
               cells={dayCells(
@@ -511,19 +518,19 @@ function AssessmentPart(props: {
         </p>
       )}
       <dl class="iss-assess">
-        {summary !== null && (
+        {said(summary) && (
           <div>
             <dt>What happened</dt>
             <dd>{summary}</dd>
           </div>
         )}
-        {cause !== null && (
+        {said(cause) && (
           <div>
             <dt>Likely cause</dt>
             <dd>{cause}</dd>
           </div>
         )}
-        {next !== null && next.trim() !== "" && (
+        {said(next) && (
           <div>
             <dt>Next step</dt>
             <dd>
@@ -717,13 +724,14 @@ function Patterns(props: {
       <ul class="iss-patterns">
         {props.patterns.map((pattern) => (
           <li key={pattern.id}>
-            <Link
+            <IssueLink
               class="iss-mono"
+              id={pattern.id}
               href={props.hrefOf(pattern.id)}
-              aria-current={pattern.id === props.issue.id ? "true" : undefined}
+              current={pattern.id === props.issue.id}
             >
               {pattern.title}
-            </Link>
+            </IssueLink>
             <span>{count(pattern.count)}</span>
           </li>
         ))}
@@ -1044,9 +1052,9 @@ function Related(props: {
             <li key={other.id}>
               {/* The assessment's one line reads better in a narrow column
                   than a masked log line; the title stands in without one. */}
-              <Link href={props.hrefOf(other.id)}>
+              <IssueLink id={other.id} href={props.hrefOf(other.id)}>
                 {other.summary ?? other.title}
-              </Link>
+              </IssueLink>
               <span class="iss-w">
                 <State kind={kind}>{word}</State> {placeOf(other)}
               </span>

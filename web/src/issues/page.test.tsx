@@ -1078,6 +1078,45 @@ test("A takes the model's suggestion; one to ignore asks first, and Escape takes
   expect(posts(fetched)).toEqual(["POST /api/issues/2/mute"]);
 });
 
+test("one pattern among the ticked rows is asked about as one, and the rest are said to be skipped", async () => {
+  const watch = row({
+    id: 70,
+    kind: "observation",
+    level: null,
+    stream: null,
+    topic: "A container restarted",
+    bucket: "live",
+  });
+  open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({
+      ...BY_TAB,
+      ongoing: [problem(BILLING), problem(watch)],
+    }),
+  });
+  await listed("A container restarted");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Add an ignore rule/ }));
+  expect(
+    await screen.findByRole("group", { name: "Ignore this pattern?" }),
+  ).toHaveTextContent(
+    "Panoptes stops raising this pattern on worker and resolves its issue. 1 selected is not a log pattern and will be skipped. The rule can be removed in Ignore rules.",
+  );
+  // With no pattern among them there is nothing to ask, and the page says so.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select Upstream timeouts to the billing API",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Add an ignore rule/ }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "None of these is a log pattern, so there is no rule to add.",
+    );
+  });
+  expect(screen.queryByRole("group", { name: /^Ignore/ })).toBeNull();
+});
+
 test("I asks to ignore the focused row's patterns", async () => {
   const fetched = open("/issues?tab=ongoing");
   await listed("Failed jobs");
@@ -1445,12 +1484,15 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
       .getAllByRole("link")
       .map((a) => a.textContent),
   ).toEqual(["job <n> failed", "retry <n> gave up", "queue <str> is stuck"]);
+  const depth = window.history.length;
   fireEvent.click(
     within(patterns).getByRole("link", { name: "retry <n> gave up" }),
   );
   await waitFor(() => {
     expect(window.location.pathname).toBe("/issues/31");
   });
+  // The pane moved in place, so that Close is still one step back.
+  expect(window.history.length).toBe(depth);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
   key("Escape");
   await waitFor(() => {
