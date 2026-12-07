@@ -127,7 +127,11 @@ function Trouble(props: { context: HostContext }) {
         <p class="hs-note">The last 24 hours could not be read.</p>
       ) : (
         <>
-          <Strip cells={cells} label={`${troubleWords(cells, "24h")}.`} />
+          <Strip
+            oneStop
+            cells={cells}
+            label={`${troubleWords(cells, "24h")}.`}
+          />
           <p class="hs-note">
             {`From ${clock(spans[0]?.start ?? now, now)} to now. Amber needs you; darker is further above usual.`}
           </p>

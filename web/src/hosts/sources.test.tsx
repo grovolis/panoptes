@@ -768,6 +768,23 @@ test("change network", async () => {
   });
 });
 
+test("Escape closes the box that is open, and the pane only once none is", async () => {
+  await openPage([docker()]);
+  const host = manage("nas");
+  const move = within(host).getByRole("button", {
+    name: "Move nas to another network",
+  });
+  fireEvent.click(move);
+  expect(move).toHaveAttribute("aria-expanded", "true");
+  const field = within(host).getByLabelText("Network");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(within(host).queryByLabelText("Network")).toBeNull();
+  expect(window.location.pathname).toBe("/hosts/1");
+  expect(move).toHaveFocus();
+  fireEvent.keyDown(move, { key: "Escape" });
+  expect(window.location.pathname).toBe("/hosts");
+});
+
 test("a refused network is shown under its field and the box stays open", async () => {
   await openPage([docker()], {
     "PATCH /api/sources/1": {

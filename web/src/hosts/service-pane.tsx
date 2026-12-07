@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import { api } from "../api";
 import { type BarMark, Bars, Strip } from "../charts";
 import { clock, count, midnight, plural } from "../format";
+import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Link } from "../router";
 import { useToast } from "../toast";
@@ -90,6 +91,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
     `/api/sources/${String(context.host.id)}/hours?hours=24`,
     context.refresh,
   );
+  const narrow = useMedia("(max-width: 820px)");
   const values = lastDay(hours.body ?? undefined, stream.id);
   const first = now - (now % H) - 23 * H;
   const marks: BarMark[] = context.updates
@@ -110,8 +112,9 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
       ) : (
         <Bars
           values={values}
-          width={452}
-          height={110}
+          // Drawn at the pane's width, so that the ticks keep their size.
+          width={narrow ? 320 : 452}
+          height={narrow ? 100 : 110}
           marks={marks}
           ticks={[0, 6, 12, 18, 23].map((at) => ({
             at,
@@ -153,7 +156,7 @@ function Trouble(props: { context: ServiceContext }) {
   return (
     <section>
       <h3>Trouble, last 24 hours</h3>
-      <Strip cells={cells} label={`${troubleWords(cells, "24h")}.`} />
+      <Strip oneStop cells={cells} label={`${troubleWords(cells, "24h")}.`} />
     </section>
   );
 }
