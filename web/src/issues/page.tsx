@@ -29,6 +29,7 @@ import { IssuePane } from "./issue-pane";
 import { typing, useFinePointer, useKeysSetting } from "./keys";
 import { MAX_SEARCH } from "./kinds";
 import {
+  copyGroupDetails,
   fits,
   type ListAction,
   MUTE_DAY,
@@ -1245,6 +1246,11 @@ export function IssuesPage(props: {
           hrefOf={(issue) => address(filters, issue)}
           onOpen={open}
           onSuggested={takeSuggestion}
+          onCopyGroup={(problem) => {
+            void copyGroupDetails(problem).then((said) => {
+              toast(said);
+            });
+          }}
           busy={busy}
           reading={fetching}
         />

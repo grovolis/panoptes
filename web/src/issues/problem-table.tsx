@@ -7,7 +7,7 @@ import { State } from "../ui";
 import type { Sort, SortKey, TabName } from "./address";
 import type { IssueRow } from "./issue";
 import { IssueLink } from "./issue-link";
-import { rowSuggestion } from "./list-actions";
+import { COPY_GROUP, rowSuggestion } from "./list-actions";
 import { dayOf, type Problem } from "./problems";
 import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
 import {
@@ -147,6 +147,9 @@ export function ProblemTable(props: {
   hrefOf: (id: number) => string;
   onOpen: (id: number) => void;
   onSuggested: (issue: IssueRow) => void;
+  // A report of every issue of a problem that holds several, for the owner's
+  // own agent.
+  onCopyGroup: (problem: Problem) => void;
   busy: boolean;
   // A read of other rows is on its way.
   reading: boolean;
@@ -245,19 +248,34 @@ export function ProblemTable(props: {
           />
         </td>
         <td class="iss-wide iss-sug">
-          {suggested !== null && suggested.run !== "copy" && (
-            <button
-              type="button"
-              class="iss-chip"
-              title={lead.action_reason ?? undefined}
-              aria-disabled={props.busy ? "true" : undefined}
-              onClick={() => {
-                if (!props.busy) props.onSuggested(lead);
-              }}
-            >
-              {suggested.label.replace(/…$/, "")}
-            </button>
-          )}
+          <div class="iss-sugs">
+            {suggested !== null && suggested.run !== "copy" && (
+              <button
+                type="button"
+                class="iss-chip"
+                title={lead.action_reason ?? undefined}
+                aria-disabled={props.busy ? "true" : undefined}
+                onClick={() => {
+                  if (!props.busy) props.onSuggested(lead);
+                }}
+              >
+                {suggested.label.replace(/…$/, "")}
+              </button>
+            )}
+            {problem.members > 1 && (
+              <button
+                type="button"
+                class="iss-chip"
+                aria-label={`${COPY_GROUP}: ${name}, ${count(problem.members)} patterns`}
+                title="Every issue of this row in one report, to paste into your own AI agent"
+                onClick={() => {
+                  props.onCopyGroup(problem);
+                }}
+              >
+                {COPY_GROUP}
+              </button>
+            )}
+          </div>
         </td>
       </tr>,
     );

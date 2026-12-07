@@ -2733,6 +2733,14 @@ button.iss-chip[aria-disabled="true"] {
   cursor: default;
 }
 
+/* A suggestion and a group's copy side by side, or one above the other where
+   the column is narrow. */
+.iss-sugs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
 .iss-acts {
   display: flex;
   flex-wrap: wrap;

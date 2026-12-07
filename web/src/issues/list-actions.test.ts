@@ -4,6 +4,7 @@ import { stubApi } from "../test-helpers";
 import type { IssueRow } from "./issue";
 import {
   fits,
+  groupCopiedText,
   type ListAction,
   type Outcome,
   outcomeText,
@@ -171,5 +172,32 @@ describe("runAction", () => {
       { for_minutes: 1440 },
       { for_minutes: null },
     ]);
+  });
+});
+
+describe("groupCopiedText", () => {
+  const found = (included: number, unread: number, members = 5) => ({
+    text: "x",
+    members,
+    included,
+    unread,
+  });
+
+  test("a whole group is counted whole", () => {
+    expect(groupCopiedText(found(5, 0), 5)).toBe(
+      "Copied the details of all 5 issues for your agent.",
+    );
+  });
+
+  test("what was not read and what was left out are each told", () => {
+    expect(groupCopiedText(found(2, 2), 5)).toBe(
+      "Copied the details of 2 of 5 issues for your agent. 2 could not be read. 1 left out to keep it short.",
+    );
+  });
+
+  test("a row holding more issues than it carries ids counts them all", () => {
+    expect(groupCopiedText(found(100, 0, 1000), 1200)).toBe(
+      "Copied the details of 100 of 1,200 issues for your agent. 1,100 left out to keep it short.",
+    );
   });
 });
