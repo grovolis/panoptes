@@ -130,6 +130,30 @@ async def test_the_list_pages_by_id(signed_in: AsyncClient, engine: AsyncEngine)
         assert r.json() == {"detail": "before_id must be a whole number from 1."}
 
 
+async def test_a_digest_names_the_ones_before_and_after_it(
+    signed_in: AsyncClient, engine: AsyncEngine
+) -> None:
+    seed = Seed(engine, T)
+    first = await digest(seed, T - 3 * DAY)
+    gone = await digest(seed, T - 2 * DAY)
+    middle = await digest(seed, T - DAY)
+    last = await digest(seed, T)
+    # A gap in the ids, as a digest removed by hand would leave.
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.digests).where(schema.digests.c.id == gone))
+
+    async def neighbours(digest_id: int) -> tuple[Any, Any]:
+        body = (await signed_in.get(f"/api/digests/{digest_id}")).json()
+        return body["older"], body["newer"]
+
+    assert await neighbours(first) == (None, {"id": middle, "period_end_ms": T - DAY})
+    assert await neighbours(middle) == (
+        {"id": first, "period_end_ms": T - 3 * DAY},
+        {"id": last, "period_end_ms": T},
+    )
+    assert await neighbours(last) == ({"id": middle, "period_end_ms": T - DAY}, None)
+
+
 @pytest.mark.parametrize(
     ("statuses", "word"),
     [
