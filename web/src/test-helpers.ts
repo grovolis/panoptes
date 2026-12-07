@@ -1,6 +1,8 @@
 import { fireEvent, screen, within } from "@testing-library/preact";
 import { vi } from "vitest";
 
+import css from "./style.css?raw";
+
 // A reply with hang never comes: the request waits until it is aborted. One
 // with after comes once that promise settles. One with text is a file, not
 // JSON, with the headers given.
@@ -546,4 +548,42 @@ export function inZone<T>(zone: string, read: () => T): T {
   } finally {
     vi.stubEnv("TZ", before);
   }
+}
+
+// A list of selectors apart, the commas inside brackets left alone.
+function selectorsOf(list: string): string[] {
+  const found: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i <= list.length; i += 1) {
+    const c = list[i];
+    if (c === "(" || c === "[") depth += 1;
+    if (c === ")" || c === "]") depth -= 1;
+    if (i === list.length || (c === "," && depth === 0)) {
+      found.push(list.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  return found.filter((selector) => selector !== "");
+}
+
+// The selectors of the stylesheet's rules that paint with an amber or a red
+// and match an element here: what a quiet day must not have. A rule for what
+// a pointer or the keyboard is on is passed over, since nothing rendered is
+// in that state, and so is a step of an animation.
+export function amberOrRedIn(root: ParentNode = document): string[] {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found = new Set<string>();
+  for (const [, list, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/var\(--(amber|red)[\w-]*\)/.test(body ?? "")) continue;
+    for (const selector of selectorsOf(list ?? "")) {
+      if (/^(from|to|[\d.]+%)$/.test(selector)) continue;
+      if (/:(hover|active|focus|focus-visible|focus-within)\b/.test(selector))
+        continue;
+      // What a pseudo-element is drawn on is the element itself.
+      const subject = selector.replace(/::[\w-]+/g, "");
+      if (root.querySelector(subject) !== null) found.add(selector);
+    }
+  }
+  return [...found];
 }

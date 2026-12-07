@@ -47,7 +47,8 @@ function Drawing(props: { stages: Stage[] }) {
               />
             )}
             <rect
-              class={ends ? "last" : "node"}
+              // Amber says an alert went out, so a day without one has none.
+              class={ends && stage.n > 0 ? "last" : "node"}
               x={String(x)}
               y="0"
               width="6"

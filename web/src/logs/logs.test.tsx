@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import {
+  amberOrRedIn,
   deletedClassesIn,
   selectsOutOfSystem,
   press,
@@ -1552,6 +1553,24 @@ test("the patterns view keeps only what is worth a look when asked", async () =>
     expect.stringContaining("disk"),
     expect.stringContaining("temporary"),
   ]);
+});
+
+test("a day on which no hour held an issue that needs the owner has no amber, in the bars or under them", async () => {
+  open("/logs?stream=11", logs([event(Date.now())]));
+  await screen.findByRole("group", { name: "Lines each hour" });
+  const legend = document.querySelector(".logs-legend") as HTMLElement;
+  expect(
+    [...legend.querySelectorAll("span")].map((s) => [
+      s.querySelector("i")?.className ?? null,
+      s.textContent,
+    ]),
+  ).toEqual([
+    ["cap-error", "An error"],
+    ["cap-warning", "A warning"],
+    ["", "Nothing of note"],
+    [null, "Choose a bar to read only that hour."],
+  ]);
+  expect(amberOrRedIn()).toEqual([]);
 });
 
 test("the strip caps an hour by the worst issue seen in it", async () => {

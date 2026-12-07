@@ -13,6 +13,7 @@ import { clock, midnight } from "../format";
 import { navigate } from "../router";
 import css from "../style.css?raw";
 import {
+  amberOrRedIn,
   authState,
   deletedClassesIn,
   fill,
@@ -944,6 +945,57 @@ test("a quiet day says what carries on and shows what was handled where the need
   );
   expect(page().querySelector(".s-needs, .s-serious, .needs")).toBeNull();
   expect(deletedClassesIn()).toEqual([]);
+});
+
+test("a quiet day on which no alert was sent draws nothing in amber or red", async () => {
+  pinClockAt(new Date(2026, 11, 3, 15, 30).getTime());
+  const last = [...Array<number>(22).fill(0), 26, 0];
+  open(dashboard({ pipeline: { alerts: 0 } }), {
+    // Well above its usual rate, and still nothing the owner has to do.
+    [ONGOING]: problems(
+      [problem({}, { last_day: last, baseline_per_hour: 10 })],
+      1,
+    ),
+    "GET /api/issues/trouble": trouble([
+      {
+        id: 42,
+        title: "ERROR one",
+        topic: "Camera streams reconnecting",
+        source: { id: 1, name: "nas" },
+        stream: { id: 11, name: "app" },
+        seen: [5, 22],
+        counts: [2, 26],
+        baseline_per_hour: 10,
+        needs_from_ms: null,
+      },
+    ]),
+  });
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  const day = region("What Panoptes did with today's lines");
+  const drawing = within(day).getByRole("img");
+  expect(drawing).toHaveAccessibleName(
+    "Today's lines narrowing from 118,402 read to 0 alerts",
+  );
+  // The last post is in the ink of the others: amber would say an alert went.
+  expect(drawing.querySelectorAll("rect.node")).toHaveLength(6);
+  expect(drawing.querySelector("rect.last")).toBeNull();
+  const drawn = region("The last 24 hours, host by host");
+  await vi.waitFor(() => {
+    expect(
+      within(drawn).getByRole("img", { name: /^nas over/ }),
+    ).toHaveAccessibleName("nas over the last 24 hours: trouble in 2 hours");
+  });
+  // Only what is drawn is explained, beside the two shades of the ramp.
+  expect(drawn.querySelector(".legend")?.textContent).toBe(
+    "Known trouble at its usual rateAbove usual, or new",
+  );
+  const known = await screen.findByRole("region", {
+    name: "Carrying on as usual",
+  });
+  expect(await within(known).findByRole("img")).toHaveAccessibleName(
+    "26 an hour now, usually about 10 an hour",
+  );
+  expect(amberOrRedIn()).toEqual([]);
 });
 
 test("a day on which nothing was handled says so, and one whose list cannot be read says that", async () => {

@@ -90,10 +90,14 @@ export function HourBars(props: {
         )}
       </div>
       <div class="logs-legend">
-        <span>
-          <i class="cap-needs" aria-hidden="true" />
-          An issue that needs you
-        </span>
+        {/* Amber is explained only where a bar is amber, or its swatch would
+            be the only amber on a day that has none. */}
+        {props.hours.some((hour) => hour.cap === "needs") && (
+          <span>
+            <i class="cap-needs" aria-hidden="true" />
+            An issue that needs you
+          </span>
+        )}
         <span>
           <i class="cap-error" aria-hidden="true" />
           An error

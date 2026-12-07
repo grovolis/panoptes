@@ -1,6 +1,6 @@
 import { Fragment } from "preact";
 
-import { Strip, type StripCell } from "../charts";
+import { type Look, lookOf, Strip, type StripCell } from "../charts";
 import { clock, count, plural } from "../format";
 import { byNetwork } from "../networks";
 import { Link } from "../router";
@@ -74,7 +74,12 @@ function cellWords(name: string, cells: StripCell[]): string {
   return `${name} over the last 24 hours: ${parts.join(", ")}`;
 }
 
-function Legend() {
+// What the cells' looks mean. The two shades of the ramp are always said;
+// the rest only where a cell is drawn so, since a swatch of amber or red on a
+// day that has neither would be the page's only one.
+function Legend(props: { cells: StripCell[] }) {
+  const looks = new Set<Look>(props.cells.map(lookOf));
+  const updated = props.cells.some((cell) => cell.changed === true);
   return (
     <div class="legend">
       <span>
@@ -85,21 +90,29 @@ function Legend() {
         <i class="k-above" />
         Above usual, or new
       </span>
-      <span>
-        <i class="k-needs" />
-        Needs you
-      </span>
-      <span>
-        <i class="k-down" />
-        Out of reach
-      </span>
-      <span>
-        <i class="k-maint" />
-        Maintenance
-      </span>
-      <span>
-        <i class="k-changed" />A service was updated
-      </span>
+      {looks.has("amber") && (
+        <span>
+          <i class="k-needs" />
+          Needs you
+        </span>
+      )}
+      {looks.has("down") && (
+        <span>
+          <i class="k-down" />
+          Out of reach
+        </span>
+      )}
+      {looks.has("maint") && (
+        <span>
+          <i class="k-maint" />
+          Maintenance
+        </span>
+      )}
+      {updated && (
+        <span>
+          <i class="k-changed" />A service was updated
+        </span>
+      )}
     </div>
   );
 }
@@ -137,6 +150,17 @@ export function HostDay(props: {
   const sentTotal = sent.reduce((sum, n) => sum + n, 0);
   const groups = byNetwork(shown, (source) =>
     ["unreachable", "attention"].includes(source.state),
+  );
+  const cellsOf = new Map(
+    shown.map((source) => [
+      source.id,
+      hostCells(source.id, {
+        trouble,
+        lane: lanes?.lanes.find((l) => l.source_id === source.id),
+        changes: props.changes,
+        first,
+      }),
+    ]),
   );
   // Nothing drawn would read as a day without trouble.
   const unread = trouble === null && props.trouble.failed;
@@ -181,12 +205,7 @@ export function HostDay(props: {
               <div class="network">{group.network}</div>
             )}
             {group.hosts.map((source) => {
-              const cells = hostCells(source.id, {
-                trouble,
-                lane: lanes?.lanes.find((l) => l.source_id === source.id),
-                changes: props.changes,
-                first,
-              });
+              const cells = cellsOf.get(source.id) ?? [];
               const [kind, word] = hostTail(
                 source,
                 props.needs,
@@ -217,7 +236,7 @@ export function HostDay(props: {
           read again with the hub's next read.
         </p>
       )}
-      <Legend />
+      <Legend cells={[...cellsOf.values()].flat()} />
     </>
   );
 }

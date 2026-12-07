@@ -30,14 +30,27 @@ export function shade(seen: number, usual: number | null): Level {
   return seen <= 2 ? 2 : seen <= 20 ? 3 : 4;
 }
 
+// The one look a cell is drawn in: out of reach before all else, a
+// maintenance window only where nothing was seen in it, then amber, then the
+// ramp. A legend reads it to explain only what is drawn.
+export type Look = "down" | "maint" | "amber" | "ramp" | "none";
+
+export function lookOf(cell: StripCell): Look {
+  const level = cell.level ?? 0;
+  if (cell.down === true) return "down";
+  if (cell.maint === true && level === 0) return "maint";
+  if (cell.amber === true) return "amber";
+  return level > 0 ? "ramp" : "none";
+}
+
 function cellClass(cell: StripCell): string {
   const level = cell.level ?? 0;
+  const look = lookOf(cell);
   const names: string[] = [];
-  if (cell.down === true) names.push("down");
-  else if (cell.maint === true && level === 0) names.push("maint");
-  else if (cell.amber === true) {
+  if (look === "down" || look === "maint") names.push(look);
+  else if (look === "amber") {
     names.push(`a${String(Math.max(1, Math.min(3, level - 1)))}`);
-  } else if (level > 0) names.push(`v${String(level)}`);
+  } else if (look === "ramp") names.push(`v${String(level)}`);
   if (cell.changed === true) names.push("chg");
   return names.join(" ");
 }
