@@ -65,7 +65,7 @@ class WindowView:
     began: int
     stopped: int
     still: int
-    # The lead event's words, which are the line the overview shows for the window.
+    # The lead event's words, which are the line Today shows for the window.
     words: str
 
 
@@ -448,7 +448,7 @@ async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> lis
         )
     ).all()
     ids = [row.id for row in rows]
-    # Three queries whatever the number of windows: the overview reads this on every poll.
+    # Three queries whatever the number of windows: Today reads this on every poll.
     counted = {
         r.maintenance_id: tuple(int(v) for v in r[1:3])
         for r in await conn.execute(

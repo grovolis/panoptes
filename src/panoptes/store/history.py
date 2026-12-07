@@ -23,7 +23,7 @@ from panoptes.store.views import Ref
 # off UTC's hours the first clock hour begins before midnight.
 MONTH_HOURS = 30 * 24
 MAX_HOURS = MONTH_HOURS + 1
-# The same for a week, the longest view of the overview and of a host.
+# The same for a week, as a host's own week is read.
 MAX_WEEK_HOURS = 7 * 24 + 1
 # The most issues one read of their hours names, which is a group of the Issues page.
 MAX_IDS = 200

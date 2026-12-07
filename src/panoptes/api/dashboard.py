@@ -61,7 +61,7 @@ async def dashboard(request: Request) -> JSONResponse:
 
 @router.get("/api/timeline")
 async def timeline(request: Request) -> JSONResponse:
-    """The overview's timeline of the last `hours` clock hours, 24 unless asked, the current one
+    """Today's timeline of the last `hours` clock hours, 24 unless asked, the current one
     last: its issues, each source's lines read and what was sent to the model in each hour."""
     now_ms: int = request.app.state.clock()
     hours = whole_number(request, "hours", 1, MAX_WEEK_HOURS, TIMELINE_HOURS_PROBLEM) or HOURS

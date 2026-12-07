@@ -1,4 +1,4 @@
-"""Handled today: the overview's list of what the hub dealt with in its 24 hours."""
+"""Handled today: Today's list of what the hub dealt with in its 24 hours."""
 
 import dataclasses
 

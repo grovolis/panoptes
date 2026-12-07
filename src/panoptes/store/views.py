@@ -2765,7 +2765,7 @@ class Timeline:
 
 
 async def read_timeline(conn: AsyncConnection, *, now_ms: int, hours: int = HOURS) -> Timeline:
-    """The issues the overview draws over the last `hours` clock hours: what needs the owner, what
+    """The issues Today draws over the last `hours` clock hours: what needs the owner, what
     is still going on, and what the owner was alerted to in that time. What stopped by itself waits
     for the digest and what is set aside stays aside, so that a hub with hundreds of open issues
     still draws a timeline that can be read. What a maintenance window explained is drawn as the
