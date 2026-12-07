@@ -314,6 +314,10 @@ runs = Table(
     Column("model_cost_micro", Integer, nullable=False, server_default="0"),
     Column("digest_items", Integer, nullable=False, server_default="0"),
     Column("alerts", Integer, nullable=False, server_default="0"),
+    # Candidate lines, where `known_or_ignored` counts patterns: those an ignore rule took, and
+    # those of patterns that raised nothing new. 0 for a run from before revision 0031.
+    Column("ignored_events", Integer, nullable=False, server_default="0"),
+    Column("known_events", Integer, nullable=False, server_default="0"),
     sqlite_autoincrement=True,
 )
 

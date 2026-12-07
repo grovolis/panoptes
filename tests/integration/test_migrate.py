@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -825,7 +825,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -881,7 +881,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -925,7 +925,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1140,7 +1140,7 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert "outages" not in tables
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
@@ -1221,7 +1221,7 @@ def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
             "SELECT key FROM settings WHERE key = 'stories:first_pass'"
         ).fetchall()
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
@@ -1323,7 +1323,7 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
         pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
         assert "routines" not in pending
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_removes_them(
@@ -1397,7 +1397,7 @@ def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_r
         assert "grant_id" not in kept
         assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("fact",)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_proposals(
@@ -1444,7 +1444,7 @@ def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_p
             ("fact", "open", None),
         ]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
 
 
 def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_grants(
@@ -1533,4 +1533,35 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             " ORDER BY id"
         ).fetchall() == [("through-client", "expired", 1, 1), ("by-token", "open", 0, 0)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0030"
+    assert current_revision(db) == "0031"
+
+
+def test_migration_0031_adds_the_funnel_counts_to_runs_and_downgrading_removes_them(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0030")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO runs (started_ms, finished_ms, events_read, candidates, patterns,"
+            " known_or_ignored, new_issues, truncated_streams) VALUES (1, 2, 30, 12, 4, 3, 1, 0)"
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(runs)")}
+        # Not null, with the 0 a run from before the upgrade reads as.
+        assert [columns[name][2:5] for name in ("ignored_events", "known_events")] == [
+            ("INTEGER", 1, "'0'"),
+            ("INTEGER", 1, "'0'"),
+        ]
+        assert conn.execute(
+            "SELECT candidates, ignored_events, known_events FROM runs"
+        ).fetchall() == [(12, 0, 0)]
+        conn.execute("UPDATE runs SET ignored_events = 7, known_events = 4")
+    command.downgrade(_config(db, KEY), "0030")
+    with closing(sqlite3.connect(db)) as conn:
+        names = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+        assert not {"ignored_events", "known_events"} & names
+        assert conn.execute("SELECT events_read, candidates FROM runs").fetchall() == [(30, 12)]
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0031"

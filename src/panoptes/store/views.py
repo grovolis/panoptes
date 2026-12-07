@@ -208,6 +208,10 @@ class PipelineCounts:
     model_cost_known: bool
     digest_items: int
     alerts: int
+    # Of the candidates, the lines an ignore rule took and the lines of patterns that raised
+    # nothing new; runs from before they were counted add none.
+    ignored_events: int = 0
+    known_events: int = 0
 
 
 @dataclass(frozen=True)
@@ -1081,6 +1085,8 @@ async def _pipeline(
         c.model_cost_micro,
         c.digest_items,
         c.alerts,
+        c.ignored_events,
+        c.known_events,
     )
     counted = (c.started_ms >= day_start_ms, c.finished_ms.is_not(None))
     row = (
@@ -1101,6 +1107,8 @@ async def _pipeline(
         cost_micro,
         digest_items,
         alerts,
+        ignored_events,
+        known_events,
         count,
     ) = (int(v) for v in row)
     # Each run counts the patterns it saw, so a sum would count a pattern once for every run.
@@ -1116,6 +1124,8 @@ async def _pipeline(
         cost_known,
         digest_items,
         alerts,
+        ignored_events,
+        known_events,
     )
 
 
