@@ -392,6 +392,9 @@ _STREAMS: dict[str, tuple[_Stream, ...]] = {
         _Stream("postgres", "postgres:17.7", 48, "22:40"),
         _Stream("redis", "redis:7.4", 20, "22:16"),
         _Stream("preview", "preview:6", 14, "21:58"),
+        # A one-off job that went three weeks ago, which only its own address still shows. It is
+        # the last stream, so that it takes no other's number.
+        _Stream("importer", "importer:0.9", 8, "21d 02:14", gone=True),
     ),
 }
 _PLACES = {f"{host}/{s.name}": s for host, streams in _STREAMS.items() for s in streams}
