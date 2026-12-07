@@ -378,6 +378,27 @@ test("a segmented choice is a named group of toggles, one pressed", () => {
   expect(chosen).toEqual(["30d"]);
 });
 
+test("a choice that cannot be made for now is disabled, and the others still work", () => {
+  const chosen: string[] = [];
+  render(
+    <Seg
+      label="What the cells show"
+      value="trouble"
+      options={[
+        ["trouble", "Trouble"],
+        ["volume", "Volume"],
+      ]}
+      off={["volume"]}
+      onChange={(value) => chosen.push(value)}
+    />,
+  );
+  const volume = screen.getByRole("button", { name: "Volume" });
+  expect(volume).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Trouble" })).toBeEnabled();
+  fireEvent.click(volume);
+  expect(chosen).toEqual([]);
+});
+
 test("the segmented choice is a 44 px target on a touch screen and keeps its state when forced", () => {
   const css = style.replace(/\s+/g, " ");
   expect(css).toMatch(

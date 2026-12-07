@@ -329,11 +329,13 @@ export function State(
 }
 
 // A choice of a few, one of them pressed: a group of toggle buttons, named
-// for what they choose between.
+// for what they choose between. Those in `off` cannot be chosen for now; the
+// page says why beside the group.
 export function Seg<T extends string>(props: {
   label: string;
   value: T;
   options: readonly (readonly [T, string])[];
+  off?: readonly T[];
   onChange: (value: T) => void;
 }) {
   return (
@@ -343,7 +345,11 @@ export function Seg<T extends string>(props: {
           key={value}
           type="button"
           aria-pressed={value === props.value}
+          disabled={props.off?.includes(value) === true}
           onClick={() => {
+            // Held here as well: a click sent by a script reaches a disabled
+            // button.
+            if (props.off?.includes(value) === true) return;
             if (value !== props.value) props.onChange(value);
           }}
         >
