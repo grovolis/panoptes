@@ -330,8 +330,8 @@ a.brand {
   }
 }
 
-/* Buttons: 32 px, edged in the second line, flat; the one that completes a
-   form is filled in ink. */
+/* Buttons: 32 px, edged in the second line, flat; one of a group is filled
+   in ink. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -364,8 +364,8 @@ a.brand {
   transform: translateY(1px);
 }
 
-/* Filled in ink: what completes a form or a step it asked to confirm, such
-   as Save. An issue's own actions are equals, and none is filled. */
+/* Filled in ink: one action in a group, the one most likely wanted, as Save
+   is of a form and Open or Resolve of what needs the owner. */
 .btn.primary {
   border-color: var(--ink);
   background: var(--ink);
