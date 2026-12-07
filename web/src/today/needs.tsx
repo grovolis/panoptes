@@ -1,0 +1,256 @@
+import { useRef } from "preact/hooks";
+
+import { api } from "../api";
+import { Bars } from "../charts";
+import { clock, count } from "../format";
+import { Link } from "../router";
+import { useToast } from "../toast";
+import { Button, CopyButton, messageOf, State } from "../ui";
+import {
+  dayTicks,
+  type IssueDetail,
+  type Lane,
+  type NeedBlock,
+  needMarks,
+  rateNow,
+} from "./model";
+
+// The most blocks shown; the rest are counted, with the way to them.
+export const MAX_BLOCKS = 5;
+const MUTE_MINUTES = 1440;
+
+type Done = { done: number[]; failed: string | null };
+
+// One request at a time, in the block's order, so that a failure stops
+// nothing after it. An issue the hub says it left as it was is not counted,
+// and so is not undone.
+async function each(
+  ids: number[],
+  what: string,
+  body?: unknown,
+): Promise<Done> {
+  const outcome: Done = { done: [], failed: null };
+  for (const id of ids) {
+    try {
+      const after = await api<{ changed?: boolean }>(
+        "POST",
+        `/api/issues/${String(id)}/${what}`,
+        body,
+      );
+      if (after.changed !== false) outcome.done.push(id);
+    } catch (caught) {
+      outcome.failed ??= messageOf(caught);
+    }
+  }
+  return outcome;
+}
+
+const ACTIONS = {
+  resolve: {
+    body: undefined,
+    one: "Resolved.",
+    many: (n: number) => `Resolved ${count(n)}.`,
+    undo: "reopen",
+    back: "Reopened.",
+  },
+  mute: {
+    body: { for_minutes: MUTE_MINUTES },
+    one: "Muted for a day.",
+    many: (n: number) => `Muted ${count(n)} for a day.`,
+    undo: "unmute",
+    back: "Unmuted.",
+  },
+};
+
+function Chart(props: {
+  block: NeedBlock;
+  detail: IssueDetail | null;
+  lane: Lane | undefined;
+  first: number;
+}) {
+  const { block, first } = props;
+  if (block.kind === "host") {
+    const down = (props.lane?.marks ?? []).map((mark) =>
+      mark === "down" ? 1 : 0,
+    );
+    if (!down.some((hour) => hour > 0)) return null;
+    return (
+      <div class="beside">
+        <div class="cap">
+          <span>Out of reach, last 24 hours</span>
+        </div>
+        <Bars
+          values={down}
+          label={`The hours ${block.source.name} was out of reach, over the last 24`}
+          tone="red"
+          ticks={dayTicks(first)}
+          marks={needMarks(block, props.detail, first)}
+          width={300}
+          height={118}
+        />
+      </div>
+    );
+  }
+  const values = block.values;
+  if (values === null || !values.some((seen) => seen > 0)) return null;
+  const now = rateNow(values);
+  const total = values.reduce((sum, seen) => sum + seen, 0);
+  const usual = block.usual ?? 0;
+  return (
+    <div class="beside">
+      <div class="cap">
+        <span>Seen, last 24 hours</span>
+        {now > 0 && <span>{`${count(now)} an hour now`}</span>}
+      </div>
+      <Bars
+        values={values}
+        label={
+          usual > 0
+            ? `Seen ${count(total)} times over the last 24 hours, by the hour, against a usual ${count(Math.round(usual))} an hour`
+            : `Seen ${count(total)} times over the last 24 hours, by the hour`
+        }
+        usual={usual}
+        tone={block.serious ? "red" : "hot"}
+        ticks={dayTicks(first)}
+        marks={needMarks(block, props.detail, first)}
+        width={300}
+        height={118}
+      />
+    </div>
+  );
+}
+
+// What the block says of the thing while nothing has assessed it.
+function fallback(block: NeedBlock): string {
+  switch (block.kind) {
+    case "host":
+      return "Panoptes could not reach it at its last read, so nothing on it is being watched.";
+    case "stream":
+      return "Its log could not be read at the last read, so nothing in it is being watched.";
+    case "fold":
+      return "Several checks of this host are told as one.";
+    default:
+      return "Not assessed yet.";
+  }
+}
+
+export function NeedCard(props: {
+  block: NeedBlock;
+  detail: IssueDetail | null;
+  lane: Lane | undefined;
+  first: number;
+  now: number;
+  onChanged: () => void;
+}) {
+  const { block, detail, now } = props;
+  const toast = useToast();
+  const busy = useRef(false);
+  const [kind, word] = block.state;
+  const said = detail?.assessment ?? null;
+  const summary = said?.summary ?? block.summary ?? "";
+  const next = said?.next_step ?? "";
+  const things = 1 + block.others.length;
+  const details = detail?.agent_details;
+
+  function act(what: keyof typeof ACTIONS) {
+    if (busy.current) return;
+    busy.current = true;
+    const action = ACTIONS[what];
+    void each(block.ids, what, action.body)
+      .then(({ done, failed }) => {
+        if (done.length === 0) {
+          toast(failed ?? "Nothing was left to change.");
+          return;
+        }
+        const words = done.length === 1 ? action.one : action.many(done.length);
+        toast(failed === null ? words : `${words} ${failed}`, () => {
+          void each(done, action.undo).then((back) => {
+            toast(
+              back.failed === null ? action.back : "That could not be undone.",
+            );
+            props.onChanged();
+          });
+        });
+        props.onChanged();
+      })
+      .finally(() => {
+        busy.current = false;
+      });
+  }
+
+  return (
+    <article class={block.serious ? "need serious" : "need"}>
+      <div>
+        <div class="meta">
+          <State kind={kind}>{word}</State>
+          <span class="sub">{block.where}</span>
+          <span class="sub">{`Since ${clock(block.sinceMs, now)}`}</span>
+          {block.alertSentMs !== null && (
+            <span class="sub">
+              {`Alert sent ${clock(block.alertSentMs, now)}`}
+            </span>
+          )}
+        </div>
+        <h3>
+          <Link href={block.href}>{block.name}</Link>
+        </h3>
+        <p>{summary !== "" ? summary : fallback(block)}</p>
+        {next !== "" && (
+          <p class="next">
+            <b>Next step.</b> {next}
+          </p>
+        )}
+        {block.others.length > 0 && (
+          <ul class="with">
+            <li>Began with it, and should stop with it:</li>
+            {block.others.map((other) => (
+              <li key={other.id}>
+                <Link class="more" href={`/issues/${String(other.id)}`}>
+                  {other.name}
+                </Link>
+                <span>{other.where}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div class="acts">
+          <Link class="btn primary" href={block.href}>
+            Open
+          </Link>
+          {block.ids.length > 0 && (
+            <>
+              <Button
+                onClick={() => {
+                  act("resolve");
+                }}
+              >
+                {things > 1 ? `Resolve all ${count(things)}` : "Resolve"}
+              </Button>
+              <Button
+                onClick={() => {
+                  act("mute");
+                }}
+              >
+                Mute for a day
+              </Button>
+            </>
+          )}
+          {block.lead?.action === "fix" && typeof details === "string" && (
+            <CopyButton
+              quiet
+              text={details}
+              label="Copy details for your agent"
+              copied="Copied the details for your agent."
+            />
+          )}
+        </div>
+      </div>
+      <Chart
+        block={block}
+        detail={detail}
+        lane={props.lane}
+        first={props.first}
+      />
+    </article>
+  );
+}
