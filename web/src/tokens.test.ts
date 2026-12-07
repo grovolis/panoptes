@@ -20,7 +20,9 @@ const TOKENS = {
   "bg-raise": ["#ffffff", "#161c28"],
   line: ["#e3e6eb", "#222a38"],
   "line-2": ["#cfd4dc", "#323c4e"],
-  rim: ["#8a93a2", "#5d6779"],
+  // The prototype's, each moved the least that brings it to 3:1 on every
+  // ground: five steps darker in light, one step lighter in dark.
+  rim: ["#858e9d", "#5e687a"],
   ink: ["#0f1728", "#e9edf3"],
   "ink-2": ["#414b5c", "#b3bdcc"],
   "ink-3": ["#647084", "#8a96a9"],
@@ -183,12 +185,13 @@ const FLOORS: [string, string, number][] = [
   // toast, which are the page's colour on the ink.
   ["amber-on", "amber", 4.5],
   ["bg", "ink", 4.5],
-  // Marks and edges that carry meaning need 3:1: the focus ring on each
-  // ground, the mark of what is ongoing and the bars of a chart, and the
-  // ramp's two darkest steps on its lightest. The amber mark is not held to
-  // it in the light theme, where the design keeps the amber bright: its word
-  // always stands beside it.
+  // Marks and edges that carry meaning need 3:1: the focus ring and a
+  // field's edge on each ground, the mark of what is ongoing and the bars of
+  // a chart, and the ramp's two darkest steps on its lightest. The amber mark
+  // is not held to it in the light theme, where the design keeps the amber
+  // bright: its word always stands beside it.
   ...GROUNDS.map((bg): [string, string, number] => ["focus", bg, 3]),
+  ...GROUNDS.map((bg): [string, string, number] => ["rim", bg, 3]),
   ["d3", "bg", 3],
   ["d3", "bg-raise", 3],
   ["d4", "d0", 3],
