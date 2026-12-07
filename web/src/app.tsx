@@ -5,17 +5,13 @@ import { api, onSignedOut } from "./api";
 import { Connect } from "./auth/connect";
 import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
-import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, type HealthState, useHealth } from "./health";
-import { Issue } from "./issues/issue";
-import { IssueList } from "./issues/list";
+import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
-import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
-import { IgnoreRules } from "./rules/rules";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
@@ -31,8 +27,10 @@ import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
+import { isTab, Tuning } from "./tuning/page";
 import { type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
@@ -139,7 +137,13 @@ function Redirect(props: { to: string }) {
   return null;
 }
 
-type Page = { current: Section | null; body: ComponentChildren };
+type Page = {
+  current: Section | null;
+  body: ComponentChildren;
+  // The page lays out the whole of the main area itself, as the logs do with
+  // their list of services beside the reader.
+  whole?: boolean;
+};
 
 function pageFor(
   path: string,
@@ -154,30 +158,38 @@ function pageFor(
     return {
       current: "today",
       body: (
-        <Dashboard
+        <Today
           recoveryCodesLeft={recoveryCodesLeft}
           onNeeds={onNeeds}
           onRun={onRun}
+          onSuggestions={onSuggestions}
         />
       ),
     };
   }
   if (match("/issues", path) !== null) {
-    return { current: "issues", body: <IssueList onNeeds={onNeeds} /> };
+    return {
+      current: "issues",
+      whole: true,
+      body: <IssuesPage onNeeds={onNeeds} />,
+    };
   }
   // Before an issue's own address, which would read "review" as its id.
   if (match("/issues/review", path) !== null) {
     return { current: "issues", body: <ReviewPage /> };
   }
+  // The same page with that issue's pane open, so that the list stays as it
+  // was while the pane moves from issue to issue.
   const issue = match("/issues/:id", path);
   if (issue !== null) {
     return {
       current: "issues",
-      body: <Issue key={issue.id} id={issue.id ?? ""} />,
+      whole: true,
+      body: <IssuesPage id={issue.id ?? ""} onNeeds={onNeeds} />,
     };
   }
   if (match("/logs", path) !== null) {
-    return { current: "logs", body: <Logs /> };
+    return { current: "logs", body: <Logs />, whole: true };
   }
   if (match("/digests", path) !== null) {
     // The digests are earlier days of Today.
@@ -190,16 +202,19 @@ function pageFor(
       body: <Digest key={digest.id} id={digest.id ?? ""} />,
     };
   }
-  // Tuning is the Learning page and the ignore rules, each as it was, until
-  // its own step makes them tabs of one page.
   if (match("/tuning", path) !== null) {
     return {
       current: "tuning",
-      body: <Learning onSuggestions={onSuggestions} />,
+      body: <Tuning tab="suggestions" onSuggestions={onSuggestions} />,
     };
   }
-  if (match("/tuning/rules", path) !== null) {
-    return { current: "tuning", body: <IgnoreRules /> };
+  // The first tab's address is the page's own.
+  const tab = match("/tuning/:tab", path)?.tab ?? "";
+  if (isTab(tab) && tab !== "suggestions") {
+    return {
+      current: "tuning",
+      body: <Tuning tab={tab} onSuggestions={onSuggestions} />,
+    };
   }
   if (match("/learning", path) !== null) {
     return { current: "tuning", body: <Redirect to="/tuning" /> };
@@ -586,7 +601,11 @@ function Screens() {
         >
           <RunContext.Provider value={run}>
             {/* The pages not yet rebuilt expect the old page box around them. */}
-            <div class="page">{page.body}</div>
+            {page.whole === true ? (
+              page.body
+            ) : (
+              <div class="page">{page.body}</div>
+            )}
           </RunContext.Provider>
         </Shell>
       );

@@ -48,7 +48,7 @@ NEW_LINE = f"WARN the legacy cache client is deprecated, token {SECRET}"
 OLD_FACT = "The app container warms its cache every morning and warns while it catches up."
 NEW_FACT = "Since version 2.0 the app container warns that its legacy cache client is deprecated."
 UPGRADE_LINE = (
-    "After the upgrade of app on local, 1 new log pattern and 1 gone; see the Learning page."
+    "After the upgrade of app on local, 1 new log pattern and 1 gone; see the Tuning page."
 )
 
 
@@ -209,7 +209,7 @@ async def test_an_upgrade_from_a_changed_stream_to_fact_changes_and_back(
     assert asked["facts"] == [{"id": "f1", "text": OLD_FACT}]
     assert (asked["stream"]["name"], asked["stream"]["image"]) == ("app", "example/app:2.0")
 
-    # 4. The Learning page offers an add and a removal, each saying why.
+    # 4. The Tuning page offers an add and a removal, each saying why.
     await sign_in_again()
     offered = {s["proposal"]["action"]: s for s in await upgrades()}
     assert set(offered) == {"add", "remove"}

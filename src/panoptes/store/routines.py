@@ -1,4 +1,4 @@
-"""The routines the owner accepted, their judged runs, and the ones offered on the Learning page."""
+"""The routines the owner accepted, their judged runs, and the ones offered on the Tuning page."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -234,7 +234,7 @@ class Offered:
 
 
 async def offered(conn: AsyncConnection, source_id: int) -> list[Offered]:
-    """The routines of the host waiting on the Learning page."""
+    """The routines of the host waiting on the Tuning page."""
     g, s = suggestions.c, streams.c
     rows = await conn.execute(
         select(g.id, g.proposal, g.evidence, s.id.label("stream_id"), s.name)

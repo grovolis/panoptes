@@ -176,6 +176,26 @@ async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
     assert body["folds"] == []
 
 
+async def test_the_issues_page_has_one_problem_of_two_patterns(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    body = (
+        await client.get("/api/issues/problems", params={"tab": "ongoing", "limit": 200})
+    ).json()
+    # The 48 issues that go on are 47 problems: two on web-1's app share a topic.
+    assert body["tabs"] == {"needs": 1, "ongoing": 47, "quiet": 6, "aside": 228, "resolved": 172}
+    [shared] = [problem for problem in body["problems"] if problem["members"] > 1]
+    assert shared["lead"]["topic"] == "Requests retried after timeouts"
+    assert (shared["lead"]["source"]["name"], shared["lead"]["stream"]["name"]) == ("web-1", "app")
+    # The most seen first.
+    assert [pattern["title"] for pattern in shared["patterns"]] == [
+        "job queue: timed out after <n> s, will try again",
+        "request router: retry <n> of <n> after <n> s",
+    ]
+    assert len(shared["ids"]) == 2
+
+
 async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
@@ -306,6 +326,30 @@ async def test_the_day_has_the_figures_of_the_reference(
     assert read[:4] == [1_700, 1_480, 1_350, 2_900]
     assert read[13] == 8_200
     assert pipeline["events_read"] == sum(read[1:])
+    # Today's funnel narrows at every stage: most of what was worth a look matched a rule or
+    # was known, and a few lines of each pattern that was sent are what was new.
+    worth = pipeline["candidates"]
+    fell = pipeline["ignored_events"] + pipeline["known_events"]
+    assert pipeline["ignored_events"] > pipeline["known_events"] > 0
+    assert worth - fell == 3 * pipeline["triaged"]
+    assert pipeline["events_read"] > worth > worth - fell > pipeline["triaged"]
+
+
+async def test_the_owner_last_looked_yesterday_evening(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    looked = await client.post("/api/issues/looked", headers=await csrf_headers(client))
+    # Wednesday at 22:14, so that Today lists what has changed in a day.
+    since = looked.json()["since_ms"]
+    assert since == NOW - 24 * H - 33 * MIN
+    changed = (await client.get("/api/changes", params={"since_ms": since})).json()
+    assert {change["kind"] for change in changed["changes"]} >= {
+        "issue_new",
+        "issue_stopped",
+        "issue_resolved",
+        "service_updated",
+    }
 
 
 async def test_the_six_mornings_before_today_each_have_their_digest(

@@ -79,6 +79,13 @@ class RuleView:
     problem: str | None
     # The issue a fingerprint rule was made from, while it is still stored.
     issue: IssueRef | None
+    # The name of the stream's host, None for a rule of every stream.
+    host: str | None = None
+    # The candidate lines it has ignored since `counted_from_ms`, and when a pass last found it
+    # ignoring one.
+    matches: int = 0
+    last_matched_ms: int | None = None
+    counted_from_ms: int = 0
 
 
 async def _lock(conn: AsyncConnection, issue_id: int) -> bool:
@@ -665,13 +672,18 @@ def _rules_query() -> Any:
             r.value,
             r.stream_id,
             streams.c.name.label("stream_name"),
+            sources.c.name.label("host"),
             r.note,
             r.created_ms,
             r.problem,
+            r.matches,
+            r.last_matched_ms,
+            func.coalesce(r.counted_from_ms, r.created_ms).label("counted_from_ms"),
             issues.c.id.label("issue_id"),
             issues.c.title,
         )
         .outerjoin(streams, streams.c.id == r.stream_id)
+        .outerjoin(sources, sources.c.id == streams.c.source_id)
         .outerjoin(issues, made_from)
     )
 
@@ -686,6 +698,10 @@ def _view(row: Any) -> RuleView:
         created_ms=row.created_ms,
         problem=row.problem,
         issue=None if row.issue_id is None else IssueRef(row.issue_id, row.title),
+        host=row.host,
+        matches=row.matches,
+        last_matched_ms=row.last_matched_ms,
+        counted_from_ms=row.counted_from_ms,
     )
 
 

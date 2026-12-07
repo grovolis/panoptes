@@ -672,7 +672,7 @@ outages = Table(
     sqlite_autoincrement=True,
 )
 
-# What the nightly step offers the owner on the Learning page: a change to the rules, as one
+# What the nightly step offers the owner on the Tuning page: a change to the rules, as one
 # proposal they accept or dismiss. A decided row is kept, a dismissed one so that the same
 # proposal is not made again for a while and an accepted one so that it can be undone, until the
 # store forgets it. A suggestion about a stream, an issue or a source goes with it.

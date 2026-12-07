@@ -1,0 +1,300 @@
+"""What the Tuning page reads of its own: how much each of its tabs holds, the pins, and every
+host's routines in one answer."""
+
+from typing import Any
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock, Owner, sign_in
+from panoptes.db import schema
+from panoptes.pipeline.routines import Schedule
+from panoptes.store import routines as routine_store
+from seed import DAY, MIN, H, Seed
+
+EVERY_EVENING = Schedule(1440, 127, 19 * 60 + 10, 20)
+
+
+@pytest.fixture
+async def signed_in(account: Owner, client: AsyncClient) -> AsyncClient:
+    assert (await sign_in(client, account)).status_code == 200
+    return client
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+async def read(client: AsyncClient, path: str, **params: int) -> dict[str, Any]:
+    r = await client.get(path, params=params)
+    assert r.status_code == 200, r.text
+    body: dict[str, Any] = r.json()
+    return body
+
+
+async def routine(seed: Seed, source: int, stream: int, name: str, **values: Any) -> int:
+    async with seed.engine.begin() as conn:
+        return await routine_store.create(
+            conn,
+            source_id=source,
+            stream_id=stream,
+            name=name,
+            schedule=EVERY_EVENING,
+            usual_minutes=4,
+            long_minutes=12,
+            origin="suggestion",
+            now_ms=seed.now_ms - 3 * DAY,
+            **values,
+        )
+
+
+async def offer(seed: Seed, source: int, stream: int, name: str) -> int:
+    return await seed.suggestion(
+        "routine",
+        f"stream:{stream}",
+        source_id=source,
+        stream_id=stream,
+        proposal=EVERY_EVENING.as_dict(),
+        evidence={"stream_id": stream, "name": name},
+    )
+
+
+async def test_an_empty_hub_counts_nothing(signed_in: AsyncClient) -> None:
+    assert await read(signed_in, "/api/tuning") == {
+        "counts": {
+            "suggestions": 0,
+            "facts": 0,
+            "rules": 0,
+            "severity": 0,
+            "quiet_hours": 0,
+            "routines": 0,
+            "learning": 0,
+        },
+        "today": {"candidates": 0, "ignored": 0},
+    }
+
+
+async def test_counts_what_each_tab_holds(signed_in: AsyncClient, seed: Seed) -> None:
+    now = seed.now_ms
+    nas = await seed.source("nas")
+    new = await seed.source("edge-1", learning_until_ms=now + DAY)
+    # A host turned off learns nothing meanwhile, and is not counted as learning.
+    await seed.source("spare", learning_until_ms=now + DAY, enabled=False)
+    app = await seed.stream(nas, "app", pin="digest")
+    db = await seed.stream(nas, "db")
+    await seed.stream(nas, "old", pin="ignore", gone=True)
+    await seed.stream(new, "mqtt", pin="alert", pin_origin="suggestion")
+    await seed.issue(nas, db, "ERROR slow query", pin="digest")
+    await seed.issue(nas, db, "ERROR deadlock", pin="alert", status="resolved")
+    await seed.issue(nas, app, "ERROR no pin")
+    await seed.suggestion(key="a")
+    await seed.suggestion(key="b")
+    await seed.suggestion(key="c", status="dismissed", decided_ms=now)
+    for text in ("The NAS sleeps at night.", "Backups run at 02:00.", "db restarts weekly."):
+        await seed.insert(
+            schema.facts, text=text, created_ms=now, origin="owner", counted_from_ms=now
+        )
+    await seed.insert(schema.ignore_rules, kind="regex", value="health", created_ms=now)
+    await seed.insert(
+        schema.quiet_hours,
+        stream_id=app,
+        weekdays=127,
+        start_minute=60,
+        minutes=20,
+        created_ms=now,
+        origin="suggestion",
+    )
+    await routine(seed, nas, app, "Backup")
+    await routine(seed, nas, db, "Vacuum")
+    await offer(seed, nas, db, "Dump")
+
+    assert (await read(signed_in, "/api/tuning"))["counts"] == {
+        # The offered routine is a suggestion until it is decided.
+        "suggestions": 3,
+        "facts": 3,
+        "rules": 1,
+        # Two streams that are still listed and two issues with a pin of their own.
+        "severity": 4,
+        "quiet_hours": 1,
+        "routines": 2,
+        "learning": 1,
+    }
+
+
+async def test_today_sums_the_candidate_lines_and_those_the_rules_took(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    start = now - 6 * H
+    await seed.run(now - 7 * H, candidates=500, ignored_events=400)
+    await seed.run(now - 5 * H, candidates=100, ignored_events=60)
+    await seed.run(now - H, candidates=40, ignored_events=4)
+    # A pass still running has counted nothing yet.
+    await seed.run(now - MIN, candidates=9, ignored_events=9, finished_ms=None)
+
+    body = await read(signed_in, "/api/tuning", day_start_ms=start)
+    assert body["today"] == {"candidates": 140, "ignored": 64}
+    # Without the page's midnight, the last 24 hours stand in for today.
+    assert (await read(signed_in, "/api/tuning"))["today"] == {"candidates": 640, "ignored": 464}
+
+    for bad in (now + 1, now - 3 * DAY):
+        r = await signed_in.get("/api/tuning", params={"day_start_ms": bad})
+        assert r.status_code == 422, r.text
+
+
+async def test_severity_lists_the_pinned_streams_and_the_issues_with_a_pin_of_their_own(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    nas = await seed.source("nas")
+    edge = await seed.source("edge-1")
+    web = await seed.stream(nas, "web", pin="digest")
+    db = await seed.stream(nas, "db")
+    await seed.stream(nas, "old", pin="ignore", gone=True)
+    mqtt = await seed.stream(edge, "mqtt", pin="alert", pin_origin="suggestion")
+    slow = await seed.issue(
+        nas, db, "ERROR slow query", pin="digest", status="open", last_seen_ms=now - H
+    )
+    dead = await seed.issue(
+        nas, db, "ERROR deadlock", pin="alert", status="resolved", last_seen_ms=now - 2 * DAY
+    )
+    host = await seed.observation(edge, None, "unreachable", pin="ignore", last_seen_ms=now - MIN)
+    await seed.issue(nas, web, "ERROR follows its stream")
+
+    assert await read(signed_in, "/api/tuning/severity") == {
+        # By host and then by name, as the Hosts page lists them.
+        "streams": [
+            {
+                "id": mqtt,
+                "name": "mqtt",
+                "pin": "alert",
+                "origin": "suggestion",
+                "source": {"id": edge, "name": "edge-1"},
+            },
+            {
+                "id": web,
+                "name": "web",
+                "pin": "digest",
+                "origin": "owner",
+                "source": {"id": nas, "name": "nas"},
+            },
+        ],
+        # Last seen first.
+        "issues": [
+            {
+                "id": host,
+                "title": "observation unreachable",
+                "pin": "ignore",
+                "status": "untriaged",
+                "last_seen_ms": now - MIN,
+                "source": {"id": edge, "name": "edge-1"},
+                "stream": None,
+            },
+            {
+                "id": slow,
+                "title": "ERROR slow query",
+                "pin": "digest",
+                "status": "open",
+                "last_seen_ms": now - H,
+                "source": {"id": nas, "name": "nas"},
+                "stream": {"id": db, "name": "db"},
+            },
+            {
+                "id": dead,
+                "title": "ERROR deadlock",
+                "pin": "alert",
+                "status": "resolved",
+                "last_seen_ms": now - 2 * DAY,
+                "source": {"id": nas, "name": "nas"},
+                "stream": {"id": db, "name": "db"},
+            },
+        ],
+        "issues_total": 3,
+    }
+
+
+async def test_severity_lists_at_most_200_issues_and_says_how_many_there_are(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    db = await seed.stream(nas, "db")
+    for n in range(203):
+        await seed.issue(
+            nas, db, f"ERROR pattern {n}", pin="digest", last_seen_ms=seed.now_ms - n * MIN
+        )
+    body = await read(signed_in, "/api/tuning/severity")
+    assert (len(body["issues"]), body["issues_total"]) == (200, 203)
+    assert body["issues"][0]["title"] == "ERROR pattern 0"
+
+
+async def test_routines_answers_every_hosts_routines_and_those_offered(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    nas = await seed.source("nas")
+    edge = await seed.source("edge-1")
+    await seed.source("idle")
+    backup = await seed.stream(nas, "backup")
+    sync = await seed.stream(edge, "sync")
+    dump = await seed.stream(edge, "dump")
+    kept = await routine(seed, nas, backup, "Backup", on_miss="alert")
+    slot = now - now % DAY - DAY + (19 * 60 + 10) * MIN
+    await seed.put(
+        schema.routine_runs,
+        routine_id=kept,
+        slot_ms=slot,
+        start_ms=slot + MIN,
+        end_ms=slot + 5 * MIN,
+        state="ok",
+    )
+    offered = await offer(seed, edge, dump, "Dump")
+    other = await routine(seed, edge, sync, "Sync")
+    from_ms = now - 7 * DAY
+
+    body = await read(signed_in, "/api/tuning/routines", from_ms=from_ms)
+    assert (body["from_ms"], body["now_ms"]) == (from_ms, now)
+    # Only the hosts that have one, by name.
+    assert [(h["id"], h["name"]) for h in body["hosts"]] == [(edge, "edge-1"), (nas, "nas")]
+    first, second = body["hosts"]
+    assert [r["id"] for r in first["routines"]] == [other]
+    assert first["offered"] == [
+        {
+            "suggestion_id": offered,
+            "name": "Dump",
+            "stream": {"id": dump, "name": "dump"},
+            "schedule": EVERY_EVENING.as_dict(),
+        }
+    ]
+    run = {"slot_ms": slot, "start_ms": slot + MIN, "end_ms": slot + 5 * MIN, "state": "ok"}
+    assert second == {
+        "id": nas,
+        "name": "nas",
+        "routines": [
+            {
+                "id": kept,
+                "name": "Backup",
+                "stream": {"id": backup, "name": "backup"},
+                "schedule": EVERY_EVENING.as_dict(),
+                "usual_minutes": 4,
+                "long_minutes": 12,
+                "on_miss": "alert",
+                "runs": [run],
+                "last_run": run,
+                "issue": None,
+            }
+        ],
+        "offered": [],
+    }
+    # A host's own read answers the same rows.
+    own = await read(signed_in, f"/api/sources/{nas}/routines", from_ms=from_ms)
+    assert (own["routines"], own["offered"]) == (second["routines"], second["offered"])
+
+    r = await signed_in.get("/api/tuning/routines", params={"from_ms": now - 9 * DAY})
+    assert r.status_code == 422, r.text
+
+
+async def test_the_tuning_reads_need_a_session(client: AsyncClient) -> None:
+    for path in ("/api/tuning", "/api/tuning/severity", "/api/tuning/routines"):
+        assert (await client.get(path)).status_code == 401

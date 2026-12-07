@@ -48,17 +48,11 @@ async def _add_host(page: Page) -> None:
     await page.get_by_label("Name").first.fill("mail-1")
 
 
-async def _open_first_row(page: Page) -> None:
-    # The disk's story, which leads the page.
-    await page.locator(".il-unit > button").first.click()
-    await page.locator(".il-unit.open .il-why").first.wait_for()
-
-
 SHOTS = [
-    # What needs the owner, the disk on db-1, is chosen on the timeline until something else is.
-    # Tall enough for its panel and Handled today under the timeline, both whole.
+    # Today: what needs the owner, the disk on db-1, then the day's lines and the first hosts.
     Shot("overview", lambda s: "/", viewport=(1440, 1440)),
-    Shot("issues", lambda s: "/issues", prepare=_open_first_row),
+    Shot("issues", lambda s: "/issues?tab=ongoing"),
+    # The disk's pane beside the list it was chosen in, with the story it is part of.
     Shot("issue", lambda s: f"/issues/{s.issues['disk']}"),
     # Tall enough for what changed and the routines under the services, with the sidebar whole.
     Shot("hosts", lambda s: f"/hosts/{s.sources['db-1']}", viewport=(1440, 1400)),

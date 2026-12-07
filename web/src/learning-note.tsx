@@ -29,7 +29,7 @@ export function learningGroups(
 }
 
 export function LearnMore(): JSX.Element {
-  return <GoLink href="/learning">What learning does</GoLink>;
+  return <GoLink href="/tuning/learning">What learning does</GoLink>;
 }
 
 export function LearningNote(props: {

@@ -655,9 +655,9 @@ def _upgrade_sentence(upgrades: Sequence[DigestUpgrade]) -> str:
         [only] = upgrades
         return (
             f"After the upgrade of {_cut(only.stream)} on {_cut(only.host)}, {changed};"
-            " see the Learning page."
+            " see the Tuning page."
         )
-    return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Learning page."
+    return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Tuning page."
 
 
 def _suggestions_line(content: DigestInput) -> list[Section]:
@@ -672,7 +672,7 @@ def _suggestions_line(content: DigestInput) -> list[Section]:
     if n <= 0:
         return []
     what = "1 new suggestion" if n == 1 else f"{n:,} new suggestions"
-    return [Section(None, f"{what} on the Learning page.", False)]
+    return [Section(None, f"{what} on the Tuning page.", False)]
 
 
 def digest_message(

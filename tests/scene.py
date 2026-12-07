@@ -153,6 +153,11 @@ async def _account(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
         codes = new_recovery_codes()
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)
         await mark_setup_completed(conn, created)
+        # The owner last looked on Wednesday at 22:14, so that Today has a day of changes to
+        # list since then.
+        await conn.execute(
+            sa.update(schema.account).values(issues_looked_ms=_at(now_ms, "Wed 22:14"))
+        )
         # A passkey made at this hostname, so that sign-in leads with it. It is never used.
         await conn.execute(
             sa.insert(schema.passkeys).values(
@@ -1143,6 +1148,13 @@ _FILLERS = {
 }
 
 
+# Two of web-1's that can wait, both on app, which the model gave one topic: one problem of two
+# patterns on the Issues page, where every other is a problem of its own.
+_SHARED = {
+    ("web-1", 0): "Requests retried after timeouts",
+    ("web-1", 2): "Requests retried after timeouts",
+}
+
 # The services of each host that what can wait comes from.
 _TROUBLED = {
     "db-1": ("postgres", "replica"),
@@ -1223,7 +1235,7 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 episode_started_ms=began,
                 onset_ms=onset,
                 count=count,
-                topic="",
+                topic=_SHARED.get((host, n), ""),
                 verdict=_verdict(
                     severity, began + MIN, summary=summary.format(part), action=action
                 ),
@@ -1711,14 +1723,20 @@ async def _passes(seed: Seed, lines: dict[int, int]) -> None:
         for started, read, sent in shares:
             before, sent_so_far = sent_so_far, sent_so_far + sent
             patterns = 18 + int(8 * _noise(f"pass:{started}")) + sent
+            # Of the lines worth a look, three of each pattern sent were new; the rest matched
+            # an ignore rule or, for nearly two in five, were of a pattern with nothing new.
+            routine = read // 25
+            ignored = routine * 62 // 100
             rows.append(
                 {
                     "started_ms": started,
                     "finished_ms": started + _PASS_MS,
                     "events_read": read,
-                    "candidates": read // 25 + 3 * sent,
+                    "candidates": routine + 3 * sent,
                     "patterns": patterns,
                     "known_or_ignored": patterns - sent,
+                    "ignored_events": ignored,
+                    "known_events": routine - ignored,
                     "new_issues": sent,
                     "truncated_streams": 0,
                     "triaged": sent,

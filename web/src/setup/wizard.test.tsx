@@ -1218,7 +1218,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   );
   press("Finish setup");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
@@ -1377,7 +1377,7 @@ test("adds a channel and sends a test", async () => {
   ).not.toBeInTheDocument();
   press("Finish setup");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
@@ -1397,7 +1397,7 @@ test("skip finishes without a channel", async () => {
   const fetched = await reachNotifications();
   press("Skip for now");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
   expect(fetched.to(`POST ${NOTIFICATIONS}/channels`)).toHaveLength(0);

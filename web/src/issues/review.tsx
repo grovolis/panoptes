@@ -2,29 +2,27 @@ import { Fragment } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { Strip } from "../charts";
 import { clock, count, longDate } from "../format";
 import { patternParts } from "../pattern";
 import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
-import { ErrorAlert, messageOf, useTitle } from "../ui";
+import { messageOf, useTitle } from "../ui";
+import { IssueActs, Key } from "./acts";
+import { address, filterParams, filtersOf } from "./address";
 import { type IssueDetail, type IssueRow, linesOf, Redacted } from "./issue";
 import { typing, modalOpen, useFinePointer, useKeysSetting } from "./keys";
-import { kindText, TypeGlyph, typeOf } from "./kinds";
+import { kindText } from "./kinds";
 import {
   COPIED_DETAILS,
   copyDetails,
   type ListAction,
-  ListActions,
-  type ListActionsValue,
-  RowControls,
   rowSuggestion,
   runAction,
 } from "./list-actions";
-import { address, filterParams, filtersOf } from "./list";
 import { rateWords } from "./rate";
-import { headlineText, isLive } from "./row";
-import { Strip } from "./strip";
-import type { Bucket } from "./words";
+import { headlineText } from "./row";
+import { type Bucket, dayCells, dayWords } from "./words";
 import { doneWords, undoOf } from "./undo";
 
 // The groups whose suggestions are reviewed, in the page's order. Set aside
@@ -34,6 +32,15 @@ const GROUPS: Bucket[] = ["needs", "live", "wait", "stopped"];
 const LIMIT = 200;
 const LINES_SHOWN = 3;
 const QUIET_DAY = Array<number>(24).fill(0);
+
+function Refusal(props: { message: string | null }) {
+  if (props.message === null) return null;
+  return (
+    <p role="alert" class="iss-error">
+      {props.message}
+    </p>
+  );
+}
 
 const MUTE_MINUTES: Record<string, number> = {
   mute_hour: 60,
@@ -115,7 +122,7 @@ function Title(props: { issue: IssueRow }) {
           // The parts of one title never move, so the index is their key.
           <Fragment key={i}>{part}</Fragment>
         ) : (
-          <span key={i} class="tok">
+          <span key={i} class="iss-slot">
             {part.slot}
           </span>
         ),
@@ -131,7 +138,7 @@ function Lines(props: { issue: IssueRow; detail: Detail | null; now: number }) {
   if (issue.kind === "observation") return null;
   if (issue.action === "ignore_pattern") {
     return (
-      <div class="review-lines">
+      <div class="iss-rv-lines">
         <span>The pattern the rule would match</span>
         <pre>{issue.title}</pre>
       </div>
@@ -140,8 +147,8 @@ function Lines(props: { issue: IssueRow; detail: Detail | null; now: number }) {
   if (detail?.id !== issue.id) return null;
   if (detail.kind === "failed") {
     return (
-      <div class="review-lines">
-        <ErrorAlert message={detail.message} />
+      <div class="iss-rv-lines">
+        <Refusal message={detail.message} />
       </div>
     );
   }
@@ -149,7 +156,7 @@ function Lines(props: { issue: IssueRow; detail: Detail | null; now: number }) {
   if (sample === undefined) return null;
   const lines = linesOf(sample.text).slice(0, LINES_SHOWN);
   return (
-    <div class="review-lines">
+    <div class="iss-rv-lines">
       <span>{`Latest lines, ${clock(sample.at_ms, props.now)}`}</span>
       <pre>
         {lines.map((line, at) => (
@@ -181,7 +188,7 @@ function pressable(target: EventTarget | null): boolean {
 }
 
 function menuOpen(): boolean {
-  return document.querySelector(".review .menu, .review .confirm") !== null;
+  return document.querySelector(".iss-rv .iss-menu, .iss-rv .iss-ask") !== null;
 }
 
 // The suggestions as the band counts them, under the list's filters, taken
@@ -190,8 +197,9 @@ export function ReviewPage() {
   useTitle("Review suggestions");
   const query = useQuery();
   const filters = filtersOf(query);
-  const listHref = address({ ...filters, status: "open" });
-  const search = filterParams({ ...filters, status: "open" }).toString();
+  // The list as it was left, on whichever tab it then chooses.
+  const listHref = address({ ...filters, tab: null, page: 1 });
+  const search = filterParams({ ...filters, maintenance: "" }).toString();
   const sources = useSources();
   const kinds = new Map((sources ?? []).map((s) => [s.id, s.kind]));
   const fine = useFinePointer();
@@ -228,6 +236,7 @@ export function ReviewPage() {
     Promise.all(
       GROUPS.map((group) => {
         const params = new URLSearchParams(search);
+        params.set("status", "open");
         params.set("bucket", group);
         params.set("suggested", "1");
         params.set("limit", String(LIMIT));
@@ -456,33 +465,9 @@ export function ReviewPage() {
     };
   }, [keysOn]);
 
-  // Do something else… runs the row's own controls on this one issue.
-  const controls: ListActionsValue = {
-    selected: new Set(),
-    toggle: () => {},
-    act: (issues, action) => {
-      const issue = issues[0];
-      if (issue === undefined || current === undefined) {
-        return Promise.resolve();
-      }
-      const place = at;
-      return run(() => apply(place, issue, action, "other"));
-    },
-    busy,
-    failures: new Map(),
-    opened: () => {},
-    selectAll: () => {},
-    done: new Map(),
-    undo: () => {},
-    undoLast: () => {},
-    copy: () => {},
-    // The card reads its issue's detail itself.
-    assessed: () => {},
-  };
-
   const head = (
-    <div class="review-top">
-      <Link href={listHref} class="review-crumb">
+    <div class="iss-rv-top">
+      <Link href={listHref} class="iss-rv-crumb">
         <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
           <path
             d="M8.5 3l-4 4 4 4"
@@ -507,7 +492,7 @@ export function ReviewPage() {
     return (
       <>
         {head}
-        <p class="muted" role="status">
+        <p class="iss-w" role="status">
           Reading the suggestions.
         </p>
       </>
@@ -517,7 +502,7 @@ export function ReviewPage() {
     return (
       <>
         {head}
-        <ErrorAlert message={queue.message} />
+        <Refusal message={queue.message} />
       </>
     );
   }
@@ -525,13 +510,13 @@ export function ReviewPage() {
     return (
       <>
         {head}
-        <div class="review">
-          <section class="review-card surface">
-            <div class="review-done">
+        <div class="iss-rv">
+          <section class="iss-rv-card">
+            <div class="iss-rv-done">
               <h2>Nothing to review.</h2>
               <p>No open issue under these filters has a suggestion waiting.</p>
               <div>
-                <Link href={listHref} class="review-btn primary">
+                <Link href={listHref} class="iss-btn primary">
                   Back to Issues
                 </Link>
               </div>
@@ -543,19 +528,22 @@ export function ReviewPage() {
   }
 
   const shown = outcomes.size === 0 ? [] : [...outcomes.values()];
-  const kbd = (key: string) =>
-    keysOn ? <kbd aria-hidden="true">{key}</kbd> : null;
+  const day = {
+    last_day: current?.last_day ?? QUIET_DAY,
+    present: current?.present ?? null,
+    baseline_per_hour: current?.baseline_per_hour ?? null,
+  };
 
   return (
     <>
       {head}
-      <div class="review">
-        <section class="review-card surface" aria-labelledby={positionId}>
-          <div class="review-head">
+      <div class="iss-rv">
+        <section class="iss-rv-card" aria-labelledby={positionId}>
+          <div class="iss-rv-head">
             <span
               id={positionId}
               ref={position}
-              class="review-position"
+              class="iss-rv-position"
               role="status"
               tabIndex={-1}
             >
@@ -563,7 +551,7 @@ export function ReviewPage() {
                 ? "Done"
                 : `Suggestion ${String(at + 1)} of ${String(items.length)}`}
             </span>
-            <div class="review-bars" aria-hidden="true">
+            <div class="iss-rv-bars" aria-hidden="true">
               {items.map((item, i) => {
                 const o = outcomes.get(i);
                 const state =
@@ -580,13 +568,10 @@ export function ReviewPage() {
           </div>
           {current !== undefined ? (
             <>
-              <div class="review-body">
-                <div class="review-intro">
-                  <div class="review-where">
-                    <span class={`review-type type-${typeOf(current)}`}>
-                      <TypeGlyph type={typeOf(current)} />
-                      {kindText(current)}
-                    </span>{" "}
+              <div class="iss-rv-body">
+                <div class="iss-rv-intro">
+                  <div class="iss-rv-where">
+                    <span>{kindText(current)}</span>{" "}
                     <b>{current.source.name}</b>{" "}
                     <span>
                       {current.stream?.name ??
@@ -595,32 +580,31 @@ export function ReviewPage() {
                           : "The whole host")}
                     </span>
                   </div>{" "}
-                  <h2 class="review-title">
+                  <h2 class="iss-rv-title">
                     <Title issue={current} />
                   </h2>{" "}
                   {current.summary !== null && current.summary !== "" && (
-                    <p class="review-prose">{current.summary}</p>
+                    <p class="iss-rv-prose">{current.summary}</p>
                   )}
                 </div>{" "}
-                <div class="review-well">
+                <div class="iss-rv-well">
                   <span>Panoptes suggests</span>{" "}
-                  <span class="review-action">{actionLabel(current)}</span>{" "}
+                  <span class="iss-rv-action">{actionLabel(current)}</span>{" "}
                   {current.action_reason !== null &&
                     current.action_reason !== undefined &&
                     current.action_reason !== "" && (
                       <p>{current.action_reason}</p>
                     )}{" "}
-                  <p class="review-effect">
+                  <p class="iss-rv-effect">
                     {effectWords(current.action ?? "", current, now)}
                   </p>
                 </div>{" "}
-                <div class="review-evidence">
-                  <div class="review-day">
+                <div class="iss-rv-evidence">
+                  <div class="iss-rv-day">
                     <span>Last 24 hours</span>{" "}
                     <Strip
-                      hours={current.last_day ?? QUIET_DAY}
-                      present={current.present ?? null}
-                      live={isLive(current.last_seen_ms, now)}
+                      cells={dayCells(day, now, null)}
+                      label={dayWords(day)}
                     />{" "}
                     <span>
                       <b>{rateWords(current, now).rate}</b>{" "}
@@ -629,32 +613,31 @@ export function ReviewPage() {
                   </div>{" "}
                   <Lines issue={current} detail={detail} now={now} />
                 </div>
-                <ErrorAlert message={error} />
+                <Refusal message={error} />
               </div>
-              <div class="review-foot">
+              <div class="iss-rv-foot">
                 <button
                   type="button"
-                  class="review-btn primary"
+                  class="iss-btn primary"
                   aria-keyshortcuts={keysOn ? "Enter" : undefined}
                   aria-disabled={busy ? "true" : undefined}
                   onClick={accept}
                 >
                   {actionLabel(current)}
-                  {kbd("Enter")}
+                  <Key shown={keysOn}>Enter</Key>
                 </button>{" "}
                 <button
                   type="button"
-                  class="review-btn"
+                  class="iss-btn"
                   aria-keyshortcuts={keysOn ? "S" : undefined}
                   aria-disabled={busy ? "true" : undefined}
                   onClick={skip}
                 >
-                  Skip
-                  {kbd("S")}
+                  Skip<Key shown={keysOn}>S</Key>
                 </button>{" "}
                 <button
                   type="button"
-                  class="review-btn quiet"
+                  class="iss-btn quiet"
                   aria-expanded={other ? "true" : "false"}
                   onClick={() => {
                     setOther(!other);
@@ -664,7 +647,7 @@ export function ReviewPage() {
                 </button>{" "}
                 <Link
                   href={`/issues/${String(current.id)}`}
-                  class="review-open"
+                  class="iss-rv-open"
                   state={{
                     from: window.location.pathname + window.location.search,
                   }}
@@ -673,15 +656,22 @@ export function ReviewPage() {
                 </Link>
               </div>
               {other && (
-                <div class="review-else">
-                  <ListActions.Provider value={controls}>
-                    <RowControls issue={current} />
-                  </ListActions.Provider>
+                <div class="iss-rv-else">
+                  <IssueActs
+                    issue={current}
+                    busy={busy}
+                    keys={false}
+                    onAct={(action) => {
+                      const place = at;
+                      const issue = current;
+                      void run(() => apply(place, issue, action, "other"));
+                    }}
+                  />
                 </div>
               )}
             </>
           ) : (
-            <div class="review-done">
+            <div class="iss-rv-done">
               <h2 ref={doneHeading} tabIndex={-1}>
                 All reviewed.
               </h2>
@@ -690,24 +680,24 @@ export function ReviewPage() {
                 row.
               </p>
               <div>
-                <Link href={listHref} class="review-btn primary">
+                <Link href={listHref} class="iss-btn primary">
                   Back to Issues
                 </Link>{" "}
                 <button
                   type="button"
-                  class="review-btn"
+                  class="iss-btn"
                   aria-disabled={busy ? "true" : undefined}
                   onClick={undoAll}
                 >
                   Undo all
                 </button>
               </div>
-              <ErrorAlert message={error} />
+              <Refusal message={error} />
             </div>
           )}
         </section>
-        <aside class="review-aside">
-          <section class="review-side surface" aria-labelledby={sideId}>
+        <aside class="iss-rv-aside">
+          <section class="iss-rv-side" aria-labelledby={sideId}>
             <h2 id={sideId}>In this review</h2>
             {items.map((item, i) => {
               const o = outcomes.get(i);
@@ -722,13 +712,13 @@ export function ReviewPage() {
               return (
                 <div
                   key={item.id}
-                  class={`review-side-row ${state}`.trim()}
+                  class={`iss-rv-side-row ${state}`.trim()}
                   aria-current={i === at ? "step" : undefined}
                 >
-                  <span class="review-mark" aria-hidden="true" />{" "}
+                  <span class="iss-rv-mark" aria-hidden="true" />{" "}
                   <div>
                     <span>{headlineText(item)}</span>{" "}
-                    <span>{`${actionLabel(item)} · ${item.source.name}`}</span>{" "}
+                    <span>{`${actionLabel(item)} on ${item.source.name}`}</span>{" "}
                     <span>
                       {o?.word ?? (i === at ? "Reviewing now" : "Up next")}
                     </span>
@@ -738,18 +728,18 @@ export function ReviewPage() {
             })}
           </section>
           {keysOn && (
-            <p class="review-hint">
+            <p class="iss-keys">
               <span>
-                <kbd>Enter</kbd> accept
+                <span class="key">Enter</span> accept
               </span>{" "}
               <span>
-                <kbd>S</kbd> skip
+                <span class="key">S</span> skip
               </span>{" "}
               <span>
-                <kbd>Z</kbd> undo
+                <span class="key">Z</span> undo
               </span>{" "}
               <span>
-                <kbd>Esc</kbd> back to Issues
+                <span class="key">Esc</span> back to Issues
               </span>
             </p>
           )}

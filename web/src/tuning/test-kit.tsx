@@ -1,0 +1,62 @@
+import { render } from "@testing-library/preact";
+
+import { App } from "../app";
+import { signedInRoutes, stubApi, type Reply } from "../test-helpers";
+
+export const HOUR = 3_600_000;
+export const DAY = 24 * HOUR;
+
+type Routes = Parameters<typeof stubApi>[0];
+
+// What the page reads of its own on every tab: the counts, with what the
+// rules took today.
+export function summary(
+  counts: Record<string, number> = {},
+  today: { candidates: number; ignored: number } = {
+    candidates: 0,
+    ignored: 0,
+  },
+): Reply {
+  return {
+    body: {
+      counts: {
+        suggestions: 0,
+        facts: 0,
+        rules: 0,
+        severity: 0,
+        quiet_hours: 0,
+        routines: 0,
+        learning: 0,
+        ...counts,
+      },
+      today,
+    },
+  };
+}
+
+// The whole app, signed in, at one of the page's addresses.
+export function openAt(path: string, routes: Routes = {}) {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/tuning": summary(),
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+      ...routes,
+    }),
+  );
+  window.history.replaceState(null, "", path);
+  render(<App />);
+  return fetched;
+}
+
+export function toast(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(".toaster .toast");
+  if (found === null) throw new Error("No toast is shown");
+  return found;
+}
+
+// The row of a table that holds these words.
+export function rowOf(cell: HTMLElement): HTMLElement {
+  const row = cell.closest("tr");
+  if (row === null) throw new Error("Not in a row");
+  return row;
+}

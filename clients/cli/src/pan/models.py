@@ -614,7 +614,7 @@ ProposalKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours"]
 
 class ProposalKept(Result):
     """That a proposal waits for the owner as suggestion `suggestion_id`. Nothing has changed: the
-    owner accepts or dismisses it on the Learning page."""
+    owner accepts or dismisses it on the Tuning page."""
 
     suggestion_id: int
     kind: ProposalKind
@@ -626,7 +626,7 @@ class ProposalKept(Result):
         if self.again:
             return f"{waiting} was already waiting; nothing changed until the owner decides it."
         return (
-            f"{waiting} is waiting for the owner, who decides it on the Learning page; nothing "
+            f"{waiting} is waiting for the owner, who decides it on the Tuning page; nothing "
             "has changed."
         )
 
