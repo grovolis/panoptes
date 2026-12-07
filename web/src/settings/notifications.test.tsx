@@ -138,7 +138,7 @@ test("lists channels with a stored address and never the address", async () => {
   ).toBeInTheDocument();
   // A stored address is a ruled row, as a stored key is, with its actions.
   const stored = within(phone).getByText("An address is stored.");
-  const secret = stored.closest(".secret-row") as HTMLElement;
+  const secret = stored.closest(".set-secret") as HTMLElement;
   expect(secret).not.toBeNull();
   expect(
     within(secret).getByText("It is sealed on the hub and never shown again."),
@@ -156,9 +156,9 @@ test("lists channels with a stored address and never the address", async () => {
   expect(
     within(chat).getByText("Alerts, the digest and system notices"),
   ).toBeInTheDocument();
-  expect(within(chat).getByText("No address")).toHaveClass("state", "new");
+  expect(within(chat).getByText("No address")).toHaveClass("state", "s-needs");
   // Without an address there is no stored row; its actions stay with the rest.
-  expect(chat.querySelector(".secret-row")).toBeNull();
+  expect(chat.querySelector(".set-secret")).toBeNull();
   expect(
     within(chat).getByRole("button", { name: "Replace address of Chat" }),
   ).toBeInTheDocument();
@@ -803,7 +803,7 @@ test("deliveries table shows Failed with its error", async () => {
   const rows = within(table).getAllByRole("row");
   expect(within(rows[1] as HTMLElement).getByText("Failed")).toHaveClass(
     "state",
-    "new",
+    "s-needs",
   );
   expect(within(rows[1] as HTMLElement).getByText("6")).toBeInTheDocument();
   expect(
@@ -850,18 +850,16 @@ test("no dry-run notice when off", async () => {
   expect(screen.queryByText(/Dry run is on/)).not.toBeInTheDocument();
 });
 
-test("settings index lists Notifications", async () => {
-  stubApi(signedInRoutes({}));
-  window.history.replaceState(null, "", "/settings");
-  render(<App />);
-  const pages = await screen.findByRole("navigation", {
-    name: "Settings pages",
-  });
+test("the settings list has Notifications under Telling you, and the page says what it is for", async () => {
+  await openPage();
+  const told = within(
+    screen.getByRole("navigation", { name: "Settings" }),
+  ).getByRole("list", { name: "Telling you" });
   expect(
-    within(pages).getByRole("link", { name: "Notifications" }),
+    within(told).getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("href", "/settings/notifications");
   expect(
-    within(pages).getByText(
+    screen.getByText(
       "Where alerts, the digest and system notices go, and when.",
     ),
   ).toBeInTheDocument();

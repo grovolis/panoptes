@@ -141,6 +141,7 @@ test("listed in PAGES with its sentence, after the account", () => {
     title: "Access",
     href: "/settings/access",
     sentence: "Tokens and connected assistants, and what each may do.",
+    group: "Access",
   });
 });
 
@@ -189,7 +190,7 @@ test("a grant made through OAuth shows its client id beside the name it chose", 
     within(row as HTMLElement).getByText(
       "https://claude.ai/oauth/claude-code-client-metadata",
     ),
-  ).toHaveClass("client-id");
+  ).toHaveClass("set-id");
 });
 
 test("with no tokens the page says how to make one", async () => {
@@ -512,29 +513,57 @@ test("a token with no calls says so", async () => {
   expect(await screen.findByText("No calls yet.")).toBeInTheDocument();
 });
 
+// Every block that opens with this media query, joined, each led by a brace
+// so that its first rule is found as the rest are.
+function withinMedia(text: string, media: string): string {
+  const opening = `@media ${media} {`;
+  const blocks: string[] = [];
+  for (
+    let start = text.indexOf(opening);
+    start >= 0;
+    start = text.indexOf(opening, start + 1)
+  ) {
+    const body = start + opening.length;
+    let depth = 1;
+    for (let i = body; i < text.length; i += 1) {
+      if (text[i] === "{") depth += 1;
+      if (text[i] === "}") depth -= 1;
+      if (depth === 0) {
+        blocks.push(`{${text.slice(body, i)}`);
+        break;
+      }
+    }
+  }
+  return blocks.join(" ");
+}
+
 test("its styles keep a phone's width and a touch screen's targets", () => {
-  const plain = css.replace(/\s+/g, " ");
-  const rule = (selector: string) =>
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const rule = (selector: string, within = plain) =>
     [
-      ...plain.matchAll(
+      ...within.matchAll(
         new RegExp(
-          `(?:^|\\}) ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`,
+          `[{}] ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`,
           "g",
         ),
       ),
     ]
       .map((m) => m[1] ?? "")
       .join("");
-  expect(rule(".token-once")).toContain("min-width: 0;");
+  const coarse = withinMedia(plain, "(pointer: coarse)");
+  expect(rule(".set-token")).toContain("min-width: 0;");
   // A long name in "Revoke … ?" wraps rather than widening the page.
-  expect(rule(".confirm h3")).toContain("overflow-wrap: anywhere;");
-  expect(rule(".ended summary")).toContain("min-height: 44px;");
-  expect(rule(".activity li")).toContain("overflow-wrap: anywhere;");
-  expect(rule(".activity li")).toContain("min-width: 0;");
+  expect(rule(".set-confirm h3")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".set-activity li")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".set-activity li")).toContain("min-width: 0;");
   // A client ID or a callback, each one long word, wraps on a phone.
-  expect(rule(".client-id")).toContain("overflow-wrap: anywhere;");
-  // Buttons, fields and boxes to tick are 44 px on a touch screen already.
-  expect(rule(".check")).toContain("min-height: 44px;");
+  expect(rule(".set-id")).toContain("overflow-wrap: anywhere;");
+  // Buttons, boxes to tick and the fold of ended tokens are 44 px for a finger.
+  expect(rule(".set .btn", coarse)).toContain("min-height: 44px;");
+  expect(rule(".set-ended summary", coarse)).toContain("min-height: 44px;");
+  expect(
+    rule("label.set-check, .set .field label.set-check", coarse),
+  ).toContain("min-height: 44px;");
 });
 
 function connectors() {

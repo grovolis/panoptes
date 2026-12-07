@@ -2,9 +2,10 @@ import { useRef, useState } from "preact/hooks";
 
 import { apiFile } from "../api";
 import { passkeysWork } from "../auth/webauthn";
-import { Button, ErrorAlert, Panel, useAction } from "../ui";
+import { Button, ErrorAlert, useAction } from "../ui";
 import type { Via } from "./account";
 import { FactorField, takeFactor } from "./factor";
+import { Section } from "./parts";
 
 const FALLBACK_NAME = "panoptes-config.yaml";
 
@@ -49,8 +50,8 @@ export function RebuildPage(props: { via: Via; passkey: boolean }) {
   }
 
   return (
-    <Panel title="Export the configuration">
-      <form class="body stack narrow-form" onSubmit={submit}>
+    <Section title="Export the configuration">
+      <form class="set-form" onSubmit={submit}>
         <p>
           The file holds your settings, hosts, channels, pins and ignore rules.
           It holds no password, key, token or channel address, and none of the
@@ -69,16 +70,16 @@ export function RebuildPage(props: { via: Via; passkey: boolean }) {
         )}
         <ErrorAlert message={error} />
         {saved !== null && (
-          <p role="status" class="notice ok">
+          <p role="status" class="set-said">
             {`Saved as ${saved}.`}
           </p>
         )}
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Export
           </Button>
         </div>
       </form>
-    </Panel>
+    </Section>
   );
 }

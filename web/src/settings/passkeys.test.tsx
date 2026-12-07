@@ -666,12 +666,12 @@ test("the status is a live region that takes no room until it speaks", async () 
   const { panel } = await openPanel([PHONE]);
   const status = within(panel).getByRole("status");
   expect(status).toBeEmptyDOMElement();
-  expect(status).toHaveClass("result");
+  expect(status).toHaveClass("set-said");
 });
 
-test("the empty sentence is not padded a second time inside the panel's body", async () => {
+test("with no passkeys the panel says so in a sentence", async () => {
   const { panel } = await openPanel([]);
-  expect(panel.querySelector(".body .empty")).toBeNull();
+  expect(panel.querySelector("ul")).toBeNull();
   expect(panel).toHaveTextContent("No passkeys yet.");
 });
 

@@ -1,14 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { api } from "../api";
-import {
-  ErrorAlert,
-  Panel,
-  SaveBar,
-  SelectField,
-  TextField,
-  useAction,
-} from "../ui";
+import { ErrorAlert, SaveBar, SelectField, TextField, useAction } from "../ui";
 import {
   ChannelForm,
   ChannelList,
@@ -22,6 +15,7 @@ import {
   whole,
 } from "./channels";
 import { Deliveries, useDeliveries } from "./deliveries";
+import { Section, Waiting } from "./parts";
 
 // The wizard and the page share the channel pieces; either file gives them.
 export {
@@ -132,47 +126,46 @@ function AlertSettings(props: {
   }
 
   return (
-    <Panel title="Alerts">
+    <Section title="Alerts">
       <form
+        class="set-form"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
           saving.save(form());
         }}
       >
-        <div class="body stack">
-          <div class="fields">
-            <TextField
-              label="Alerts an hour"
-              inputmode="numeric"
-              value={perHour}
-              hint="From 1 to 60. Past it, the streams that would alert wait and go out together in one message."
-              error={errors.alerts_per_hour}
-              onInput={setPerHour}
-            />
-            <TextField
-              label="Cool-down in minutes"
-              inputmode="numeric"
-              value={coolDown}
-              hint="From 0 to 1440. After an alert, a stream does not alert again for this long."
-              error={errors.cool_down_minutes}
-              onInput={setCoolDown}
-            />
-          </div>
+        <div class="set-fields">
           <TextField
-            label="Hub address"
-            value={baseUrl}
-            placeholder="https://panoptes.example.org"
-            hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
-            error={errors.base_url}
-            onInput={setBaseUrl}
+            label="Alerts an hour"
+            inputmode="numeric"
+            value={perHour}
+            hint="From 1 to 60. Past it, the streams that would alert wait and go out together in one message."
+            error={errors.alerts_per_hour}
+            onInput={setPerHour}
           />
-          <SaveStatus
-            error={saving.error}
-            errors={errors}
-            shown={["alerts_per_hour", "cool_down_minutes", "base_url"]}
+          <TextField
+            label="Cool-down in minutes"
+            inputmode="numeric"
+            value={coolDown}
+            hint="From 0 to 1440. After an alert, a stream does not alert again for this long."
+            error={errors.cool_down_minutes}
+            onInput={setCoolDown}
           />
         </div>
+        <TextField
+          label="Hub address"
+          value={baseUrl}
+          placeholder="https://panoptes.example.org"
+          hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
+          error={errors.base_url}
+          onInput={setBaseUrl}
+        />
+        <SaveStatus
+          error={saving.error}
+          errors={errors}
+          shown={["alerts_per_hour", "cool_down_minutes", "base_url"]}
+        />
         <SaveBar
           changed={saving.changed(form())}
           busy={saving.busy}
@@ -180,7 +173,7 @@ function AlertSettings(props: {
           label="Save alert settings"
         />
       </form>
-    </Panel>
+    </Section>
   );
 }
 
@@ -217,65 +210,64 @@ function DigestSettings(props: {
       : [zone, ...zones];
 
   return (
-    <Panel title="Digest">
+    <Section title="Digest">
       <form
+        class="set-form"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
           saving.save(form());
         }}
       >
-        <div class="body stack">
-          <div class="fields">
-            <TextField
-              label="Digest time"
-              type="time"
-              value={time}
-              error={errors.digest_time}
-              onInput={setTime}
-            />
-            {listed === null ? (
-              <TextField
-                label="Time zone"
-                value={zone}
-                placeholder="Europe/London"
-                hint="A name such as Europe/London. Leave empty for the hub's own time zone."
-                error={errors.digest_timezone}
-                onInput={setZone}
-              />
-            ) : (
-              <SelectField
-                label="Time zone"
-                value={zone}
-                options={[
-                  ["", "The hub's own time zone"],
-                  ...listed.map((name): [string, string] => [name, name]),
-                ]}
-                hint={zoneHint}
-                error={errors.digest_timezone}
-                onChange={setZone}
-              />
-            )}
-          </div>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={allClear}
-              onChange={(event) => {
-                setAllClear(event.currentTarget.checked);
-              }}
-            />
-            Send a digest on a day with nothing to report
-          </label>
-          {errors.all_clear !== undefined && (
-            <p class="field-error">{errors.all_clear}</p>
-          )}
-          <SaveStatus
-            error={saving.error}
-            errors={errors}
-            shown={["digest_time", "digest_timezone", "all_clear"]}
+        <div class="set-fields">
+          <TextField
+            label="Digest time"
+            type="time"
+            value={time}
+            error={errors.digest_time}
+            onInput={setTime}
           />
+          {listed === null ? (
+            <TextField
+              label="Time zone"
+              value={zone}
+              placeholder="Europe/London"
+              hint="A name such as Europe/London. Leave empty for the hub's own time zone."
+              error={errors.digest_timezone}
+              onInput={setZone}
+            />
+          ) : (
+            <SelectField
+              label="Time zone"
+              value={zone}
+              options={[
+                ["", "The hub's own time zone"],
+                ...listed.map((name): [string, string] => [name, name]),
+              ]}
+              hint={zoneHint}
+              error={errors.digest_timezone}
+              onChange={setZone}
+            />
+          )}
         </div>
+        <label class="set-check">
+          <input
+            type="checkbox"
+            checked={allClear}
+            onChange={(event) => {
+              setAllClear(event.currentTarget.checked);
+            }}
+          />
+          Send a digest on a day with nothing to report
+        </label>
+        {errors.all_clear !== undefined && (
+          <p class="field-error">{errors.all_clear}</p>
+        )}
+        <SaveStatus
+          error={saving.error}
+          errors={errors}
+          shown={["digest_time", "digest_timezone", "all_clear"]}
+        />
         <SaveBar
           changed={saving.changed(form())}
           busy={saving.busy}
@@ -283,7 +275,7 @@ function DigestSettings(props: {
           label="Save digest settings"
         />
       </form>
-    </Panel>
+    </Section>
   );
 }
 
@@ -294,16 +286,15 @@ export function Notifications() {
 
   if (settings === null) {
     return (
-      <Panel title="Channels">
-        <div class="body">
-          {channels.error === null && (
-            <p role="status" class="muted">
-              Loading the notification settings.
-            </p>
-          )}
-          <ErrorAlert message={channels.error} />
-        </div>
-      </Panel>
+      <Section title="Channels">
+        <Waiting
+          words="Loading the notification settings."
+          error={channels.error}
+          onRetry={() => {
+            void channels.reload();
+          }}
+        />
+      </Section>
     );
   }
 
@@ -319,19 +310,15 @@ export function Notifications() {
   }
 
   return (
-    <div class="stack">
+    <>
       {channels.dryRun && (
-        <p class="notice">
+        <p class="set-said warn">
           Dry run is on: notifications are written to the hub's log instead of
           being sent.
         </p>
       )}
-      <Panel title="Channels">
-        {channels.error !== null && (
-          <div class="body">
-            <ErrorAlert message={channels.error} />
-          </div>
-        )}
+      <Section title="Channels">
+        <ErrorAlert message={channels.error} />
         <ChannelList
           channels={channels.channels}
           onTest={onTest}
@@ -339,18 +326,18 @@ export function Notifications() {
           onReplace={channels.replaceAddress}
           onAssign={(id, changes) => channels.update(id, changes)}
         />
-      </Panel>
-      <Panel title="Add a channel">
+      </Section>
+      <Section title="Add a channel">
         <ChannelForm
           add={channels.add}
           onSaved={() => {
             // The hook's add has already put it in the list.
           }}
         />
-      </Panel>
+      </Section>
       <AlertSettings stored={settings} onSaved={channels.setSettings} />
       <DigestSettings stored={settings} onSaved={channels.setSettings} />
       <Deliveries deliveries={deliveries.deliveries} error={deliveries.error} />
-    </div>
+    </>
   );
 }

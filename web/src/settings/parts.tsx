@@ -1,0 +1,105 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useId, useState } from "preact/hooks";
+
+import { Button, ErrorAlert, messageOf } from "../ui";
+
+// A part of a settings page under its own heading, with what the heading
+// carries at its right: a state, or what a chart's figures are in.
+export function Section(props: {
+  title: string;
+  aside?: ComponentChildren;
+  children: ComponentChildren;
+}) {
+  const id = useId();
+  return (
+    <section class="set-section" aria-labelledby={id}>
+      <header>
+        <h2 id={id}>{props.title}</h2>
+        {props.aside !== undefined && (
+          <div class="set-aside">{props.aside}</div>
+        )}
+      </header>
+      {props.children}
+    </section>
+  );
+}
+
+// What a page shows before the hub has answered, and when it could not: the
+// sentence that it is reading, or the hub's own with a way to ask again.
+export function Waiting(props: {
+  words: string;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  if (props.error === null) {
+    return (
+      <p role="status" class="set-note">
+        {props.words}
+      </p>
+    );
+  }
+  return (
+    <div class="set-failed">
+      <ErrorAlert message={props.error} />
+      <Button onClick={props.onRetry}>Try again</Button>
+    </div>
+  );
+}
+
+// A page's first read: made on arrival, and again when Try again asks. A
+// slower answer to an earlier try never replaces a later one.
+export function useRead<T>(
+  read: () => Promise<T>,
+  take: (found: T) => void,
+): { error: string | null; again: () => void } {
+  const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setError(null);
+    read().then(
+      (found) => {
+        if (current) take(found);
+      },
+      (failed: unknown) => {
+        if (current) setError(messageOf(failed));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [tries]);
+  return {
+    error,
+    again: () => {
+      setTries((n) => n + 1);
+    },
+  };
+}
+
+// A fact about a row, such as its kind: a few quiet words, with no mark.
+export function Tag(props: { children: string }) {
+  return <span class="set-tag">{props.children}</span>;
+}
+
+// A table that scrolls sideways within itself on a narrow screen, where the
+// keyboard must be able to reach it to scroll it.
+export function Scroll(props: { label: string; children: ComponentChildren }) {
+  return (
+    <div class="set-scroll" role="region" aria-label={props.label} tabIndex={0}>
+      {props.children}
+    </div>
+  );
+}
+
+// A figure drawn beside itself as a small bar, against the largest of its
+// column. The figure says it, so the bar is hidden from a screen reader.
+export function MiniBar(props: { value: number; most: number }) {
+  const share =
+    props.most > 0 ? Math.min(1, Math.max(0, props.value / props.most)) : 0;
+  return (
+    <span class="set-bar" aria-hidden="true">
+      <i style={{ width: `${String(Math.round(share * 100))}%` }} />
+    </span>
+  );
+}

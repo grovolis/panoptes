@@ -3,11 +3,12 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
-import { NoiseTable } from "../noise";
 import { Link } from "../router";
-import { ErrorAlert, Panel, State, messageOf } from "../ui";
+import { State } from "../ui";
 import { Deliveries, type Delivery } from "./deliveries";
 import { type DashboardHeartbeat, HEARTBEAT_PATH } from "./heartbeat";
+import { NoiseFigures } from "./noise";
+import { MiniBar, Scroll, Section, Waiting, useRead } from "./parts";
 
 type Run = {
   id: number;
@@ -36,8 +37,8 @@ function Provider(props: { model: ModelStatus; names: Map<string, string> }) {
   const found = model.last_error;
   const preset = model.preset ?? "";
   return (
-    <Panel title="Provider">
-      <div class="body stack">
+    <Section title="Provider">
+      <div class="set-stack">
         {model.state === "on" ? (
           <p>
             {`The model is in use: ${model.model ?? ""} through ${props.names.get(preset) ?? preset}.`}
@@ -51,7 +52,7 @@ function Provider(props: { model: ModelStatus; names: Map<string, string> }) {
             : `Last provider error: ${found.sentence} ${clock(found.at_ms)}.`}
         </p>
       </div>
-    </Panel>
+    </Section>
   );
 }
 
@@ -60,81 +61,90 @@ function tookOf(run: Run, newest: boolean): string {
   return newest ? "Running" : "Did not finish";
 }
 
+function tookMs(run: Run): number {
+  return run.finished_ms === null ? 0 : run.finished_ms - run.started_ms;
+}
+
+// How long each run took and how much it read are drawn beside their
+// figures, each against the most of the runs listed, so that a slow run or a
+// burst of lines shows without reading down the column.
 function Runs(props: { runs: Run[] }) {
+  const longest = Math.max(0, ...props.runs.map(tookMs));
+  const most = Math.max(0, ...props.runs.map((run) => run.events_read));
   return (
-    <Panel title="Recent runs">
+    <Section title="Recent runs">
       {props.runs.length === 0 ? (
-        <p class="empty">No run has finished yet.</p>
+        <p class="set-empty">No run has finished yet.</p>
       ) : (
-        <table class="runs stack-sm">
-          <thead>
-            <tr>
-              <th scope="col">Started</th>
-              <th scope="col">Took</th>
-              <th scope="col" class="num">
-                Events
-              </th>
-              <th scope="col" class="num">
-                New issues
-              </th>
-              <th scope="col" class="num">
-                Triaged
-              </th>
-              <th scope="col" class="num">
-                Cost
-              </th>
-              <th scope="col" class="num">
-                Digest items
-              </th>
-              <th scope="col" class="num">
-                Alerts
-              </th>
-            </tr>
-          </thead>
-          {props.runs.map((run, index) => (
-            <tbody key={run.id}>
-              <tr class={run.errors.length > 0 ? "has-errors" : undefined}>
-                <td class="kind">
-                  <time dateTime={new Date(run.started_ms).toISOString()}>
-                    {clock(run.started_ms)}
-                  </time>
-                </td>
-                <td data-label="Took">{tookOf(run, index === 0)}</td>
-                <td class="num" data-label="Events">
-                  {count(run.events_read)}
-                </td>
-                <td class="num" data-label="New issues">
-                  {count(run.new_issues)}
-                </td>
-                <td class="num" data-label="Triaged">
-                  {count(run.triaged)}
-                </td>
-                <td class="num" data-label="Cost">
-                  {costText(run.cost_usd, run.cost_known)}
-                </td>
-                <td class="num" data-label="Digest items">
-                  {count(run.digest_items)}
-                </td>
-                <td class="num" data-label="Alerts">
-                  {count(run.alerts)}
-                </td>
+        <Scroll label="Recent runs, a table">
+          <table class="set-table set-wide">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">Took</th>
+                <th scope="col">Lines read</th>
+                <th scope="col" class="set-num">
+                  New issues
+                </th>
+                <th scope="col" class="set-num">
+                  Triaged
+                </th>
+                <th scope="col" class="set-num">
+                  Cost
+                </th>
+                <th scope="col" class="set-num">
+                  Digest items
+                </th>
+                <th scope="col" class="set-num">
+                  Alerts
+                </th>
               </tr>
-              {run.errors.length > 0 && (
-                <tr class="run-errors">
-                  <td colSpan={8}>
-                    {run.errors.map((sentence, i) => (
-                      <p key={`${String(i)}-${sentence}`} class="muted">
-                        {sentence}
-                      </p>
-                    ))}
+            </thead>
+            {props.runs.map((run, index) => (
+              <tbody key={run.id}>
+                <tr class={run.errors.length > 0 ? "set-told" : undefined}>
+                  <td>
+                    <time dateTime={new Date(run.started_ms).toISOString()}>
+                      {clock(run.started_ms)}
+                    </time>
                   </td>
+                  <td>
+                    <span class="set-barred">
+                      <span>{tookOf(run, index === 0)}</span>
+                      {run.finished_ms !== null && (
+                        <MiniBar value={tookMs(run)} most={longest} />
+                      )}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="set-barred">
+                      <span>{count(run.events_read)}</span>
+                      <MiniBar value={run.events_read} most={most} />
+                    </span>
+                  </td>
+                  <td class="set-num">{count(run.new_issues)}</td>
+                  <td class="set-num">{count(run.triaged)}</td>
+                  <td class="set-num">
+                    {costText(run.cost_usd, run.cost_known)}
+                  </td>
+                  <td class="set-num">{count(run.digest_items)}</td>
+                  <td class="set-num">{count(run.alerts)}</td>
                 </tr>
-              )}
-            </tbody>
-          ))}
-        </table>
+                {run.errors.length > 0 && (
+                  <tr class="set-under">
+                    <td colSpan={8}>
+                      {run.errors.map((sentence, i) => (
+                        <p key={`${String(i)}-${sentence}`}>{sentence}</p>
+                      ))}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            ))}
+          </table>
+        </Scroll>
       )}
-    </Panel>
+    </Section>
   );
 }
 
@@ -146,33 +156,33 @@ function Heartbeat(props: { heartbeat: DashboardHeartbeat }) {
     failing_since_ms: since,
   } = props.heartbeat;
   return (
-    <Panel title="Heartbeat">
-      <div class="body stack">
+    <Section title="Heartbeat">
+      <div class="set-stack">
         {!configured ? (
           <p>
-            <State mark="quiet">Not set</State>
+            <State kind="quiet">Not set</State>
           </p>
         ) : last === null ? (
           <p>No ping has been sent yet.</p>
         ) : (
-          <p class="heartbeat-last">
+          <p class="set-ping">
             <span>Last ping</span>
             <time dateTime={new Date(last).toISOString()}>{clock(last)}</time>
             {ok === true ? (
-              <State mark="done">Answered</State>
+              <State kind="ok">Answered</State>
             ) : (
-              <State mark="new">Failed</State>
+              <State kind="needs">Failed</State>
             )}
           </p>
         )}
         {configured && ok === false && since !== null && (
-          <p class="muted">{`The pings have failed since ${clock(since)}.`}</p>
+          <p class="set-words">{`The pings have failed since ${clock(since)}.`}</p>
         )}
-        <p>
+        <p class="set-words">
           <Link href={HEARTBEAT_PATH}>Heartbeat</Link>
         </p>
       </div>
-    </Panel>
+    </Section>
   );
 }
 
@@ -187,11 +197,9 @@ function Notifications(props: { failed: number; latest: Delivery[] }) {
       deliveries={props.latest}
       error={null}
       lead={
-        <div class="body">
-          <p>
-            {said} <Link href="/settings/notifications">Notifications</Link>
-          </p>
-        </div>
+        <p class="set-words">
+          {said} <Link href="/settings/notifications">Notifications</Link>
+        </p>
       }
     />
   );
@@ -200,15 +208,12 @@ function Notifications(props: { failed: number; latest: Delivery[] }) {
 export function Diagnostics() {
   const [found, setFound] = useState<DiagnosticsBody | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const first = useRead(
+    () => api<DiagnosticsBody>("GET", "/api/diagnostics"),
+    setFound,
+  );
 
   useEffect(() => {
-    api<DiagnosticsBody>("GET", "/api/diagnostics").then(
-      setFound,
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
     // The names only make the sentence kinder, so a failure leaves the ids.
     api<{ presets: { id: string; name: string }[] }>(
       "GET",
@@ -223,30 +228,27 @@ export function Diagnostics() {
 
   if (found === null) {
     return (
-      <Panel title="Provider">
-        <div class="body">
-          {loadError === null && (
-            <p role="status" class="muted">
-              Loading the diagnostics.
-            </p>
-          )}
-          <ErrorAlert message={loadError} />
-        </div>
-      </Panel>
+      <Section title="Provider">
+        <Waiting
+          words="Loading the diagnostics."
+          error={first.error}
+          onRetry={first.again}
+        />
+      </Section>
     );
   }
   return (
-    <div class="stack">
+    <>
       <Provider model={found.model} names={names} />
       <Runs runs={found.runs} />
-      <Panel title="Noise">
-        <NoiseTable />
-      </Panel>
+      <Section title="Noise">
+        <NoiseFigures />
+      </Section>
       <Heartbeat heartbeat={found.heartbeat} />
       <Notifications
         failed={found.deliveries.failed_24h}
         latest={found.deliveries.latest}
       />
-    </div>
+    </>
   );
 }
