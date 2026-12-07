@@ -15,7 +15,7 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from scene import PASSWORD, TOTP_SECRET, USERNAME, Scene, build_scene
 from scene_logs import scene_sources
-from seed import MIN, H
+from seed import DAY, MIN, H
 
 NOW = 1_796_338_020_000  # Thursday 3 December 2026 at 22:47, in London and in UTC
 MIDNIGHT = NOW - 22 * H - 47 * MIN
@@ -306,6 +306,60 @@ async def test_the_day_has_the_figures_of_the_reference(
     assert read[:4] == [1_700, 1_480, 1_350, 2_900]
     assert read[13] == 8_200
     assert pipeline["events_read"] == sum(read[1:])
+
+
+async def test_the_six_mornings_before_today_each_have_their_digest(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    eight = MIDNIGHT + 8 * H
+    listed = (await client.get("/api/digests")).json()["digests"]
+    # Wednesday's back to last Friday's, each for the day that ended at 08:00, and each sent.
+    assert [d["period_end_ms"] for d in listed] == [eight - n * DAY for n in range(1, 7)]
+    assert all(d["period_end_ms"] - d["period_start_ms"] == DAY for d in listed)
+    assert [d["kind"] for d in listed] == ["summary", "list", *["summary"] * 4]
+    assert {d["delivered"] for d in listed} == {"sent"}
+
+    wednesday = (await client.get(f"/api/digests/{listed[0]['id']}")).json()
+    assert wednesday["newer"] is None
+    assert wednesday["older"] == {"id": listed[1]["id"], "period_end_ms": eight - 2 * DAY}
+    assert all(wednesday["summary"][part] for part in ("broke", "still_broken", "can_wait"))
+    assert wednesday["reason_sentence"] is None
+    # Every item is an issue of the story, named and placed as the hub holds it.
+    by_id = {issue_id: name for name, issue_id in scene.issues.items()}
+    assert [(by_id[i["issue_id"]], i["category"]) for i in wednesday["items"]] == [
+        ("cache", "new"),
+        ("slow", "worse"),
+        ("billing", "open"),
+        ("bt", "open"),
+    ]
+    for item in wednesday["items"]:
+        issue = (await client.get(f"/api/issues/{item['issue_id']}")).json()
+        assert (item["title"], item["source"], item["stream"]) == (
+            issue["title"],
+            issue["source"]["name"],
+            issue["stream"]["name"],
+        )
+    counted = {
+        (host, stream): found
+        for host, streams in wednesday["counts"].items()
+        for stream, found in streams.items()
+    }
+    assert counted[("build-1", "runner-1")] == {"new": 1}
+    assert counted[("db-1", "postgres")] == {"worse": 1}
+    assert (wednesday["muted"], wednesday["ignored"], wednesday["learning"]) == (0, 2, 0)
+
+    tuesday = (await client.get(f"/api/digests/{listed[1]['id']}")).json()
+    assert tuesday["summary"] is None
+    assert tuesday["reason_sentence"] == (
+        "The model provider did not answer in time, so the digest was made as a list."
+    )
+    # Monday's out-of-memory restart alerted and was fixed within the day.
+    assert [(by_id[i["issue_id"]], i["category"], i["severity"]) for i in tuesday["items"]][-1] == (
+        "oom",
+        "fixed",
+        "alert",
+    )
 
 
 async def test_sign_in_leads_with_a_passkey_at_localhost(

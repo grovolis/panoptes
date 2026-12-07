@@ -17,18 +17,22 @@ from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.digest.schedule import date_text
 from panoptes.learning import decisions, upgrades
 from panoptes.model.presets import PRESETS
 from panoptes.notify.alerts import AlertIssue, alert_message
+from panoptes.notify.message import Message
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.lifecycle import baseline
 from panoptes.pipeline.stories import BEGINS_AGAIN_MS, TOGETHER_MS
 from panoptes.pipeline.types import Level
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
+from panoptes.store.digests import insert_digest
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import (
     Assignment,
     add_channel,
+    channels_for,
     create_notification,
     set_notification_settings,
 )
@@ -127,6 +131,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _postgres(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
+    await _digests(seed, scene)
     await _suggestions(seed, scene)
     await _stories(seed, scene)
     return scene
@@ -1810,6 +1815,159 @@ async def _patterns(seed: Seed, scene: Scene) -> None:
 
 # Set-aside issues the owner muted with a reason: the host, the start of the issue's title, when
 # and what they said.
+# --- digests ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Digest:
+    # The morning it was made, for the day that ended then.
+    made: str
+    # What the model wrote, or why it wrote nothing and the digest is a list.
+    said: tuple[str, str, str] | str
+    # Each issue of the story it lists, by name: its category and how often it was seen.
+    items: tuple[tuple[str, str, int], ...]
+    ignored: int = 0
+
+
+# The six mornings before today's, oldest first, as the hub would have told them: the two
+# problems that have gone on for weeks, and what each day added. Today's own digest is left to
+# what reads the hub, since `scripts/mcp_costs.py` makes it from the story as it measures.
+_BILLING = (
+    "The app on web-1 still times out reaching the billing API about every quarter of an hour."
+)
+_BLUETOOTH = (
+    "The Bluetooth proxy in Home Assistant keeps failing its transactions, as it has for weeks."
+)
+_DIGESTS = (
+    _Digest(
+        "Fri 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 95), ("bt", "open", 2388))
+    ),
+    _Digest(
+        "Sat 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 97), ("bt", "open", 2420))
+    ),
+    _Digest(
+        "Sun 08:00",
+        (
+            "Queries on db-1 ran slower than two seconds for half an hour on Saturday afternoon, "
+            "and one address failed to sign in to Nextcloud 212 times in the evening before it "
+            "was blocked.",
+            _BILLING,
+            _BLUETOOTH,
+        ),
+        (("slow", "new", 9), ("logins", "new", 212), ("billing", "open", 96), ("bt", "open", 2395)),
+    ),
+    _Digest(
+        "Mon 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 96), ("bt", "open", 2407))
+    ),
+    _Digest(
+        "Tue 08:00",
+        "provider:timeout",
+        (
+            ("refused", "new", 14),
+            ("paused", "new", 6),
+            ("missed", "new", 2),
+            ("slow", "open", 22),
+            ("billing", "open", 94),
+            ("bt", "open", 2371),
+            ("oom", "fixed", 3),
+        ),
+        ignored=1,
+    ),
+    _Digest(
+        "Wed 08:00",
+        (
+            "The build cache on build-1 passed 90 % on Tuesday morning. Its own schedule prunes "
+            "it, as it did the last three times.",
+            "Slow queries came back on db-1 for over two hours on Tuesday afternoon, longer than "
+            f"on Monday. {_BILLING}",
+            _BLUETOOTH,
+        ),
+        (
+            ("cache", "new", 14),
+            ("slow", "worse", 31),
+            ("billing", "open", 96),
+            ("bt", "open", 2412),
+        ),
+        ignored=2,
+    ),
+)
+# The issues that have come back on several days, which a digest says of each.
+_RETURNING = frozenset({"slow"})
+
+
+async def _digests(seed: Seed, scene: Scene) -> None:
+    specs = {spec.name: spec for spec in (*_ISSUES, *_EARLIER)}
+    for told in _DIGESTS:
+        end = _at(seed.now_ms, told.made)
+        items: list[dict[str, Any]] = []
+        counts: dict[str, dict[str, dict[str, int]]] = {}
+        async with seed.engine.begin() as conn:
+            for name, category, seen in told.items:
+                spec = specs[name]
+                host, stream = spec.place.split("/")
+                row = (
+                    await conn.execute(
+                        sa.select(schema.issues.c.title, schema.issues.c.kind).where(
+                            schema.issues.c.id == scene.issues[name]
+                        )
+                    )
+                ).one()
+                items.append(
+                    {
+                        "issue_id": scene.issues[name],
+                        "title": row.title,
+                        "source": host,
+                        "stream": stream,
+                        "category": category,
+                        "severity": spec.severity,
+                        "count": seen,
+                        "summary": spec.summary,
+                        "flapping": name in _RETURNING,
+                        "known_since_learning": False,
+                        "kind": row.kind,
+                        "topic": spec.called if row.kind == "log" else None,
+                    }
+                )
+                by_stream = counts.setdefault(host, {}).setdefault(stream, {})
+                by_stream[category] = by_stream.get(category, 0) + 1
+            written = not isinstance(told.said, str)
+            digest_id = await insert_digest(
+                conn,
+                period=(end - DAY, end),
+                created_ms=end + 20_000,
+                kind="summary" if written else "list",
+                reason=None if written else str(told.said),
+                summary=dict(zip(("broke", "still_broken", "can_wait"), told.said, strict=True))
+                if written
+                else None,
+                items=items,
+                counts=counts,
+                muted=0,
+                ignored=told.ignored,
+                learning=0,
+            )
+            sent = await create_notification(
+                conn,
+                "digest",
+                Message(f"Digest for {date_text(end, 'Europe/London')}", (), None),
+                now_ms=end + 20_000,
+                channels=await channels_for(conn, "digest"),
+                digest_id=digest_id,
+                dedupe_key=f"digest:{end}",
+            )
+            await conn.execute(
+                sa.update(schema.deliveries)
+                .where(schema.deliveries.c.notification_id == sent)
+                .values(
+                    status="sent",
+                    attempts=1,
+                    last_attempt_ms=end + 22_000,
+                    sent_ms=end + 22_000,
+                    next_attempt_ms=None,
+                )
+            )
+
+
 _MUTED = (
     (
         "build-1",
