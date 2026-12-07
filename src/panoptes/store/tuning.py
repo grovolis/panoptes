@@ -73,8 +73,8 @@ class Pins:
     issues_total: int
 
 
-# A stream the host no longer lists keeps its pin for when it comes back, but there is nothing
-# of it to tune meanwhile.
+# A stream the host no longer lists keeps its pin for when it comes back, until housekeeping
+# forgets the stream, but there is nothing of it to tune meanwhile.
 _PINNED_STREAM = (streams.c.pin.is_not(None), streams.c.gone.is_(False))
 _PINNED_ISSUE = (issues.c.pin.is_not(None),)
 

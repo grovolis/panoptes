@@ -29,8 +29,8 @@ What is kept, each period a pipeline setting:
   highest number for good, so that no number is handed out twice;
 - a stream whose container is gone for `keep_gone_days` after it was last listed, and beyond
   that for as long as something of the owner's hangs on it: an issue that is not resolved, a
-  fact, an ignore rule, quiet hours, a routine or a pin. Then it is forgotten, with everything
-  that exists only because of it: its resolved issues with their samples, events, hours and
+  fact, an ignore rule, quiet hours or a routine. Then it is forgotten, with everything that
+  exists only because of it: its pin, its resolved issues with their samples, events, hours and
   places in stories, its hours, patterns, bursts, changes and checkpoint, what it did in a
   maintenance window, and the suggestions about it or its issues. Digests, notifications, model
   calls and programs' calls record the past and stay, no longer pointing at it. Its events go
@@ -251,14 +251,15 @@ async def _prune_calls(engine: AsyncEngine, before_ms: int, between: BetweenChun
 
 def _forgettable(before_ms: int) -> tuple[ColumnElement[bool], ...]:
     """The streams to forget: gone, last listed before `before_ms`, with nothing of the owner's
-    on them."""
+    on them. A pin does not count: Tuning lists no pin of a gone stream, so one that held could
+    never be let go."""
     s = streams.c
     unresolved = exists().where(issues.c.stream_id == s.id, issues.c.status != Status.RESOLVED)
     owned = (
         exists().where(table.c.stream_id == s.id)
         for table in (facts, ignore_rules, quiet_hours, routines)
     )
-    return (s.gone, s.last_listed_ms < before_ms, ~or_(s.pin.is_not(None), unresolved, *owned))
+    return (s.gone, s.last_listed_ms < before_ms, ~or_(unresolved, *owned))
 
 
 async def _forget_gone(engine: AsyncEngine, before_ms: int, between: BetweenChunks | None) -> int:
@@ -279,8 +280,8 @@ async def _forget_gone(engine: AsyncEngine, before_ms: int, between: BetweenChun
             ).all()
         for stream_id in chosen:
             # The conditions again, in the delete itself: since it was chosen a pass may have
-            # listed the stream or the owner pinned it. The row takes with it what the schema
-            # hangs from it, as a source's row does.
+            # listed the stream or the owner given it a rule. The row takes with it what the
+            # schema hangs from it, as a source's row does.
             async with engine.begin() as conn:
                 gone = await conn.execute(delete(streams).where(s.id == stream_id, *free))
             total += gone.rowcount

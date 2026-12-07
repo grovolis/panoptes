@@ -315,15 +315,6 @@ def _open_issue(status: str) -> Hold:
     return hold
 
 
-async def _pin(seed: Seed, source: int, stream: int) -> Callable[[], Awaitable[None]]:
-    await seed.update(schema.streams, stream, pin="digest", pin_origin="owner")
-
-    async def release() -> None:
-        await seed.update(schema.streams, stream, pin=None, pin_origin=None)
-
-    return release
-
-
 HOLDS: dict[str, Hold] = {
     "an issue not looked at": _open_issue("untriaged"),
     "an open issue": _open_issue("open"),
@@ -361,7 +352,6 @@ HOLDS: dict[str, Hold] = {
         origin="suggestion",
         created_ms=NOW - 40 * DAY,
     ),
-    "a pin": _pin,
 }
 
 
@@ -383,6 +373,27 @@ async def test_what_the_owner_keeps_on_a_stream_holds_it_until_it_is_let_go(
     assert (await housekeep(engine, NOW + DAY)).gone_streams == 1
     assert not await exists(engine, schema.streams, held.stream)
     assert not any((await hanging(engine, held.stream)).values())
+
+
+@pytest.mark.parametrize("origin", ["owner", "suggestion"])
+async def test_a_pin_does_not_hold_a_stream_and_goes_with_it(
+    engine: AsyncEngine, origin: str
+) -> None:
+    # Tuning lists no pin of a gone stream, so one that held could never be let go.
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    stream = await gone(seed, source, "job", 8, pin="alert", pin_origin=origin)
+    pinned = await fill(seed, source, stream, "job failed")
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=stream,
+        at_ms=NOW - 20 * DAY,
+        kind="pinned",
+        detail={"pin": "alert", "from": None, "by": origin},
+    )
+    assert (await housekeep(engine, NOW)).gone_streams == 1
+    assert not await exists(engine, schema.streams, pinned.stream)
+    assert not any((await hanging(engine, pinned.stream)).values())
 
 
 async def test_a_suggestion_about_the_stream_goes_with_it_and_one_about_its_host_stays(
@@ -447,31 +458,28 @@ async def test_an_interrupted_night_leaves_no_stream_half_forgotten(engine: Asyn
     assert not any((await hanging(engine, second.stream)).values())
 
 
-@pytest.mark.parametrize(
-    "back",
-    [
-        {"gone": False, "last_listed_ms": NOW},
-        {"pin": "alert", "pin_origin": "owner"},
-    ],
-)
-async def test_a_stream_that_comes_back_or_is_pinned_while_the_night_runs_stays(
-    engine: AsyncEngine, back: dict[str, Any]
+@pytest.mark.parametrize("what", ["listed again", "given a rule"])
+async def test_a_stream_that_comes_back_or_is_held_while_the_night_runs_stays(
+    engine: AsyncEngine, what: str
 ) -> None:
     seed = Seed(engine, NOW)
     source = await seed.source()
     first, second = await gone(seed, source, "first", 8), await gone(seed, source, "second", 8)
-    marks = 0
+    done = False
 
     async def a_pass_between() -> None:
-        nonlocal marks
-        marks += 1
-        if not await exists(engine, schema.streams, first):
-            await seed.update(schema.streams, second, **back)
+        nonlocal done
+        if done or await exists(engine, schema.streams, first):
+            return
+        done = True
+        if what == "listed again":
+            await seed.update(schema.streams, second, gone=False, last_listed_ms=NOW)
+        else:
+            await HOLDS["an ignore rule"](seed, source, second)
 
     pruned = await housekeep(engine, NOW, between_chunks=a_pass_between)
     assert pruned.gone_streams == 1
-    assert await exists(engine, schema.streams, second)
-    assert marks
+    assert done and await exists(engine, schema.streams, second)
 
 
 async def test_many_streams_are_forgotten_in_one_night(
@@ -481,7 +489,8 @@ async def test_many_streams_are_forgotten_in_one_night(
     seed = Seed(engine, NOW)
     source = await seed.source()
     # A held one among them, which each read of the next few must step over.
-    pinned = await gone(seed, source, "pinned", 8, pin="alert")
+    held = await gone(seed, source, "held", 8)
+    await HOLDS["an ignore rule"](seed, source, held)
     for n in range(7):
         await gone(seed, source, f"job-{n}", 8)
     marks = 0
@@ -492,7 +501,7 @@ async def test_many_streams_are_forgotten_in_one_night(
 
     assert (await housekeep(engine, NOW, between_chunks=between)).gone_streams == 7
     async with engine.connect() as conn:
-        assert (await conn.scalars(sa.select(schema.streams.c.id))).all() == [pinned]
+        assert (await conn.scalars(sa.select(schema.streams.c.id))).all() == [held]
     # Room for a pass after each stream, beyond what a night with nothing to forget leaves.
     busy, marks = marks, 0
     assert (await housekeep(engine, NOW, between_chunks=between)).gone_streams == 0
