@@ -12,20 +12,20 @@ import manifest from "../public/site.webmanifest?raw";
 import css from "./style.css?raw";
 import { DELETED_CLASSES } from "./test-helpers";
 
-// The design's tokens, light and dark, as its prototype has them.
+// The design's tokens, light and dark: Graphite, neutral grounds and a grey
+// ramp, so that the only hues are amber, red and green, and the blue of focus.
 const TOKENS = {
-  bg: ["#ffffff", "#0e1219"],
-  "bg-side": ["#f3f4f7", "#0a0d13"],
-  "bg-sunk": ["#f6f7f9", "#131924"],
-  "bg-raise": ["#ffffff", "#161c28"],
-  line: ["#e3e6eb", "#222a38"],
-  "line-2": ["#cfd4dc", "#323c4e"],
-  // The prototype's, each moved the least that brings it to 3:1 on every
-  // ground: five steps darker in light, one step lighter in dark.
-  rim: ["#858e9d", "#5e687a"],
-  ink: ["#0f1728", "#e9edf3"],
-  "ink-2": ["#414b5c", "#b3bdcc"],
-  "ink-3": ["#647084", "#8a96a9"],
+  bg: ["#ffffff", "#0f0f10"],
+  "bg-side": ["#f5f5f6", "#0a0a0b"],
+  "bg-sunk": ["#f7f7f8", "#161617"],
+  "bg-raise": ["#ffffff", "#1a1a1c"],
+  line: ["#e6e6e8", "#262628"],
+  "line-2": ["#d2d2d6", "#38383b"],
+  // A field's edge, at 3:1 on every ground.
+  rim: ["#8a8a90", "#6a6a70"],
+  ink: ["#111113", "#ededee"],
+  "ink-2": ["#45454a", "#b9b9bd"],
+  "ink-3": ["#6a6a71", "#8f8f95"],
   amber: ["#f5a524", "#f5a524"],
   "amber-ink": ["#8a4b00", "#ffc56e"],
   "amber-wash": ["#fff3d9", "#33260b"],
@@ -36,28 +36,28 @@ const TOKENS = {
   "red-wash": ["#fdecea", "#3a1614"],
   green: ["#17724a", "#55c794"],
   "green-wash": ["#e6f4ec", "#10291e"],
-  d0: ["#eef1f5", "#171e2a"],
-  d1: ["#d5deeb", "#22304a"],
-  d2: ["#a9bbd6", "#33496f"],
-  d3: ["#7089b3", "#5271a6"],
-  d4: ["#3c5688", "#86a3d6"],
-  d5: ["#1b2f57", "#c3d4f2"],
+  d0: ["#f0f0f2", "#1b1b1d"],
+  d1: ["#dcdce0", "#2c2c2f"],
+  d2: ["#b9b9c0", "#45454a"],
+  d3: ["#84848c", "#77777e"],
+  d4: ["#4d4d54", "#a9a9b0"],
+  d5: ["#1f1f23", "#dcdce0"],
+  // The one blue: a focus ring must not be mistaken for data.
   focus: ["#2b5fd9", "#7aa2ff"],
-  select: ["#e4ebfa", "#1c2843"],
+  select: ["#ececf0", "#26262a"],
 };
 
-// Defined in both themes but not as a hex colour: the two depths, and what
-// dims the page behind the box that jumps.
+// Defined for both themes but not as a hex colour: the two depths, and what
+// dims the page behind the box that jumps, all neutral black. The deep
+// shadow's second layer is taller in the dark, so each theme's layer is there
+// in both and clear in the other.
 const OTHER = {
-  shadow: [
-    "0 1px 2px rgba(15, 23, 40, 0.06), 0 8px 24px rgba(15, 23, 40, 0.08)",
-    "0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45)",
-  ],
-  "shadow-low": [
-    "0 1px 2px rgba(15, 23, 40, 0.06)",
-    "0 1px 2px rgba(0, 0, 0, 0.4)",
-  ],
-  veil: ["rgba(10, 14, 22, 0.35)", "rgba(0, 0, 0, 0.55)"],
+  shadow:
+    "0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4)), " +
+    "0 8px 24px light-dark(rgba(0, 0, 0, 0.08), transparent), " +
+    "0 12px 32px light-dark(transparent, rgba(0, 0, 0, 0.45))",
+  "shadow-low": "0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4))",
+  veil: "light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55))",
 };
 
 // The names and scales of the design of 4 December, which stood on these
@@ -104,11 +104,13 @@ function block(text: string, opening: RegExp): string {
   return "";
 }
 
-function colours(body: string): Map<string, string> {
+// One theme's side of every token written as a pair of hex colours.
+function colours(body: string, side: 0 | 1): Map<string, string> {
   const found = new Map<string, string>();
-  for (const [, name, value] of body.matchAll(
-    /--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi,
+  for (const [, name, ...pair] of body.matchAll(
+    /--([\w-]+):\s*light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)\s*;/gi,
   )) {
+    const value = pair[side];
     if (name !== undefined && value !== undefined) {
       found.set(name, value.toLowerCase());
     }
@@ -129,24 +131,14 @@ function properties(body: string): Map<string, string> {
   return found;
 }
 
-const DARK = /@media \(prefers-color-scheme: dark\)\s*\{/;
-
-// The stylesheet without its two blocks of tokens: every rule of the app.
-function withoutTokens(text: string): string {
-  let rest = text;
-  for (const opening of [/^:root\s*\{/m, DARK]) {
-    const body = block(rest, opening);
-    rest = rest.replace(body, "");
-  }
-  return rest;
-}
-
-const sheet = withoutTokens(css);
-
-const lightBody = block(css, /^:root\s*\{/m);
-const darkBody = block(block(css, DARK), /:root\s*\{/);
-const light = colours(lightBody);
-const dark = colours(darkBody);
+// The stylesheet without its block of tokens: every rule of the app.
+const tokensBody = block(css, /^:root\s*\{/m);
+const sheet = css.replace(tokensBody, "");
+const light = colours(tokensBody, 0);
+const dark = colours(tokensBody, 1);
+// The owner's choice in this browser, which the root carries.
+const chosenLight = block(css, /^:root\[data-theme="light"\]\s*\{/m);
+const chosenDark = block(css, /^:root\[data-theme="dark"\]\s*\{/m);
 
 function luminance(hex: string): number {
   const channel = (i: number) => {
@@ -199,20 +191,13 @@ const FLOORS: [string, string, number][] = [
 ];
 
 describe.each([
-  ["light", light, lightBody, 0],
-  ["dark", dark, darkBody, 1],
-] as const)("the %s theme", (_, theme, body, index) => {
+  ["light", light, 0],
+  ["dark", dark, 1],
+] as const)("the %s theme", (_, theme, index) => {
   test("defines exactly the design's colour tokens", () => {
     expect([...theme.keys()].sort()).toEqual(Object.keys(TOKENS).sort());
     for (const [name, values] of Object.entries(TOKENS)) {
       expect(theme.get(name), name).toBe(values[index]);
-    }
-  });
-
-  test("defines the depths and the veil as the design has them", () => {
-    const found = properties(body);
-    for (const [name, values] of Object.entries(OTHER)) {
-      expect(found.get(name), name).toBe(values[index]);
     }
   });
 
@@ -231,12 +216,15 @@ describe.each([
   });
 });
 
-test("the dark block defines nothing but the colours, the depths and the veil", () => {
-  expect([...properties(darkBody).keys()].sort()).toEqual(
-    [...Object.keys(TOKENS), ...Object.keys(OTHER)].sort(),
-  );
-  // The light block has the three typefaces besides.
-  expect([...properties(lightBody).keys()].sort()).toEqual(
+test("the depths and the veil are as the design has them", () => {
+  const found = properties(tokensBody);
+  for (const [name, value] of Object.entries(OTHER)) {
+    expect(found.get(name), name).toBe(value);
+  }
+});
+
+test("the block of tokens defines the colours, the depths, the veil and the typefaces", () => {
+  expect([...properties(tokensBody).keys()].sort()).toEqual(
     [
       ...Object.keys(TOKENS),
       ...Object.keys(OTHER),
@@ -247,10 +235,33 @@ test("the dark block defines nothing but the colours, the depths and the veil", 
   );
 });
 
-test("the theme follows the system and nothing else", () => {
-  expect(lightBody).toMatch(/color-scheme:\s*light dark;/);
-  expect(css).not.toMatch(/data-theme/);
-  expect(html).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
+// Each colour is written once, as its light and dark pair, and the root's
+// colour scheme picks the side: the system's, unless the owner chose one in
+// this browser. So there is no second copy of the dark values to drift.
+describe("the theme", () => {
+  test("follows the system when nothing is chosen", () => {
+    expect(tokensBody).toMatch(/color-scheme:\s*light dark;/);
+    expect(html).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
+  });
+
+  test("is light or dark when the root says so, and nothing else changes", () => {
+    expect(properties(chosenLight).size).toBe(0);
+    expect(properties(chosenDark).size).toBe(0);
+    expect(chosenLight.replace(/\s+/g, " ").trim()).toBe(
+      "color-scheme: light;",
+    );
+    expect(chosenDark.replace(/\s+/g, " ").trim()).toBe("color-scheme: dark;");
+  });
+
+  test("has no other source of the dark values", () => {
+    expect(css).not.toMatch(/prefers-color-scheme/);
+    expect(css.match(/data-theme/g)).toHaveLength(2);
+    expect(css.match(/color-scheme:/g)).toHaveLength(3);
+    // Every colour token is a pair, so the theme cannot miss one.
+    for (const name of Object.keys(TOKENS)) {
+      expect(properties(tokensBody).get(name), name).toMatch(/^light-dark\(/);
+    }
+  });
 });
 
 describe("the names of the design before this one", () => {
@@ -263,7 +274,7 @@ describe("the names of the design before this one", () => {
 
   test("leave no property but the tokens, and no use of one that is not defined", () => {
     expect([...properties(sheet).keys()]).toEqual([]);
-    const defined = [...properties(lightBody).keys()];
+    const defined = [...properties(tokensBody).keys()];
     for (const [, name] of sheet.matchAll(/var\(--([\w-]+)/g)) {
       expect(defined, name).toContain(name);
     }
@@ -328,7 +339,7 @@ test("type is set longhand, so that figures stay tabular", () => {
   for (const rule of rules(sheet)) {
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }
-  expect(lightBody).toMatch(
+  expect(tokensBody).toMatch(
     /font:\s*400 14px\/1\.45 var\(--sans\);\s*font-variant-numeric:\s*tabular-nums;/,
   );
 });
@@ -571,11 +582,13 @@ test("no weight is asked of a typeface that does not have it", () => {
 });
 
 test("text is set in Red Hat Text, headings in Display and log text in Mono", () => {
-  expect(lightBody).toMatch(/--sans:\s*"Red Hat Text", system-ui, sans-serif;/);
-  expect(lightBody).toMatch(
+  expect(tokensBody).toMatch(
+    /--sans:\s*"Red Hat Text", system-ui, sans-serif;/,
+  );
+  expect(tokensBody).toMatch(
     /--display:\s*"Red Hat Display", "Red Hat Text", system-ui, sans-serif;/,
   );
-  expect(lightBody).toMatch(
+  expect(tokensBody).toMatch(
     /--mono:\s*"Red Hat Mono", ui-monospace, "SF Mono", monospace;/,
   );
   expect(css).not.toMatch(/geist/i);
