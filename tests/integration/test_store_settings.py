@@ -73,6 +73,7 @@ def test_defaults_are_the_documented_ones() -> None:
         "keep_resolved_days": 90,
         "keep_digests_days": 365,
         "keep_placeholders_days": 180,
+        "keep_gone_days": 7,
     }
 
 

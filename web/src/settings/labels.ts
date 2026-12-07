@@ -45,6 +45,7 @@ const LABELS: Record<string, string> = {
   keep_resolved_days: "Keep a resolved issue's samples and history (days)",
   keep_digests_days: "Keep digests (days)",
   keep_placeholders_days: "Forget unused Strict placeholders after (days)",
+  keep_gone_days: "Forget a container that is gone after (days)",
 };
 
 export const LEVEL_FIELDS = new Set(["min_level", "triage_min_level"]);

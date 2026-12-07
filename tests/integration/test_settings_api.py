@@ -182,6 +182,7 @@ async def test_settings_need_a_session_and_the_page_token(
         ("keep_resolved_days", 90, 7, 3_650),
         ("keep_digests_days", 365, 30, 3_650),
         ("keep_placeholders_days", 180, 30, 3_650),
+        ("keep_gone_days", 7, 1, 365),
     ],
 )
 async def test_the_keeping_periods_round_trip_within_their_bounds(
