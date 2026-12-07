@@ -29,6 +29,7 @@ from panoptes.db.schema import (
     settings,
     sources,
     streams,
+    suggestions,
 )
 from panoptes.learning.calibration import _by_owner
 from panoptes.learning.calls import (
@@ -70,6 +71,7 @@ from panoptes.store.suggestions import (
     DAY_MS,
     NotApplicable,
     Proposed,
+    Status,
     Suggestion,
     offer_counted,
     room,
@@ -241,6 +243,19 @@ async def _reasons(
                 )
             )
     return found
+
+
+async def _waiting_scopes(conn: AsyncConnection) -> set[tuple[int | None, int | None]]:
+    """(source, stream) of every fact this producer offered that still waits for the owner.
+
+    The model words a lesson afresh each night, so a check of the words alone lets the same lesson
+    about one stream be offered again on another night while the first still waits."""
+    rows = await conn.execute(
+        select(suggestions.c.source_id, suggestions.c.stream_id).where(
+            suggestions.c.kind == KIND, suggestions.c.status == Status.OPEN
+        )
+    )
+    return {(row.source_id, row.stream_id) for row in rows}
 
 
 def _stream_open() -> ColumnElement[bool]:
@@ -449,11 +464,15 @@ class _Night:
                 )
             )
             already_open = await open_additions(conn)
+            # Read before tonight's are offered, so that one answer may still give several.
+            waiting = await _waiting_scopes(conn)
             for raw, stream_id in found:
                 text = checked_fact(raw, placeholders, self.redactor, refused)
                 if text is None:
                     continue
                 if stream_id is not None and stream_id not in open_streams:
+                    continue
+                if (source_id, stream_id) in waiting:
                     continue
                 same = (normalised(text), stream_id)
                 if (
