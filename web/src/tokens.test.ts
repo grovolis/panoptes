@@ -383,7 +383,10 @@ describe("the shapes", () => {
   });
 
   test("have no gradient but a hatch", () => {
-    const plain = sheet.replace(/repeating-linear-gradient/g, "hatch");
+    // A mask paints nothing: it fades a row of tabs at the edge it goes on.
+    const plain = sheet
+      .replace(/repeating-linear-gradient/g, "hatch")
+      .replace(/mask-image: linear-gradient\(/g, "mask-image: fade(");
     expect(plain).not.toMatch(/gradient/);
   });
 

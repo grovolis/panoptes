@@ -1115,6 +1115,8 @@ a.btn.quiet:hover {
   gap: 16px;
   width: 100%;
   max-width: 1320px;
+  /* Centred in the room beside the sidebar in a window wider than this. */
+  margin: 0 auto;
   padding: 28px 36px 64px;
 }
 
@@ -1146,6 +1148,10 @@ a.btn.quiet:hover {
 }
 
 .tabbar {
+  display: none;
+}
+
+.masthead {
   display: none;
 }
 
@@ -1454,13 +1460,39 @@ svg.bars .mk-text {
   cursor: default;
 }
 
-/* Tabs: the parts of a page, each its own address, with a count. */
+/* Tabs: the parts of a page, each its own address, with a count. A row too
+   wide for its room scrolls within itself, without a bar drawn, and fades at
+   the edge where it goes on. */
 .tabs {
   display: flex;
   gap: 4px;
+  min-width: 0;
   margin-bottom: 4px;
   overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--line-2);
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs[data-more="after"] {
+  mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="before"] {
+  mask-image: linear-gradient(to left, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="both"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 32px,
+    black calc(100% - 32px),
+    transparent
+  );
 }
 
 .tabs a {
@@ -1493,11 +1525,11 @@ svg.bars .mk-text {
 }
 
 /* The pane takes the focus when it opens over the page, so that the keyboard
-   starts in it. Its ring is drawn inside its edge, where the window does not
-   cut it off. */
-.pane:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+   starts in it. It is a container, not a control, and draws no ring: on a
+   phone one looked like a stray border. The first Tab lands on Close, which
+   draws its own. */
+.pane:focus {
+  outline: none;
 }
 
 .pane > header.top {
@@ -1701,12 +1733,104 @@ svg.bars .mk-text {
     min-height: 40px;
   }
 
+  /* The top bar's row is its own height and the page takes the rest. */
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
     display: none;
+  }
+
+  /* The mark, when the hub reads next, and Jump, held at the top. Under the
+     pane laid over the screen, the box that jumps and a toast. */
+  .masthead {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: calc(48px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-right: 4px;
+    padding-left: 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-side);
+  }
+
+  .masthead .brand {
+    flex: none;
+    gap: 9px;
+    font-family: var(--display);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.01em;
+  }
+
+  .masthead .brand:hover {
+    text-decoration: none;
+  }
+
+  .masthead .brand-mark {
+    width: 24px;
+    height: auto;
+  }
+
+  .masthead .brand .disc {
+    fill: currentColor;
+  }
+
+  .masthead .brand.needs .disc {
+    fill: var(--amber);
+  }
+
+  /* The words, then the ring, on one line at the bar's right. */
+  .masthead .next-read {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .masthead .next-read svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+
+  .masthead .next-read b {
+    color: var(--ink-2);
+    font-weight: 550;
+  }
+
+  .masthead-jump {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+
+  .masthead-jump:hover {
+    color: var(--ink);
+  }
+
+  .masthead-jump .icon {
+    width: 18px;
+    height: 18px;
   }
 
   /* Room for the bar under whatever the page ends with. */
@@ -1785,6 +1909,19 @@ svg.bars .mk-text {
   }
 }
 
+/* The narrowest phones: the countdown's words give way and the ring says it,
+   the words kept for a screen reader. How often the hub reads, which has no
+   ring, is short enough to stay. */
+@media (max-width: 359px) {
+  .masthead .next-read:not(.idle) b {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* On a touch screen each of the frame's controls is a 44 px target. */
 @media (pointer: coarse) {
   .nav a,
@@ -1819,8 +1956,15 @@ svg.bars .mk-text {
     stroke: CanvasText;
   }
 
-  .sidebar .brand.needs .disc {
+  .sidebar .brand.needs .disc,
+  .masthead .brand.needs .disc {
     fill: currentColor;
+  }
+
+  /* A forced palette may draw no other sign of where the focus went. */
+  .pane:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   /* Its ground is the ink, which a forced palette takes away. */
