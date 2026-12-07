@@ -628,6 +628,31 @@ function rated(): Reply {
   };
 }
 
+test("opened again, the services are the last list at once, and stay if the read fails", async () => {
+  const routes = (list: Reply) =>
+    signedInRoutes({
+      "GET /api/sources/streams": list,
+      "GET /api/streams/21/logs": logs([]),
+      "GET /api/streams/21/hours": hours(),
+    });
+  stubApi(routes(rated()));
+  window.history.replaceState(null, "", "/logs?stream=21&range=24h");
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Services" });
+  await within(tree()).findByRole("list", { name: "web-1" });
+  cleanup();
+
+  stubApi(routes({ status: 500, body: { detail: "Busy." } }));
+  window.history.replaceState(null, "", "/logs?stream=21&range=24h");
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Services" });
+  expect(within(tree()).getByRole("list", { name: "web-1" })).toBeVisible();
+  expect(within(tree()).queryByText("Reading the services.")).toBeNull();
+  await waitFor(() => {
+    expect(within(tree()).queryByRole("alert")).toBeNull();
+  });
+});
+
 test("the services are listed under their hosts, each with its lines an hour", async () => {
   const fetched = stubApi(
     signedInRoutes({
