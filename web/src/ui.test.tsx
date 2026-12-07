@@ -378,6 +378,25 @@ test("a segmented choice is a named group of toggles, one pressed", () => {
   expect(chosen).toEqual(["30d"]);
 });
 
+test("a segmented choice that reads again says so when the pressed one is pressed", () => {
+  const chosen: string[] = [];
+  render(
+    <Seg
+      label="Period"
+      value="1h"
+      again
+      options={[
+        ["1h", "1 hour"],
+        ["24h", "24 hours"],
+      ]}
+      onChange={(value) => chosen.push(value)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
+  fireEvent.click(screen.getByRole("button", { name: "24 hours" }));
+  expect(chosen).toEqual(["1h", "24h"]);
+});
+
 test("the segmented choice is a 44 px target on a touch screen and keeps its state when forced", () => {
   const css = style.replace(/\s+/g, " ");
   expect(css).toMatch(
