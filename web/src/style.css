@@ -10327,7 +10327,8 @@ svg.bars .mk-text {
   font-size: 13px;
 }
 
-.tu-table tbody th .tu-under {
+.tu-table tbody th .tu-under,
+.tu-table tbody th .tu-mono {
   font-weight: 400;
 }
 
