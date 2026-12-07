@@ -1,4 +1,5 @@
 import { Fragment, type TargetedMouseEvent } from "preact";
+import { useState } from "preact/hooks";
 
 import { Strip, type StripCell } from "../charts";
 import { count, plural } from "../format";
@@ -23,8 +24,10 @@ export type HostRow = {
   state: HostState;
   // Those the filter leaves, in the order chosen.
   services: Service[];
-  // Every service of the host, whatever the filter.
+  // Every service of the host that is there, whatever the filter.
   total: number;
+  // Those whose container went this week, the latest first.
+  went: Service[];
   folded: boolean;
 };
 
@@ -117,12 +120,9 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
   );
   const drawn = props.draw(host.source, stream);
   const what = stream.version ?? stream.image;
-  const names = ["hs-svc"];
-  if (chosen) names.push("hs-sel");
-  if (service.state.look === "gone") names.push("hs-gone");
   return (
     <tr
-      class={names.join(" ")}
+      class={chosen ? "hs-svc hs-sel" : "hs-svc"}
       data-row={href}
       onClick={rowClick(href, props.onChoose)}
     >
@@ -164,6 +164,94 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
   );
 }
 
+// A service whose container went this week: what it was and since when. It
+// is read no more, so it has no figure and no strip, but its issues stay
+// until they resolve and its pane still opens.
+function GoneRow(props: Shared & { host: HostRow; service: Service }) {
+  const { host, service } = props;
+  const { stream } = service;
+  const href = props.paneHref(host.source.id, stream.id);
+  const chosen =
+    props.chosen?.host === host.source.id && props.chosen.stream === stream.id;
+  const what = stream.version ?? stream.image;
+  return (
+    <tr
+      class={chosen ? "hs-svc hs-gone hs-sel" : "hs-svc hs-gone"}
+      data-row={href}
+      onClick={rowClick(href, props.onChoose)}
+    >
+      <td>
+        <div class="hs-first">
+          <RowLink href={href} current={chosen} onChoose={props.onChoose}>
+            {stream.name}
+          </RowLink>
+          {what != null && what !== "" && (
+            <span class="hs-more">
+              <span class="hs-image">{what}</span>
+            </span>
+          )}
+        </div>
+      </td>
+      <td>
+        <State kind="aside">{service.state.word}</State>
+      </td>
+      <td class="hs-num hs-wide" />
+      <td class="hs-num hs-wide">
+        <Issues
+          n={stream.open_issues}
+          href={props.issuesHref(host.source.id, stream.id)}
+          of={`of ${stream.name}`}
+        />
+      </td>
+      <td class="hs-strip hs-wide" />
+    </tr>
+  );
+}
+
+// What went this week, in one line under the host's services, which opens to
+// list them: on a host of one-off containers they would otherwise outnumber
+// what is there.
+function Went(props: Shared & { host: HostRow }) {
+  const { host } = props;
+  const chosen = host.went.some(
+    (service) =>
+      props.chosen?.host === host.source.id &&
+      props.chosen.stream === service.stream.id,
+  );
+  // Open from the start when the address names one of them.
+  const [open, setOpen] = useState(chosen);
+  return (
+    <>
+      <tr class="hs-went">
+        <td colSpan={2}>
+          <button
+            type="button"
+            class="hs-wentfold"
+            aria-expanded={open ? "true" : "false"}
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
+            <ChevronRightIcon />
+            {`${count(host.went.length)} gone this week`}
+          </button>
+        </td>
+        {/* Over the columns a phone leaves out, as in a network's row. */}
+        <td colSpan={3} class="hs-wide" />
+      </tr>
+      {open &&
+        host.went.map((service) => (
+          <GoneRow
+            {...props}
+            key={service.stream.id}
+            host={host}
+            service={service}
+          />
+        ))}
+    </>
+  );
+}
+
 function HostRows(props: Shared & { host: HostRow }) {
   const { host } = props;
   const { source, view } = host;
@@ -180,7 +268,7 @@ function HostRows(props: Shared & { host: HostRow }) {
       >
         <td>
           <div class="hs-first">
-            {host.total > 0 ? (
+            {host.total > 0 || host.went.length > 0 ? (
               <button
                 type="button"
                 class="hs-fold"
@@ -237,6 +325,7 @@ function HostRows(props: Shared & { host: HostRow }) {
             service={service}
           />
         ))}
+      {!host.folded && host.went.length > 0 && <Went {...props} host={host} />}
     </>
   );
 }
@@ -249,8 +338,9 @@ const COLUMNS: [SortKey, string, string | undefined][] = [
 ];
 
 // Everything watched, a row each: the networks, their hosts and under each
-// host its services, with a strip of the period chosen. The columns sort the
-// services within their host.
+// host its services, with a strip of the period chosen, and after them a line
+// for those that went this week. The columns sort the services within their
+// host.
 export function Matrix(
   props: Shared & {
     groups: { network: string | null; hosts: HostRow[] }[];

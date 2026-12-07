@@ -44,6 +44,7 @@ function stream(overrides: Body = {}): Body {
     name: "app",
     key: "app",
     state: "reading",
+    gone: false,
     events_per_hour: 312,
     last_event_ms: Date.now() - 2_000,
     open_issues: 0,
@@ -1446,7 +1447,12 @@ test("the 24 hours are drawn host by host under their networks, each with its ce
     source({
       state: "attention",
       network: "Office",
-      streams: [stream(), stream({ id: 12, state: "gone" })],
+      streams: [
+        stream(),
+        stream({ id: 12, state: "gone", gone: true }),
+        // Gone, though the hub still says that the owner ignored it.
+        stream({ id: 13, state: "ignored", gone: true }),
+      ],
     }),
     source({ id: 2, name: "pi", network: "Office" }),
     source({

@@ -45,6 +45,7 @@ import {
   sortServices,
   updateWords,
   weekParts,
+  wentThisWeek,
 } from "./model";
 import { type Read, useLive, useRead, useVolumes } from "./reads";
 import { ServicePane } from "./service-pane";
@@ -125,8 +126,8 @@ function reachClause(
   return `${one.name} was out of reach for ${one.last.lasted} ${one.last.day}`;
 }
 
-// What is watched, and how the week has drifted: what is new, silent or
-// gone, and an outage that is over.
+// What is watched, counting the services that are there, and how the week
+// has drifted: what is new, silent or gone, and an outage that is over.
 function Summary(props: {
   sources: Source[];
   views: Map<number, SourceView> | null;
@@ -148,7 +149,9 @@ function Summary(props: {
       </p>
     );
   }
-  const streams = sources.flatMap((s) => views.get(s.id)?.streams ?? []);
+  const there = sources
+    .flatMap((s) => views.get(s.id)?.streams ?? [])
+    .filter((stream) => !stream.gone);
   const counts = sources.reduce<Counts>(
     (sum, s) => {
       const found = hostCounts(views.get(s.id)?.streams ?? [], props.now);
@@ -172,7 +175,7 @@ function Summary(props: {
   );
   return (
     <p class="hs-lede">
-      {`${hosts} and ${plural(streams.length, "service")}${nets}. `}
+      {`${hosts} and ${plural(there.length, "service")}${nets}. `}
       {parts.length === 0
         ? close("None is new, silent or gone this week.")
         : parts.map(([bold, after]) => (
@@ -528,15 +531,24 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       const view = views?.get(source.id);
       const streams = view?.streams ?? [];
       const first = firstRead(streams);
-      const all = streams.map((stream) => ({
-        stream,
-        state: serviceState(stream, first, updates.today.has(stream.id), now),
-        needs:
-          asked.streams.has(stream.id) ||
-          stream.state === "attention" ||
-          stream.state === "unread",
-      }));
+      const stated = (stream: StreamView) =>
+        serviceState(stream, first, updates.today.has(stream.id), now);
+      // A gone service is no row: its container is not there to watch.
+      const all = streams
+        .filter((stream) => !stream.gone)
+        .map((stream) => ({
+          stream,
+          state: stated(stream),
+          needs:
+            asked.streams.has(stream.id) ||
+            stream.state === "attention" ||
+            stream.state === "unread",
+        }));
       const changed = all.filter((s) => s.state.look !== "log");
+      const went = streams
+        .filter((stream) => wentThisWeek(stream, now))
+        .sort((a, b) => (b.last_listed_ms ?? 0) - (a.last_listed_ms ?? 0))
+        .map((stream) => ({ stream, state: stated(stream) }));
       services += all.length;
       looked += changed.length;
       return {
@@ -545,6 +557,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         state: stateOf(source.id),
         services: sortServices(only === "look" ? changed : all, sort),
         total: all.length,
+        went,
         folded: startFolded !== turned.has(source.id),
       };
     }),

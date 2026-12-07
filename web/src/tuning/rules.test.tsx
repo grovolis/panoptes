@@ -203,6 +203,38 @@ test("a rule with a problem shows it", async () => {
   ).toBeVisible();
 });
 
+test("a rule is not offered a stream whose container is gone", async () => {
+  open({
+    "GET /api/ignore-rules": rules([]),
+    "GET /api/sources/streams": pickerSources([
+      {
+        id: 1,
+        name: "nas",
+        kind: "docker_local",
+        streams: [
+          { id: 11, name: "app" },
+          { id: 13, name: "one-off", gone: true },
+        ],
+      },
+      // A host left with nothing but what went has no group.
+      {
+        id: 2,
+        name: "retired",
+        kind: "docker_local",
+        streams: [{ id: 21, name: "old", gone: true }],
+      },
+    ]),
+  });
+  await startAdding();
+  const picker = screen.getByLabelText("Stream");
+  expect(
+    within(picker)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Every stream", "app"]);
+  expect(within(picker).getAllByRole("group")).toHaveLength(1);
+});
+
 test("adding a regex rule posts it, lists it and closes the form", async () => {
   const fetched = open({
     "GET /api/ignore-rules": [rules([]), rules([rule({ id: 9 })])],

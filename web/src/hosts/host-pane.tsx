@@ -148,7 +148,9 @@ function learning(until: number, now: number): string {
 function Facts(props: { source: Source; context: HostContext }) {
   const { view, now } = props.context;
   if (view === undefined) return null;
-  const silent = view.streams.filter((s) => s.state === "silent").length;
+  // Those that are there: what went is told under what changed.
+  const there = view.streams.filter((s) => !s.gone);
+  const silent = there.filter((s) => s.state === "silent").length;
   return (
     <section>
       <h3>Facts</h3>
@@ -163,7 +165,7 @@ function Facts(props: { source: Source; context: HostContext }) {
         <dd>{count(view.events_per_hour)}</dd>
         <dt>Services</dt>
         <dd>
-          {count(view.streams.length)}
+          {count(there.length)}
           {silent > 0 ? `, ${count(silent)} silent` : ""}
         </dd>
         <dt>Watched since</dt>

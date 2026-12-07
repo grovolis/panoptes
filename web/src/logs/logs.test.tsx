@@ -603,7 +603,8 @@ function rated(): Reply {
             { id: 21, name: "postgres", gone: false, events_per_hour: 96 },
           ],
         },
-        // A host with nothing on it has no place in the list.
+        // A host with nothing on it has no place in the list, nor has one
+        // whose services are all gone.
         {
           id: 3,
           name: "empty-1",
@@ -611,6 +612,16 @@ function rated(): Reply {
           enabled: true,
           learning_until_ms: 0,
           streams: [],
+        },
+        {
+          id: 4,
+          name: "retired-1",
+          kind: "docker_agent",
+          enabled: true,
+          learning_until_ms: 0,
+          streams: [
+            { id: 41, name: "one-off", gone: true, events_per_hour: 0 },
+          ],
         },
       ],
     },
@@ -641,8 +652,10 @@ test("the services are listed under their hosts, each with its lines an hour", a
   expect(links.map((a) => a.textContent)).toEqual([
     "app1,480 lines an hour",
     "caddy1 line an hour",
-    "old-scannergone",
   ]);
+  // A gone container's logs cannot be read, so it is not offered.
+  expect(within(tree()).queryByText("old-scanner")).toBeNull();
+  expect(within(tree()).queryByText("retired-1")).toBeNull();
   // The words that say what the figure counts are for a screen reader.
   expect(
     within(links[0] as HTMLElement).getByText("lines an hour"),
@@ -683,6 +696,141 @@ test("the services are listed under their hosts, each with its lines an hour", a
   expect(
     within(tree()).getByText("No service or host by that name."),
   ).toBeVisible();
+});
+
+test("an address that names a gone service says so, reads nothing and offers the others", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": rated(),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=13&range=24h");
+  render(<App />);
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "old-scanner on web-1",
+    }),
+  ).toBeVisible();
+  const said = screen.getByText(
+    /^Its container is gone, and its logs can no longer be read\./,
+  );
+  expect(said).toHaveTextContent(
+    "Its container is gone, and its logs can no longer be read. Choose another service, or see what Panoptes knows of it.",
+  );
+  expect(
+    within(said).getByRole("link", { name: "Choose another service" }),
+  ).toHaveAttribute("href", "/logs");
+  expect(
+    within(said).getByRole("link", { name: "what Panoptes knows of it" }),
+  ).toHaveAttribute("href", "/hosts/1/services/13");
+  expect(document.title).toContain("Logs of old-scanner on web-1");
+  // Nothing to read, and so nothing to set a period or a search for.
+  expect(screen.queryByRole("region", { name: "Log lines" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Period" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow live" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  // The list beside it holds the others, and none is marked as chosen.
+  expect(
+    within(tree())
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual([
+    "app1,480 lines an hour",
+    "caddy1 line an hour",
+    "postgres96 lines an hour",
+  ]);
+  expect(tree().querySelector('[aria-current="true"]')).toBeNull();
+  fireEvent.click(
+    within(said).getByRole("link", { name: "Choose another service" }),
+  );
+  expect(
+    await screen.findByText("Choose a service to read its lines."),
+  ).toBeVisible();
+  // The hub was asked nothing of it: the read waits for the services, which
+  // say that it is gone.
+  expect(
+    fetched.calls.filter((c) => c.path.startsWith("/api/streams/13/")),
+  ).toHaveLength(0);
+});
+
+test("a phone's picker leaves gone services out, but names the one the address chose", async () => {
+  stubNarrow();
+  stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": rated(),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=13");
+  render(<App />);
+  const chosen = await screen.findByRole("option", {
+    name: "old-scanner (gone)",
+  });
+  const picker = screen.getByLabelText("Service");
+  expect(picker).toHaveValue("13");
+  expect(chosen.parentElement).toBe(picker);
+  expect(
+    within(picker)
+      .getAllByRole("group")
+      .map((g) => [
+        g.getAttribute("label"),
+        ...within(g)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ]),
+  ).toEqual([
+    ["web-1", "app", "caddy"],
+    ["db-1", "postgres"],
+  ]);
+  expect(
+    screen.getByText(/^Its container is gone, and its logs can no longer/),
+  ).toBeVisible();
+});
+
+test("a hub whose services are all gone has none to read", async () => {
+  stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": pickerSources([
+        {
+          id: 1,
+          name: "nas",
+          kind: "docker_local",
+          streams: [{ id: 11, name: "one-off", gone: true }],
+        },
+      ]),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs");
+  render(<App />);
+  expect(
+    await screen.findByText("There are no services to read yet."),
+  ).toBeVisible();
+  expect(tree()).toHaveTextContent(
+    "No services yet. Add a host to read its logs.",
+  );
+});
+
+test("the lines are asked for once the services are known, and the reader stands meanwhile", async () => {
+  let answer: () => void = () => undefined;
+  const known = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": { ...pickerSources(), after: known },
+      "GET /api/streams/11/logs": logs([event(Date.now(), { text: "shown" })]),
+      "GET /api/streams/11/hours": hours(),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=11");
+  render(<App />);
+  expect(await screen.findByText("Reading the lines.")).toBeVisible();
+  expect(screen.getByRole("group", { name: "Period" })).toBeVisible();
+  expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(0);
+  expect(fetched.to("GET /api/streams/11/hours")).toHaveLength(0);
+  answer();
+  expect(await screen.findByText("shown")).toBeVisible();
+  expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(1);
 });
 
 test("a service chosen far down the list is brought into view", async () => {
@@ -815,8 +963,12 @@ test("the hub's refusal is shown as it gave it, with a way to try again", async 
 
 test("a read that never answers is given up", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  open("/logs?stream=11", { hang: true });
+  const fetched = open("/logs?stream=11", { hang: true });
   await screen.findByText("Reading the lines.");
+  // The lines are asked for once the services are known.
+  await waitFor(() => {
+    expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(1);
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(16_000);
   });

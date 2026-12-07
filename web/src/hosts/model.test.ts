@@ -14,6 +14,7 @@ import {
   updateWords,
   weekParts,
   weekTime,
+  wentThisWeek,
 } from "./model";
 import type { HostReach, StreamView } from "./views";
 
@@ -33,6 +34,7 @@ function stream(overrides: Partial<StreamView> = {}): StreamView {
     name: "app",
     key: "name:app",
     state: "reading",
+    gone: false,
     events_per_hour: 10,
     last_event_ms: NOW - 60_000,
     open_issues: 0,
@@ -69,13 +71,26 @@ describe("a service's state", () => {
     });
   });
 
-  test("is gone, without a time of its own", () => {
-    expect(
-      serviceState(stream({ state: "gone" }), HOST_FIRST, false, NOW),
-    ).toEqual({
-      word: "Gone",
+  test("is gone since the day it was last listed, whatever else the hub says of it", () => {
+    const gone = (ms: number | undefined, state = "gone") =>
+      serviceState(
+        stream({ state, gone: true, last_listed_ms: ms }),
+        HOST_FIRST,
+        false,
+        NOW,
+      );
+    expect(gone(at(1, 16, 45))).toEqual({
+      word: "Gone since Tuesday",
       look: "gone",
     });
+    expect(gone(at(3, 9)).word).toBe("Gone since today");
+    expect(gone(at(2, 9)).word).toBe("Gone since yesterday");
+    // Further back than the week a weekday would be taken for this week's.
+    expect(gone(new Date(2026, 10, 12, 8).getTime()).word).toBe(
+      "Gone since 12 Nov",
+    );
+    expect(gone(at(1, 16, 45), "no_logs").look).toBe("gone");
+    expect(gone(undefined).word).toBe("Gone");
   });
 
   test("is silent for as long as since its last line", () => {
@@ -133,15 +148,34 @@ describe("a service's state", () => {
   });
 });
 
-test("a host counts what is new, silent and gone", () => {
+test("a host counts what is new, silent and gone this week", () => {
+  const gone = { state: "gone", gone: true };
   const streams = [
     stream({ id: 1 }),
     stream({ id: 2, first_seen_ms: at(30, 11, 20) }),
     stream({ id: 3, state: "silent" }),
-    stream({ id: 4, state: "gone", first_seen_ms: at(30, 11) }),
+    stream({
+      ...gone,
+      id: 4,
+      first_seen_ms: at(30, 11),
+      last_listed_ms: at(1, 16, 45),
+    }),
+    // Gone before the week began: no part of its drift.
+    stream({ ...gone, id: 5, last_listed_ms: NOW - 21 * DAY }),
   ];
   expect(hostCounts(streams, NOW)).toEqual({ new: 1, silent: 1, gone: 1 });
   expect(hostCounts([], NOW)).toEqual({ new: 0, silent: 0, gone: 0 });
+});
+
+test("a service went this week when it was last listed within seven days", () => {
+  const went = (overrides: Partial<StreamView>) =>
+    wentThisWeek(stream({ state: "gone", gone: true, ...overrides }), NOW);
+  expect(went({ last_listed_ms: NOW - 7 * DAY + H })).toBe(true);
+  expect(went({ last_listed_ms: NOW - 7 * DAY - H })).toBe(false);
+  expect(went({ last_listed_ms: undefined })).toBe(false);
+  expect(went({ gone: false, state: "reading" })).toBe(false);
+  // One the owner chose not to watch is no news when it goes.
+  expect(went({ state: "ignored", last_listed_ms: NOW - H })).toBe(false);
 });
 
 test("the page's sentence names each count once, the first with what it counts", () => {
@@ -312,9 +346,11 @@ describe("how a service's state is shown", () => {
       kind: "quiet",
       word: "Not read",
     });
-    expect(serviceShown({ word: "Gone", look: "gone" }, down, false)).toEqual({
+    expect(
+      serviceShown({ word: "Gone since Tuesday", look: "gone" }, down, false),
+    ).toEqual({
       kind: "aside",
-      word: "Gone",
+      word: "Gone since Tuesday",
     });
   });
 
@@ -383,6 +419,16 @@ test("a change is told in words", () => {
   ).toBe("app updated 2026.11.0 to 2026.12.0");
   expect(changeWords(change({ kind: "updated" }), NOW).what).toBe(
     "app updated",
+  );
+  expect(
+    changeWords(change({ kind: "gone", at_ms: at(1, 16, 45) }), NOW),
+  ).toEqual({
+    when: "Tue 16:45",
+    what: "app is gone",
+    more: "Its container, from example/app:1, is no longer on the host.",
+  });
+  expect(changeWords(change({ kind: "gone", image: null }), NOW).more).toBe(
+    "Its container is no longer on the host.",
   );
   expect(changeWords(change({ kind: "other" }), NOW).what).toBe("app changed");
 });

@@ -165,15 +165,7 @@ function PinForm(props: { onPinned: () => void; onCancel: () => void }) {
           }}
         >
           <option value="">Choose a stream</option>
-          {sources !== null && (
-            <StreamOptions
-              sources={sources.map((source) => ({
-                ...source,
-                // A stream the host no longer lists has nothing to pin.
-                streams: source.streams.filter((s) => !s.gone),
-              }))}
-            />
-          )}
+          {sources !== null && <StreamOptions sources={sources} />}
         </Select>
       </div>
       <div class="field">

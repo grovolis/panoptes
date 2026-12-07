@@ -373,8 +373,14 @@ function Told(props: { stream: StreamView; context: ServiceContext }) {
       )}
       {read && none && (
         <p class="hs-note">
-          No facts, ignore rules or quiet hours name this service.{" "}
-          <Link href="/tuning/facts">Add a fact</Link>
+          No facts, ignore rules or quiet hours name this service.
+          {/* A fact about a container that is gone would never be sent. */}
+          {!stream.gone && (
+            <>
+              {" "}
+              <Link href="/tuning/facts">Add a fact</Link>
+            </>
+          )}
         </p>
       )}
     </section>
@@ -439,9 +445,21 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
   );
 }
 
+// When its container was last listed: the time alone today, with its day
+// this week and its date before.
+function lastListed(ms: number | undefined, now: number): string {
+  if (ms === undefined) return "";
+  const said = weekTime(ms, now);
+  return ms >= midnight(now)
+    ? ` It was last listed at ${said}.`
+    : ` It was last listed ${said}.`;
+}
+
 // The chosen service: its state and what runs, its logs a step away, its
 // lines and trouble over the day, its open issues, its routine, what
-// Panoptes was told about it and the severity of everything on it.
+// Panoptes was told about it and the severity of everything on it. One whose
+// container is gone says so in place of its logs, and keeps what is still
+// true of it: nothing is read from it, and a severity would apply to nothing.
 export function ServicePane(props: {
   stream: StreamView;
   context: ServiceContext;
@@ -471,25 +489,35 @@ export function ServicePane(props: {
               </>
             )}
           </p>
-          {stream.error !== null && <p class="hs-error">{stream.error}</p>}
-          {stream.no_logs !== null && <p class="hs-error">{stream.no_logs}</p>}
-          <div class="acts">
-            <Link
-              class="btn primary"
-              href={`/logs?stream=${String(stream.id)}`}
-            >
-              Read its logs
-            </Link>
-          </div>
+          {stream.gone ? (
+            <p class="hs-error">
+              {`Its container is gone, and its logs can no longer be read.${lastListed(stream.last_listed_ms, context.now)}`}
+            </p>
+          ) : (
+            <>
+              {stream.error !== null && <p class="hs-error">{stream.error}</p>}
+              {stream.no_logs !== null && (
+                <p class="hs-error">{stream.no_logs}</p>
+              )}
+              <div class="acts">
+                <Link
+                  class="btn primary"
+                  href={`/logs?stream=${String(stream.id)}`}
+                >
+                  Read its logs
+                </Link>
+              </div>
+            </>
+          )}
         </>
       }
     >
-      <Volume stream={stream} context={context} />
+      {!stream.gone && <Volume stream={stream} context={context} />}
       <Trouble context={context} />
       <Issues stream={stream} context={context} />
       <Routine stream={stream} context={context} />
       <Told stream={stream} context={context} />
-      <Severity stream={stream} context={context} />
+      {!stream.gone && <Severity stream={stream} context={context} />}
     </Pane>
   );
 }

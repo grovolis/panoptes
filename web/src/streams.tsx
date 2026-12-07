@@ -40,7 +40,8 @@ export function useSources(version = 0): PickerSource[] | null {
 }
 
 // The options of a stream picker, grouped by source; with `on`, each names its
-// source too, as a picker that shows only the chosen option needs.
+// source too, as a picker that shows only the chosen option needs. A stream
+// whose container is gone is not offered: nothing set for it would ever apply.
 export function StreamOptions(props: {
   sources: PickerSource[];
   on?: boolean;
@@ -48,6 +49,7 @@ export function StreamOptions(props: {
   return (
     <>
       {props.sources
+        .map((s) => ({ ...s, streams: s.streams.filter((t) => !t.gone) }))
         .filter((s) => s.streams.length > 0)
         .map((s) => (
           <optgroup key={s.id} label={sourceLabel(s.kind, s.name)}>
