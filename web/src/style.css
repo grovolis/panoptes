@@ -2034,6 +2034,8 @@ svg.bars .mk-text {
 
 /* Held, the lede's two lines stand where its words will. */
 .today .lede .held {
+  /* The head's column is as wide as its words, which are not there yet. */
+  width: min(600px, 60vw);
   padding-top: 4px;
   gap: 10px;
 }
