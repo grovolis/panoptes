@@ -2,8 +2,9 @@
 
 Builds a hub in a throwaway data directory from `tests/scene.py`, serves it with the built web
 app and no schedule or notifier, so that nothing is read, resolved or sent while it is
-photographed, and saves each page in the light and the dark theme to `docs/images/`. A second,
-fresh hub gives the setup wizard. Run it with `make screenshots`, which builds the web app first.
+photographed, and saves each page in the light and the dark theme to `docs/images/`. A second
+hub is the same one on a quiet day, and a third, fresh one gives the setup wizard. Run it with
+`make screenshots`, which builds the web app first.
 """
 
 import argparse
@@ -13,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import uvicorn
 from playwright.async_api import Browser, Page, StorageState, async_playwright
 
 from scene_hub import (
@@ -22,6 +24,7 @@ from scene_hub import (
     ROOT,
     TIMEZONE,
     WIDE,
+    Day,
     Scene,
     free_port,
     hub,
@@ -40,7 +43,8 @@ class Shot:
     signed_in: bool = True
     # Done on the page before the picture: a click, a wait for something to show.
     prepare: Callable[[Page], Awaitable[None]] | None = None
-    full_page: bool = False
+    # The day the made-up hub is on: the evening the disk needs the owner, or a quiet one.
+    day: Day = "bad"
 
 
 async def _add_host(page: Page) -> None:
@@ -49,19 +53,28 @@ async def _add_host(page: Page) -> None:
 
 
 SHOTS = [
-    # Today: what needs the owner, the disk on db-1, then the day's lines and the first hosts.
-    Shot("overview", lambda s: "/", viewport=(1440, 1440)),
-    Shot("issues", lambda s: "/issues?tab=ongoing"),
-    # The disk's pane beside the list it was chosen in, with the story it is part of.
-    Shot("issue", lambda s: f"/issues/{s.issues['disk']}"),
-    # Tall enough for what changed and the routines under the services, with the sidebar whole.
-    Shot("hosts", lambda s: f"/hosts/{s.sources['db-1']}", viewport=(1440, 1400)),
+    # Today on the evening the disk on db-1 needs the owner: the verdict, the disk with what
+    # began with it, then the day's lines and the first hosts.
+    Shot("today", lambda s: "/", viewport=(1440, 1440)),
+    # And on a quiet day: nothing needs the owner, and what was handled without them.
+    Shot("today-quiet", lambda s: "/", viewport=(1440, 1100), day="quiet"),
+    # The disk's pane beside the list it was chosen in.
+    Shot("issues", lambda s: f"/issues/{s.issues['disk']}"),
+    # Everything watched, with the pane of postgres on db-1.
+    Shot(
+        "hosts",
+        lambda s: f"/hosts/{s.sources['db-1']}/services/{s.streams['db-1/postgres']}",
+        viewport=(1440, 1100),
+    ),
     Shot("hosts-add", lambda s: "/hosts", prepare=_add_host),
     # Tall enough to reach the disk's warning at 22:38 among the hour's ignored connections.
     Shot("logs", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=(1440, 1240)),
+    Shot("tuning", lambda s: "/tuning", viewport=(1440, 1100)),
+    Shot("status", lambda s: "/settings", viewport=(1440, 1100)),
     Shot("notifications", lambda s: "/settings/notifications"),
     Shot("sign-in", lambda s: "/", signed_in=False),
-    Shot("issues-phone", lambda s: "/issues", viewport=PHONE),
+    Shot("today-phone", lambda s: "/", viewport=PHONE),
+    Shot("issue-phone", lambda s: f"/issues/{s.issues['disk']}", viewport=PHONE),
 ]
 
 
@@ -93,7 +106,7 @@ async def _take(
         await shot.prepare(page)
         await settle(page)
     path = out / f"{shot.name}-{scheme}.png"
-    await page.screenshot(path=str(path), full_page=shot.full_page, animations="disabled")
+    await page.screenshot(path=str(path), animations="disabled")
     await context.close()
     if errors:
         raise SystemExit(f"{shot.name} ({scheme}) logged errors: {errors}")
@@ -118,26 +131,42 @@ async def _wizard(browser: Browser, base: str, scheme: str, out: Path) -> None:
     print(f"  {path}")
 
 
+@dataclass(frozen=True)
+class Served:
+    base: str
+    scene: Scene
+    session: StorageState
+
+
 async def main(out: Path, only: set[str]) -> None:
-    with tempfile.TemporaryDirectory() as made, tempfile.TemporaryDirectory() as fresh:
-        app, scene = await hub(Path(made), scene=True)
-        if scene is None:
-            raise SystemExit("The made-up hub was not built.")
-        fresh_app, _ = await hub(Path(fresh), scene=False)
-        port, fresh_port = free_port(), free_port()
-        servers = [await serve(app, port), await serve(fresh_app, fresh_port)]
-        # localhost, not 127.0.0.1: passkeys work only at a hostname.
-        base, fresh_base = f"http://localhost:{port}", f"http://localhost:{fresh_port}"
+    days: list[Day] = sorted({shot.day for shot in SHOTS if not only or shot.name in only})
+    with tempfile.TemporaryDirectory() as root:
+        servers: list[uvicorn.Server] = []
         try:
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch()
-                session = await sign_in(browser, base)
+                served: dict[str, Served] = {}
+                for day in days:
+                    (Path(root) / day).mkdir()
+                    app, scene = await hub(Path(root) / day, scene=True, day=day)
+                    if scene is None:
+                        raise SystemExit("The made-up hub was not built.")
+                    port = free_port()
+                    servers.append(await serve(app, port))
+                    # localhost, not 127.0.0.1: passkeys work only at a hostname.
+                    base = f"http://localhost:{port}"
+                    served[day] = Served(base, scene, await sign_in(browser, base))
+                (Path(root) / "fresh").mkdir()
+                fresh_app, _ = await hub(Path(root) / "fresh", scene=False)
+                fresh_port = free_port()
+                servers.append(await serve(fresh_app, fresh_port))
                 for scheme in ("light", "dark"):
                     for shot in SHOTS:
                         if not only or shot.name in only:
-                            await _take(browser, base, session, scene, shot, scheme, out)
+                            at = served[shot.day]
+                            await _take(browser, at.base, at.session, at.scene, shot, scheme, out)
                     if not only or "setup" in only:
-                        await _wizard(browser, fresh_base, scheme, out)
+                        await _wizard(browser, f"http://localhost:{fresh_port}", scheme, out)
                 await browser.close()
         finally:
             await stop(servers)
