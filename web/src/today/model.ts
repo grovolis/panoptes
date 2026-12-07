@@ -1027,7 +1027,7 @@ export function changesSince(looked: number | null, now: number): number {
   return Math.max(now - MAX_BACK_MS, Math.min(looked ?? first, first));
 }
 
-export type HostDay = {
+export type HostHours = {
   trouble: TroubleBody | null;
   lane: Lane | undefined;
   changes: Change[];
@@ -1044,7 +1044,7 @@ function namesOf(names: string[]): string {
 // were above their usual rate, amber in the hours one needed the owner,
 // striped while the host was out of reach, hatched under maintenance and
 // marked where a service was updated.
-export function hostCells(sourceId: number, day: HostDay): StripCell[] {
+export function hostCells(sourceId: number, day: HostHours): StripCell[] {
   const issues = (day.trouble?.issues ?? []).filter(
     (issue) => issue.source.id === sourceId,
   );

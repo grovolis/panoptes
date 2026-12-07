@@ -8593,7 +8593,7 @@ svg.bars .mk-text {
 .today a.more,
 .today .lede a,
 .today .note a,
-.today .sieve footer a,
+.today .sieve .cost a,
 .today p.sub a {
   color: var(--ink-2);
   font-weight: 500;
@@ -8609,7 +8609,7 @@ svg.bars .mk-text {
 .today a.more:hover,
 .today .lede a:hover,
 .today .note a:hover,
-.today .sieve footer a:hover,
+.today .sieve .cost a:hover,
 .today p.sub a:hover {
   color: var(--ink);
   text-decoration-color: var(--ink);
@@ -8801,7 +8801,7 @@ svg.bars .mk-text {
   margin-top: 0;
 }
 
-.today .section > header {
+.today .section > .heading {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -8809,7 +8809,7 @@ svg.bars .mk-text {
   margin-bottom: 12px;
 }
 
-.today .section > header > .sub {
+.today .section > .heading > .sub {
   margin-left: auto;
 }
 
@@ -8889,7 +8889,7 @@ svg.bars .mk-text {
   line-height: 1.4;
 }
 
-.today .sieve footer {
+.today .sieve .cost {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 24px;
@@ -8900,7 +8900,7 @@ svg.bars .mk-text {
   font-size: 13px;
 }
 
-.today .sieve footer b {
+.today .sieve .cost b {
   color: var(--ink);
   font-weight: 650;
 }

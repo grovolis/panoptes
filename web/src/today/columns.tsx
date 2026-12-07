@@ -40,11 +40,11 @@ export function Handled(props: {
       class={props.today ? "section first" : "section"}
       aria-labelledby={id}
     >
-      <header>
+      <div class="heading">
         <h2 class="h2" id={id}>
           {props.today ? "Handled without you today" : "Handled without you"}
         </h2>
-      </header>
+      </div>
       {rows.length > 0 ? (
         <ul class="calm">
           {rows.map((row) => (
@@ -95,7 +95,7 @@ export function Changes(props: {
   const folded = rows.length - shown.length;
   return (
     <section class="section" aria-labelledby={id}>
-      <header>
+      <div class="heading">
         <h2 class="h2" id={id}>
           {props.since === null
             ? "Changed in the last 24 hours"
@@ -104,7 +104,7 @@ export function Changes(props: {
         {props.since !== null && (
           <span class="sub">{lookedWords(props.since, props.now)}</span>
         )}
-      </header>
+      </div>
       {body === null ? (
         <p class="sub">
           {failed ? NOT_READ : props.known ? "Reading what changed." : ""}
@@ -197,7 +197,7 @@ export function Known(props: {
   const problems = (body?.problems ?? []).slice(0, MAX_KNOWN);
   return (
     <section class="section" aria-labelledby={id}>
-      <header>
+      <div class="heading">
         <h2 class="h2" id={id}>
           Carrying on as usual
         </h2>
@@ -206,7 +206,7 @@ export function Known(props: {
             {`All ${count(total)}`}
           </Link>
         )}
-      </header>
+      </div>
       {body === null ? (
         <p class="sub">{failed ? NOT_READ : "Reading the known problems."}</p>
       ) : problems.length === 0 ? (
@@ -294,14 +294,14 @@ export function Waiting(props: {
 
   return (
     <section class="section waiting" aria-labelledby={id}>
-      <header>
+      <div class="heading">
         <h2 class="h2" id={id}>
           A suggestion is waiting
         </h2>
         <Link class="more" href="/tuning">
           {`All ${count(body.open_total)}`}
         </Link>
-      </header>
+      </div>
       <p class="what-for">{first.title}</p>
       <p class="sub">{first.why}</p>
       <div class="acts">

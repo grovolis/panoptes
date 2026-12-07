@@ -138,7 +138,7 @@ export function Sieve(props: {
           </Link>
         ))}
       </div>
-      <footer>
+      <div class="cost">
         <span>
           The model cost{" "}
           <b>{costText(pipeline.model_cost_usd, pipeline.model_cost_known)}</b>{" "}
@@ -154,7 +154,7 @@ export function Sieve(props: {
               : "Nothing left your network today."}
           </span>
         )}
-      </footer>
+      </div>
     </div>
   );
 }

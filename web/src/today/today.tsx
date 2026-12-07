@@ -175,12 +175,12 @@ function Section(props: {
   const id = useId();
   return (
     <section class="section" aria-labelledby={id}>
-      <header>
+      <div class="heading">
         <h2 class="h2" id={id}>
           {props.title}
         </h2>
         {props.aside}
-      </header>
+      </div>
       {props.children}
     </section>
   );
@@ -281,7 +281,9 @@ export function Today(props: {
 
   return (
     <div class="today">
-      <header class="head">
+      {/* Plain boxes, not header and footer elements here or below: the
+          frame's own are the page's banner and its foot. */}
+      <div class="head">
         <div>
           <h1 class="verdict">
             {body === undefined ? "Today" : sentence(body.verdict)}
@@ -300,7 +302,7 @@ export function Today(props: {
             Earlier digests
           </Link>
         </div>
-      </header>
+      </div>
       {loaded === null && error === null && (
         <p role="status" class="sub">
           Reading the hub.

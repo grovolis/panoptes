@@ -1316,7 +1316,7 @@ test("the day's lines are a funnel of six stages, each a link, with the day's co
   expect(drawing.querySelectorAll("rect.node")).toHaveLength(5);
   expect(drawing.querySelectorAll("rect.last")).toHaveLength(1);
   expect(drawing.querySelectorAll("path.flow")).toHaveLength(5);
-  const foot = day.querySelector("footer");
+  const foot = day.querySelector(".cost");
   expect(foot).toHaveTextContent("The model cost $0.14 today.");
   await vi.waitFor(() => {
     expect(foot).toHaveTextContent("This month $2.31 of a $10.00 cap");
@@ -1333,7 +1333,7 @@ test("the month is told in tokens under a token cap, and without a cap says so w
     "GET /api/settings/spend": spend({ cap_usd: null, token_cap: 2_000_000 }),
   });
   const foot = () =>
-    region("What Panoptes did with today's lines").querySelector("footer");
+    region("What Panoptes did with today's lines").querySelector(".cost");
   await vi.waitFor(() => {
     expect(foot()).toHaveTextContent("This month 956,070 of 2,000,000 tokens");
   });
