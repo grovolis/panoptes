@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
+import { keep, kept, keptMark } from "../kept";
 import { useBeside } from "../beside";
 import { useMaintenance } from "../maintenance";
 import { useMedia } from "../media";
@@ -312,6 +313,15 @@ function readKey(filters: Filters): string {
   return address(filters);
 }
 
+function keptKey(key: string): string {
+  return `Issues ${key}`;
+}
+
+function keptShown(key: string): Shown {
+  const data = kept<Data>(keptKey(key));
+  return data === undefined ? { kind: "loading" } : { kind: "shown", data };
+}
+
 function current(): Filters {
   return filtersOf(new URLSearchParams(window.location.search));
 }
@@ -337,7 +347,10 @@ export function IssuesPage(props: {
   const sources = useSources(sourcesRead);
   const windows = useMaintenance();
   const toast = useToast();
-  const [shown, setShown] = useState<Shown>({ kind: "loading" });
+  // The rows this session last read at this address, until this visit's
+  // read lands.
+  const [shown, setShown] = useState<Shown>(() => keptShown(key));
+  const mark = useRef(keptMark());
   const shownNow = useRef<Shown>(shown);
   shownNow.current = shown;
   const [fetching, setFetching] = useState(false);
@@ -516,6 +529,7 @@ export function IssuesPage(props: {
     try {
       const data = await read(controller.signal, had);
       if (controller.signal.aborted || data === null) return;
+      keep(keptKey(data.key), data, mark.current);
       setShown({ kind: "shown", data });
       const before = needsSeen.current;
       needsSeen.current = data.body.tabs.needs;
@@ -524,8 +538,11 @@ export function IssuesPage(props: {
       }
     } catch (caught) {
       if (controller.signal.aborted) return;
-      if (mode === "again" && had !== null) toast(messageOf(caught));
-      else setShown({ kind: "failed", message: messageOf(caught) });
+      // Rows of this address stand, kept or read here, and the failure is
+      // said beside them.
+      if (had !== null && had.key === readKey(current())) {
+        toast(messageOf(caught));
+      } else setShown({ kind: "failed", message: messageOf(caught) });
     } finally {
       if (reading.current === controller) setFetching(false);
     }
@@ -537,6 +554,11 @@ export function IssuesPage(props: {
     if (loaded.current === key && have && !stale.current) return;
     const mode = loaded.current === key ? "again" : have ? "changed" : "first";
     if (loaded.current !== key) {
+      const had = keptShown(key);
+      if (had.kind === "shown") {
+        shownNow.current = had;
+        setShown(had);
+      }
       setPicked(new Set());
       setAllMatching(false);
       setAsking(null);

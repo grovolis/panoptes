@@ -70,10 +70,10 @@ test("a read begun before a forgetting does not put its answer back", async () =
     answer = resolve;
   });
   const fetchNow = globalThis.fetch;
-  globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
     await slow;
     return fetchNow(...args);
-  }) as typeof fetch;
+  };
   const reading = readKept("/api/things");
   forgetKept();
   answer?.();

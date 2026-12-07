@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -381,6 +382,24 @@ test("the frame's count is the hub's count of things, read again when the list's
   await waitFor(() => {
     expect(document.querySelector(".nav .n.hot")).toBeNull();
   });
+});
+
+test("opened again, the rows are the last ones at once, and a read that fails says so beside them", async () => {
+  open();
+  await listed();
+  cleanup();
+
+  open("/issues", {
+    "GET /api/issues/problems": { status: 500, body: { detail: "Busy." } },
+  });
+  await listed();
+  expect(names()).toEqual(["Disk nearly full"]);
+  expect(screen.queryByText("Reading the issues.")).toBeNull();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Busy.");
+  });
+  expect(names()).toEqual(["Disk nearly full"]);
+  expect(screen.queryByText("The issues could not be read.")).toBeNull();
 });
 
 test("the tabs say what to do, each with its count, and the first holds what needs the owner", async () => {

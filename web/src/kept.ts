@@ -10,6 +10,8 @@ const answers = new Map<string, unknown>();
 // cannot put its answer back.
 let era = 0;
 
+// The caller names the type of the answer it kept, as it does with `api`.
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
 export function kept<T>(key: string): T | undefined {
   return answers.get(key) as T | undefined;
 }
@@ -20,11 +22,7 @@ export function keptMark(): number {
   return era;
 }
 
-export function keep(
-  key: string,
-  answer: unknown,
-  mark: number = era,
-): void {
+export function keep(key: string, answer: unknown, mark: number = era): void {
   if (mark === era) answers.set(key, answer);
 }
 
