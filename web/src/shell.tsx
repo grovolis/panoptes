@@ -87,17 +87,25 @@ type Foot = { version?: string; interval?: number; degraded?: boolean };
 // goes, then how often it reads and when it last did. The ring carries the
 // same thing for the eye and is hidden from a screen reader, and nothing here
 // is announced, since the words change each second. With no read to count
-// down to, only how often the hub reads is said.
-function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
+// down to, only how often the hub reads is said. A phone's top bar, `brief`,
+// has room for the first line only, and says how often in fewer words.
+function NextRead(props: {
+  run: RunTiming | undefined;
+  foot: Foot;
+  brief?: boolean;
+}) {
   const now = useNow(props.run);
   const run = props.run ?? null;
   const label = nextReadLabel(run, now);
   const interval = run?.intervalS ?? props.foot.interval;
+  const brief = props.brief === true;
   if (label === null) {
     if (interval === undefined) return null;
     return (
       <div class="next-read idle">
-        <span>Reads every {everyWords(interval)}</span>
+        <span>
+          {brief ? "Every" : "Reads every"} {everyWords(interval)}
+        </span>
       </div>
     );
   }
@@ -127,7 +135,7 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
       <span>
         <b>{label}</b>
       </span>
-      {often !== "" && (
+      {often !== "" && !brief && (
         <span>{often.charAt(0).toUpperCase() + often.slice(1)}</span>
       )}
     </div>
@@ -382,6 +390,22 @@ export function Shell(props: {
             />
             <NextRead run={props.run} foot={foot} />
             <HubLine foot={foot} />
+          </header>
+        )}
+        {phone && (
+          <header class="masthead">
+            <Brand needs={(props.needs ?? 0) > 0} />
+            <NextRead run={props.run} foot={foot} brief />
+            <button
+              type="button"
+              class="masthead-jump"
+              aria-haspopup="dialog"
+              aria-expanded={jump.open}
+              aria-label="Jump to a page, host, service or issue"
+              onClick={jump.show}
+            >
+              <SearchIcon />
+            </button>
           </header>
         )}
         <main class="main" id="main">
