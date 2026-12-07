@@ -1014,6 +1014,11 @@ class PickedStream:
 
 
 @dataclass(frozen=True)
+class RatedStream(PickedStream):
+    events_per_hour: int
+
+
+@dataclass(frozen=True)
 class PickedSource:
     id: int
     name: str
@@ -1023,18 +1028,31 @@ class PickedSource:
     streams: list[PickedStream]
 
 
-async def picker_sources(conn: AsyncConnection) -> list[PickedSource]:
+async def picker_sources(
+    conn: AsyncConnection, rates_at_ms: int | None = None
+) -> list[PickedSource]:
     """Every source with its streams, in the dashboard's order, holding only what a page's
     pickers name them by: the dashboard works out far more, and the pickers were most of its
-    reads."""
+    reads. With `rates_at_ms`, the time now, each stream also has its lines in the last hour as
+    the dashboard counts them, for the list the logs are chosen from."""
     c = streams.c
+    rated = () if rates_at_ms is None else hour_events(rates_at_ms)
     by_source: dict[int, list[PickedStream]] = defaultdict(list)
     for row in await conn.execute(
-        select(c.id, c.source_id, c.name, c.gone)
+        select(c.id, c.source_id, c.name, c.gone, *rated)
         .order_by(c.source_id, c.gone, c.name, c.id)
         .limit(MAX_STREAMS)
     ):
-        by_source[row.source_id].append(PickedStream(row.id, row.name, bool(row.gone)))
+        by_source[row.source_id].append(
+            PickedStream(row.id, row.name, bool(row.gone))
+            if rates_at_ms is None
+            else RatedStream(
+                row.id,
+                row.name,
+                bool(row.gone),
+                events_last_hour(row.this_hour, row.last_hour, rates_at_ms),
+            )
+        )
     return [
         PickedSource(s.id, s.name, s.kind, s.enabled, s.learning_until_ms, by_source[s.id])
         for s in await _sources(conn)
