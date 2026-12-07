@@ -28,7 +28,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 
 | File | For | Kept true by changes to |
 | --- | --- | --- |
-| `docs/specs/` | everyone: the design of the first release, and of the web redesign with its reference pages | any behaviour; note a departure there |
+| `docs/specs/` | everyone: the design of the first release, and of the web redesign of 4 December 2026, kept for the record | any behaviour; note a departure there |
 | `docs/home-assistant.md` | the owner of a Home Assistant instance | `sources/ha_client.py`, `sources/home_assistant.py`, `sources/ha_health.py` |
 | `docs/agents.md` | the owner of a Docker host watched through an agent | `agent/`, `agent/snippet.py`, `sources/agent_client.py` |
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |
@@ -73,7 +73,7 @@ TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub se
 
 ### Elsewhere
 
-`docs/clients/pan.json` is `pan`'s client metadata document, which the hub knows by its published address (`oauth/clients.py`) and never fetches. `scripts/` holds the smoke and end-to-end tests of the image, the latter with a hub behind Caddy, the screenshots, the comparison with the redesign's reference pages and the measurement of what an MCP session costs on the wire (`mcp_costs.py`, which `docs/mcp.md` reports; all three share the made-up hub in `scene_hub.py`, the last without the web app or Playwright), the audit and the release's version check. `Dockerfile` and `compose.yaml` are the image and the quick-start file; the image runs as uid 10001 with a read-only root filesystem and one writable volume at `/data`. `.github/workflows/` holds CI, the release, CodeQL and dependency review; every action is pinned to a full commit SHA, and `renovate.json` keeps the pins current.
+`docs/clients/pan.json` is `pan`'s client metadata document, which the hub knows by its published address (`oauth/clients.py`) and never fetches. `scripts/` holds the smoke and end-to-end tests of the image, the latter with a hub behind Caddy, the screenshots and the measurement of what an MCP session costs on the wire (`mcp_costs.py`, which `docs/mcp.md` reports; both share the made-up hub in `scene_hub.py`, the latter without the web app or Playwright), the audit and the release's version check. `Dockerfile` and `compose.yaml` are the image and the quick-start file; the image runs as uid 10001 with a read-only root filesystem and one writable volume at `/data`. `.github/workflows/` holds CI, the release, CodeQL and dependency review; every action is pinned to a full commit SHA, and `renovate.json` keeps the pins current.
 
 ## Invariants
 
@@ -113,7 +113,6 @@ The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm 
 - `make e2e` runs `scripts/e2e.sh` against `panoptes:dev` and this machine's Docker. It starts only containers, volumes, a network and a Compose project of its own, removes them however it ends, and stops after ten minutes.
 - `make audit` checks the locked Python and web dependencies against the published advisories (`scripts/audit.sh`: `pip-audit` over the exported lock, `npm audit` at high and above). It needs the network, so it is not part of `make check`; CI runs it as the `audit` job. An advisory that cannot reach Panoptes is accepted in `audit-exceptions.toml` with a reason and a review-by date, after which the audit fails again.
 - `make screenshots` builds the web app and retakes `docs/images/` with `scripts/screenshots.py`: a hub over `tests/scene.py`'s made-up data on a fixed evening, served without its lifespan so that nothing runs, photographed in both themes with Playwright from the `screenshots` dependency group, identical from run to run.
-- `make compare` builds the web app and, with `scripts/compare.py` over the same made-up hub, photographs each reference page of the redesign and the matching page of the app in both sizes and themes, and writes them side by side with the differing pixels marked, `report.json` and a summary, into `.compare/`. It needs Playwright, so it is not part of `make check`, and CI does not run it; `--self-test` checks the comparison.
 - `uv run python scripts/mcp_costs.py` measures what an MCP session costs on the wire over the made-up hub, in bytes, the same from run to run; `--json` prints the figures as data, and `--self-test`, which `tests/integration/test_mcp_costs.py` runs, checks the measurement. Run it again and update `docs/mcp.md` when the tool list or a tool's result changes.
 - `make lint-ci` lints the workflows with `actionlint`, run from its container image so that nothing needs installing. CI's `workflows` job runs it.
 - `PANOPTES_DATA_DIR=data PANOPTES_HOST=127.0.0.1 uv run panoptes hub` runs the hub on this machine only, with its database in `data`; add `PANOPTES_WEB_DIR=web/dist` to serve the built web app, and `PANOPTES_DOCKER_HOST=none` not to watch this machine's Docker. `uv run panoptes status` and `uv run panoptes run-once`, with the same `PANOPTES_DATA_DIR`, print what it found and run a pass now.

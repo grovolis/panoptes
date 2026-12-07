@@ -1,5 +1,6 @@
-"""The made-up hub the documentation's screenshots are taken from tells the story of the web
-redesign's reference pages, and shows what the pictures need."""
+"""The made-up hub the documentation's screenshots are taken from tells the story of the
+reference pages of the redesign of 4 December 2026, since removed, and shows what the pictures
+need."""
 
 from collections.abc import AsyncIterator
 

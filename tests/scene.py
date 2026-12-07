@@ -1,7 +1,7 @@
-"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots and for
-comparing the web app with the reference pages in `docs/specs/2026-12-04-web-redesign/`, whose
-story this tells: five hosts on two networks on a Thursday evening at 22:47, when the disk on
-`db-1` needs the owner. Every name, address and line is synthetic. `now_ms` is that moment, and
+"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots. It
+tells the story of the reference pages the redesign of 4 December 2026 was drawn from, since
+removed: five hosts on two networks on a Thursday evening at 22:47, when the disk on `db-1`
+needs the owner. Every name, address and line is synthetic. `now_ms` is that moment, and
 every time is counted back from it."""
 
 import dataclasses

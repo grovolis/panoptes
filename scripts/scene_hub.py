@@ -1,4 +1,4 @@
-"""The made-up hub that `screenshots.py` and `compare.py` photograph, and how they reach it.
+"""The made-up hub that `screenshots.py` photographs, and how it reaches it.
 
 Built in a throwaway data directory from `tests/scene.py` and served with the built web app and
 no lifespan, so that nothing is read, resolved or sent while it is photographed. The Logs page

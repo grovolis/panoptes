@@ -1,5 +1,7 @@
 # Panoptes: redesign of the web app
 
+Superseded by the redesign of December 2026, which replaces these pages, and kept for the record; the reference pages and `make compare` it describes have been removed.
+
 Status: approved on 4 December 2026. Steps 1 to 10 of section 8 are built on this branch, step 10 to the designs of stories (`2026-12-04-web-redesign-stories.md`) and routines (`2026-12-04-web-redesign-routines.md`), of which stream routines are built and pattern routines are not, and step 11 is built.
 
 This document covers the web app only. Where it departs from section 10 of `2026-11-10-panoptes-design.md`, each departure is noted there when the slice that makes it is built.
