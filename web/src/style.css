@@ -9140,10 +9140,11 @@ a.gate-link {
   forced-color-adjust: none;
 }
 
-.gate-warn a {
+.gate .gate-warn a {
   color: inherit;
   font-weight: 600;
   text-decoration: underline;
+  text-decoration-color: currentcolor;
   text-underline-offset: 3px;
 }
 
@@ -9594,6 +9595,31 @@ a.gate-link {
 .wiz-needs .key-field {
   padding-top: 0;
   border-top: 0;
+}
+
+/* The recovery codes, as the account page sets them. */
+.gate .codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+  list-style: none;
+}
+
+.gate .codes code {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+
+.gate .codes + .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .wiz-two {
