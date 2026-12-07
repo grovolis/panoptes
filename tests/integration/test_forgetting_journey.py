@@ -35,7 +35,7 @@ DAY = 24 * H
 IN_USE = "timeout talking to the cache"
 UNUSED = "disk quota exceeded"
 NOTE = "Noise from the nightly sync."
-LINE = "1 new suggestion on the Learning page."
+LINE = "1 new suggestion on the Tuning page."
 
 
 @pytest.fixture

@@ -215,7 +215,7 @@ async def test_each_kind_is_kept_for_the_owner_and_nothing_else_changes(
         assert structured == {"suggestion_id": structured["suggestion_id"], "kind": change["kind"]}
         assert summary == (
             f"Proposal {structured['suggestion_id']} ({change['kind']}) is waiting for the "
-            "owner, who decides it on the Learning page; nothing has changed."
+            "owner, who decides it on the Tuning page; nothing has changed."
         )
         kept.append(structured["suggestion_id"])
     assert await snapshot(engine) == before

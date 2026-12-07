@@ -172,7 +172,7 @@ async def test_a_nightly_burst_from_history_to_quiet_hours_and_back(
         f"then. {STILL_ALERT}"
     )
 
-    # 3. Accepting sets them, and the Learning page's list shows them.
+    # 3. Accepting sets them, and the Tuning page's list shows them.
     accepted = await decide(offered, "accept")
     assert accepted["status"] == "accepted"
     listed = await read("/api/quiet-hours")

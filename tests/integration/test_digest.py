@@ -1703,7 +1703,7 @@ def test_digest_message_says_what_one_upgrade_changed() -> None:
     content = upgrade_content(DigestUpgrade("web", "nas", 2, 0))
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert m.sections[-1] == Section(
-        None, "After the upgrade of web on nas, 2 new log patterns; see the Learning page.", True
+        None, "After the upgrade of web on nas, 2 new log patterns; see the Tuning page.", True
     )
 
 
@@ -1713,13 +1713,13 @@ def test_digest_message_sums_several_upgrades_and_counts_the_others() -> None:
     )
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert m.sections[-1].text == (
-        "After the upgrades of 2 streams, 3 new log patterns and 1 gone; see the Learning page."
+        "After the upgrades of 2 streams, 3 new log patterns and 1 gone; see the Tuning page."
         " It has 3 other new suggestions too."
     )
     one = upgrade_content(DigestUpgrade("web", "nas", 0, 1), suggestions=1)
     m = digest_message("all_clear", "15 January 2027", one, QUIET, None, None, None)
     assert m.sections[-1].text == (
-        "After the upgrade of web on nas, 1 log pattern gone; see the Learning page."
+        "After the upgrade of web on nas, 1 log pattern gone; see the Tuning page."
         " It has 1 other new suggestion too."
     )
     many = upgrade_content(DigestUpgrade("web", "nas", 1, 0), suggestions=1_200)
@@ -1729,7 +1729,7 @@ def test_digest_message_sums_several_upgrades_and_counts_the_others() -> None:
 
 def test_digest_message_without_upgrades_keeps_its_line() -> None:
     m = digest_message("all_clear", "15 January 2027", quiet_content(2), QUIET, None, None, None)
-    assert m.sections[-1] == Section(None, "2 new suggestions on the Learning page.", False)
+    assert m.sections[-1] == Section(None, "2 new suggestions on the Tuning page.", False)
 
 
 def test_an_upgrade_line_names_are_escaped_in_every_format() -> None:
@@ -1764,9 +1764,9 @@ def quiet_content(suggestions: int) -> DigestInput:
 @pytest.mark.parametrize(
     ("count", "line"),
     [
-        (1, "1 new suggestion on the Learning page."),
-        (3, "3 new suggestions on the Learning page."),
-        (1_200, "1,200 new suggestions on the Learning page."),
+        (1, "1 new suggestion on the Tuning page."),
+        (3, "3 new suggestions on the Tuning page."),
+        (1_200, "1,200 new suggestions on the Tuning page."),
     ],
 )
 def test_digest_message_points_at_new_suggestions(count: int, line: str) -> None:
@@ -1790,7 +1790,7 @@ def test_all_clear_points_at_new_suggestions() -> None:
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert [section.text for section in m.sections] == [
         "Not listed: 2 muted.",
-        "3 new suggestions on the Learning page.",
+        "3 new suggestions on the Tuning page.",
     ]
     assert m.footer == FOOTER
     assert not m.sections[-1].untrusted
@@ -1801,7 +1801,7 @@ def test_no_line_without_new_suggestions() -> None:
     assert [section.text for section in m.sections] == ["Nothing to report for this period."]
     content = DigestInput(START, T, (digest_item(1, "new"),), {"nas": {"web": {"new": 1}}}, 0, 0, 0)
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
-    assert "Learning page" not in render(m, "text")[1]
+    assert "Tuning page" not in render(m, "text")[1]
 
 
 def test_the_line_comes_after_the_note_of_what_was_left_out() -> None:
@@ -1818,7 +1818,7 @@ def test_the_line_comes_after_the_note_of_what_was_left_out() -> None:
     )
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     texts = [section.text for section in m.sections]
-    assert texts[-1] == "1 new suggestion on the Learning page."
+    assert texts[-1] == "1 new suggestion on the Tuning page."
     assert texts.index("Not listed: 2 found while learning.") < len(texts) - 1
 
 
@@ -1834,4 +1834,4 @@ async def test_the_digest_says_so_when_there_are_new_suggestions(
     # The title says it is all clear; the body carries only what there is to say.
     title, body = text_of(notification)
     assert title.startswith("All clear for ")
-    assert body == "1 new suggestion on the Learning page."
+    assert body == "1 new suggestion on the Tuning page."

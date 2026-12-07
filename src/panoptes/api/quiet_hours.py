@@ -1,4 +1,4 @@
-"""The quiet hours that hold alerts back, for the Learning page to list and the owner to remove."""
+"""The quiet hours that hold alerts back, for the Tuning page to list and the owner to remove."""
 
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo

@@ -271,7 +271,7 @@ async def test_a_weeks_reflection_from_the_owners_actions_to_suggestions_and_bac
     assert "[redacted]" in hidden
     assert TYPED not in json.dumps(reflecting.json)
 
-    # 3. The Learning page offers a pin, a fact and a forget, each with Panoptes's why and the
+    # 3. The Tuning page offers a pin, a fact and a forget, each with Panoptes's why and the
     # model's reason.
     await sign_in_again()
     offered = {
@@ -311,7 +311,7 @@ async def test_a_weeks_reflection_from_the_owners_actions_to_suggestions_and_bac
             )
         ).scalar_one()
     texts = [section["text"] for section in message["sections"]]
-    assert "3 new suggestions on the Learning page." in texts
+    assert "3 new suggestions on the Tuning page." in texts
     bodies.append(json.dumps(message))
 
     # 5. Accepting all three pins the stream as a suggestion and swaps the facts.
