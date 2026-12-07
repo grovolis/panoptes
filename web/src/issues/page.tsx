@@ -1182,7 +1182,7 @@ export function IssuesPage(props: {
         <p class="iss-narrow">
           Issues from hosts that are still learning are listed here but not yet
           assessed or alerted on, so Today shows fewer.{" "}
-          <Link href="/learning">What learning does</Link>
+          <Link href="/tuning/learning">What learning does</Link>
         </p>
       )}
       {shown.kind === "failed" && (

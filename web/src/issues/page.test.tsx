@@ -847,7 +847,7 @@ test("an ignore rule for ticked rows asks first, says which it skips, and sends 
   fireEvent.click(screen.getByRole("button", { name: /^Add an ignore rule/ }));
   const ask = await screen.findByRole("group", { name: "Ignore 2 patterns?" });
   expect(ask).toHaveTextContent(
-    "Panoptes stops raising each pattern on its service and resolves its issue. 1 selected is not a log pattern and will be skipped. Rules can be removed in Ignore rules.",
+    "Panoptes stops raising each pattern on its service and resolves its issue. 1 selected is not a log pattern and will be skipped. Rules can be removed in Ignore rules, under Tuning.",
   );
   expect(posts(fetched)).toEqual([]);
   fireEvent.input(within(ask).getByLabelText("Reason (optional)"), {
@@ -1059,7 +1059,7 @@ test("A takes the model's suggestion; one to ignore asks first, and Escape takes
     name: "Ignore this pattern?",
   });
   expect(ask).toHaveTextContent(
-    "Panoptes stops raising this pattern on worker and resolves its issue. The rule can be removed in Ignore rules.",
+    "Panoptes stops raising this pattern on worker and resolves its issue. The rule can be removed in Ignore rules, under Tuning.",
   );
   key("Escape");
   await waitFor(() => {
@@ -1099,7 +1099,7 @@ test("one pattern among the ticked rows is asked about as one, and the rest are 
   expect(
     await screen.findByRole("group", { name: "Ignore this pattern?" }),
   ).toHaveTextContent(
-    "Panoptes stops raising this pattern on worker and resolves its issue. 1 selected is not a log pattern and will be skipped. The rule can be removed in Ignore rules.",
+    "Panoptes stops raising this pattern on worker and resolves its issue. 1 selected is not a log pattern and will be skipped. The rule can be removed in Ignore rules, under Tuning.",
   );
   // With no pattern among them there is nothing to ask, and the page says so.
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

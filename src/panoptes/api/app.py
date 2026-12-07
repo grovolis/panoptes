@@ -44,6 +44,7 @@ from panoptes.api import (
     stories,
     streams,
     suggestions,
+    tuning,
 )
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
@@ -348,6 +349,7 @@ def create_app(
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
+    app.include_router(tuning.router)
     app.include_router(metadata.router)
     app.include_router(oauth.router)
     app.include_router(consent.router)

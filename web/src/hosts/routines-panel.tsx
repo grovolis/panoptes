@@ -182,7 +182,7 @@ function Row(props: {
 
 // "Routines it has learned": each routine the owner accepted, with its
 // cadence, a line on how it has run and a dot for each day of the week, and
-// those found and offered on the Learning page, not yet watched.
+// those found and offered on the Tuning page, not yet watched.
 export function Routines(props: { source: number; now: number }) {
   const [shown, reload] = useRoutines(props.source, props.now);
   const [editing, setEditing] = useState<number | null>(null);
@@ -233,8 +233,8 @@ export function Routines(props: { source: number; now: number }) {
       )}
       {empty && (
         <p class="hp-empty">
-          None yet. A job that logs on a schedule is offered on the Learning
-          page once it has run for two weeks.
+          None yet. A job that logs on a schedule is offered on the Tuning page
+          once it has run for two weeks.
         </p>
       )}
       {body !== null && !empty && (
@@ -263,7 +263,7 @@ export function Routines(props: { source: number; now: number }) {
                 <b>
                   {offered.name}, {cadence(offered.schedule)}
                 </b>
-                <small>Offered on the Learning page</small>
+                <small>Offered on the Tuning page</small>
               </span>
             </li>
           ))}

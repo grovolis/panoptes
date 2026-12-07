@@ -335,7 +335,7 @@ async def _facts(
                 found.append(FactEntry(names[fact.source_id], None, fact.text))
         else:
             found.append(FactEntry(None, None, fact.text))
-    # The hub's, then each host's, then each stream's, as the Learning page lists them.
+    # The hub's, then each host's, then each stream's, as the Tuning page lists them.
     return sorted(found, key=lambda f: (f.host is not None) + (f.stream is not None))
 
 

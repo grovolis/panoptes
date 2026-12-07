@@ -448,12 +448,12 @@ test("Ignore this pattern asks first, takes a reason, posts and says what it did
     name: "Ignore this pattern?",
   });
   expect(ask).toHaveTextContent(
-    "Panoptes stops raising this pattern on app and resolves this issue. The rule can be removed in Ignore rules.",
+    "Panoptes stops raising this pattern on app and resolves this issue. The rule can be removed in Ignore rules, under Tuning.",
   );
   expect(document.activeElement).toHaveTextContent("Ignore this pattern?");
   expect(
     within(ask).getByRole("link", { name: "Ignore rules" }),
-  ).toHaveAttribute("href", "/ignore-rules");
+  ).toHaveAttribute("href", "/tuning/rules");
   expect(posts(fetched)).toEqual([]);
   // Escape takes the question back, leaves the focus on its button and the
   // pane open.
@@ -683,7 +683,7 @@ test("an unassessed issue of a host still learning says why and what comes next"
   );
   expect(
     within(assessment).getByRole("link", { name: "What learning does" }),
-  ).toHaveAttribute("href", "/learning");
+  ).toHaveAttribute("href", "/tuning/learning");
 });
 
 test("Assess now asks the hub, says it is assessing and shows what comes back", async () => {

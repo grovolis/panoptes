@@ -491,7 +491,7 @@ function AssessmentPart(props: {
         {until > Date.now() ? (
           <p>
             {`Not assessed yet. ${issue.source.name} is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. `}
-            <Link href="/learning">What learning does</Link>
+            <Link href="/tuning/learning">What learning does</Link>
           </p>
         ) : (
           <p>

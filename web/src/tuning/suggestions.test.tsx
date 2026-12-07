@@ -1,18 +1,10 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { App } from "../app";
-import { signedInRoutes, stubApi, type Reply } from "../test-helpers";
+import { deletedClassesIn, type Reply } from "../test-helpers";
+import { HOUR, openAt, toast } from "./test-kit";
 
 type Body = Record<string, unknown>;
-
-const HOUR = 3_600_000;
 
 function suggestion(overrides: Body = {}): Body {
   const status = overrides.status ?? "open";
@@ -54,58 +46,31 @@ function listing(overrides: Body = {}): Reply {
   };
 }
 
-const EMPTY_REVIEW: Reply = {
-  body: {
-    sources: [],
-    patterns: [],
-    total: 0,
-    triage_estimate: {
-      groups: 0,
-      requests: 0,
-      cost_usd: null,
-      cost_unknown: null,
-    },
-  },
-};
-
-function open(routes: Parameters<typeof stubApi>[0]) {
-  const fetched = stubApi(
-    signedInRoutes({
-      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
-      "GET /api/learning": EMPTY_REVIEW,
-      ...routes,
-    }),
-  );
-  window.history.replaceState(null, "", "/learning");
-  render(<App />);
-  return fetched;
+function open(routes: Parameters<typeof openAt>[1]) {
+  return openAt("/tuning", routes);
 }
 
-function toast(): HTMLElement {
-  const found = document.querySelector<HTMLElement>(".toaster .toast");
-  if (found === null) throw new Error("No toast is shown");
-  return found;
+async function panel(): Promise<HTMLElement> {
+  return screen.findByRole("region", { name: "Suggestions" });
 }
 
-function follows(first: Element, second: Element): boolean {
-  return Boolean(
-    first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
-  );
+async function card(title: string): Promise<HTMLElement> {
+  const heading = await screen.findByRole("heading", { name: title });
+  return heading.closest("li") as HTMLElement;
 }
 
-test("lists open suggestions with their reasons", async () => {
+test("lists open suggestions with where each came from, why, and its two buttons", async () => {
   open({ "GET /api/suggestions": listing() });
-  const panel = await screen.findByRole("region", {
-    name: "Suggestions (2)",
-  });
-  const rows = within(panel).getAllByRole("listitem");
+  const rows = await within(await panel()).findAllByRole("listitem");
   expect(rows).toHaveLength(2);
   const first = rows[0] as HTMLElement;
   expect(
     within(first).getByRole("heading", {
+      level: 2,
       name: "Ignore WARN cache miss on app",
     }),
   ).toBeVisible();
+  expect(first).toHaveTextContent("From Panoptes, app on nas");
   expect(first).toHaveTextContent(
     "Seen 400 times in a week and never assessed as worth your attention.",
   );
@@ -119,6 +84,8 @@ test("lists open suggestions with their reasons", async () => {
       name: "Dismiss Ignore WARN cache miss on app",
     }),
   ).toBeVisible();
+  expect(first).toHaveTextContent(/Suggested \d\d:\d\d\./);
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("accepting removes the row and offers Undo, which posts /undo", async () => {
@@ -151,14 +118,14 @@ test("accepting removes the row and offers Undo, which posts /undo", async () =>
   expect(fetched.to("POST /api/suggestions/1/accept")[0]?.body).toEqual({
     revision: 0,
   });
-  const panel = screen.getByRole("region", { name: "Suggestions (1)" });
+  const shown = await panel();
   expect(
-    within(panel).queryByRole("heading", {
+    within(shown).queryByRole("heading", {
       name: "Ignore WARN cache miss on app",
     }),
   ).toBeNull();
   expect(
-    within(panel).getByRole("button", {
+    within(shown).getByRole("button", {
       name: "Accept Quieten the db stream",
     }),
   ).toHaveFocus();
@@ -172,7 +139,9 @@ test("accepting removes the row and offers Undo, which posts /undo", async () =>
     revision: 1,
   });
   expect(
-    await screen.findByRole("region", { name: "Suggestions (2)" }),
+    await screen.findByRole("heading", {
+      name: "Ignore WARN cache miss on app",
+    }),
   ).toBeInTheDocument();
   expect(toast()).toHaveTextContent("Undone.");
 });
@@ -207,6 +176,27 @@ test("dismissing removes the row and says so", async () => {
   expect(screen.queryByText("Quieten the db stream")).toBeNull();
 });
 
+test("deciding the last one moves the focus to the sentence that nothing is left", async () => {
+  open({
+    "GET /api/suggestions": [
+      listing({ open: [suggestion()] }),
+      listing({ open: [] }),
+    ],
+    "POST /api/suggestions/1/dismiss": {
+      body: suggestion({ status: "dismissed", revision: 1 }),
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Dismiss Ignore WARN cache miss on app",
+    }),
+  );
+  const nothing = await screen.findByText("Nothing to decide.");
+  await waitFor(() => {
+    expect(nothing.closest("p")).toHaveFocus();
+  });
+});
+
 test("a refusal shows the hub's sentence and reads the list again", async () => {
   const fetched = open({
     "GET /api/suggestions": [listing(), listing({ open: [suggestion()] })],
@@ -226,10 +216,10 @@ test("a refusal shows the hub's sentence and reads the list again", async () => 
   await waitFor(() => {
     expect(fetched.to("GET /api/suggestions")).toHaveLength(2);
   });
-  expect(
-    await screen.findByRole("region", { name: "Suggestions (1)" }),
-  ).toBeInTheDocument();
-  expect(screen.queryByText("Quieten the db stream")).toBeNull();
+  await waitFor(() => {
+    expect(screen.queryByText("Quieten the db stream")).toBeNull();
+  });
+  expect(within(await panel()).getAllByRole("listitem")).toHaveLength(1);
 });
 
 test("shows how many more wait", async () => {
@@ -239,37 +229,41 @@ test("shows how many more wait", async () => {
   open({
     "GET /api/suggestions": listing({ open: twenty, open_total: 23 }),
   });
-  const panel = await screen.findByRole("region", {
-    name: "Suggestions (23)",
+  const shown = await panel();
+  await waitFor(() => {
+    expect(within(shown).getAllByRole("heading", { level: 2 })).toHaveLength(
+      20,
+    );
   });
-  expect(within(panel).getAllByRole("listitem")).toHaveLength(20);
-  expect(panel).toHaveTextContent(
+  expect(shown).toHaveTextContent(
     "and 3 more waiting; they show as you decide these.",
   );
 });
 
-test("says there is nothing to suggest yet", async () => {
+test("says there is nothing to decide, and what would bring something", async () => {
   open({ "GET /api/suggestions": listing({ open: [] }) });
   const sentence = await screen.findByText(
-    "Nothing to suggest yet. Each night Panoptes looks over what it has seen and suggests changes here.",
+    "Each night Panoptes looks over what it saw and what you did, and suggests a change when the evidence is there.",
   );
-  const panel = screen.getByRole("region", { name: "Suggestions" });
-  expect(panel).toContainElement(sentence);
-  expect(within(panel).queryByRole("listitem")).toBeNull();
+  const shown = await panel();
+  expect(shown).toContainElement(sentence);
+  expect(shown).toHaveTextContent("Nothing to decide.");
+  expect(within(shown).queryByRole("listitem")).toBeNull();
 });
 
-test("shows the producers' notes under the list", async () => {
+test("shows the producers' notes under the list, and that nothing is applied unasked", async () => {
   open({
     "GET /api/suggestions": listing({
       notes: ["Noise suggestions wait until a week has been seen."],
     }),
   });
-  const panel = await screen.findByRole("region", {
-    name: "Suggestions (2)",
+  const shown = await panel();
+  await waitFor(() => {
+    expect(shown).toHaveTextContent(
+      "Noise suggestions wait until a week has been seen.",
+    );
   });
-  expect(panel).toHaveTextContent(
-    "Noise suggestions wait until a week has been seen.",
-  );
+  expect(shown).toHaveTextContent("Nothing is applied until you accept it.");
 });
 
 test("renders a title with markup as text", async () => {
@@ -278,12 +272,11 @@ test("renders a title with markup as text", async () => {
       open: [suggestion({ title: "<b>x</b>", why: "<i>because</i>" })],
     }),
   });
-  expect(
-    await screen.findByRole("heading", { name: "<b>x</b>" }),
-  ).toBeInTheDocument();
-  expect(screen.getByText("<i>because</i>")).toBeInTheDocument();
-  expect(document.querySelector("main b")).toBeNull();
-  expect(document.querySelector("main i")).toBeNull();
+  const shown = await card("<b>x</b>");
+  expect(within(shown).getByText("<i>because</i>")).toBeInTheDocument();
+  expect(shown.querySelector("b")).toBeNull();
+  // The marks of a drawing are the only i there may be.
+  expect(shown.querySelector("h2 i, p i")).toBeNull();
 });
 
 test("shows an upgrade suggestion's text in quotes, as text", async () => {
@@ -298,8 +291,9 @@ test("shows an upgrade suggestion's text in quotes, as text", async () => {
       ],
     }),
   });
-  expect(await screen.findByText("“<b>x</b>”")).toBeInTheDocument();
-  expect(document.querySelector("main b")).toBeNull();
+  const quote = await screen.findByText("“<b>x</b>”");
+  expect(quote.tagName).toBe("BLOCKQUOTE");
+  expect(document.querySelector("main blockquote b")).toBeNull();
 });
 
 test("shows a reflection's fact in quotes, and the model's reason as text", async () => {
@@ -326,10 +320,8 @@ test("shows a reflection's fact in quotes, and the model's reason as text", asyn
   });
   expect(await screen.findByText("“Restarts nightly.”")).toBeInTheDocument();
   expect(screen.getByText("“Runs on the old disk.”")).toBeInTheDocument();
-  expect(
-    screen.getByText("The model’s reason: “<b>x</b>”"),
-  ).toBeInTheDocument();
-  expect(document.querySelector("main b")).toBeNull();
+  const reason = screen.getByText("The model’s reason: “<b>x</b>”");
+  expect(reason.querySelector("b")).toBeNull();
   expect(screen.getAllByText(/The model’s reason/)).toHaveLength(1);
 });
 
@@ -373,32 +365,96 @@ test("a fact card with a stray reason shows no model's reason", async () => {
   expect(screen.queryByText(/The model’s reason/)).toBeNull();
 });
 
-test("keeps the first-days review below the suggestions", async () => {
+test("says what accepting will do, for the kinds it knows", async () => {
   open({
     "GET /api/suggestions": listing({
-      recent: [suggestion({ id: 9, status: "expired", decided_ms: 1 })],
+      open: [
+        suggestion({
+          kind: "quiet_hours",
+          title: "Quiet hours for app, every day 02:55–03:10",
+          proposal: { weekdays: 127, start_minute: 175, minutes: 15 },
+        }),
+        suggestion({
+          id: 2,
+          kind: "calibration",
+          title: "Send the log issues of app to the digest only",
+          proposal: { pin: "digest" },
+        }),
+        suggestion({
+          id: 3,
+          kind: "calibration",
+          title: "Alert on every log issue from app",
+          proposal: { pin: "alert" },
+        }),
+        suggestion({
+          id: 4,
+          kind: "routine",
+          title: "Learn Backup as a routine, every evening at about 19:10",
+        }),
+        suggestion({
+          id: 5,
+          kind: "fact",
+          title: "Remember a fact about app",
+          proposal: { text: "Restarts nightly." },
+        }),
+        suggestion({
+          id: 6,
+          kind: "stale_rule",
+          title: "Remove a rule that no longer matches",
+          proposal: { delete_rules: [3] },
+        }),
+        suggestion({
+          id: 7,
+          kind: "stale_fact",
+          title: "Forget “Runs on the old disk.”",
+          proposal: {
+            delete_facts: [4],
+            texts: { 4: "Runs on the old disk." },
+          },
+        }),
+        suggestion({ id: 8, kind: "mcp_settle", title: "Resolve issue 4" }),
+      ],
     }),
+    "GET /api/ignore-rules": { body: { rules: [] } },
   });
-  const suggestions = await screen.findByRole("region", {
-    name: "Suggestions (2)",
-  });
-  const firstDays = screen.getByRole("heading", {
-    level: 2,
-    name: "First days",
-  });
-  const what = screen.getByRole("region", { name: "What learning does" });
-  const hosts = await screen.findByRole("region", { name: "Hosts" });
-  const patterns = screen.getByRole("region", {
-    name: "Patterns seen while learning",
-  });
-  const decided = screen.getByText("Decided recently");
-  expect(follows(screen.getByRole("heading", { level: 1 }), suggestions)).toBe(
-    true,
-  );
-  expect(follows(suggestions, firstDays)).toBe(true);
-  expect(follows(firstDays, what)).toBe(true);
-  expect(follows(what, hosts)).toBe(true);
-  expect(follows(patterns, decided)).toBe(true);
+  const effects: [string, string | null][] = [
+    [
+      "Quiet hours for app, every day 02:55–03:10",
+      "If you accept. Alerts from app in these hours wait until they end. Crashes, running out of memory, failing health checks and losing contact still alert at once.",
+    ],
+    [
+      "Send the log issues of app to the digest only",
+      "If you accept. Log issues from app go to the digest and no longer alert. Crashes, running out of memory, failing health checks and losing contact still alert at once. You can change it under Severity.",
+    ],
+    [
+      "Alert on every log issue from app",
+      "If you accept. Every log issue from app alerts. You can change it under Severity.",
+    ],
+    [
+      "Learn Backup as a routine, every evening at about 19:10",
+      "If you accept. Panoptes expects each run. One that does not come is told in the digest, which you can change to an alert under Routines.",
+    ],
+    [
+      "Remember a fact about app",
+      "If you accept. Triage is given this fact with every problem it assesses on app on nas.",
+    ],
+    [
+      "Remove a rule that no longer matches",
+      "If you accept. The rule is removed. What it ignored can raise issues again from the next read.",
+    ],
+    [
+      "Forget “Runs on the old disk.”",
+      "If you accept. The fact is removed, and triage is no longer given it.",
+    ],
+    // An assistant's proposal says it in the hub's own sentence.
+    ["Resolve issue 4", null],
+  ];
+  for (const [title, words] of effects) {
+    const shown = await card(title);
+    const said = within(shown).queryByText("If you accept.");
+    if (words === null) expect(said).toBeNull();
+    else expect(said?.closest("p")).toHaveTextContent(words);
+  }
 });
 
 test("decided recently is folded and offers Undo", async () => {
@@ -467,7 +523,9 @@ test("decided recently is folded and offers Undo", async () => {
     revision: 3,
   });
   expect(
-    await screen.findByRole("region", { name: "Suggestions (1)" }),
+    await screen.findByRole("button", {
+      name: "Accept Ignore WARN cache miss on app",
+    }),
   ).toBeInTheDocument();
   expect(toast()).toHaveTextContent("Undone.");
 });
@@ -484,11 +542,13 @@ test("a list that cannot be read says so and offers to try again", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(
-    await screen.findByRole("region", { name: "Suggestions (2)" }),
+    await screen.findByRole("heading", {
+      name: "Ignore WARN cache miss on app",
+    }),
   ).toBeInTheDocument();
 });
 
-test("the page tells the shell how many are open", async () => {
+test("the page tells the shell and its own tab how many are open", async () => {
   open({
     "GET /api/suggestions": [listing(), listing({ open: [] })],
     "POST /api/suggestions/1/dismiss": {
@@ -499,6 +559,10 @@ test("the page tells the shell how many are open", async () => {
   expect(
     await within(nav).findByRole("link", { name: "Tuning 2 suggestions" }),
   ).toBeInTheDocument();
+  const tabs = screen.getByRole("navigation", { name: "Tuning" });
+  expect(
+    within(tabs).getByRole("link", { name: /^Suggestions\s*2$/ }),
+  ).toHaveAttribute("aria-current", "page");
   fireEvent.click(
     screen.getByRole("button", {
       name: "Dismiss Ignore WARN cache miss on app",
@@ -506,6 +570,9 @@ test("the page tells the shell how many are open", async () => {
   );
   expect(
     await within(nav).findByRole("link", { name: "Tuning" }),
+  ).toBeInTheDocument();
+  expect(
+    within(tabs).getByRole("link", { name: /^Suggestions\s*0$/ }),
   ).toBeInTheDocument();
 });
 
@@ -526,19 +593,20 @@ test("an assistant's proposal names its grant and quotes its reason, as text", a
       ],
     }),
   });
-  const card = (
-    await screen.findByRole("heading", {
-      name: "Resolve issue 4 on app on nas",
-    })
-  ).closest("li") as HTMLElement;
+  const shown = await card("Resolve issue 4 on app on nas");
+  expect(shown).toHaveTextContent("From an assistant, app on nas");
   expect(
-    within(card).getByText("Proposed by <b>Laptop</b> agent"),
+    within(shown).getByText("Proposed by <b>Laptop</b> agent"),
   ).toBeVisible();
   expect(
-    within(card).getByText("Its reason: “<img src=x>The disk was replaced.”"),
+    within(shown).getByText("Its reason: “<img src=x>The disk was replaced.”"),
   ).toBeVisible();
-  expect(within(card).getByText("“ERROR <b>disk</b> full”")).toBeVisible();
-  expect(card.querySelector("b, img")).toBeNull();
+  expect(within(shown).getByText("“ERROR <b>disk</b> full”")).toBeVisible();
+  expect(shown.querySelector("b, img")).toBeNull();
+  // The issue it would settle, to open.
+  expect(
+    within(shown).getByRole("link", { name: "ERROR <b>disk</b> full" }),
+  ).toHaveAttribute("href", "/issues/4");
 });
 
 test("a proposal without a kept name is an assistant's, and Undo is offered only where it may be", async () => {
@@ -575,13 +643,9 @@ test("a proposal without a kept name is an assistant's, and Undo is offered only
       }),
     },
   });
-  const card = (
-    await screen.findByRole("heading", {
-      name: "Remember a fact about the hub",
-    })
-  ).closest("li") as HTMLElement;
-  expect(within(card).getByText("Proposed by an assistant")).toBeVisible();
-  expect(within(card).queryByText(/Its reason/)).toBeNull();
+  const shown = await card("Remember a fact about the hub");
+  expect(within(shown).getByText("Proposed by an assistant")).toBeVisible();
+  expect(within(shown).queryByText(/Its reason/)).toBeNull();
   const undone = screen
     .getByText("Mute issue 4 for 1 hour")
     .closest("li") as HTMLElement;
@@ -589,7 +653,7 @@ test("a proposal without a kept name is an assistant's, and Undo is offered only
   expect(undone).toHaveTextContent("Proposed by Laptop agent");
   expect(within(undone).queryByRole("button")).toBeNull();
   fireEvent.click(
-    within(card).getByRole("button", {
+    within(shown).getByRole("button", {
       name: "Dismiss Remember a fact about the hub",
     }),
   );
@@ -628,5 +692,39 @@ test("an Undo the hub says reverted nothing tells the owner so", async () => {
   );
   await waitFor(() => {
     expect(toast()).toHaveTextContent("Nothing of it was left to take back.");
+  });
+});
+
+test("reads the list again when the window comes back, but not under a decision", async () => {
+  let answer: (() => void) | undefined;
+  const fetched = open({
+    "GET /api/suggestions": listing(),
+    "POST /api/suggestions/1/accept": {
+      after: new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+      body: suggestion({ status: "accepted", revision: 1 }),
+    },
+  });
+  await card("Ignore WARN cache miss on app");
+  expect(fetched.to("GET /api/suggestions")).toHaveLength(1);
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/suggestions")).toHaveLength(2);
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Accept Ignore WARN cache miss on app",
+    }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/suggestions/1/accept")).toHaveLength(1);
+  });
+  fireEvent.focus(window);
+  await Promise.resolve();
+  expect(fetched.to("GET /api/suggestions")).toHaveLength(2);
+  answer?.();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Accepted.");
   });
 });

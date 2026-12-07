@@ -1422,7 +1422,7 @@ test("the rule a line leads to opens a page the app knows", async () => {
   fireEvent.click(screen.getByRole("link", { name: "Open the rule" }));
   expect(window.location.pathname).toBe("/tuning/rules");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Ignore rules" }),
+    await screen.findByRole("region", { name: "Ignore rules" }),
   ).toBeInTheDocument();
   expect(screen.queryByText("No such page")).toBeNull();
 });

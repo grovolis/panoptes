@@ -579,7 +579,7 @@ test("the routines it has learned are listed with their dots, then those offered
   });
   expect(items.map((li) => li.textContent)).toEqual([
     "Vacuum, every night at 03:30Ran 7 of the last 7 nights",
-    "Backup, every evening at about 19:10Offered on the Learning page",
+    "Backup, every evening at about 19:10Offered on the Tuning page",
   ]);
   expect(
     within(host()).getByRole("img", { name: "Ran on 7 of the last 7 days" }),
