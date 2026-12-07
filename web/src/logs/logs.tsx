@@ -21,6 +21,7 @@ import {
   seenWords,
   worth,
 } from "./made";
+import { runsOf, spanWords } from "./runs";
 import {
   noServices,
   serviceOf,
@@ -47,6 +48,9 @@ type Choice = {
   only: boolean;
   // Only one pattern's lines, by its fingerprint.
   pattern: string | null;
+  // Runs of the same line folded into one row each, which the page does
+  // itself: the hub is not asked again.
+  fold: boolean;
 };
 
 type LogEvent = {
@@ -150,6 +154,7 @@ function choiceOf(query: URLSearchParams): Choice {
     pattern: /^[0-9a-f]{32}$/.test(query.get("pattern") ?? "")
       ? query.get("pattern")
       : null,
+    fold: query.get("fold") !== "0",
   };
 }
 
@@ -168,6 +173,7 @@ function address(choice: Choice): string {
   if (choice.view === "patterns") query.set("view", "patterns");
   if (choice.only) query.set("only", "1");
   if (choice.pattern !== null) query.set("pattern", choice.pattern);
+  if (!choice.fold) query.set("fold", "0");
   const search = query.toString();
   return search === "" ? "/logs" : `/logs?${search}`;
 }
@@ -535,81 +541,156 @@ function Text(props: { text: string }) {
   );
 }
 
-// Each line is a button that opens it in place. What became of it is in its
-// margin, outside the button, since for an issue's line that is a link. A
-// phone has room for the time and the text alone, so there the level and
-// what became of the line are said in the opened line.
-function Lines(props: {
-  events: Shown[];
+type LinesProps = {
   patterns: Map<string, Pattern>;
   named: Named;
   period: string;
   now: number;
   phone: boolean;
   onPattern: (fingerprint: string) => void;
-}) {
+};
+
+// Each line is a button that opens it in place. What became of it is in its
+// margin, outside the button, since for an issue's line that is a link. A
+// phone has room for the time and the text alone, so there the level and
+// what became of the line are said in the opened line.
+function Line(
+  props: LinesProps & {
+    event: Shown;
+    open: boolean;
+    inRun: boolean;
+    onToggle: () => void;
+  },
+) {
+  const { event, open } = props;
+  const ms = millis(event.ts_ns);
+  const level = levelWord(event.level);
+  const pattern =
+    event.pattern === undefined ? undefined : props.patterns.get(event.pattern);
+  return (
+    <li
+      class={`logline${madeClass(event.made, props.named)}${props.inRun ? " in-run" : ""}${open ? " open" : ""}`}
+    >
+      <i aria-hidden="true" />
+      <button type="button" aria-expanded={open} onClick={props.onToggle}>
+        <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
+        {!props.phone && <span class="level">{level}</span>}
+        <span class="text">
+          <Text text={event.text} />
+        </span>
+      </button>
+      {!props.phone && event.made !== undefined && (
+        <span class="made">
+          <MadeWords made={event.made} named={props.named} />
+        </span>
+      )}
+      {open && (
+        <Detail
+          text={event.text}
+          pattern={pattern}
+          made={event.made}
+          period={props.period}
+          now={props.now}
+          what={
+            props.phone && (level !== "" || event.made !== undefined) ? (
+              <p class="logs-what">
+                {level !== "" && <span class="level">{level}</span>}
+                <span class="made">
+                  <MadeWords made={event.made} named={props.named} />
+                </span>
+              </p>
+            ) : undefined
+          }
+          onPattern={() => {
+            if (event.pattern !== undefined) props.onPattern(event.pattern);
+          }}
+        />
+      )}
+    </li>
+  );
+}
+
+// A run of one pattern with one outcome, folded into a row of its newest
+// line with how many and over what time; opened, its lines follow it.
+function Run(
+  props: LinesProps & { lines: Shown[]; open: boolean; onToggle: () => void },
+) {
+  const newest = props.lines[0] as Shown;
+  const ms = millis(newest.ts_ns);
+  const span = spanWords(millis((props.lines.at(-1) as Shown).ts_ns), ms);
+  const n = count(props.lines.length);
+  return (
+    <li
+      class={`logline logs-run${madeClass(newest.made, props.named)}${props.open ? " open" : ""}`}
+    >
+      <i aria-hidden="true" />
+      <button
+        type="button"
+        aria-expanded={props.open}
+        // The count and the span are said in words, and the text after them,
+        // since a sign and a figure read badly aloud.
+        aria-label={`${n} lines from ${span}, the newest: ${newest.text}`}
+        onClick={props.onToggle}
+      >
+        <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
+        {!props.phone && <span class="level">{levelWord(newest.level)}</span>}
+        <span class="text">
+          <Text text={newest.text} />
+        </span>
+        <span class="count" aria-hidden="true">
+          {`×${n}, ${span}`}
+        </span>
+      </button>
+      {!props.phone && newest.made !== undefined && (
+        <span class="made">
+          <MadeWords made={newest.made} named={props.named} />
+        </span>
+      )}
+    </li>
+  );
+}
+
+function Lines(props: LinesProps & { events: Shown[]; fold: boolean }) {
   const [opened, setOpened] = useState<number | null>(null);
-  // Newest first, as a log is read back from now.
-  const newest = [...props.events].reverse();
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<number>>(new Set());
+  // Newest first, as a log is read back from now. A run folds what the read
+  // returned, so after a search or a level it folds only the lines found.
+  const rows = runsOf([...props.events].reverse(), props.fold);
+  const line = (event: Shown, inRun: boolean) => {
+    const open = opened === event.n;
+    return (
+      <Line
+        key={event.n}
+        {...props}
+        event={event}
+        open={open}
+        inRun={inRun}
+        onToggle={() => {
+          setOpened(open ? null : event.n);
+        }}
+      />
+    );
+  };
   return (
     <ol class="logs-lines" aria-label="Lines, newest first">
-      {newest.map((event) => {
-        const ms = millis(event.ts_ns);
-        const level = levelWord(event.level);
-        const open = opened === event.n;
-        const pattern =
-          event.pattern === undefined
-            ? undefined
-            : props.patterns.get(event.pattern);
-        return (
-          <li
-            key={event.n}
-            class={`logline${madeClass(event.made, props.named)}${open ? " open" : ""}`}
-          >
-            <i aria-hidden="true" />
-            <button
-              type="button"
-              aria-expanded={open}
-              onClick={() => {
-                setOpened(open ? null : event.n);
-              }}
-            >
-              <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
-              {!props.phone && <span class="level">{level}</span>}
-              <span class="text">
-                <Text text={event.text} />
-              </span>
-            </button>
-            {!props.phone && event.made !== undefined && (
-              <span class="made">
-                <MadeWords made={event.made} named={props.named} />
-              </span>
-            )}
-            {open && (
-              <Detail
-                text={event.text}
-                pattern={pattern}
-                made={event.made}
-                period={props.period}
-                now={props.now}
-                what={
-                  props.phone && (level !== "" || event.made !== undefined) ? (
-                    <p class="logs-what">
-                      {level !== "" && <span class="level">{level}</span>}
-                      <span class="made">
-                        <MadeWords made={event.made} named={props.named} />
-                      </span>
-                    </p>
-                  ) : undefined
-                }
-                onPattern={() => {
-                  if (event.pattern !== undefined)
-                    props.onPattern(event.pattern);
-                }}
-              />
-            )}
-          </li>
-        );
+      {rows.flatMap((row) => {
+        if (row.kind === "line") return [line(row.line, false)];
+        const open = openRuns.has(row.key);
+        return [
+          <Run
+            key={`run-${String(row.key)}`}
+            {...props}
+            lines={row.lines}
+            open={open}
+            onToggle={() => {
+              const next = new Set(openRuns);
+              if (open) next.delete(row.key);
+              else next.add(row.key);
+              setOpenRuns(next);
+            }}
+          />,
+          ...(open ? row.lines.map((event) => line(event, true)) : []),
+        ];
       })}
     </ol>
   );
@@ -1020,6 +1101,18 @@ export function Logs() {
                   </button>
                 ))}
               </div>
+              {choice.view === "lines" && (
+                <button
+                  type="button"
+                  class="logs-chip"
+                  aria-pressed={choice.fold}
+                  onClick={() => {
+                    choose({ fold: !choice.fold });
+                  }}
+                >
+                  Fold repeats
+                </button>
+              )}
               <button
                 type="button"
                 class="logs-chip"
@@ -1078,6 +1171,7 @@ export function Logs() {
                   shownCount > 0 && (
                     <Lines
                       events={logs.events}
+                      fold={choice.fold}
                       patterns={byPattern}
                       named={logs.named}
                       period={rangeWords(choice)}

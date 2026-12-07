@@ -5393,6 +5393,24 @@ button.iss-chip[aria-disabled="true"] {
   white-space: pre-wrap;
 }
 
+/* A run folded into one row: its newest line, then how many and when. */
+.logs-run > button {
+  grid-template-columns: 70px 62px minmax(0, 1fr) auto;
+}
+
+.logline .count {
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* An opened run's lines, set in under the row that folds them. */
+.logline.in-run > button {
+  padding-left: 16px;
+}
+
 .logline .made {
   overflow: hidden;
   color: var(--ink-3);
@@ -5674,6 +5692,14 @@ button.iss-chip[aria-disabled="true"] {
 
   .logline > button {
     grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .logs-run > button {
+    grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .logline .count {
+    grid-column: 2;
   }
 
   .logs-detail {

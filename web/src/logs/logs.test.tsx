@@ -1673,6 +1673,154 @@ test("only what is new or part of an issue is asked of the hub", async () => {
   expect(window.location.search).toBe("?stream=11");
 });
 
+// --- runs of the same line ---------------------------------------------------
+
+// Five routine connections around a line that belongs to an issue, then two
+// more, oldest first.
+function repeated(at: number): Body[] {
+  const conn = (ms: number) =>
+    event(ms, {
+      text: `connection authorized: user=app at ${String(ms)}`,
+      pattern: CONN,
+      made: { kind: "ignored", rule: 3 },
+    });
+  return [
+    conn(at),
+    conn(at + 20_000),
+    conn(at + 40_000),
+    conn(at + 60_000),
+    conn(at + 80_000),
+    event(at + 90_000, {
+      level: 30,
+      text: "WARNING: disk at 94%",
+      pattern: DISK,
+      made: { kind: "issue", issue: 7 },
+    }),
+    conn(at + 100_000),
+    conn(at + 120_000),
+  ];
+}
+
+function foldedReply(at: number): Reply {
+  return logs(repeated(at), {
+    rules: { "3": { note: "Routine connections" } },
+    issues: { "7": { name: "Disk nearly full", level: 30, needs: true } },
+  });
+}
+
+function run(): HTMLElement {
+  return screen.getByRole("button", { name: /^5 lines from / });
+}
+
+test("a run of one pattern with one outcome folds into one row, which opens in place", async () => {
+  const at = new Date().setHours(0, 0, 0, 0) + 22 * H + 38 * MIN;
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: at + 10 * MIN });
+  open("/logs?stream=11", foldedReply(at));
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  // Two connections, the issue's line, then the five folded into one row.
+  const rows = lines();
+  expect(rows).toHaveLength(4);
+  expect(rows[2]).toHaveTextContent("WARNING: disk at 94%");
+  const folded = rows[3] as HTMLElement;
+  expect(folded).toHaveClass("logline", "logs-run", "m-ignored");
+  // The newest line's time and text, then how many and when, read as words.
+  const button = opener(folded);
+  expect(button).toBe(run());
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).toHaveAccessibleName(
+    "5 lines from 22:38 to 22:39, the newest: connection authorized: user=app at " +
+      String(at + 80_000),
+  );
+  expect(within(button).getByText("×5, 22:38 to 22:39")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(folded.querySelector(":scope > .made")?.textContent).toBe(
+    "Ignored by your rule: Routine connections",
+  );
+  // A line that belongs to an issue is never folded away.
+  expect(opener(rows[2])).not.toHaveAttribute("aria-label");
+
+  fireEvent.click(button);
+  expect(run()).toHaveAttribute("aria-expanded", "true");
+  const shown = lines();
+  expect(shown).toHaveLength(9);
+  // Its lines follow it in place, newest first, each one opening as any line.
+  const inRun = shown.slice(4);
+  inRun.forEach((li, k) => {
+    expect(li).toHaveTextContent(
+      `user=app at ${String(at + 80_000 - k * 20_000)}`,
+    );
+  });
+  for (const li of inRun) expect(li).toHaveClass("logline", "in-run");
+  fireEvent.click(opener(inRun[0]));
+  expect(opener(lines()[4])).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.click(run());
+  expect(lines()).toHaveLength(4);
+});
+
+test("Fold repeats is on by default, goes into the address when off, and reads nothing again", async () => {
+  const at = Date.now() - 10 * MIN;
+  const fetched = open("/logs?stream=11", foldedReply(at));
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const chip = () => screen.getByRole("button", { name: "Fold repeats" });
+  expect(chip()).toHaveAttribute("aria-pressed", "true");
+  expect(chip()).toHaveClass("logs-chip");
+  expect(lines()).toHaveLength(4);
+  fireEvent.click(chip());
+  expect(window.location.search).toBe("?stream=11&fold=0");
+  expect(chip()).toHaveAttribute("aria-pressed", "false");
+  expect(lines()).toHaveLength(8);
+  expect(screen.queryByRole("button", { name: /^5 lines from / })).toBeNull();
+  fireEvent.click(chip());
+  expect(window.location.search).toBe("?stream=11");
+  expect(lines()).toHaveLength(4);
+  // Folding is the page's own: the hub is not asked again.
+  expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(1);
+  // The patterns view has nothing to fold.
+  press("Patterns");
+  expect(screen.queryByRole("button", { name: "Fold repeats" })).toBeNull();
+});
+
+test("an address with fold=0 opens unfolded, and another service keeps it", async () => {
+  open("/logs?stream=11&fold=0", foldedReply(Date.now() - 10 * MIN));
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  expect(lines()).toHaveLength(8);
+  expect(
+    within(tree()).getByRole("link", { name: /^db/ }).getAttribute("href"),
+  ).toBe("/logs?stream=12&fold=0");
+});
+
+test("a search folds what it finds, and lines read live join the run they continue", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const at = Date.now() - 10 * MIN;
+  const conn = (ms: number) =>
+    event(ms, {
+      text: `connection authorized at ${String(ms)}`,
+      pattern: CONN,
+      made: { kind: "ignored", rule: 3 },
+    });
+  const fetched = open("/logs?stream=11&q=connection&live=1", [
+    logs([conn(at), conn(at + 1_000), conn(at + 2_000)]),
+    logs([conn(at + 3_000), conn(at + 4_000)]),
+    logs([], { until_ns: ns(at + 4_000) }),
+  ]);
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  expect(query(fetched.to("GET /api/streams/11/logs")[0] as Call).q).toBe(
+    "connection",
+  );
+  expect(lines()).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /^3 lines from / }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  // Still one row, now of five, and still open.
+  const grown = await screen.findByRole("button", { name: /^5 lines from / });
+  expect(grown).toHaveAttribute("aria-expanded", "true");
+  expect(lines()).toHaveLength(6);
+});
+
 test("the patterns view folds the lines into their patterns", async () => {
   open("/logs?stream=11", judged());
   await screen.findByRole("list", { name: "Lines, newest first" });
@@ -1837,6 +1985,21 @@ test("a line keeps to one line until it is opened, and then wraps within its col
   expect(rule(".logline.open .text")).toMatch(/overflow-wrap: anywhere;/);
   expect(rule(".logline")).toMatch(/minmax\(0, 1fr\)/);
   expect(rule(".logline > button")).toMatch(/font-family: var\(--mono\);/);
+});
+
+test("a folded run keeps its count beside its text, and its opened lines sit under it", () => {
+  expect(rule(".logs-run > button")).toMatch(
+    /grid-template-columns: 70px 62px minmax\(0, 1fr\) auto;/,
+  );
+  expect(rule(".logline .count")).toMatch(/white-space: nowrap;/);
+  expect(rule(".logline .count")).toMatch(/font-family: var\(--sans\);/);
+  expect(rule(".logline.in-run > button")).toMatch(/padding-left: 16px;/);
+  // On a phone the count goes under the text, which keeps the width.
+  const phone = own.slice(own.indexOf("@media (max-width: 820px)"));
+  expect(phone).toMatch(
+    /\.logs-run > button \{ grid-template-columns: 62px minmax\(0, 1fr\); \}/,
+  );
+  expect(phone).toMatch(/\.logline \.count \{ grid-column: 2; \}/);
 });
 
 test("amber is only for what needs the owner, and a level has no colour", () => {
