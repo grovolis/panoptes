@@ -170,6 +170,7 @@ def test_positions_cut_the_text_at_the_match() -> None:
         "http://a" + ".a" * 20_000,
     ],
 )
+@pytest.mark.alone
 def test_a_long_line_is_found_in_linear_time(text: str) -> None:
     start = time.monotonic()
     find_private(text)

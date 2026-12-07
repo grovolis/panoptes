@@ -526,6 +526,7 @@ def test_prose_in_the_shape_of_a_frame_is_still_a_last_line(last: str, expected:
     assert template(f"start 1\n{last}") == f"start <n> | {expected}"
 
 
+@pytest.mark.alone
 def test_many_trailing_frames_do_not_cost_more() -> None:
     text = "boom\n" + "\tat a.B.c(B.java:1)\n" * 100_000
     started = time.perf_counter()
@@ -661,6 +662,7 @@ def test_template_is_stable_over_long_fuzz() -> None:
         '"a" ',
     ],
 )
+@pytest.mark.alone
 def test_a_two_megabyte_line_is_cheap(unit: str) -> None:
     text = unit * (2_000_000 // len(unit))
     started = time.perf_counter()
@@ -766,6 +768,7 @@ def _time(text: str) -> float:
     return time.perf_counter() - started
 
 
+@pytest.mark.alone
 def test_a_two_megabyte_event_of_many_lines_is_cheap() -> None:
     text = "\n".join(f"line {number} 192.0.2.1" for number in range(100_000))
     started = time.perf_counter()

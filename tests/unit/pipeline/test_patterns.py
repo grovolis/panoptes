@@ -11,6 +11,7 @@ from panoptes.pipeline.patterns import (
 )
 
 
+@pytest.mark.alone
 def test_catastrophic_pattern_times_out_quickly() -> None:
     compiled = compile_user_pattern("(a+)+$")
     started = time.monotonic()

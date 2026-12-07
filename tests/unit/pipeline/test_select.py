@@ -136,6 +136,7 @@ def test_the_pattern_is_case_insensitive_and_ascii() -> None:
     assert BAD_PATTERNS.flags & re.ASCII
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("unit", ["a", "out of ", "oom-", " ", "x\n", "Traceback "])
 def test_a_large_event_is_scanned_quickly(unit: str) -> None:
     text = unit * (2_000_000 // len(unit))

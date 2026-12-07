@@ -663,6 +663,7 @@ PATHOLOGICAL = {
 }
 
 
+@pytest.mark.alone
 def test_a_long_run_inside_a_tag_stays_linear_at_two_megabytes() -> None:
     # Reading an attribute name from every character of the run took 37 s at 200 kB.
     for text in (
@@ -674,6 +675,7 @@ def test_a_long_run_inside_a_tag_stays_linear_at_two_megabytes() -> None:
         assert time.perf_counter() - started < 5.0
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("name", PATHOLOGICAL)
 def test_pathological_input_is_fast(name: str) -> None:
     text = PATHOLOGICAL[name]

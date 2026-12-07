@@ -2,6 +2,7 @@
 that every command reaches the real MCP server through the real gate."""
 
 import io
+import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -118,10 +119,19 @@ def settings(tmp_path: Path) -> Settings:
     )
 
 
+@pytest.fixture(scope="session")
+def migrated(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A fresh database at the newest revision, made once and copied for each test's hub."""
+    path = tmp_path_factory.mktemp("migrated") / "panoptes.db"
+    upgrade_to_head(path, KEY)
+    assert [entry.name for entry in path.parent.iterdir()] == [path.name]
+    return path
+
+
 @pytest.fixture
-async def hub(settings: Settings) -> AsyncIterator[Hub]:
+async def hub(settings: Settings, migrated: Path) -> AsyncIterator[Hub]:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    upgrade_to_head(settings.database_path, KEY)
+    shutil.copy(migrated, settings.database_path)
     engine = create_engine(settings.database_path)
     clock = Clock(1_800_000_000_000)
     app = create_app(settings, engine, box=SecretBox(KEY), clock=clock)

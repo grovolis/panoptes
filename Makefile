@@ -18,9 +18,12 @@ typecheck:
 	uv run mypy src tests clients/cli/src clients/cli/tests
 	npm --prefix web run typecheck
 
+# The hub's tests share the machine's cores, except the few that measure time, which run after
+# them with the machine to themselves and add to the same coverage.
 test:
-	uv run pytest --cov=panoptes
-	uv run pytest clients/cli/tests --cov=pan
+	uv run pytest -n auto -m "not alone" --cov=panoptes
+	uv run pytest -m alone --cov=panoptes --cov-append
+	uv run pytest clients/cli/tests -n auto --cov=pan
 	npm --prefix web test
 
 build:

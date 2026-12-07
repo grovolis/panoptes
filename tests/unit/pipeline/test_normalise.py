@@ -1074,6 +1074,7 @@ PATHOLOGICAL = {
 }
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("name", PATHOLOGICAL)
 def test_a_pathological_line_is_cleaned_and_levelled_well_inside_a_second(name: str) -> None:
     text = PATHOLOGICAL[name]
@@ -1088,6 +1089,7 @@ def test_a_pathological_line_is_cleaned_and_levelled_well_inside_a_second(name: 
 @pytest.mark.parametrize(
     "unit", ["at x:", "at a/", "at 1:1:", "at (", "at x(a:1)", "at (a:1:", "(x:1:1"]
 )
+@pytest.mark.alone
 def test_a_pathological_stack_frame_is_levelled_well_inside_a_second(unit: str) -> None:
     frame = "    " + _repeat(unit)
     started = time.perf_counter()
@@ -1113,6 +1115,7 @@ def test_a_pathological_stack_frame_is_levelled_well_inside_a_second(unit: str) 
         (["INFO head"], "a.Error:"),
     ],
 )
+@pytest.mark.alone
 def test_a_pathological_banner_line_is_joined_well_inside_a_second(
     head: list[str], unit: str
 ) -> None:
@@ -1126,6 +1129,7 @@ def test_a_pathological_banner_line_is_joined_well_inside_a_second(
 @pytest.mark.parametrize(
     "unit", ["-----", "-----BEGIN PRIVATE KEY-----", "a ", "a= ", "A" * 15 + " ", "Proc-Type:"]
 )
+@pytest.mark.alone
 def test_a_pathological_line_inside_a_key_block_is_joined_well_inside_a_second(unit: str) -> None:
     line = _repeat(unit)
     started = time.perf_counter()
@@ -1134,6 +1138,7 @@ def test_a_pathological_line_inside_a_key_block_is_joined_well_inside_a_second(u
     assert sum(e.lines for e in events) == 3
 
 
+@pytest.mark.alone
 def test_a_cut_json_line_full_of_quotes_is_read_well_inside_a_second() -> None:
     for unit in ('"level":', '"level": "', '"', '{"lvl": 1'):
         line = "{" + _repeat(unit) + TRUNCATED

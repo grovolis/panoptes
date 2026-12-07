@@ -40,9 +40,9 @@ jobs:
   # that each reports on its own. Keep them in step with the Makefile.
   backend:
     runs-on: ubuntu-24.04
-    # The tests alone take about 25 minutes on a hosted runner, and a slow runner ran past 30
-    # twice in a row in December 2026.
-    timeout-minutes: 45
+    # One process took about 25 minutes over the tests on a hosted runner, and past 30 on a slow
+    # one; across its cores they take a few. The limit leaves room for a slow runner.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,9 +58,12 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy src tests clients/cli/src clients/cli/tests
-      - run: uv run pytest --cov=panoptes
+      # The tests share the runner's cores, except the few that measure time, which run after
+      # them with the runner to themselves and add to the same coverage.
+      - run: uv run pytest -n auto -m "not alone" --cov=panoptes
+      - run: uv run pytest -m alone --cov=panoptes --cov-append
       # pan, the command-line client in clients/cli, against the hub served in the same process.
-      - run: uv run pytest clients/cli/tests --cov=pan
+      - run: uv run pytest clients/cli/tests -n auto --cov=pan
 
   frontend:
     runs-on: ubuntu-24.04

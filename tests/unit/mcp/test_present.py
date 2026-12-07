@@ -665,6 +665,7 @@ class DeepDetail(Result):
         return ""
 
 
+@pytest.mark.alone
 def test_nested_lists_are_capped_with_every_entry_counted() -> None:
     lines = [["x"] * max(0, 2_000 - 4 * n) for n in range(600)]
     started = time.perf_counter()

@@ -293,6 +293,7 @@ async def test_the_owner_s_two_reads_refuse_a_third_on_the_page_and_no_assistant
         assert await asyncio.gather(*held) == [200, 200]
 
 
+@pytest.mark.alone
 async def test_no_more_than_two_reads_are_processed_at_once(
     hub: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -513,6 +514,7 @@ async def watch(stop: asyncio.Event, gaps: list[float]) -> None:
         last = now
 
 
+@pytest.mark.alone
 async def test_the_event_loop_is_not_held_by_a_read_among_many_names(
     settings: Settings, engine: AsyncEngine, clock: Clock, box: SecretBox
 ) -> None:
@@ -533,6 +535,7 @@ async def test_the_event_loop_is_not_held_by_a_read_among_many_names(
         assert max(gaps) < 0.5
 
 
+@pytest.mark.alone
 async def test_folding_and_cutting_are_done_off_the_event_loop(
     hub: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

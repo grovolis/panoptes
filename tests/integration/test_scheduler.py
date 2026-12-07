@@ -875,6 +875,7 @@ async def lease_row(engine: AsyncEngine) -> Any:
         return (await conn.execute(sa.select(schema.settings).where(key == "lease.run"))).first()
 
 
+@pytest.mark.alone
 async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -893,6 +894,7 @@ async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
     assert await lease_row(engine) is None and "cut short" in caplog.text
 
 
+@pytest.mark.alone
 async def test_hub_serves_at_once_and_stops_promptly_when_docker_never_answers(
     settings: Settings, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
