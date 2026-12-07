@@ -176,6 +176,26 @@ async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
     assert body["folds"] == []
 
 
+async def test_the_issues_page_has_one_problem_of_two_patterns(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    body = (
+        await client.get("/api/issues/problems", params={"tab": "ongoing", "limit": 200})
+    ).json()
+    # The 48 issues that go on are 47 problems: two on web-1's app share a topic.
+    assert body["tabs"] == {"needs": 1, "ongoing": 47, "quiet": 6, "aside": 228, "resolved": 172}
+    [shared] = [problem for problem in body["problems"] if problem["members"] > 1]
+    assert shared["lead"]["topic"] == "Requests retried after timeouts"
+    assert (shared["lead"]["source"]["name"], shared["lead"]["stream"]["name"]) == ("web-1", "app")
+    # The most seen first.
+    assert [pattern["title"] for pattern in shared["patterns"]] == [
+        "job queue: timed out after <n> s, will try again",
+        "request router: retry <n> of <n> after <n> s",
+    ]
+    assert len(shared["ids"]) == 2
+
+
 async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:

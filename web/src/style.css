@@ -9280,6 +9280,1347 @@ svg.bars .mk-text {
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
 
+/* The split view of Issues: the list scrolls in its own column, which says
+   how wide it is so that the table can give up columns as it narrows. */
+.issues > .list {
+  container-type: inline-size;
+}
+
+.iss-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  margin-bottom: 14px;
+}
+
+.iss-head h1,
+.iss-rv-top h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.iss-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A field's edge is the rim, which reaches 3:1 on every ground. */
+.iss-field {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+.iss-tools .iss-field {
+  width: 200px;
+}
+
+.iss-field::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+textarea.iss-field {
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+/* A select in the field's box, with its mark drawn beside the value. */
+.iss-select {
+  position: relative;
+  display: inline-flex;
+}
+
+.iss-select select {
+  height: 32px;
+  max-width: 100%;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 550;
+  appearance: none;
+  cursor: pointer;
+}
+
+.iss-select::after,
+.iss-caret {
+  width: 8px;
+  height: 5px;
+  background: var(--ink-2);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.iss-select::after {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  margin-top: -2px;
+  content: "";
+  pointer-events: none;
+}
+
+.iss-caret {
+  display: block;
+}
+
+.iss-select select[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.iss-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.iss-btn:hover {
+  border-color: var(--ink-3);
+  text-decoration: none;
+}
+
+.iss-btn.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.iss-btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 88%, var(--bg));
+}
+
+.iss-btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+}
+
+.iss-btn.quiet:hover {
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
+.iss-btn.sm {
+  height: 28px;
+  padding: 0 10px;
+}
+
+/* Busy or not to be had reads as its own state, and keeps the focus. */
+.iss-btn[aria-disabled="true"],
+.iss-btn[aria-disabled="true"]:hover {
+  border-color: var(--line);
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.iss-btn .key {
+  opacity: 0.7;
+}
+
+/* Mute for a day and the menu of its other lengths, as one control. */
+.iss-pair {
+  display: inline-flex;
+}
+
+.iss-pair > :first-child {
+  border-radius: 7px 0 0 7px;
+}
+
+.iss-pair > :last-child {
+  margin-left: -1px;
+  padding: 0 9px;
+  border-radius: 0 7px 7px 0;
+}
+
+.iss-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+button.iss-chip {
+  cursor: pointer;
+}
+
+button.iss-chip:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+
+button.iss-chip[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.iss-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.iss-w {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.iss-more,
+.issues :is(p, dd, li) > a,
+.iss-rv :is(p, dd, li) > a {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--rim);
+  text-underline-offset: 3px;
+}
+
+.iss-more {
+  font-size: 13px;
+}
+
+.iss-more:hover,
+.issues :is(p, dd, li) > a:hover,
+.iss-rv :is(p, dd, li) > a:hover {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+
+.iss-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--rim);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.iss-link:hover {
+  color: var(--ink);
+}
+
+.iss-mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.iss-error {
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The line under the tabs: what the tab holds, or what is ticked, and what
+   can be done to all of it. */
+.iss-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 12px 0 6px;
+}
+
+.iss-bar > p {
+  max-width: 70ch;
+}
+
+.iss-grow {
+  flex: 1;
+}
+
+.iss-narrow {
+  margin: 8px 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* A question asked before anything is sent, and the menu of a mute's
+   lengths: a small panel under what opened it. */
+.iss-ask,
+.iss-menu {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 6px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg-raise);
+}
+
+.iss-ask h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.iss-ask h3:focus-visible {
+  outline-offset: 4px;
+}
+
+.iss-ask p {
+  max-width: 70ch;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.iss-reason {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.iss-reason .iss-field {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* The table: one row a problem. */
+.issues table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.issues th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.issues th button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.issues th button:hover,
+.issues th[aria-sort] button {
+  color: var(--ink);
+}
+
+.issues td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  /* Breaks a long word only where it must, so that a narrow list does not
+     shrink the name to a column of letters. */
+  overflow-wrap: break-word;
+}
+
+.issues .iss-check {
+  width: 30px;
+  padding-right: 0;
+}
+
+.issues .iss-check input {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.issues tr.iss-pick {
+  cursor: pointer;
+}
+
+.issues tr.iss-pick:hover td {
+  background: var(--bg-sunk);
+}
+
+.issues tr.sel td,
+.issues tr.sel:hover td {
+  background: var(--select);
+}
+
+/* On the selected ground the third ink falls short of 4.5:1. */
+.issues tr.sel .iss-w {
+  color: var(--ink-2);
+}
+
+.issues td .iss-w {
+  display: block;
+}
+
+.iss-t {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.iss-t:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.issues tr.child td:nth-child(2) {
+  padding-left: 32px;
+}
+
+.iss-nowrap {
+  white-space: nowrap;
+}
+
+.issues td.iss-strip {
+  width: 130px;
+  min-width: 110px;
+}
+
+/* Issues that began together, told over their rows. */
+.iss-story td {
+  background: color-mix(in srgb, var(--amber-wash) 60%, var(--bg));
+  font-size: 13px;
+}
+
+.iss-story b {
+  font-weight: 650;
+}
+
+.iss-story .iss-w {
+  display: inline;
+  color: var(--ink-2);
+}
+
+/* The list gives up its last columns as its own column narrows. */
+@container (max-width: 780px) {
+  .issues .iss-sug {
+    display: none;
+  }
+}
+
+@container (max-width: 640px) {
+  .issues .iss-rate {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .issues .iss-since {
+    display: none;
+  }
+}
+
+.iss-empty {
+  padding: 40px 28px;
+  color: var(--ink-3);
+}
+
+.iss-empty b {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.iss-empty .iss-btn {
+  margin-top: 12px;
+}
+
+.iss-foot {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.iss-paging {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.iss-paging > .iss-w {
+  margin-right: auto;
+}
+
+.iss-review-way {
+  font-size: 13px;
+}
+
+.iss-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.iss-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.iss-keys .key {
+  opacity: 1;
+}
+
+.iss-keys .iss-link {
+  font-size: 12px;
+}
+
+/* Beside the list with nothing chosen, the pane says what it is for. */
+.pane.iss-none {
+  border-left: 1px solid var(--line);
+}
+
+/* The pane takes the focus when it opens over the list, so that the keyboard
+   starts in it; a ring round the whole of it would say nothing. */
+.issues > .pane:focus-visible {
+  outline: none;
+}
+
+/* The pane of one issue. */
+.pane .iss-acts {
+  margin-top: 12px;
+}
+
+.pane .iss-ask .iss-acts,
+.pane .iss-menu .iss-acts {
+  margin-top: 0;
+}
+
+.iss-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iss-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.iss-h h3 {
+  margin: 0;
+}
+
+.iss-h span {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.iss-note {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.pane section > .iss-note {
+  margin-bottom: 12px;
+}
+
+.iss-assess {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.iss-assess dt {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.iss-assess dd {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.iss-assess dd strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.iss-suggest {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.iss-suggest > p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.iss-who {
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.iss-assess-now {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.iss-assess-now p {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.pane svg.bars + .iss-w {
+  margin-top: 6px;
+}
+
+.iss-month {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.iss-members,
+.iss-patterns,
+.iss-related,
+.iss-hist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iss-members {
+  margin-top: 8px;
+}
+
+.iss-members li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.issues .iss-members li > a {
+  display: grid;
+  padding: 6px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.iss-members a[aria-current="true"] {
+  background: var(--select);
+}
+
+.iss-members a[aria-current="true"] .iss-w {
+  color: var(--ink-2);
+}
+
+.iss-members a:hover .iss-t {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.iss-members + .iss-acts {
+  margin-top: 10px;
+}
+
+.iss-patterns li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.iss-patterns li:first-child {
+  border-top: 0;
+}
+
+.iss-patterns a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.iss-patterns a[aria-current="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Log text, as the hub kept it. */
+.iss-lines {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.iss-lines p {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.iss-lines pre {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre;
+}
+
+.iss-lines + .iss-acts {
+  margin-top: 8px;
+}
+
+.iss-redacted {
+  color: var(--ink-3);
+}
+
+.iss-hist li {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+
+.iss-hist time,
+.iss-hist p {
+  color: var(--ink-3);
+}
+
+.iss-hist p {
+  overflow-wrap: anywhere;
+}
+
+.iss-kv {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.iss-kv dt {
+  color: var(--ink-3);
+}
+
+.iss-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.iss-kv dd .iss-w {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.iss-kv .iss-select select {
+  height: 28px;
+}
+
+.iss-offer {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.pane .iss-offer .iss-acts {
+  margin-top: 0;
+}
+
+.iss-related li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.iss-related li:first-child {
+  border-top: 0;
+}
+
+.iss-related .iss-w {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.iss-related + p {
+  margin-top: 8px;
+}
+
+/* The review of the suggestions, one at a time. */
+.iss-rv-top {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.iss-rv-top p {
+  max-width: 76ch;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.iss-rv-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.iss-rv-crumb:hover {
+  color: var(--ink);
+}
+
+.iss-rv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: start;
+  gap: 32px;
+}
+
+.iss-rv-card {
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.iss-rv-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.iss-rv-position {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A segment for each suggestion: reviewed, being reviewed, or still to come. */
+.iss-rv-bars {
+  display: grid;
+  flex: 1;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 3px;
+  height: 6px;
+  forced-color-adjust: none;
+}
+
+.iss-rv-bars span {
+  border-radius: 2px;
+  background: var(--d0);
+}
+
+.iss-rv-bars .now {
+  background: var(--ink);
+}
+
+.iss-rv-bars .changed {
+  background: var(--d3);
+}
+
+.iss-rv-bars .skipped {
+  background: var(--d1);
+}
+
+.iss-rv-body {
+  display: grid;
+  gap: 18px;
+  padding: 20px 22px;
+}
+
+.iss-rv-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.iss-rv-where b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.iss-rv-title {
+  margin: 6px 0;
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.iss-slot {
+  color: var(--ink-3);
+}
+
+.iss-rv-prose {
+  max-width: 72ch;
+  color: var(--ink-2);
+}
+
+.iss-rv-well {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-sunk);
+}
+
+.iss-rv-well > span:first-child,
+.iss-rv-day > span:first-child,
+.iss-rv-lines > span {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.iss-rv-action {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.iss-rv-well p {
+  max-width: 72ch;
+  color: var(--ink-2);
+}
+
+.iss-rv-well .iss-rv-effect {
+  color: var(--ink);
+}
+
+.iss-rv-evidence {
+  display: grid;
+  gap: 14px;
+}
+
+.iss-rv-day {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+}
+
+.iss-rv-day b {
+  font-weight: 600;
+}
+
+.iss-rv-day > span:last-child > span {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.iss-rv-lines {
+  display: grid;
+  gap: 6px;
+}
+
+.iss-rv-lines pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.iss-rv-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+
+.iss-rv-open {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--rim);
+  text-underline-offset: 3px;
+}
+
+.iss-rv-else {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+
+.iss-rv-done {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 28px 22px;
+}
+
+.iss-rv-done h2 {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.iss-rv-done p {
+  color: var(--ink-2);
+}
+
+.iss-rv-done > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.iss-rv-aside {
+  display: grid;
+  gap: 14px;
+}
+
+.iss-rv-side h2 {
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.iss-rv-side-row {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.iss-rv-side-row > div {
+  display: grid;
+  gap: 1px;
+  font-size: 13px;
+}
+
+.iss-rv-side-row > div > :first-child {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.iss-rv-side-row > div > :not(:first-child) {
+  color: var(--ink-3);
+}
+
+.iss-rv-mark {
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border: 2px solid var(--ink-3);
+  border-radius: 50%;
+}
+
+.iss-rv-side-row.now .iss-rv-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.iss-rv-side-row.changed .iss-rv-mark {
+  border-color: var(--green);
+  background: var(--green);
+}
+
+@media (max-width: 1180px) {
+  .pane.iss-none {
+    display: none;
+  }
+
+  .iss-scroll {
+    overflow-x: auto;
+  }
+
+  /* The page scrolls now, and a head that stuck would stick to the wrap. */
+  .issues th {
+    position: static;
+  }
+
+  .iss-rv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .iss-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* The search across the top, and the four choices two to a line. */
+  .iss-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .iss-tools .iss-field {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .iss-tools .iss-select,
+  .iss-tools .iss-select select {
+    width: 100%;
+  }
+
+  .issues .iss-wide {
+    display: none;
+  }
+
+  .issues th,
+  .issues td {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .iss-btn,
+  .iss-field,
+  .iss-select select {
+    height: 40px;
+  }
+
+  .iss-btn.sm {
+    height: 36px;
+  }
+
+  .iss-empty {
+    padding: 28px 4px;
+  }
+
+  /* The keys' names are not drawn at this width, so neither is what each
+     does; the way to turn them off stays. */
+  .iss-keys > span {
+    display: none;
+  }
+
+  .iss-kv {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+
+  .iss-members li {
+    grid-template-columns: minmax(0, 1fr) 90px;
+  }
+
+  .iss-rv-head,
+  .iss-rv-body,
+  .iss-rv-foot,
+  .iss-rv-else,
+  .iss-rv-done {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .iss-rv-open {
+    margin-left: 0;
+  }
+}
+
+/* On a touch screen each control is a 44 px target. */
+@media (pointer: coarse) {
+  .iss-btn,
+  .iss-btn.sm,
+  .iss-field,
+  .iss-select select,
+  .iss-kv .iss-select select,
+  button.iss-chip {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .iss-link,
+  .iss-more,
+  .iss-rv-open,
+  .iss-rv-crumb,
+  .issues th button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .iss-t,
+  .iss-patterns a,
+  .iss-related li > a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .issues .iss-check {
+    width: 44px;
+  }
+
+  .issues .iss-check input {
+    width: 24px;
+    height: 24px;
+    margin: 10px;
+  }
+
+  .iss-pair > :last-child {
+    min-width: 44px;
+    justify-content: center;
+  }
+}
+
+@media (forced-colors: active) {
+  /* What is told by its ground alone takes the system's selection colours. */
+  .issues tr.sel td,
+  .iss-members a[aria-current="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .issues tr.sel .iss-w,
+  .issues tr.sel .iss-t,
+  .iss-members a[aria-current="true"] .iss-w {
+    color: HighlightText;
+  }
+
+  .iss-select::after,
+  .iss-caret {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .iss-btn.primary .iss-caret {
+    background: Canvas;
+  }
+
+  .iss-btn[aria-disabled="true"],
+  button.iss-chip[aria-disabled="true"] {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  .iss-story td {
+    border-top: 1px solid CanvasText;
+  }
+
+  .iss-rv-bars span {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+
+  .iss-rv-bars .now,
+  .iss-rv-bars .changed {
+    background: CanvasText;
+  }
+
+  .iss-rv-bars .now {
+    background: Highlight;
+  }
+
+  .iss-rv-side-row.now .iss-rv-mark,
+  .iss-rv-side-row.changed .iss-rv-mark {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: CanvasText;
+  }
+}
+
 /* Hosts.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */

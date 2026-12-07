@@ -1,0 +1,1394 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
+
+import { api, ApiError } from "../api";
+import { type BarMark, Bars, Strip, type StripCell } from "../charts";
+import { clock, count, dateOf, plural, rate, times } from "../format";
+import { afterWords, maintenanceHref } from "../maintenance";
+import { ModelLine } from "../model-status";
+import { Pane } from "../pane";
+import { Link } from "../router";
+import { statusWord } from "../states";
+import { useToast } from "../toast";
+import { messageOf, State } from "../ui";
+import { Act, IssueActs, Key } from "./acts";
+import { hoursByDay, hoursSince } from "./hours";
+import {
+  type Assessment,
+  canAssess,
+  type Change,
+  type Happening,
+  type IssueDetail,
+  type IssueRow,
+  LEVELS,
+  linesOf,
+  type Pin,
+  Redacted,
+  type Sample,
+  severityWord,
+} from "./issue";
+import { IssueLink } from "./issue-link";
+import { kindText } from "./kinds";
+import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
+import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
+import {
+  dayCells,
+  dayClock,
+  dayWords,
+  hhmm,
+  issueName,
+  placeOf,
+  stateOf,
+} from "./words";
+
+const H = 3_600_000;
+// Five minutes either side of the newest sample.
+const AROUND_MS = 5 * 60_000;
+// Lines are logged a little before a pass sees them; only a longer gap is
+// worth saying, as when the first pass reads a backlog.
+const LOGGED_EARLIER_MS = 5 * 60_000;
+// How many related issues are listed before the link to the rest.
+const RELATED_SHOWN = 5;
+// As many marks as the chart has room to name.
+const MAX_MARKS = 4;
+const MONTH = 30;
+
+const PINS: [string, string][] = [
+  ["", "As assessed"],
+  ["alert", "Always alert"],
+  ["digest", "Digest only"],
+  ["ignore", "Noise"],
+];
+
+// A pin by the name its severity choice gives it.
+export function pinName(pin: string): string {
+  return (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
+}
+
+const SUGGESTED_PIN_NOTE =
+  "Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.";
+
+const AGENT_NOTE =
+  "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.";
+
+const CANNOT_COPY =
+  "This page cannot copy. Select the text and copy it yourself.";
+
+function pinned(pin: Pin | null): string {
+  return pin === null ? "Pin removed." : `Pinned to ${pinName(pin)}.`;
+}
+
+function mutedWord(issue: IssueRow): string {
+  return issue.muted_until_ms === null
+    ? "Muted until you unmute"
+    : `Muted until ${clock(issue.muted_until_ms)}`;
+}
+
+// The name the owner gave the token an assistant used, kept with the event,
+// since the token itself may since have been deleted.
+function grantName(event: Happening): string {
+  const { name } = event.detail;
+  return typeof name === "string" && name !== "" ? name : "an assistant";
+}
+
+function happened(event: Happening): string {
+  switch (event.type) {
+    case "created":
+      return "First seen";
+    case "escalated":
+      return "Got worse";
+    case "resolved":
+      return event.detail.by === "owner" ? "Marked resolved" : "Resolved";
+    case "returned":
+      return "Came back";
+    case "flapping":
+      return "Keeps coming back";
+    case "pinned":
+      return typeof event.detail.pin === "string"
+        ? `Pinned to ${pinName(event.detail.pin)}`
+        : "Unpinned";
+    case "ignored":
+      return "Pattern ignored";
+    case "muted":
+      return typeof event.detail.until_ms !== "number" ||
+        event.detail.until_ms >= Number.MAX_SAFE_INTEGER
+        ? "Muted until you unmute"
+        : `Muted until ${clock(event.detail.until_ms)}`;
+    case "unmuted":
+      return "Unmuted";
+    case "noted":
+      return `Noted through ${grantName(event)}`;
+    case "acknowledged":
+      return `Acknowledged through ${grantName(event)}`;
+    default: {
+      const words = event.type.replace(/_/g, " ");
+      return words.charAt(0).toUpperCase() + words.slice(1);
+    }
+  }
+}
+
+const CHANGES: Record<string, string> = {
+  created: "Started as a new container",
+  image_changed: "Image changed",
+  checkpoint_reset: "Log read again from its last event",
+  updated: "Updated",
+};
+
+// What a change says of itself: an update names the versions it moved
+// between, which are the source's own text and shown as text.
+function changeWords(change: Change): string {
+  const { from, to } = change.detail;
+  if (
+    change.kind === "updated" &&
+    typeof from === "string" &&
+    typeof to === "string" &&
+    from !== "" &&
+    to !== ""
+  ) {
+    return `Updated from ${from} to ${to}`;
+  }
+  return CHANGES[change.kind] ?? change.kind;
+}
+
+// The same in the word or two a mark on the chart has room for.
+const CHANGE_MARKS: Record<string, string> = {
+  created: "New container",
+  image_changed: "Image changed",
+  checkpoint_reset: "Log read again",
+  updated: "Updated",
+};
+
+// What the owner did, as a mark names it.
+const OWNER_MARKS: Record<string, string> = {
+  muted: "Muted",
+  unmuted: "Unmuted",
+  pinned: "Severity set",
+  ignored: "Ignored",
+};
+
+// What happened in the chart's hours: changes to the stream, the alert, and
+// what the owner did, the latest few where there are many.
+export function marksOf(issue: IssueDetail): BarMark[] {
+  const first = issue.hours[0]?.hour_ms;
+  if (first === undefined) return [];
+  const found: { at_ms: number; words: string }[] = [];
+  for (const change of issue.changes) {
+    found.push({
+      at_ms: change.at_ms,
+      words: CHANGE_MARKS[change.kind] ?? "Changed",
+    });
+  }
+  const alerts = issue.events.filter((event) => event.type === "alert_sent");
+  for (const event of alerts) {
+    found.push({ at_ms: event.at_ms, words: "Alert sent" });
+  }
+  if (alerts.length === 0 && issue.alert_sent_ms !== null) {
+    found.push({ at_ms: issue.alert_sent_ms, words: "Alert sent" });
+  }
+  for (const event of issue.events) {
+    const owner =
+      event.type === "resolved" && event.detail.by === "owner"
+        ? "Resolved"
+        : OWNER_MARKS[event.type];
+    if (owner !== undefined) found.push({ at_ms: event.at_ms, words: owner });
+  }
+  const end = first + issue.hours.length * H;
+  return found
+    .filter((mark) => mark.at_ms >= first && mark.at_ms < end)
+    .sort((a, b) => a.at_ms - b.at_ms)
+    .slice(-MAX_MARKS)
+    .map((mark) => ({
+      at: Math.floor((mark.at_ms - first) / H),
+      words: mark.words,
+    }));
+}
+
+// A part of a verdict the model left out or left blank says nothing.
+function said(part: string | null): part is string {
+  return part !== null && part.trim() !== "";
+}
+
+function when(at: number | null): string {
+  return at === null ? "" : ` ${clock(at)}.`;
+}
+
+// Who decided the verdict and when, then any note the hub kept with it.
+function provenance(verdict: Assessment): string[] {
+  const { note } = verdict;
+  const lines: string[] = [];
+  switch (verdict.by) {
+    case "model":
+      lines.push(
+        `Assessed by ${verdict.model ?? "the model"}${when(verdict.at_ms) || "."}`,
+      );
+      break;
+    case "template":
+      lines.push(
+        `Written by Panoptes from a fixed template, since the model was not asked.${when(verdict.at_ms)}`,
+      );
+      break;
+    case "rule":
+      lines.push(
+        note === null ? "Decided by a rule." : `Decided by a rule. ${note}`,
+      );
+      return lines;
+    case "owner":
+      lines.push(`Decided by your pin.${when(verdict.at_ms)}`);
+      break;
+    case "fallback":
+      lines.push(
+        note ?? "The assessment failed, so this was put in the digest.",
+      );
+      return lines;
+  }
+  if (note !== null) lines.push(note);
+  return lines;
+}
+
+function Section(props: {
+  title: string;
+  // A fact about the section, beside its heading.
+  aside?: ComponentChildren;
+  children: ComponentChildren;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id}>
+      <div class="iss-h">
+        <h3 id={id}>{props.title}</h3>
+        {props.aside !== undefined && <span>{props.aside}</span>}
+      </div>
+      {props.children}
+    </section>
+  );
+}
+
+function Refusal(props: { message: string | null }) {
+  if (props.message === null) return null;
+  return (
+    <p role="alert" class="iss-error">
+      {props.message}
+    </p>
+  );
+}
+
+// What else is true of the issue, each a short fact under its first line.
+function Facts(props: { issue: IssueDetail }) {
+  const { issue } = props;
+  const facts = [
+    issue.hard_rule ? "Serious" : null,
+    issue.muted ? mutedWord(issue) : null,
+    issue.pin !== null ? `Pinned to ${pinName(issue.pin)}` : null,
+    issue.flapping ? "Keeps coming back" : null,
+    issue.alert_sent_ms !== null
+      ? `Alert sent ${clock(issue.alert_sent_ms)}`
+      : null,
+    issue.during_learning ? "Seen while learning" : null,
+  ].filter((fact): fact is string => fact !== null);
+  if (facts.length === 0) return null;
+  return (
+    <ul class="iss-facts">
+      {facts.map((fact) => (
+        <li key={fact} class="iss-chip">
+          {fact}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function firstLine(issue: IssueDetail): string {
+  const logged = issue.first_logged_ms;
+  const backlog =
+    logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
+      ? logged
+      : null;
+  const seen =
+    backlog === null
+      ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
+      : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
+  return `${placeOf(issue)}. ${kindText(issue)}. ${seen}`;
+}
+
+function surrounding(issue: IssueDetail): string | null {
+  if (issue.stream === null || issue.samples.length === 0) return null;
+  const newest = Math.max(...issue.samples.map((s) => s.at_ms));
+  const query = new URLSearchParams({
+    stream: String(issue.stream.id),
+    from: String(newest - AROUND_MS),
+    to: String(newest + AROUND_MS),
+  });
+  return `/logs?${query.toString()}`;
+}
+
+function Copy(props: {
+  text: string;
+  label: string;
+  copied: string;
+  quiet?: boolean;
+}) {
+  const toast = useToast();
+  return (
+    <Act
+      small
+      quiet={props.quiet}
+      onClick={() => {
+        // No clipboard on a page served over plain HTTP from another machine.
+        navigator.clipboard.writeText(props.text).then(
+          () => {
+            toast(props.copied);
+          },
+          () => {
+            toast(CANNOT_COPY);
+          },
+        );
+      }}
+    >
+      {props.label}
+    </Act>
+  );
+}
+
+// The story an issue is part of: its words, why its issues belong together,
+// and each of them, which opens that one.
+function Together(props: {
+  issue: IssueDetail;
+  story: Story;
+  now: number;
+  busy: boolean;
+  hrefOf: (id: number) => string;
+  onAct: (issues: IssueRow[], action: ListAction) => void;
+}) {
+  const { story, now } = props;
+  const members = shownMembers(story).flatMap((member) =>
+    member.issue === null ? [] : [member.issue],
+  );
+  const names = Object.fromEntries(members.map((m) => [m.id, issueName(m)]));
+  const rule =
+    "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
+  const why = [rule, story.cause ?? ""].filter((part) => part !== "");
+  return (
+    <Section title="Began together">
+      <p>
+        <b>{story.title}.</b>{" "}
+        {why.length > 0 && <span class="iss-w">{why.join(" ")}</span>}
+      </p>
+      <ul class="iss-members">
+        {members.map((member) => (
+          <li key={member.id}>
+            <IssueLink
+              id={member.id}
+              href={props.hrefOf(member.id)}
+              current={member.id === props.issue.id}
+            >
+              <span class="iss-t">{issueName(member)}</span>
+              <span class="iss-w">
+                {`${placeOf(member)}, since ${dayClock(member.first_seen_ms, now)}`}
+              </span>
+            </IssueLink>
+            <Strip
+              thin
+              cells={dayCells(
+                {
+                  last_day: member.last_day ?? [],
+                  present: member.present ?? null,
+                  baseline_per_hour: member.baseline_per_hour ?? null,
+                },
+                now,
+                // Amber for as long as it was seen, while it needs the owner.
+                member.bucket === "needs" ? 0 : null,
+              ).slice(12)}
+              label={`${issueName(member)}, last 12 hours`}
+            />
+          </li>
+        ))}
+      </ul>
+      {members.length > 1 && (
+        <div class="iss-acts">
+          <Act
+            small
+            busy={props.busy}
+            onClick={() => {
+              props.onAct(members, { kind: "resolve" });
+            }}
+          >
+            {`Resolve all ${count(members.length)}`}
+          </Act>
+          <Act
+            small
+            busy={props.busy}
+            onClick={() => {
+              props.onAct(members, MUTE_DAY);
+            }}
+          >
+            {`Mute all ${count(members.length)} for a day`}
+          </Act>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function AssessLine(props: {
+  issue: IssueDetail;
+  again: boolean;
+  busy: boolean;
+  assessing: boolean;
+  error: string | null;
+  onAssess: () => void;
+}) {
+  const { model } = props.issue;
+  const able = canAssess(model);
+  const label = props.assessing
+    ? "Assessing…"
+    : props.again
+      ? "Assess again"
+      : "Assess now";
+  return (
+    <div class="iss-assess-now">
+      <Act small busy={!able || props.busy} onClick={props.onAssess}>
+        {label}
+      </Act>
+      {!able && model?.state === "dry_run" && (
+        <p class="iss-w">
+          Dry run is on, so Assess now sends nothing to the model. See{" "}
+          <Link href="/settings/dry-run">Dry run</Link>.
+        </p>
+      )}
+      {!able && model !== undefined && model.state !== "dry_run" && (
+        <ModelLine status={model} />
+      )}
+      <Refusal message={props.error} />
+    </div>
+  );
+}
+
+function AssessmentPart(props: {
+  issue: IssueDetail;
+  busy: boolean;
+  keys: boolean;
+  assessing: boolean;
+  error: string | null;
+  onAssess: () => void;
+  onSuggested: () => void;
+}) {
+  const { issue } = props;
+  const verdict = issue.assessment;
+  const until = issue.source_learning_until_ms;
+  const line = (
+    <AssessLine
+      issue={issue}
+      again={verdict !== null}
+      busy={props.busy}
+      assessing={props.assessing}
+      error={props.error}
+      onAssess={props.onAssess}
+    />
+  );
+  if (verdict === null) {
+    return (
+      <Section title="Assessment">
+        {until > Date.now() ? (
+          <p>
+            {`Not assessed yet. ${issue.source.name} is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. `}
+            <Link href="/learning">What learning does</Link>
+          </p>
+        ) : (
+          <p>
+            Not assessed yet. It is assessed when a run uses the model. See{" "}
+            <Link href="/settings/model">Model providers</Link>.
+          </p>
+        )}
+        {line}
+      </Section>
+    );
+  }
+  const { summary, cause, next_step: next, action } = verdict;
+  const suggested = suggestionOf(action);
+  const details = issue.agent_details ?? null;
+  const reason = verdict.action_reason;
+  return (
+    <Section
+      title="Assessment"
+      aside={issue.severity === null ? undefined : severityWord(issue.severity)}
+    >
+      {issue.severity === null && (
+        <p class="iss-note">
+          It changed since this assessment, which the next run will make again.
+        </p>
+      )}
+      <dl class="iss-assess">
+        {said(summary) && (
+          <div>
+            <dt>What happened</dt>
+            <dd>{summary}</dd>
+          </div>
+        )}
+        {said(cause) && (
+          <div>
+            <dt>Likely cause</dt>
+            <dd>{cause}</dd>
+          </div>
+        )}
+        {said(next) && (
+          <div>
+            <dt>Next step</dt>
+            <dd>
+              <strong>{next}</strong>
+            </dd>
+          </div>
+        )}
+      </dl>
+      {suggested !== null && (
+        <div class="iss-suggest">
+          <p>
+            <span class="iss-chip">Panoptes suggests</span>{" "}
+            {suggested.run === "copy" ? (
+              <b>{suggested.label}</b>
+            ) : (
+              <Act small busy={props.busy} onClick={props.onSuggested}>
+                {suggested.label}
+                <Key shown={props.keys}>A</Key>
+              </Act>
+            )}
+          </p>
+          {reason !== null && reason !== "" && <p class="iss-w">{reason}</p>}
+          {action === "fix" && details !== null && (
+            <>
+              <Copy
+                text={details}
+                label="Copy details for your agent"
+                copied="Copied the details for your agent."
+              />
+              <p class="iss-w">{AGENT_NOTE}</p>
+              <textarea
+                class="iss-field iss-details"
+                aria-label="Details for your agent"
+                readOnly
+                rows={6}
+                value={details}
+              />
+            </>
+          )}
+        </div>
+      )}
+      <div class="iss-who">
+        {provenance(verdict).map((said) => (
+          <p key={said}>{said}</p>
+        ))}
+      </div>
+      {line}
+    </Section>
+  );
+}
+
+type MonthHours = { first_hour_ms: number; seen: number[] };
+
+// The hours the issue was seen in over thirty days, read once for the pane.
+function useMonth(id: number, now: number, refresh: number): MonthHours | null {
+  const [read, setRead] = useState<(MonthHours & { id: number }) | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{
+      first_hour_ms: number;
+      issues: { id: number; seen: number[] }[];
+    }>(
+      "GET",
+      `/api/issues/hours?ids=${String(id)}&hours=${String(hoursSince(now, MONTH))}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (body) => {
+        setRead({
+          id,
+          first_hour_ms: body.first_hour_ms,
+          seen: body.issues.find((issue) => issue.id === id)?.seen ?? [],
+        });
+      },
+      // Without its month the pane shows the rest.
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [id, refresh]);
+  return read !== null && read.id === id ? read : null;
+}
+
+// A day's cell by how many of its hours the issue was seen in.
+function monthCells(month: MonthHours, now: number): StripCell[] {
+  const days = hoursByDay(month.seen, month.first_hour_ms, now, MONTH);
+  const today = new Date(now);
+  return days.map((hours, at) => {
+    if (hours === 0) return {};
+    const day = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - (MONTH - 1 - at),
+    ).getTime();
+    return {
+      level: hours <= 2 ? 1 : hours <= 6 ? 2 : hours <= 12 ? 3 : 4,
+      tip: `${dateOf(day, now)}. Seen in ${plural(hours, "hour")}`,
+    };
+  });
+}
+
+function Activity(props: { issue: IssueDetail; now: number; refresh: number }) {
+  const { issue, now } = props;
+  const month = useMonth(issue.id, now, props.refresh);
+  const counts = issue.hours.map((hour) => hour.count);
+  const usual = issue.baseline_per_hour;
+  const last = counts.at(-1) ?? 0;
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  const marks = marksOf(issue);
+  const [kind] = stateOf(issue);
+  const first = issue.hours[0]?.hour_ms;
+  const ticks =
+    first === undefined
+      ? []
+      : [0, 6, 12, 18, counts.length - 1].map((at) => ({
+          at,
+          words: at === counts.length - 1 ? "now" : hhmm(first + at * H),
+        }));
+  // An observation is a condition that held or did not, hour by hour.
+  const held =
+    issue.kind !== "log" && issue.present != null
+      ? { last_day: [], present: issue.present, baseline_per_hour: null }
+      : null;
+  const cells = month === null ? null : monthCells(month, now);
+  const days = cells?.filter((cell) => cell.level !== undefined).length ?? 0;
+  return (
+    <Section title="Activity, last 24 hours">
+      {issue.kind === "log" && counts.length > 0 && (
+        <>
+          <Bars
+            values={counts}
+            label={`Seen by the hour over the last 24 hours: ${count(total)} in all, ${count(last)} in the last hour`}
+            usual={usual ?? 0}
+            marks={marks}
+            ticks={ticks}
+            tone={
+              kind === "serious" ? "red" : kind === "needs" ? "hot" : undefined
+            }
+            width={452}
+            height={150}
+          />
+          <p class="iss-w">
+            {usual === null
+              ? `${count(last)} in the last hour. No usual rate is known yet.`
+              : `${count(last)} in the last hour, against a usual ${rate(usual)} (the dashed line).`}
+            {marks.length > 0 &&
+              " Changes, alerts and what you did are marked on the hour they happened."}
+          </p>
+        </>
+      )}
+      {held !== null && (
+        <Strip cells={dayCells(held, now, null)} label={dayWords(held)} />
+      )}
+      {cells !== null && (
+        <div class="iss-month">
+          <p class="iss-w">Last 30 days</p>
+          <Strip
+            thin
+            cells={cells}
+            label={
+              days === 0
+                ? "Last 30 days: not seen"
+                : `Last 30 days: seen on ${count(days)} of them`
+            }
+          />
+        </div>
+      )}
+    </Section>
+  );
+}
+
+// The patterns one problem holds: the issues of its host that share its
+// topic, each of which opens that one.
+export type PatternRow = {
+  id: number;
+  title: string;
+  count: number;
+};
+
+function Patterns(props: {
+  issue: IssueDetail;
+  patterns: PatternRow[];
+  members: number;
+  hrefOf: (id: number) => string;
+}) {
+  if (props.patterns.length < 2) return null;
+  const more = props.members - props.patterns.length;
+  return (
+    <Section title="Patterns in this problem">
+      <ul class="iss-patterns">
+        {props.patterns.map((pattern) => (
+          <li key={pattern.id}>
+            <IssueLink
+              class="iss-mono"
+              id={pattern.id}
+              href={props.hrefOf(pattern.id)}
+              current={pattern.id === props.issue.id}
+            >
+              {pattern.title}
+            </IssueLink>
+            <span>{count(pattern.count)}</span>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p class="iss-w">{`And ${count(more)} more.`}</p>}
+    </Section>
+  );
+}
+
+// The index of the newest of the recent samples, which alone says it is the
+// most recent.
+function newestRecent(samples: Sample[]): number {
+  let newest = -1;
+  samples.forEach((sample, index) => {
+    if (sample.slot === "first") return;
+    const best = samples[newest];
+    if (best === undefined || sample.at_ms >= best.at_ms) newest = index;
+  });
+  return newest;
+}
+
+function Lines(props: { issue: IssueDetail }) {
+  const { samples } = props.issue;
+  const newest = newestRecent(samples);
+  const why = (sample: Sample, index: number) =>
+    sample.slot === "first"
+      ? "First seen"
+      : index === newest
+        ? "Most recent"
+        : "Recent";
+  const lines = samples.map((sample) => linesOf(sample.text));
+  const total = lines.reduce((n, own) => n + own.length, 0);
+  const logs = surrounding(props.issue);
+  return (
+    <Section
+      title="Lines, redacted on the hub"
+      aside={`${count(samples.length)} of ${count(props.issue.count)} kept`}
+    >
+      {samples.length === 0 ? (
+        <p class="iss-w">No lines were kept.</p>
+      ) : (
+        <>
+          <div class="iss-lines">
+            {samples.map((sample, index) => (
+              <div key={`${String(sample.at_ms)}-${String(index)}`}>
+                <p>
+                  <time dateTime={new Date(sample.at_ms).toISOString()}>
+                    {clock(sample.at_ms)}
+                  </time>{" "}
+                  <span>{why(sample, index)}</span>
+                </p>
+                <pre>
+                  {(lines[index] ?? []).map((line, at) => (
+                    <span key={at}>
+                      <Redacted text={line} />
+                      {"\n"}
+                    </span>
+                  ))}
+                </pre>
+              </div>
+            ))}
+          </div>
+          <div class="iss-acts">
+            <Copy
+              quiet
+              text={lines.flat().join("\n")}
+              label="Copy"
+              copied={`Copied ${count(total)} sample ${total === 1 ? "line" : "lines"}`}
+            />
+            {logs !== null && (
+              <Link class="iss-more" href={logs}>
+                Read around these lines in Logs
+              </Link>
+            )}
+          </div>
+        </>
+      )}
+    </Section>
+  );
+}
+
+function History(props: { events: Happening[] }) {
+  return (
+    <Section title="History">
+      {props.events.length === 0 ? (
+        <p class="iss-w">Nothing has happened to this issue yet.</p>
+      ) : (
+        <ol class="iss-hist">
+          {props.events.map((event, index) => (
+            <li key={`${String(event.at_ms)}-${String(index)}`}>
+              <time dateTime={new Date(event.at_ms).toISOString()}>
+                {clock(event.at_ms)}
+              </time>
+              <div>
+                {happened(event)}
+                {typeof event.detail.reason === "string" && (
+                  <p>
+                    <q>{event.detail.reason}</q>
+                  </p>
+                )}
+                {event.type === "noted" &&
+                  typeof event.detail.text === "string" && (
+                    <p>
+                      <q>{event.detail.text}</q>
+                    </p>
+                  )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Section>
+  );
+}
+
+function PinSelect(props: {
+  label: string;
+  value: Pin | null;
+  busy: boolean;
+  hint?: string;
+  // The pin the model suggested, which the field says.
+  suggested?: boolean;
+  onChange: (pin: Pin | null) => void;
+}) {
+  const id = useId();
+  const hintId = useId();
+  const hint =
+    props.suggested === true
+      ? [props.hint, "Panoptes suggests a choice here."]
+          .filter(Boolean)
+          .join(" ")
+      : props.hint;
+  return (
+    <>
+      <dt>
+        <label for={id}>{props.label}</label>
+      </dt>
+      <dd>
+        <span class="iss-select">
+          <select
+            id={id}
+            value={props.value ?? ""}
+            aria-disabled={props.busy ? "true" : undefined}
+            aria-describedby={hint === undefined ? undefined : hintId}
+            onChange={(event) => {
+              // Left enabled so that it keeps the focus; the change is not
+              // taken, and the select goes back to the pin as it is.
+              if (props.busy) {
+                event.currentTarget.value = props.value ?? "";
+                return;
+              }
+              const chosen = event.currentTarget.value;
+              props.onChange(chosen === "" ? null : (chosen as Pin));
+            }}
+          >
+            {PINS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </span>
+        {hint !== undefined && (
+          <p id={hintId} class="iss-w">
+            {hint}
+          </p>
+        )}
+      </dd>
+    </>
+  );
+}
+
+function Details(props: {
+  issue: IssueDetail;
+  busy: boolean;
+  onPin: (pin: Pin | null) => void;
+  onStreamPin: (pin: Pin | null) => void;
+}) {
+  const { issue } = props;
+  const stream = issue.stream;
+  return (
+    <Section title="Details">
+      <dl class="iss-kv">
+        <dt>Host</dt>
+        <dd>
+          <Link href={`/hosts/${String(issue.source.id)}`}>
+            {issue.source.name}
+          </Link>
+        </dd>
+        {stream !== null && (
+          <>
+            <dt>Service</dt>
+            <dd>
+              <Link href={`/logs?stream=${String(stream.id)}`}>
+                {stream.name}
+              </Link>
+            </dd>
+          </>
+        )}
+        {issueName(issue) !== issue.title && (
+          <>
+            {/* The pane is named by the model's topic, so the pattern it
+                names is said here. */}
+            <dt>Pattern</dt>
+            <dd class="iss-mono">{issue.title}</dd>
+          </>
+        )}
+        <dt>Status</dt>
+        <dd>{statusWord(issue.status)}</dd>
+        <dt>Kind</dt>
+        <dd>{issue.kind === "log" ? "Log pattern" : "Observation"}</dd>
+        {issue.level !== null && (
+          <>
+            <dt>Level</dt>
+            <dd>{LEVELS[issue.level] ?? String(issue.level)}</dd>
+          </>
+        )}
+        <dt>Occurrences</dt>
+        <dd>{count(issue.count)}</dd>
+        {issue.kind === "log" && (
+          <>
+            <dt>Usual rate</dt>
+            <dd>{rate(issue.baseline_per_hour)}</dd>
+          </>
+        )}
+        {issue.first_logged_ms !== null && (
+          <>
+            <dt>First logged</dt>
+            <dd>{clock(issue.first_logged_ms)}</dd>
+          </>
+        )}
+        {issue.last_logged_ms !== null && (
+          <>
+            <dt>Last logged</dt>
+            <dd>{clock(issue.last_logged_ms)}</dd>
+          </>
+        )}
+        <dt>First seen</dt>
+        <dd>{clock(issue.first_seen_ms)}</dd>
+        <dt>Last seen</dt>
+        <dd>{clock(issue.last_seen_ms)}</dd>
+        <PinSelect
+          label="Severity for this issue"
+          value={issue.pin as Pin | null}
+          suggested={issue.assessment?.action?.startsWith("pin_") === true}
+          busy={props.busy}
+          onChange={props.onPin}
+        />
+        {stream !== null && (
+          <PinSelect
+            label={`Severity for everything on ${stream.name}`}
+            value={issue.stream_pin}
+            busy={props.busy}
+            hint={
+              issue.stream_pin_origin === "suggestion"
+                ? `The issue's own choice wins over the service's. ${SUGGESTED_PIN_NOTE}`
+                : "The issue's own choice wins over the service's."
+            }
+            onChange={props.onStreamPin}
+          />
+        )}
+      </dl>
+    </Section>
+  );
+}
+
+// Where the issues that share a topic are listed as a set.
+export function relatedHref(issue: IssueRow): string {
+  const query = new URLSearchParams({ topic: issue.topic ?? "" });
+  return `/issues?${query.toString()}`;
+}
+
+// The other issues on the hub the model gave the same topic. Once this one
+// is resolved, those still open are offered for resolving too, never done
+// without the owner's word.
+function Related(props: {
+  issue: IssueDetail;
+  busy: boolean;
+  hrefOf: (id: number) => string;
+  onAct: (issues: IssueRow[], action: ListAction) => void;
+}) {
+  const { issue } = props;
+  const related = issue.related_issues ?? [];
+  if (related.length === 0 || !issue.topic) return null;
+  return (
+    <Section title="Related issues" aside={issue.topic}>
+      {issue.status === "resolved" && (
+        <div
+          class="iss-offer"
+          role="group"
+          aria-label="Related issues still open"
+        >
+          <p>
+            {related.length === 1
+              ? "1 related issue is still open."
+              : `${count(related.length)} related issues are still open.`}
+          </p>
+          <div class="iss-acts">
+            <Act
+              small
+              busy={props.busy}
+              onClick={() => {
+                props.onAct(related, { kind: "resolve" });
+              }}
+            >
+              Resolve them too
+            </Act>
+            <Link class="iss-more" href={relatedHref(issue)}>
+              Show them
+            </Link>
+          </div>
+        </div>
+      )}
+      <ul class="iss-related">
+        {related.slice(0, RELATED_SHOWN).map((other) => {
+          const [kind, word] = stateOf(other);
+          return (
+            <li key={other.id}>
+              {/* The assessment's one line reads better in a narrow column
+                  than a masked log line; the title stands in without one. */}
+              <IssueLink id={other.id} href={props.hrefOf(other.id)}>
+                {other.summary ?? other.title}
+              </IssueLink>
+              <span class="iss-w">
+                <State kind={kind}>{word}</State> {placeOf(other)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {issue.related > RELATED_SHOWN && (
+        <p>
+          <Link class="iss-more" href={relatedHref(issue)}>
+            Show all {count(issue.related)}
+          </Link>
+        </p>
+      )}
+    </Section>
+  );
+}
+
+function Changes(props: { changes: Change[] }) {
+  return (
+    <Section title="Changes to this service">
+      {props.changes.length === 0 ? (
+        <p class="iss-w">
+          No changes to this stream since a week before it was first seen.
+        </p>
+      ) : (
+        <ul class="iss-hist">
+          {props.changes.map((change, index) => (
+            <li key={`${String(change.at_ms)}-${String(index)}`}>
+              <time dateTime={new Date(change.at_ms).toISOString()}>
+                {clock(change.at_ms)}
+              </time>
+              <div>
+                {changeWords(change)}
+                {typeof change.detail.image === "string" && (
+                  <p class="iss-mono">{change.detail.image}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+type Shown =
+  | { kind: "loading" }
+  | { kind: "missing" }
+  | { kind: "failed"; message: string }
+  | { kind: "shown"; issue: IssueDetail };
+
+// The patterns of the issue's problem where the list does not hold it: the
+// related issues on its own host, with itself, the most seen first.
+function patternsNear(issue: IssueDetail): PatternRow[] {
+  if (!issue.topic) return [];
+  const near = (issue.related_issues ?? []).filter(
+    (other) => other.source.id === issue.source.id,
+  );
+  if (near.length === 0) return [];
+  return [issue, ...near]
+    .map(({ id, title, count: seen }) => ({ id, title, count: seen }))
+    .sort((a, b) => b.count - a.count || a.id - b.id);
+}
+
+// One issue beside the list it was chosen in: everything known of it, and
+// everything that can be done to it.
+export function IssuePane(props: {
+  id: string;
+  // The hub's clock.
+  now: number;
+  // The keys are named on the buttons only where they work.
+  keys: boolean;
+  // One request at a time across the page, so that no result is written
+  // over another's.
+  busy: boolean;
+  // Counts up when the page has changed something, and the pane's story and
+  // month are read again.
+  refresh: number;
+  // How the page asks the pane to read its issue again.
+  reloader: { current: (() => Promise<void>) | null };
+  // The patterns of its problem, where the list holds it.
+  problem: { patterns: PatternRow[]; members: number } | null;
+  hrefOf: (id: number) => string;
+  onClose: () => void;
+  onAct: (issues: IssueRow[], action: ListAction) => void;
+  // Work under the page's own lock: the sentence it answers is raised as a
+  // toast, and so is a refusal's.
+  run: (work: () => Promise<string | null>) => void;
+  // The issue once read, for the keys that act on it.
+  onIssue: (issue: IssueDetail | null) => void;
+}) {
+  const [shown, setShown] = useState<Shown>({ kind: "loading" });
+  const [story, setStory] = useState<Story | null>(null);
+  const [assessing, setAssessing] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [askIgnore, setAskIgnore] = useState(0);
+  const live = useRef(true);
+  // The issue the pane is on now. A request for another, started before the
+  // owner moved on, must not write over it.
+  const current = useRef(props.id);
+  current.current = props.id;
+  const id = props.id;
+  const here = () => live.current && current.current === id;
+  const onIssue = useRef(props.onIssue);
+  onIssue.current = props.onIssue;
+
+  async function load(quiet = false) {
+    if (!quiet) setShown({ kind: "loading" });
+    try {
+      const issue = await api<IssueDetail>(
+        "GET",
+        `/api/issues/${encodeURIComponent(id)}`,
+      );
+      if (!here()) return;
+      setShown({ kind: "shown", issue });
+      onIssue.current(issue);
+    } catch (caught) {
+      if (!here() || quiet) return;
+      onIssue.current(null);
+      if (caught instanceof ApiError && caught.status === 404) {
+        setShown({ kind: "missing" });
+      } else {
+        setShown({ kind: "failed", message: messageOf(caught) });
+      }
+    }
+  }
+
+  useEffect(() => {
+    live.current = true;
+    setRefusal(null);
+    setStory(null);
+    void load();
+    return () => {
+      live.current = false;
+      onIssue.current(null);
+    };
+  }, [props.id]);
+
+  // What the page changed is read again without the pane going blank, and
+  // the page waits for it, so that it is busy until the pane is true again.
+  props.reloader.current = () => load(true);
+  useEffect(
+    () => () => {
+      props.reloader.current = null;
+    },
+    [],
+  );
+
+  const issue = shown.kind === "shown" ? shown.issue : null;
+  const storyId = issue?.story?.id ?? null;
+  useEffect(() => {
+    if (storyId === null) {
+      setStory(null);
+      return;
+    }
+    const controller = new AbortController();
+    api<Story>(
+      "GET",
+      `/api/stories/${String(storyId)}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (found) => {
+        setStory(found);
+      },
+      // Without its story the issue is still whole.
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [storyId, props.refresh]);
+
+  if (issue === null) {
+    return (
+      <Pane
+        label="The chosen issue"
+        title={shown.kind === "missing" ? "No such issue" : "Issue"}
+        onClose={props.onClose}
+      >
+        {shown.kind === "loading" && (
+          <p role="status" class="iss-w">
+            Reading the issue.
+          </p>
+        )}
+        {shown.kind === "missing" && (
+          <p class="iss-w">There is no issue at this address.</p>
+        )}
+        {shown.kind === "failed" && (
+          <>
+            <Refusal message={shown.message} />
+            <div class="iss-acts">
+              <Act
+                onClick={() => {
+                  void load();
+                }}
+              >
+                Try again
+              </Act>
+            </div>
+          </>
+        )}
+      </Pane>
+    );
+  }
+
+  const [kind, word] = stateOf(issue);
+  const logs = surrounding(issue);
+  const busy = props.busy;
+  const suggested = suggestionOf(issue.assessment?.action ?? null);
+
+  function assess() {
+    props.run(async () => {
+      setRefusal(null);
+      setAssessing(true);
+      try {
+        const assessed = await api<IssueDetail>(
+          "POST",
+          `/api/issues/${String(issue?.id ?? "")}/assess`,
+        );
+        if (here()) setShown({ kind: "shown", issue: assessed });
+        return "Assessed.";
+      } catch (caught) {
+        // The hub's sentence stays beside the button it answers.
+        if (here()) setRefusal(messageOf(caught));
+        return null;
+      } finally {
+        setAssessing(false);
+      }
+    });
+  }
+
+  function pin(path: string, chosen: Pin | null) {
+    props.run(async () => {
+      await api("POST", path, { pin: chosen });
+      return pinned(chosen);
+    });
+  }
+
+  function takeSuggestion() {
+    if (suggested === null || issue === null) return;
+    if (suggested.run === "ignore") {
+      // The question is the Ignore button's own, asked where it is.
+      setAskIgnore((n) => n + 1);
+      return;
+    }
+    if (suggested.run !== "copy") props.onAct([issue], suggested.run);
+  }
+
+  return (
+    <Pane
+      label="The chosen issue"
+      title={issueName(issue)}
+      onClose={props.onClose}
+      state={<State kind={kind}>{word}</State>}
+      head={
+        <>
+          <p class="iss-w">{firstLine(issue)}</p>
+          <Facts issue={issue} />
+          <IssueActs
+            issue={issue}
+            busy={busy}
+            keys={props.keys}
+            suggested={issue.assessment?.action ?? null}
+            askIgnore={askIgnore}
+            onAct={(action) => {
+              props.onAct([issue], action);
+            }}
+          >
+            {logs !== null && (
+              <Link class="iss-more" href={logs}>
+                Surrounding logs
+              </Link>
+            )}
+          </IssueActs>
+        </>
+      }
+    >
+      {story !== null && shownMembers(story).length > 1 && (
+        <Together
+          issue={issue}
+          story={story}
+          now={props.now}
+          busy={busy}
+          hrefOf={props.hrefOf}
+          onAct={props.onAct}
+        />
+      )}
+      {issue.maintenance != null && (
+        <p class="iss-note">
+          {`${afterWords(issue.maintenance)}.`}{" "}
+          <Link href={maintenanceHref(issue.maintenance.id)}>
+            Show its issues
+          </Link>
+        </p>
+      )}
+      <AssessmentPart
+        issue={issue}
+        busy={busy}
+        keys={props.keys}
+        assessing={assessing}
+        error={refusal}
+        onAssess={assess}
+        onSuggested={takeSuggestion}
+      />
+      <Activity issue={issue} now={props.now} refresh={props.refresh} />
+      <Patterns
+        issue={issue}
+        patterns={props.problem?.patterns ?? patternsNear(issue)}
+        members={props.problem?.members ?? 0}
+        hrefOf={props.hrefOf}
+      />
+      <Lines issue={issue} />
+      <History events={issue.events} />
+      <Details
+        issue={issue}
+        busy={busy}
+        onPin={(chosen) => {
+          pin(`/api/issues/${String(issue.id)}/pin`, chosen);
+        }}
+        onStreamPin={(chosen) => {
+          if (issue.stream !== null) {
+            pin(`/api/streams/${String(issue.stream.id)}/pin`, chosen);
+          }
+        }}
+      />
+      <Related
+        issue={issue}
+        busy={busy}
+        hrefOf={props.hrefOf}
+        onAct={props.onAct}
+      />
+      {issue.stream !== null && <Changes changes={issue.changes} />}
+    </Pane>
+  );
+}

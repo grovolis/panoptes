@@ -7,8 +7,7 @@ import { SignIn } from "./auth/sign-in";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
-import { Issue } from "./issues/issue";
-import { IssueList } from "./issues/list";
+import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
 import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
@@ -150,17 +149,24 @@ function pageFor(
     };
   }
   if (match("/issues", path) !== null) {
-    return { current: "issues", body: <IssueList onNeeds={onNeeds} /> };
+    return {
+      current: "issues",
+      whole: true,
+      body: <IssuesPage onNeeds={onNeeds} />,
+    };
   }
   // Before an issue's own address, which would read "review" as its id.
   if (match("/issues/review", path) !== null) {
     return { current: "issues", body: <ReviewPage /> };
   }
+  // The same page with that issue's pane open, so that the list stays as it
+  // was while the pane moves from issue to issue.
   const issue = match("/issues/:id", path);
   if (issue !== null) {
     return {
       current: "issues",
-      body: <Issue key={issue.id} id={issue.id ?? ""} />,
+      whole: true,
+      body: <IssuesPage id={issue.id ?? ""} onNeeds={onNeeds} />,
     };
   }
   if (match("/logs", path) !== null) {

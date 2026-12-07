@@ -226,18 +226,18 @@ function posts(fetched: { calls: Call[] }): string[] {
 }
 
 function card(): HTMLElement {
-  return document.querySelector(".review-card") as HTMLElement;
+  return document.querySelector(".iss-rv-card") as HTMLElement;
 }
 
 function sideRows(): string[] {
-  return Array.from(document.querySelectorAll(".review-side-row")).map((r) =>
+  return Array.from(document.querySelectorAll(".iss-rv-side-row")).map((r) =>
     r.textContent.trim(),
   );
 }
 
 async function shown(position: string): Promise<void> {
   await waitFor(() => {
-    expect(document.querySelector(".review-position")).toHaveTextContent(
+    expect(document.querySelector(".iss-rv-position")).toHaveTextContent(
       position,
     );
   });
@@ -250,7 +250,7 @@ function key(name: string, init: KeyboardEventInit = {}, target?: Element) {
 test("the queue is the four groups' suggestions in the page's order", async () => {
   const fetched = open([OLD, PROXY, BRIDGE, LOOP, BACKUP]);
   await shown("Suggestion 1 of 5");
-  expect(sideRows().map((r) => r.split("·")[0])).toEqual([
+  expect(sideRows().map((r) => r.split(" on ")[0])).toEqual([
     expect.stringContaining("Database restart loop"),
     expect.stringContaining("Proxy live stream interruptions"),
     expect.stringContaining("Bridge integration offline"),
@@ -284,7 +284,7 @@ test("it reads under the filters in its address", async () => {
     expect(query.get("topic")).toBe("Bridge");
   }
   expect(
-    within(document.querySelector(".review-top") as HTMLElement).getByRole(
+    within(document.querySelector(".iss-rv-top") as HTMLElement).getByRole(
       "link",
       { name: "Issues" },
     ),
@@ -298,8 +298,8 @@ test("the card shows the position, where, the headline, the summary, the suggest
   open([PROXY, BRIDGE]);
   await shown("Suggestion 1 of 2");
   const here = card();
-  expect(here.querySelectorAll(".review-bars > span")).toHaveLength(2);
-  expect(here.querySelector(".review-where")).toHaveTextContent(
+  expect(here.querySelectorAll(".iss-rv-bars > span")).toHaveLength(2);
+  expect(here.querySelector(".iss-rv-where")).toHaveTextContent(
     /^Warning web-1 caddy$/,
   );
   expect(
@@ -313,18 +313,23 @@ test("the card shows the position, where, the headline, the summary, the suggest
       "Live event streams through the proxy are cut off by the client.",
     ),
   ).toBeInTheDocument();
-  const well = here.querySelector(".review-well") as HTMLElement;
+  const well = here.querySelector(".iss-rv-well") as HTMLElement;
   expect(well).toHaveTextContent("Panoptes suggests");
-  expect(well.querySelector(".review-action")).toHaveTextContent(
+  expect(well.querySelector(".iss-rv-action")).toHaveTextContent(
     /^Mute for a week$/,
   );
   expect(well).toHaveTextContent("The client closes these streams itself.");
   expect(well).toHaveTextContent(
     "It leaves this list and the digest until 27 November. If it gets worse before then, it comes back under Needs you.",
   );
-  const evidence = here.querySelector(".review-evidence") as HTMLElement;
+  const evidence = here.querySelector(".iss-rv-evidence") as HTMLElement;
   expect(evidence).toHaveTextContent("Last 24 hours");
-  expect(evidence.querySelectorAll(".strip .h")).toHaveLength(24);
+  expect(evidence.querySelectorAll(".cellstrip > i")).toHaveLength(24);
+  expect(
+    within(evidence).getByRole("img", {
+      name: "Last 24 hours: seen 16 times in 9 of them",
+    }),
+  ).toBeInTheDocument();
   expect(evidence).toHaveTextContent(
     "About every 2 h 111 seen since 12 November",
   );
@@ -343,16 +348,16 @@ test("an observation's card has no lines", async () => {
   open([BRIDGE]);
   await shown("Suggestion 1 of 1");
   const here = card();
-  expect(here.querySelector(".review-where")).toHaveTextContent(
+  expect(here.querySelector(".iss-rv-where")).toHaveTextContent(
     /^Observation Home Assistant The whole instance$/,
   );
-  expect(here.querySelector(".review-evidence")).toHaveTextContent(
+  expect(here.querySelector(".iss-rv-evidence")).toHaveTextContent(
     "All day 294 seen since 17 November",
   );
   await new Promise((r) => setTimeout(r, 20));
   expect(here.querySelector("pre")).toBeNull();
   expect(here).not.toHaveTextContent("Latest lines");
-  expect(here.querySelector(".review-well")).toHaveTextContent(
+  expect(here.querySelector(".iss-rv-well")).toHaveTextContent(
     "Copies what Panoptes knows as one block of text. Nothing on the issue changes.",
   );
 });
@@ -361,14 +366,14 @@ test("an ignore's card shows the pattern", async () => {
   open([BACKUP]);
   await shown("Suggestion 1 of 1");
   const here = card();
-  expect(here.querySelector(".review-action")).toHaveTextContent(
+  expect(here.querySelector(".iss-rv-action")).toHaveTextContent(
     /^Ignore this pattern$/,
   );
   expect(here).toHaveTextContent("The pattern the rule would match");
   expect(here.querySelector("pre")).toHaveTextContent(
     "WARNING Option <str> does not exist",
   );
-  expect(here.querySelector(".review-well")).toHaveTextContent(
+  expect(here.querySelector(".iss-rv-well")).toHaveTextContent(
     "Adds one ignore rule for this pattern on the Supervisor stream. Lines that match are no longer counted or sent to the model.",
   );
 });
@@ -416,18 +421,18 @@ test("Do something else shows Resolve, Mute and Ignore under the foot", async ()
   expect(other).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(other);
   expect(other).toHaveAttribute("aria-expanded", "true");
-  const under = card().querySelector(".review-else") as HTMLElement;
-  expect(card().querySelector(".review-foot")?.nextElementSibling).toBe(under);
+  const under = card().querySelector(".iss-rv-else") as HTMLElement;
+  expect(card().querySelector(".iss-rv-foot")?.nextElementSibling).toBe(under);
   expect(
     within(under)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["Resolve", "Mute…", "Ignore…"]);
+  ).toEqual(["Resolve", "Mute for a day", "", "Ignore this pattern…"]);
   fireEvent.click(within(under).getByRole("button", { name: "Resolve" }));
   await shown("Suggestion 2 of 2");
   expect(posts(fetched)).toEqual(["POST /api/issues/3/resolve"]);
   expect(sideRows()[0]).toContain("Resolved");
-  expect(card().querySelector(".review-else")).toBeNull();
+  expect(card().querySelector(".iss-rv-else")).toBeNull();
 });
 
 test("the side list says Reviewing now, Up next, Accepted and Skipped", async () => {
@@ -439,9 +444,9 @@ test("the side list says Reviewing now, Up next, Accepted and Skipped", async ()
   });
   expect(side).toBeInTheDocument();
   expect(sideRows()).toEqual([
-    "Proxy live stream interruptions Mute for a week · web-1 Reviewing now",
-    "Bridge integration offline Copy details for your agent · Home Assistant Up next",
-    "Backup add-on configuration Ignore this pattern · Home Assistant Up next",
+    "Proxy live stream interruptions Mute for a week on web-1 Reviewing now",
+    "Bridge integration offline Copy details for your agent on Home Assistant Up next",
+    "Backup add-on configuration Ignore this pattern on Home Assistant Up next",
   ]);
   press(/^Mute for a week/);
   await shown("Suggestion 2 of 3");
@@ -493,7 +498,7 @@ test("Enter accepts, S skips, Z undoes the last one, Esc goes back to Issues, an
   key("s", {}, field);
   await new Promise((r) => setTimeout(r, 20));
   expect(posts(fetched)).toEqual([]);
-  expect(document.querySelector(".review-position")).toHaveTextContent(
+  expect(document.querySelector(".iss-rv-position")).toHaveTextContent(
     "Suggestion 1 of 3",
   );
   field.remove();
@@ -535,7 +540,7 @@ test("an empty queue says so and links back", async () => {
     "href",
     "/issues?q=nothing",
   );
-  expect(document.querySelector(".review-side")).toBeNull();
+  expect(document.querySelector(".iss-rv-side")).toBeNull();
 });
 
 test("a failed read shows the hub's sentence", async () => {
@@ -593,7 +598,7 @@ test("after a press on Skip the focus is on the card, so Enter accepts the next 
   fireEvent.click(skipButton);
   await shown("Suggestion 2 of 2");
   expect(document.activeElement).toBe(
-    document.querySelector(".review-position"),
+    document.querySelector(".iss-rv-position"),
   );
   key("Enter", {}, document.activeElement ?? document.body);
   await shown("Done");
@@ -604,9 +609,9 @@ test("Esc closes Do something else first, and leaves only when nothing is open",
   open([PROXY]);
   await shown("Suggestion 1 of 1");
   press("Do something else…");
-  expect(card().querySelector(".review-else")).not.toBeNull();
+  expect(card().querySelector(".iss-rv-else")).not.toBeNull();
   key("Escape");
-  expect(card().querySelector(".review-else")).toBeNull();
+  expect(card().querySelector(".iss-rv-else")).toBeNull();
   expect(window.location.pathname).toBe("/issues/review");
   key("Escape");
   expect(window.location.pathname).toBe("/issues");
@@ -696,14 +701,14 @@ test("no key acts while a modal dialog or a menu or confirm is open", async () =
   key("Escape");
   modal.remove();
   press("Do something else…");
-  press("Mute…");
-  expect(card().querySelector(".menu")).not.toBeNull();
+  press("Mute for another length");
+  expect(card().querySelector(".iss-menu")).not.toBeNull();
   key("Enter");
   key("s");
   key("Escape");
   await new Promise((r) => setTimeout(r, 20));
   expect(posts(fetched)).toEqual([]);
-  expect(document.querySelector(".review-position")).toHaveTextContent(
+  expect(document.querySelector(".iss-rv-position")).toHaveTextContent(
     "Suggestion 1 of 2",
   );
   expect(window.location.pathname).toBe("/issues/review");

@@ -1,0 +1,1446 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
+import { beforeEach, expect, test, vi } from "vitest";
+
+import { App } from "../app";
+import { clock } from "../format";
+import {
+  pickerSources,
+  pinClock,
+  signedInRoutes,
+  stubApi,
+  type Call,
+  type Reply,
+} from "../test-helpers";
+import type { IssueDetail } from "./issue";
+import { marksOf } from "./issue-pane";
+
+const MIN = 60_000;
+const H = 60 * MIN;
+
+type Body = Record<string, unknown>;
+
+// The pane shows times to the minute and dates without the year, which the
+// tests build from the clock before the page reads it. On a moving clock a
+// minute could turn between the two, and a new year would add the year.
+beforeEach(() => {
+  pinClock();
+});
+
+function row(overrides: Body = {}): Body {
+  const now = Date.now();
+  return {
+    id: 42,
+    title: "Device not responding",
+    kind: "log",
+    status: "worse",
+    hard_rule: false,
+    level: 40,
+    count: 41,
+    first_seen_ms: new Date(2026, 10, 3, 9, 12).getTime(),
+    last_seen_ms: now - 3 * MIN,
+    source: { id: 1, name: "nas" },
+    stream: { id: 11, name: "app" },
+    muted_until_ms: null,
+    muted: false,
+    pin: null,
+    severity: "alert",
+    stream_pin: null,
+    stream_pin_origin: null,
+    flapping: false,
+    during_learning: false,
+    alert_sent_ms: null,
+    summary: null,
+    fold: null,
+    topic: null,
+    related: 0,
+    bucket: "needs",
+    last_day: Array.from({ length: 24 }, () => 0),
+    present: null,
+    action: null,
+    action_reason: null,
+    story: null,
+    maintenance: null,
+    ...overrides,
+  };
+}
+
+const NEWEST = new Date(2026, 10, 11, 14, 2, 17).getTime();
+
+function detail(overrides: Body = {}): Body {
+  const hour = Date.now() - (Date.now() % H);
+  return {
+    ...row(),
+    samples: [
+      {
+        at_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
+        slot: "first",
+        text: "error: publish to 'hallway' failed",
+      },
+      {
+        at_ms: NEWEST,
+        slot: "recent",
+        text: "info: publish to the bridge, token [redacted] sent\n  retrying",
+      },
+      { at_ms: NEWEST + 1_000, slot: "recent", text: "info: retrying" },
+    ],
+    hours: Array.from({ length: 24 }, (_, i) => ({
+      hour_ms: hour - (23 - i) * H,
+      count: i === 23 ? 5 : i === 22 ? 3 : 0,
+    })),
+    baseline_per_hour: 2,
+    events: [
+      { at_ms: Date.now() - 50 * MIN, type: "escalated", detail: {} },
+      {
+        at_ms: new Date(2026, 10, 3, 9, 12).getTime(),
+        type: "created",
+        detail: {},
+      },
+    ],
+    changes: [
+      {
+        at_ms: Date.now() - 2 * H,
+        kind: "image_changed",
+        detail: { image: "example/app:2", container_id: "c2" },
+      },
+      {
+        at_ms: Date.now() - 30 * H,
+        kind: "updated",
+        detail: { from: "2026.1.2", to: "<b>2026.2.0</b>" },
+      },
+    ],
+    first_logged_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
+    last_logged_ms: NEWEST + 1_000,
+    assessment: null,
+    source_learning_until_ms: 0,
+    agent_details: null,
+    related_issues: [],
+    ...overrides,
+  };
+}
+
+const VERDICT = {
+  summary: "The hallway sensor stopped answering.",
+  cause: "Its battery is probably flat.",
+  next_step: "Replace the battery.",
+  by: "model",
+  model: "example-model",
+  note: null,
+  at_ms: new Date(2026, 10, 11, 14, 5).getTime(),
+  model_severity: "alert",
+  base: "alert",
+  action: null,
+  action_reason: null,
+};
+
+function problemOf(lead: Body, extra: Body = {}): Body {
+  return {
+    lead,
+    ids: [lead.id],
+    members: 1,
+    patterns: [
+      { id: lead.id, title: lead.title, count: lead.count, level: lead.level },
+    ],
+    count: lead.count,
+    last_day: lead.last_day,
+    baseline_per_hour: null,
+    first_seen_ms: lead.first_seen_ms,
+    last_seen_ms: lead.last_seen_ms,
+    ...extra,
+  };
+}
+
+function open(
+  body: Body | Reply | Reply[],
+  extra: Parameters<typeof stubApi>[0] = {},
+  path = "/issues/42?tab=needs",
+) {
+  const issue: Reply | Reply[] = Array.isArray(body)
+    ? body
+    : typeof body.status === "number" || "body" in body
+      ? body
+      : { body };
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/sources/streams": pickerSources(),
+      "GET /api/issues/problems": {
+        body: {
+          problems: [problemOf(row())],
+          total: 1,
+          offset: 0,
+          tab: "needs",
+          tabs: { needs: 1, ongoing: 0, quiet: 0, aside: 0, resolved: 0 },
+          now_ms: Date.now(),
+        },
+      },
+      "GET /api/issues": {
+        body: { issues: [], next: null, cursor: null, totals: null },
+      },
+      "GET /api/issues/trouble": { body: { issues: [] } },
+      "GET /api/issues/hours": {
+        body: { first_hour_ms: 0, hours: 720, issues: [] },
+      },
+      "GET /api/issues/42": issue,
+      ...extra,
+    }),
+  );
+  window.history.replaceState(null, "", path);
+  render(<App />);
+  return fetched;
+}
+
+function pane(): HTMLElement {
+  return screen.getByRole("complementary", { name: "The chosen issue" });
+}
+
+async function shown(name = "Device not responding"): Promise<HTMLElement> {
+  await screen.findByRole("heading", { level: 2, name });
+  return pane();
+}
+
+function part(name: string): HTMLElement {
+  return within(pane()).getByRole("region", { name });
+}
+
+function posts(fetched: { calls: Call[] }): string[] {
+  return fetched.calls
+    .filter((c) => c.method === "POST" || c.method === "DELETE")
+    .map((c) => `${c.method} ${c.path}`);
+}
+
+function toast(): HTMLElement {
+  return document.querySelector(".toaster") as HTMLElement;
+}
+
+async function idle(): Promise<void> {
+  await waitFor(() => {
+    expect(document.querySelector(".issues")).not.toHaveAttribute("aria-busy");
+  });
+}
+
+function button(name: string | RegExp): HTMLElement {
+  return within(pane()).getByRole("button", { name });
+}
+
+test("the pane's head is the state, the name, where it is and since when, and what can be done", async () => {
+  open(detail());
+  const here = await shown();
+  expect(document.title).toBe("Device not responding · Panoptes");
+  const head = here.querySelector("header") as HTMLElement;
+  expect(head.querySelector(".state")).toHaveTextContent("Worse");
+  expect(head.querySelector(".state")).toHaveClass("s-needs");
+  expect(head).toHaveTextContent(
+    "app on nas. Error. First seen 3 Nov 09:12, 41 times since.",
+  );
+  expect(
+    within(head)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+  ).toEqual([
+    "Close Esc",
+    "Resolve E",
+    "Mute for a day M",
+    "Mute for another length",
+    "Ignore this pattern…",
+  ]);
+  expect(
+    within(head).getByRole("link", { name: "Surrounding logs" }),
+  ).toHaveAttribute(
+    "href",
+    `/logs?stream=11&from=${String(NEWEST + 1_000 - 5 * MIN)}&to=${String(NEWEST + 1_000 + 5 * MIN)}`,
+  );
+  expect(
+    within(here)
+      .getAllByRole("region")
+      .map((r) => r.querySelector("h3")?.textContent),
+  ).toEqual([
+    "Assessment",
+    "Activity, last 24 hours",
+    "Lines, redacted on the hub",
+    "History",
+    "Details",
+    "Changes to this service",
+  ]);
+});
+
+test("what else is true of the issue is a row of facts", async () => {
+  open(
+    detail({
+      hard_rule: true,
+      topic: "Hallway sensor",
+      muted: true,
+      muted_until_ms: new Date(2026, 11, 3, 18, 0).getTime(),
+      pin: "digest",
+      flapping: true,
+      during_learning: true,
+      alert_sent_ms: new Date(2026, 11, 3, 13, 12).getTime(),
+    }),
+  );
+  const here = await shown("Hallway sensor");
+  expect(here.querySelector(".state")).toHaveTextContent("Serious");
+  expect(here.querySelector(".state")).toHaveClass("s-serious");
+  expect(
+    [...here.querySelectorAll(".iss-facts li")].map((li) => li.textContent),
+  ).toEqual([
+    "Serious",
+    "Muted until 18:00",
+    "Pinned to Digest only",
+    "Keeps coming back",
+    "Alert sent 13:12",
+    "Seen while learning",
+  ]);
+});
+
+test("a backlog says when it was first logged, and an issue of a maintenance window says after what", async () => {
+  open(
+    detail({
+      first_logged_ms: new Date(2026, 10, 2, 22, 0).getTime(),
+      maintenance: { id: 7, words: "the Docker upgrade on nas" },
+    }),
+  );
+  const here = await shown();
+  expect(here).toHaveTextContent(
+    "First logged 2 Nov 22:00, seen 41 times since.",
+  );
+  expect(here).toHaveTextContent("After the Docker upgrade on nas.");
+  expect(
+    within(here).getByRole("link", { name: "Show its issues" }),
+  ).toHaveAttribute("href", "/issues?maintenance=7&group=none");
+});
+
+test("an observation has no pattern to ignore and no bars, and says the hours it held", async () => {
+  open(
+    detail({
+      kind: "observation",
+      level: null,
+      stream: null,
+      samples: [],
+      hours: [],
+      present: Array.from({ length: 24 }, (_, i) => i >= 21),
+    }),
+  );
+  const here = await shown();
+  expect(here).toHaveTextContent("nas. Observation. First seen");
+  expect(
+    within(here).queryByRole("button", { name: /Ignore/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(here).queryByRole("link", { name: "Surrounding logs" }),
+  ).toBeNull();
+  expect(here.querySelector("svg.bars")).toBeNull();
+  expect(
+    within(part("Activity, last 24 hours")).getByRole("img", {
+      name: "Last 24 hours: it held in 3 of them",
+    }),
+  ).toBeInTheDocument();
+  expect(within(here).queryByRole("region", { name: /^Changes/ })).toBeNull();
+  expect(within(part("Details")).queryByLabelText(/everything on/)).toBeNull();
+});
+
+test("Mute for a day asks the hub at once, says so and can be undone", async () => {
+  const until = Date.now() + 24 * H;
+  const fetched = open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: until }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: until }),
+      },
+      "POST /api/issues/42/unmute": { body: row() },
+    },
+  );
+  await shown();
+  fireEvent.click(button(/^Mute for a day/));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted for a day.");
+  });
+  expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+    for_minutes: 1440,
+  });
+  // The pane reads the issue again, and Unmute takes Mute's place.
+  expect(
+    await within(pane()).findByRole("button", { name: "Unmute" }),
+  ).toBeInTheDocument();
+  expect(pane()).toHaveTextContent(`Muted until ${clock(until)}`);
+  await idle();
+  fireEvent.click(within(toast()).getByRole("button", { name: "Undo" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Undone.");
+  });
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/42/mute",
+    "POST /api/issues/42/unmute",
+  ]);
+});
+
+test("the mute menu offers every length and takes a reason", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/mute": { body: row({ muted: true }) },
+  });
+  await shown();
+  const more = button("Mute for another length");
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  const menu = within(pane()).getByRole("group", { name: "Mute for" });
+  expect(more).toHaveAttribute("aria-controls", menu.id);
+  expect(
+    within(menu)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["1 hour", "1 day", "1 week", "Until I unmute"]);
+  // The focus goes into the menu, and Escape gives it back and closes only
+  // the menu.
+  expect(document.activeElement).toHaveTextContent("1 hour");
+  fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  expect(within(pane()).queryByRole("group", { name: "Mute for" })).toBeNull();
+  expect(document.activeElement).toBe(more);
+  expect(window.location.pathname).toBe("/issues/42");
+  fireEvent.click(more);
+  fireEvent.input(within(pane()).getByLabelText("Reason (optional)"), {
+    target: { value: " Known flaky sensor " },
+  });
+  fireEvent.click(
+    within(pane()).getByRole("button", { name: "Until I unmute" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted until you unmute.");
+  });
+  expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+    for_minutes: null,
+    reason: "Known flaky sensor",
+  });
+});
+
+test("muted with no end says until you unmute, and Unmute posts", async () => {
+  const fetched = open(detail({ muted: true, muted_until_ms: null }), {
+    "POST /api/issues/42/unmute": { body: row() },
+  });
+  const here = await shown();
+  expect(here).toHaveTextContent("Muted until you unmute");
+  expect(within(here).queryByRole("button", { name: /^Mute/ })).toBeNull();
+  fireEvent.click(button("Unmute"));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Unmuted.");
+  });
+  expect(posts(fetched)).toEqual(["POST /api/issues/42/unmute"]);
+});
+
+test("Ignore this pattern asks first, takes a reason, posts and says what it did", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/ignore": {
+      body: { ...row({ status: "resolved" }), rule_id: 5 },
+    },
+  });
+  await shown();
+  const ignore = button("Ignore this pattern…");
+  fireEvent.click(ignore);
+  expect(ignore).toHaveAttribute("aria-expanded", "true");
+  const ask = within(pane()).getByRole("group", {
+    name: "Ignore this pattern?",
+  });
+  expect(ask).toHaveTextContent(
+    "Panoptes stops raising this pattern on app and resolves this issue. The rule can be removed in Ignore rules.",
+  );
+  expect(document.activeElement).toHaveTextContent("Ignore this pattern?");
+  expect(
+    within(ask).getByRole("link", { name: "Ignore rules" }),
+  ).toHaveAttribute("href", "/ignore-rules");
+  expect(posts(fetched)).toEqual([]);
+  // Escape takes the question back, leaves the focus on its button and the
+  // pane open.
+  fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  expect(within(pane()).queryByRole("group", { name: /Ignore/ })).toBeNull();
+  expect(document.activeElement).toBe(ignore);
+  expect(window.location.pathname).toBe("/issues/42");
+  fireEvent.click(ignore);
+  fireEvent.input(within(pane()).getByLabelText("Reason (optional)"), {
+    target: { value: "Harmless" },
+  });
+  fireEvent.click(button("Ignore the pattern"));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "The pattern is ignored from now on, and its issue is resolved.",
+    );
+  });
+  expect(fetched.to("POST /api/issues/42/ignore")[0]?.body).toEqual({
+    reason: "Harmless",
+  });
+});
+
+test("Resolve posts, says so, and its toast offers Undo and a reason", async () => {
+  const fetched = open(
+    [
+      { body: detail() },
+      { body: detail({ status: "resolved", bucket: null }) },
+    ],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/42/reason": { body: {} },
+      "POST /api/issues/42/reopen": { body: row() },
+    },
+  );
+  await shown();
+  fireEvent.click(button(/^Resolve/));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved.");
+  });
+  // Once resolved, the pane offers Reopen and nothing else to do to it.
+  expect(
+    await within(pane()).findByRole("button", { name: "Reopen" }),
+  ).toBeInTheDocument();
+  expect(pane().querySelector(".state")).toHaveTextContent("Resolved");
+  expect(within(pane()).queryByRole("button", { name: /^Mute/ })).toBeNull();
+  expect(within(pane()).queryByRole("button", { name: /Ignore/ })).toBeNull();
+  fireEvent.click(
+    within(toast()).getByRole("button", { name: "Add a reason" }),
+  );
+  fireEvent.input(within(toast()).getByRole("textbox", { name: "Reason" }), {
+    target: { value: "New battery" },
+  });
+  fireEvent.click(within(toast()).getByRole("button", { name: "Keep reason" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Reason kept.");
+  });
+  expect(fetched.to("POST /api/issues/42/reason")[0]?.body).toEqual({
+    reason: "New battery",
+  });
+});
+
+test("a resolved issue can be reopened from its pane", async () => {
+  const fetched = open(detail({ status: "resolved", bucket: null }), {
+    "POST /api/issues/42/reopen": { body: row() },
+  });
+  await shown();
+  fireEvent.click(button("Reopen"));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Reopened.");
+  });
+  expect(posts(fetched)).toEqual(["POST /api/issues/42/reopen"]);
+});
+
+test("an action the hub refuses says the hub's sentence and leaves the issue as it was", async () => {
+  open(detail(), {
+    "POST /api/issues/42/resolve": {
+      status: 409,
+      body: { detail: "The hub is restoring a copy." },
+    },
+  });
+  await shown();
+  fireEvent.click(button(/^Resolve/));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("1 failed: The hub is restoring a copy.");
+  });
+  expect(within(toast()).queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(button(/^Resolve/)).toBeInTheDocument();
+});
+
+test("once the button that was pressed has gone, the focus rests on the one in its place", async () => {
+  open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true }) },
+      { body: detail({ muted: true, status: "resolved", bucket: null }) },
+    ],
+    {
+      "POST /api/issues/42/mute": { body: row({ muted: true }) },
+      "POST /api/issues/42/resolve": {
+        body: row({ muted: true, status: "resolved" }),
+      },
+    },
+  );
+  await shown();
+  const mute = button(/^Mute for a day/);
+  mute.focus();
+  fireEvent.click(mute);
+  // The focus is looked for once the page has painted what came back.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(button("Unmute"));
+  });
+  await idle();
+  // A refusal, or an action whose button stays, leaves the focus where it is.
+  const resolve = button(/^Resolve/);
+  resolve.focus();
+  fireEvent.click(resolve);
+  await idle();
+  expect(document.activeElement).toBe(button("Reopen"));
+});
+
+test("the keys act on the pane's issue when no row holds the focus", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  await shown();
+  await screen.findByRole("link", { name: "Device not responding" });
+  fireEvent.keyDown(document.body, { key: "e" });
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/42/resolve"]);
+  });
+});
+
+test("the assessment says what happened, the likely cause and the next step, then who assessed it", async () => {
+  open(detail({ assessment: VERDICT }));
+  await shown();
+  const assessment = part("Assessment");
+  expect(assessment.querySelector(".iss-h")).toHaveTextContent(
+    "AssessmentAlert",
+  );
+  expect(
+    [...assessment.querySelectorAll("dt")].map((dt) => dt.textContent),
+  ).toEqual(["What happened", "Likely cause", "Next step"]);
+  expect(assessment).toHaveTextContent("The hallway sensor stopped answering.");
+  expect(assessment.querySelector("dd strong")).toHaveTextContent(
+    "Replace the battery.",
+  );
+  expect(assessment.querySelector(".iss-who")).toHaveTextContent(
+    "Assessed by example-model 11 Nov 14:05.",
+  );
+  expect(
+    within(assessment).getByRole("button", { name: "Assess again" }),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  [
+    { ...VERDICT, by: "template" },
+    "Written by Panoptes from a fixed template, since the model was not asked. 11 Nov 14:05.",
+  ],
+  [
+    { ...VERDICT, by: "rule", note: "Health checks always alert." },
+    "Decided by a rule. Health checks always alert.",
+  ],
+  [{ ...VERDICT, by: "owner" }, "Decided by your pin. 11 Nov 14:05."],
+  [
+    { ...VERDICT, by: "fallback", note: null },
+    "The assessment failed, so this was put in the digest.",
+  ],
+  [
+    { ...VERDICT, note: "The model was asked twice." },
+    "Assessed by example-model 11 Nov 14:05.The model was asked twice.",
+  ],
+  [{ ...VERDICT, model: null, at_ms: null }, "Assessed by the model."],
+])("who decided it is said in the page's own words", async (verdict, words) => {
+  open(detail({ assessment: verdict }));
+  await shown();
+  expect(part("Assessment").querySelector(".iss-who")).toHaveTextContent(words);
+});
+
+test("a verdict with no next step shows none, and a digest or noise verdict is named as the severities are", async () => {
+  open(
+    detail({
+      severity: "ignore",
+      assessment: { ...VERDICT, next_step: "   ", cause: "" },
+    }),
+  );
+  await shown();
+  const assessment = part("Assessment");
+  expect(
+    [...assessment.querySelectorAll("dt")].map((dt) => dt.textContent),
+  ).toEqual(["What happened"]);
+  expect(assessment.querySelector(".iss-h")).toHaveTextContent(
+    "AssessmentNoise",
+  );
+});
+
+test("an issue that changed since its assessment says so", async () => {
+  open(detail({ severity: null, assessment: VERDICT }));
+  await shown();
+  expect(part("Assessment")).toHaveTextContent(
+    "It changed since this assessment, which the next run will make again.",
+  );
+});
+
+test("an issue not assessed yet says so and leads to the model's settings", async () => {
+  open(detail({ severity: null }));
+  await shown();
+  const assessment = part("Assessment");
+  expect(assessment).toHaveTextContent(
+    "Not assessed yet. It is assessed when a run uses the model. See Model providers.",
+  );
+  expect(
+    within(assessment).getByRole("link", { name: "Model providers" }),
+  ).toHaveAttribute("href", "/settings/model");
+  expect(
+    within(assessment).getByRole("button", { name: "Assess now" }),
+  ).toBeInTheDocument();
+});
+
+test("an unassessed issue of a host still learning says why and what comes next", async () => {
+  const until = Date.now() + 3 * H;
+  open(detail({ severity: null, source_learning_until_ms: until }));
+  await shown();
+  const assessment = part("Assessment");
+  expect(assessment).toHaveTextContent(
+    `Not assessed yet. nas is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. What learning does`,
+  );
+  expect(
+    within(assessment).getByRole("link", { name: "What learning does" }),
+  ).toHaveAttribute("href", "/learning");
+});
+
+test("Assess now asks the hub, says it is assessing and shows what comes back", async () => {
+  let answer: (reply: unknown) => void = () => {};
+  const fetched = open(detail({ severity: null }), {
+    "POST /api/issues/42/assess": {
+      after: new Promise((resolve) => {
+        answer = resolve;
+      }),
+      body: detail({ assessment: VERDICT }),
+    },
+  });
+  await shown();
+  fireEvent.click(button("Assess now"));
+  expect(
+    await within(pane()).findByRole("button", { name: "Assessing…" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  answer(null);
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Assessed.");
+  });
+  expect(part("Assessment")).toHaveTextContent(
+    "The hallway sensor stopped answering.",
+  );
+  expect(posts(fetched)).toEqual(["POST /api/issues/42/assess"]);
+});
+
+test("an assessment the hub refuses shows its sentence beside the button and keeps what was there", async () => {
+  open(detail({ assessment: VERDICT }), {
+    "POST /api/issues/42/assess": {
+      status: 409,
+      body: { detail: "The month's cap is spent." },
+    },
+  });
+  await shown();
+  fireEvent.click(button("Assess again"));
+  expect(
+    await within(part("Assessment")).findByRole("alert"),
+  ).toHaveTextContent("The month's cap is spent.");
+  expect(part("Assessment")).toHaveTextContent(
+    "The hallway sensor stopped answering.",
+  );
+});
+
+const MODEL_OFF = {
+  state: "off",
+  reason: "no_key",
+  sentence: "The model is off: no API key is stored.",
+  preset: null,
+  model: null,
+  priced: true,
+  last_error: null,
+};
+
+test("without the model the button is disabled and says why, and under a dry run that nothing is sent", async () => {
+  const fetched = open(detail({ severity: null, model: MODEL_OFF }), {
+    "GET /api/issues/43": {
+      body: detail({
+        id: 43,
+        severity: null,
+        model: { ...MODEL_OFF, state: "dry_run", reason: "dry_run" },
+      }),
+    },
+  });
+  await shown();
+  const assess = button("Assess now");
+  expect(assess).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(assess);
+  expect(part("Assessment")).toHaveTextContent(
+    "The model is off: no API key is stored. Model providers",
+  );
+  window.history.replaceState(null, "", "/issues/43?tab=needs");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await waitFor(() => {
+    expect(part("Assessment")).toHaveTextContent(
+      "Dry run is on, so Assess now sends nothing to the model. See Dry run.",
+    );
+  });
+  expect(
+    within(part("Assessment")).getByRole("link", { name: "Dry run" }),
+  ).toHaveAttribute("href", "/settings/dry-run");
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("the suggestion is a button in the page's own words, with the model's reason", async () => {
+  const fetched = open(
+    detail({
+      assessment: {
+        ...VERDICT,
+        action: "mute_week",
+        action_reason: "It has gone on for days.",
+      },
+    }),
+    { "POST /api/issues/42/mute": { body: row({ muted: true }) } },
+  );
+  await shown();
+  const assessment = part("Assessment");
+  expect(assessment).toHaveTextContent("Panoptes suggests");
+  expect(assessment).toHaveTextContent("It has gone on for days.");
+  fireEvent.click(
+    within(assessment).getByRole("button", { name: /^Mute for a week/ }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted for a week.");
+  });
+  expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+    for_minutes: 10080,
+  });
+});
+
+test("a suggestion to ignore asks the Ignore button's own question", async () => {
+  const fetched = open(
+    detail({ assessment: { ...VERDICT, action: "ignore_pattern" } }),
+  );
+  await shown();
+  fireEvent.click(
+    within(part("Assessment")).getByRole("button", {
+      name: /^Ignore this pattern/,
+    }),
+  );
+  expect(
+    await within(pane()).findByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("a fix offers the details for your agent, to copy or to read", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  open(
+    detail({
+      assessment: { ...VERDICT, action: "fix" },
+      agent_details: "Issue: Device not responding\nHost: nas",
+    }),
+  );
+  await shown();
+  const assessment = part("Assessment");
+  expect(assessment).toHaveTextContent(
+    "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.",
+  );
+  expect(
+    within(assessment).getByRole("textbox", { name: "Details for your agent" }),
+  ).toHaveValue("Issue: Device not responding\nHost: nas");
+  fireEvent.click(
+    within(assessment).getByRole("button", {
+      name: "Copy details for your agent",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Copied the details for your agent.");
+  });
+  expect(writeText).toHaveBeenCalledWith(
+    "Issue: Device not responding\nHost: nas",
+  );
+});
+
+test("a fix with no details has nothing to copy", async () => {
+  open(detail({ assessment: { ...VERDICT, action: "fix" } }));
+  await shown();
+  expect(
+    within(pane()).queryByRole("button", {
+      name: "Copy details for your agent",
+    }),
+  ).toBeNull();
+  expect(within(pane()).queryByRole("textbox", { name: /agent/ })).toBeNull();
+});
+
+test("the day is drawn as bars with the usual rate and what happened marked, and the month as cells", async () => {
+  const hour = Date.now() - (Date.now() % H);
+  const fetched = open(
+    detail({
+      alert_sent_ms: Date.now() - 50 * MIN,
+      events: [
+        { at_ms: Date.now() - 50 * MIN, type: "alert_sent", detail: {} },
+        { at_ms: Date.now() - 4 * H, type: "muted", detail: {} },
+      ],
+    }),
+    {
+      "GET /api/issues/hours": {
+        body: {
+          first_hour_ms: hour - 700 * H,
+          hours: 701,
+          issues: [{ id: 42, seen: [700, 699, 698, 650] }],
+        },
+      },
+    },
+  );
+  await shown();
+  const activity = part("Activity, last 24 hours");
+  const bars = within(activity).getByRole("img", {
+    name: /^Seen by the hour over the last 24 hours: 8 in all, 5 in the last hour\./,
+  });
+  expect(bars.getAttribute("aria-label")).toBe(
+    "Seen by the hour over the last 24 hours: 8 in all, 5 in the last hour. Muted. Image changed. Alert sent",
+  );
+  expect(bars.querySelectorAll("rect.b.hot")).toHaveLength(2);
+  expect(bars.querySelector(".usual")).not.toBeNull();
+  expect(activity).toHaveTextContent(
+    "5 in the last hour, against a usual about 2 an hour (the dashed line). Changes, alerts and what you did are marked on the hour they happened.",
+  );
+  const month = await within(activity).findByRole("img", {
+    name: "Last 30 days: seen on 2 of them",
+  });
+  expect(month.querySelectorAll("i")).toHaveLength(30);
+  const read = fetched.calls.find((c) =>
+    c.path.startsWith("/api/issues/hours"),
+  );
+  expect(read?.path).toMatch(/^\/api\/issues\/hours\?ids=42&hours=\d+$/);
+});
+
+test("without a usual rate no line is drawn, and what is not a need stays on the ramp", async () => {
+  open(detail({ baseline_per_hour: null, status: "open", bucket: "live" }));
+  await shown();
+  const activity = part("Activity, last 24 hours");
+  expect(activity.querySelector(".usual")).toBeNull();
+  expect(activity.querySelectorAll("rect.b")).toHaveLength(2);
+  expect(activity.querySelector("rect.hot, rect.red")).toBeNull();
+  expect(activity).toHaveTextContent(
+    "5 in the last hour. No usual rate is known yet.",
+  );
+});
+
+test("the marks are the changes, the alert and what the owner did within the chart's hours, the latest four", () => {
+  const first = new Date(2026, 11, 2, 16, 0).getTime();
+  const issue = {
+    hours: Array.from({ length: 24 }, (_, i) => ({
+      hour_ms: first + i * H,
+      count: 0,
+    })),
+    alert_sent_ms: first + 5 * H,
+    changes: [
+      { at_ms: first - H, kind: "updated", detail: {} },
+      { at_ms: first + H, kind: "created", detail: {} },
+      { at_ms: first + 2 * H + 1, kind: "updated", detail: {} },
+    ],
+    events: [
+      { at_ms: first + 3 * H, type: "escalated", detail: {} },
+      { at_ms: first + 6 * H, type: "resolved", detail: { by: "owner" } },
+      { at_ms: first + 7 * H, type: "resolved", detail: { by: "pass" } },
+      { at_ms: first + 8 * H, type: "pinned", detail: { pin: "digest" } },
+      { at_ms: first + 23 * H + 59 * MIN, type: "unmuted", detail: {} },
+      { at_ms: first + 24 * H, type: "muted", detail: {} },
+    ],
+  } as unknown as IssueDetail;
+  expect(marksOf(issue)).toEqual([
+    { at: 5, words: "Alert sent" },
+    { at: 6, words: "Resolved" },
+    { at: 8, words: "Severity set" },
+    { at: 23, words: "Unmuted" },
+  ]);
+});
+
+test("the lines are the samples kept, each with when and why, redactions marked, and can be copied", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  open(detail());
+  await shown();
+  const lines = part("Lines, redacted on the hub");
+  expect(lines.querySelector(".iss-h")).toHaveTextContent("3 of 41 kept");
+  expect(
+    [...lines.querySelectorAll(".iss-lines > div > p")].map(
+      (p) => p.textContent,
+    ),
+  ).toEqual([
+    "3 Nov 09:12 First seen",
+    "11 Nov 14:02 Recent",
+    "11 Nov 14:02 Most recent",
+  ]);
+  expect(lines.querySelectorAll("pre")[1]).toHaveTextContent(
+    "info: publish to the bridge, token [redacted] sent retrying",
+  );
+  expect(lines.querySelectorAll(".iss-redacted")).toHaveLength(1);
+  expect(
+    within(lines).getByRole("link", {
+      name: "Read around these lines in Logs",
+    }),
+  ).toHaveAttribute("href", expect.stringMatching(/^\/logs\?stream=11&from=/));
+  fireEvent.click(within(lines).getByRole("button", { name: "Copy" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Copied 4 sample lines");
+  });
+  expect(writeText).toHaveBeenCalledWith(
+    "error: publish to 'hallway' failed\ninfo: publish to the bridge, token [redacted] sent\n  retrying\ninfo: retrying",
+  );
+});
+
+test("a page that cannot copy says so, and one line is not plural", async () => {
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  open(detail());
+  await shown();
+  fireEvent.click(
+    within(part("Lines, redacted on the hub")).getByRole("button", {
+      name: "Copy",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "This page cannot copy. Select the text and copy it yourself.",
+    );
+  });
+});
+
+test("an issue with no samples says none were kept and offers nothing to copy", async () => {
+  open(detail({ samples: [] }));
+  await shown();
+  const lines = part("Lines, redacted on the hub");
+  expect(lines).toHaveTextContent("No lines were kept.");
+  expect(within(lines).queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(
+    within(pane()).queryByRole("link", { name: "Surrounding logs" }),
+  ).toBeNull();
+});
+
+test("the history says what happened in the page's words, with the owner's reason and an assistant's note as text", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: new Date(2026, 11, 3, 14, 0).getTime(),
+          type: "acknowledged",
+          detail: { name: "<b>desk</b>" },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 50).getTime(),
+          type: "noted",
+          detail: { name: "", text: "<i>Checked the radio</i>" },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 40).getTime(),
+          type: "resolved",
+          detail: { by: "owner", reason: "<u>New battery</u>" },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 30).getTime(),
+          type: "muted",
+          detail: { until_ms: new Date(2026, 11, 3, 18, 0).getTime() },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 20).getTime(),
+          type: "muted",
+          detail: { until_ms: Number.MAX_SAFE_INTEGER },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 10).getTime(),
+          type: "pinned",
+          detail: { pin: "ignore" },
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 5).getTime(),
+          type: "pinned",
+          detail: {},
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 13, 0).getTime(),
+          type: "alert_sent",
+          detail: {},
+        },
+        {
+          at_ms: new Date(2026, 11, 3, 12, 0).getTime(),
+          type: "resolved",
+          detail: {},
+        },
+      ],
+    }),
+  );
+  await shown();
+  expect(
+    within(part("History"))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual([
+    "14:00Acknowledged through <b>desk</b>",
+    "13:50Noted through an assistant<i>Checked the radio</i>",
+    "13:40Marked resolved<u>New battery</u>",
+    "13:30Muted until 18:00",
+    "13:20Muted until you unmute",
+    "13:10Pinned to Noise",
+    "13:05Unpinned",
+    "13:00Alert sent",
+    "12:00Resolved",
+  ]);
+  expect(part("History").querySelector("b, i, u")).toBeNull();
+});
+
+test("an issue nothing has happened to says so", async () => {
+  open(detail({ events: [] }));
+  await shown();
+  expect(part("History")).toHaveTextContent(
+    "Nothing has happened to this issue yet.",
+  );
+});
+
+test("the details name the host and the service, and say every figure", async () => {
+  open(detail());
+  await shown();
+  const details = part("Details");
+  expect(within(details).getByRole("link", { name: "nas" })).toHaveAttribute(
+    "href",
+    "/hosts/1",
+  );
+  expect(within(details).getByRole("link", { name: "app" })).toHaveAttribute(
+    "href",
+    "/logs?stream=11",
+  );
+  const said = [...details.querySelectorAll("dt")].map((dt, at) => [
+    dt.textContent,
+    details.querySelectorAll("dd")[at]?.textContent,
+  ]);
+  expect(said.slice(0, 11)).toEqual([
+    ["Host", "nas"],
+    ["Service", "app"],
+    ["Status", "Worse"],
+    ["Kind", "Log pattern"],
+    ["Level", "Error"],
+    ["Occurrences", "41"],
+    ["Usual rate", "about 2 an hour"],
+    ["First logged", "3 Nov 09:12"],
+    ["Last logged", "11 Nov 14:02"],
+    ["First seen", "3 Nov 09:12"],
+    ["Last seen", clock(Date.now() - 3 * MIN)],
+  ]);
+});
+
+test("the two severity choices say what each applies to, and each asks the hub and says so", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },
+    "POST /api/streams/11/pin": { body: {} },
+  });
+  await shown();
+  const own = within(pane()).getByLabelText("Severity for this issue");
+  const stream = within(pane()).getByLabelText(
+    "Severity for everything on app",
+  );
+  expect(
+    within(own)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["As assessed", "Always alert", "Digest only", "Noise"]);
+  expect(stream).toHaveAccessibleDescription(
+    "The issue's own choice wins over the service's.",
+  );
+  fireEvent.change(own, { target: { value: "alert" } });
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Pinned to Always alert.");
+  });
+  expect(fetched.to("POST /api/issues/42/pin")[0]?.body).toEqual({
+    pin: "alert",
+  });
+  await idle();
+  fireEvent.change(stream, { target: { value: "ignore" } });
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Pinned to Noise.");
+  });
+  expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
+    pin: "ignore",
+  });
+  await idle();
+  fireEvent.change(own, { target: { value: "" } });
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Pin removed.");
+  });
+  expect(fetched.to("POST /api/issues/42/pin")[1]?.body).toEqual({ pin: null });
+});
+
+test("a stream's severity set from a suggestion says so, and one the model suggests is marked", async () => {
+  open(
+    detail({
+      stream_pin: "digest",
+      stream_pin_origin: "suggestion",
+      assessment: { ...VERDICT, action: "pin_digest" },
+    }),
+  );
+  await shown();
+  expect(
+    within(pane()).getByLabelText("Severity for everything on app"),
+  ).toHaveAccessibleDescription(
+    "The issue's own choice wins over the service's. Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.",
+  );
+  expect(
+    within(pane()).getByLabelText("Severity for this issue"),
+  ).toHaveAccessibleDescription("Panoptes suggests a choice here.");
+});
+
+test("a severity the hub refuses says why, and a choice made while another is sent is not taken", async () => {
+  let answer: (reply: unknown) => void = () => {};
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": {
+      after: new Promise((resolve) => {
+        answer = resolve;
+      }),
+      status: 422,
+      body: { detail: "A hard rule cannot be set to Noise." },
+    },
+  });
+  await shown();
+  const own = within(pane()).getByLabelText<HTMLSelectElement>(
+    "Severity for this issue",
+  );
+  fireEvent.change(own, { target: { value: "ignore" } });
+  await waitFor(() => {
+    expect(own).toHaveAttribute("aria-disabled", "true");
+  });
+  // Left enabled so that it keeps the focus; the second choice goes back.
+  fireEvent.change(own, { target: { value: "digest" } });
+  expect(own.value).toBe("");
+  expect(button(/^Resolve/)).toHaveAttribute("aria-disabled", "true");
+  answer(null);
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("A hard rule cannot be set to Noise.");
+  });
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+});
+
+const OTHERS = [1, 2, 3, 4, 5, 6].map((n) =>
+  row({
+    id: 100 + n,
+    title: `other pattern ${String(n)}`,
+    summary: n === 1 ? null : `Another sensor, number ${String(n)}`,
+    topic: "Sensors offline",
+    status: "open",
+    bucket: "live",
+    source: { id: n === 1 ? 1 : 2, name: n === 1 ? "nas" : "attic" },
+    stream: { id: 30 + n, name: `svc-${String(n)}` },
+    count: n,
+  }),
+);
+
+test("an issue with a topic lists the others that share it, five of them, and leads to the rest", async () => {
+  open(
+    detail({ topic: "Sensors offline", related: 6, related_issues: OTHERS }),
+  );
+  await shown("Sensors offline");
+  const related = part("Related issues");
+  expect(related.querySelector(".iss-h")).toHaveTextContent(
+    "Related issuesSensors offline",
+  );
+  const links = within(related).getAllByRole("link");
+  expect(links.map((a) => a.textContent)).toEqual([
+    "other pattern 1",
+    "Another sensor, number 2",
+    "Another sensor, number 3",
+    "Another sensor, number 4",
+    "Another sensor, number 5",
+    "Show all 6",
+  ]);
+  expect(links[1]).toHaveAttribute("href", "/issues/102?tab=needs");
+  expect(links[5]).toHaveAttribute("href", "/issues?topic=Sensors+offline");
+  expect(related.querySelector("li")).toHaveTextContent(
+    "other pattern 1Ongoing svc-1 on nas",
+  );
+  expect(within(related).queryByRole("group")).toBeNull();
+  // Where the list does not hold the problem, its patterns are the related
+  // issues on its own host.
+  expect(
+    within(part("Patterns in this problem"))
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(["Device not responding", "other pattern 1"]);
+});
+
+test("a resolved issue offers to resolve its related ones too, and does only when asked", async () => {
+  const two = OTHERS.slice(0, 2);
+  const fetched = open(
+    detail({
+      status: "resolved",
+      bucket: null,
+      topic: "Sensors offline",
+      related: 2,
+      related_issues: two,
+    }),
+    {
+      "POST /api/issues/101/resolve": {
+        body: { ...two[0], status: "resolved" },
+      },
+      "POST /api/issues/102/resolve": {
+        body: { ...two[1], status: "resolved" },
+      },
+    },
+  );
+  await shown("Sensors offline");
+  const offer = within(part("Related issues")).getByRole("group", {
+    name: "Related issues still open",
+  });
+  expect(offer).toHaveTextContent("2 related issues are still open.");
+  expect(
+    within(offer).getByRole("link", { name: "Show them" }),
+  ).toHaveAttribute("href", "/issues?topic=Sensors+offline");
+  expect(posts(fetched)).toEqual([]);
+  fireEvent.click(
+    within(offer).getByRole("button", { name: "Resolve them too" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 2.");
+  });
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/101/resolve",
+    "POST /api/issues/102/resolve",
+  ]);
+});
+
+test("an issue with no topic has no related issues and no patterns", async () => {
+  open(detail());
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Related issues" }),
+  ).toBeNull();
+  expect(
+    within(pane()).queryByRole("region", { name: "Patterns in this problem" }),
+  ).toBeNull();
+});
+
+const BACKUP = row({
+  id: 43,
+  title: "backup failed",
+  topic: "The nightly backup failed",
+  status: "new",
+  stream: { id: 12, name: "backup" },
+  first_seen_ms: new Date(2026, 11, 3, 14, 52).getTime(),
+  last_day: Array.from({ length: 24 }, (_, i) => (i > 21 ? 3 : 0)),
+});
+
+function story(): Body {
+  const first = row({
+    story: { id: 5, shown: 2, title: "The sensor and its backup" },
+  });
+  return {
+    id: 5,
+    title: "The sensor went and the backup failed",
+    hub_title: "2 issues began together on nas",
+    cause: "The backup waits for the sensor.",
+    began_ms: new Date(2026, 11, 3, 14, 50).getTime(),
+    group: "needs",
+    hosts: ["nas"],
+    rule: {
+      together: 2,
+      together_ids: [42, 43],
+      within_ms: 2 * MIN,
+      began_ms: new Date(2026, 11, 3, 14, 50).getTime(),
+      hosts: ["nas"],
+      named: null,
+      late: [],
+    },
+    resolved_ms: null,
+    members: [
+      { issue_id: 42, shown: true, issue: first },
+      { issue_id: 43, shown: true, issue: BACKUP },
+      { issue_id: 44, shown: false, issue: row({ id: 44, bucket: "aside" }) },
+    ],
+  };
+}
+
+test("an issue that began with others says so, with the story's words and each of them", async () => {
+  const fetched = open(
+    detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),
+    {
+      "GET /api/stories/5": { body: story() },
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/43/resolve": {
+        body: { ...BACKUP, status: "resolved" },
+      },
+    },
+  );
+  await shown();
+  const together = await within(pane()).findByRole("region", {
+    name: "Began together",
+  });
+  expect(together).toHaveTextContent(
+    "The sensor went and the backup failed. These two began within 2 minutes of each other today at 14:50, on nas. The backup waits for the sensor.",
+  );
+  const members = within(together).getAllByRole("link");
+  expect(members.map((a) => a.textContent)).toEqual([
+    "Device not respondingapp on nas, since 3 Nov 09:12",
+    "The nightly backup failedbackup on nas, since 14:52",
+  ]);
+  expect(members[0]).toHaveAttribute("aria-current", "true");
+  expect(members[1]).toHaveAttribute("href", "/issues/43?tab=needs");
+  expect(
+    within(together).getByRole("img", {
+      name: "The nightly backup failed, last 12 hours",
+    }),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(together).getByRole("button", { name: "Resolve all 2" }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 2.");
+  });
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/42/resolve",
+    "POST /api/issues/43/resolve",
+  ]);
+});
+
+test("an unknown issue says there is none, and Close goes to the list", async () => {
+  open({ status: 404, body: { detail: "No such issue." } });
+  expect(
+    await screen.findByRole("heading", { level: 2, name: "No such issue" }),
+  ).toBeInTheDocument();
+  expect(pane()).toHaveTextContent("There is no issue at this address.");
+  fireEvent.click(button(/^Close/));
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe(
+      "/issues?tab=needs",
+    );
+  });
+});
+
+test("an issue the hub cannot read says so and can be read again", async () => {
+  open([
+    { status: 500, body: { detail: "The database is busy." } },
+    { body: detail() },
+  ]);
+  await screen.findByRole("heading", { level: 2, name: "Issue" });
+  expect(await within(pane()).findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+  fireEvent.click(button("Try again"));
+  await shown();
+});
+
+test("hostile text from the hub is shown as text", async () => {
+  open(
+    detail({
+      title: "<img src=x onerror=alert(1)>",
+      topic: "<b>bold</b>",
+      source: { id: 1, name: "<u>nas</u>" },
+      stream: { id: 11, name: "<s>app</s>" },
+      samples: [{ at_ms: NEWEST, slot: "recent", text: "<script>x</script>" }],
+      assessment: {
+        ...VERDICT,
+        summary: "<i>summary</i>",
+        cause: "<em>cause</em>",
+        next_step: "<a href=x>next</a>",
+        action: "mute_day",
+        action_reason: "<b>why</b>",
+      },
+    }),
+  );
+  const here = await shown("<b>bold</b>");
+  expect(here).toHaveTextContent("<s>app</s> on <u>nas</u>");
+  expect(here).toHaveTextContent("<i>summary</i>");
+  expect(here).toHaveTextContent("<script>x</script>");
+  expect(here).toHaveTextContent("Updated from 2026.1.2 to <b>2026.2.0</b>");
+  expect(
+    here.querySelector("img, script, u, s, em, dd i, .iss-assess a, p b, h2 b"),
+  ).toBeNull();
+});
+
+test("the pane carries no class of the pages before it", async () => {
+  open(detail({ assessment: VERDICT }));
+  const here = await shown();
+  const old =
+    /^(il|it|lrow|lopen|review)-|^(btn|select|select-box|input|menu|confirm|panel|surface|page-head|pill|fact|code|facts|history|changes|related|assess|field|hint|error)$/;
+  const carried = [...here.querySelectorAll("[class]")].flatMap((el) =>
+    [...el.classList].filter((name) => old.test(name)),
+  );
+  expect(carried).toEqual([]);
+});
