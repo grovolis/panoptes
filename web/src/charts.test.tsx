@@ -135,6 +135,40 @@ test("a cell with a link is a link named by its tooltip, in a named group, and o
   expect(window.location.pathname).toBe("/issues/44");
 });
 
+test("one stop strip is a single stop for Tab, at its latest link, and the arrows move between its links", () => {
+  const cells: StripCell[] = [
+    { level: 2, tip: "09:00. Disk nearly full", href: "/issues?stream=1" },
+    {},
+    { level: 1, tip: "11:00. Slow query", href: "/issues?stream=1" },
+    { level: 3, tip: "12:00. Disk nearly full", href: "/issues?stream=1" },
+  ];
+  render(<Strip oneStop label="Trouble on postgres" cells={cells} />);
+  const links = screen.getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("tabindex"))).toEqual([
+    "-1",
+    "-1",
+    "0",
+  ]);
+  links[2]?.focus();
+  fireEvent.keyDown(links[2] as HTMLElement, { key: "ArrowLeft" });
+  expect(links[1]).toHaveFocus();
+  fireEvent.keyDown(links[1] as HTMLElement, { key: "Home" });
+  expect(links[0]).toHaveFocus();
+  // At an end the arrow stays where it is.
+  fireEvent.keyDown(links[0] as HTMLElement, { key: "ArrowLeft" });
+  expect(links[0]).toHaveFocus();
+  fireEvent.keyDown(links[0] as HTMLElement, { key: "ArrowRight" });
+  expect(links[1]).toHaveFocus();
+  fireEvent.keyDown(links[1] as HTMLElement, { key: "End" });
+  expect(links[2]).toHaveFocus();
+  // Any other strip leaves every link in the order of the page.
+  render(<Strip label="Trouble on backup" cells={cells} />);
+  const plain = within(
+    screen.getByRole("group", { name: "Trouble on backup" }),
+  ).getAllByRole("link");
+  expect(plain.every((a) => !a.hasAttribute("tabindex"))).toBe(true);
+});
+
 test("a strip's words are rendered as text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   render(

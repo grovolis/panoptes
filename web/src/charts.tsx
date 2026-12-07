@@ -42,20 +42,43 @@ function cellClass(cell: StripCell): string {
   return names.join(" ");
 }
 
+// The left and right arrows, Home and End move between a strip's links.
+function between(event: KeyboardEvent) {
+  const step = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[
+    event.key
+  ];
+  const at = event.target;
+  if (step === undefined || !(at instanceof HTMLAnchorElement)) return;
+  const links = [
+    ...(at.parentElement?.querySelectorAll<HTMLAnchorElement>("a") ?? []),
+  ];
+  const next =
+    links[Math.max(0, Math.min(links.length - 1, links.indexOf(at) + step))];
+  if (next === undefined) return;
+  event.preventDefault();
+  next.focus();
+}
+
 // Cells over time, oldest first: one an hour, six hours or a day. `label`
 // says in words what the cells show, since a screen reader is given that and
-// not the cells; a cell with a link is a link under its own words.
+// not the cells; a cell with a link is a link under its own words. Where
+// many strips stand in one list, `oneStop` makes each a single stop for Tab,
+// at its latest link, with the arrows to move between its links.
 export function Strip(props: {
   cells: StripCell[];
   label: string;
   thin?: boolean;
+  oneStop?: boolean;
 }) {
   const linked = props.cells.some((cell) => cell.href !== undefined);
+  const oneStop = props.oneStop === true;
+  const latest = props.cells.findLastIndex((cell) => cell.href !== undefined);
   return (
     <div
       class={props.thin === true ? "cellstrip thin" : "cellstrip"}
       role={linked ? "group" : "img"}
       aria-label={props.label}
+      onKeyDown={oneStop ? between : undefined}
     >
       {props.cells.map((cell, at) =>
         cell.href === undefined ? (
@@ -73,6 +96,7 @@ export function Strip(props: {
             class={cellClass(cell)}
             data-tip={cell.tip}
             aria-label={cell.tip ?? props.label}
+            tabIndex={oneStop ? (at === latest ? 0 : -1) : undefined}
           >
             {null}
           </Link>
