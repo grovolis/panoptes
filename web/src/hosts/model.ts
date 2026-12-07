@@ -418,3 +418,12 @@ export function serviceShown(
   if (state.look === "new") return { kind: "ok", word: state.word };
   return { kind: null, word: state.word };
 }
+
+// Plain logging is what most services do, so where room is short its word is
+// left out and only a state worth reading is drawn.
+export function saysNothing(
+  shown: { kind: Kind | null },
+  read = "reading",
+): boolean {
+  return shown.kind === null && read === "reading";
+}
