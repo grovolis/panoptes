@@ -435,7 +435,7 @@ test("Today is the frame's name for the first page, and the digests are part of 
   ).toEqual(["Today"]);
 });
 
-test("a page not yet rebuilt sits in the page box inside the frame's main", async () => {
+test("a page that does not fill the frame sits in the page box inside the frame's main", async () => {
   signedInAt("/nowhere/at/all");
   render(<App />);
   const heading = await screen.findByRole("heading", {

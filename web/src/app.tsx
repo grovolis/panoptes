@@ -619,7 +619,7 @@ function Screens() {
           run={run}
         >
           <RunContext.Provider value={run}>
-            {/* The pages not yet rebuilt expect the old page box around them. */}
+            {/* A page that does not lay out the whole main area sits in the page box. */}
             {page.whole === true ? (
               page.body
             ) : (

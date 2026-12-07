@@ -718,7 +718,7 @@ describe("the sentence's select", () => {
     expect(body).toMatch(/border-bottom:\s*[\d.]+px solid currentcolor;/i);
     const pick = rulesFor(/^\.pick$/).find((r) => /appearance/.test(r.body));
     expect(pick?.body).toMatch(/border:\s*0;/);
-    // Room for the chevron after the value and none before it, as the board draws a pick.
+    // Room for the chevron after the value and none before it.
     expect(pick?.body).toMatch(/padding:\s*0 16px 0 0;/);
   });
 });

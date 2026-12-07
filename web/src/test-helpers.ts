@@ -405,6 +405,14 @@ export const DELETED_CLASSES = [
   `
     .trim()
     .split(/\s+/),
+  // What each page restated of a field, a select or a button, and the old
+  // shared pieces the last screens still carried.
+  "muted",
+  "actions",
+  "chosen",
+  "iss-field",
+  "iss-select",
+  "wiz-choice",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

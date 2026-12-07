@@ -1628,12 +1628,10 @@ function rule(selectors: string): string {
 }
 
 test("the page's styles are its own, in the section kept for them", () => {
-  expect(style.indexOf(OPEN)).toBeGreaterThan(
-    style.indexOf("/* The fresh design."),
-  );
+  expect(style.indexOf(OPEN)).toBeGreaterThan(0);
   expect(own.length).toBeGreaterThan(1_000);
-  // Nothing of the page before it, which the sweep removes.
-  expect(own).not.toMatch(/\.lg-/);
+  // Nothing of the page before it.
+  expect(style).not.toMatch(/\.lg-/);
 });
 
 test("a line keeps to one line until it is opened, and then wraps within its column", () => {

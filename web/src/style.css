@@ -595,15 +595,16 @@ textarea.input {
   }
 }
 
-/* Notices sit on the wash. One that must be read starts with the amber mark,
-   one that reports something done with the done mark, and information has
-   none. */
+/* What the hub refused, in its own words: on the sunk ground, after the amber
+   mark that says it needs the owner. */
 .error {
   padding: 12px 16px;
   border-radius: 7px;
   background: var(--bg-sunk);
   color: var(--ink);
   font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .error::before {
@@ -615,11 +616,6 @@ textarea.input {
   background: var(--amber-ink);
   content: "";
   forced-color-adjust: none;
-}
-
-.error {
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 /* The recovery codes, shown once: a sunk box of them, two abreast. */
@@ -725,8 +721,7 @@ td.title a {
   color: var(--ink);
 }
 
-/* The value, then room for the chevron: 4 px and 12 px, as the board draws a
-   pick. */
+/* The value, then room for the chevron. */
 .pick {
   max-width: 100%;
   margin: 0;
@@ -1833,7 +1828,7 @@ svg.bars .mk-text {
 
 /* Today.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The head: the verdict as the heading, its line of facts, and to the right
    the day with the way to the earlier ones. */
@@ -2567,7 +2562,7 @@ svg.bars .mk-text {
 
 /* Issues.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The split view of Issues: the list scrolls in its own column, which says
    how wide it is so that the table can give up columns as it narrows. */
@@ -3838,7 +3833,7 @@ button.iss-chip[aria-disabled="true"] {
 
 /* Hosts.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The page's head: the hosts' verdict as its heading with the week's drift
    under it, and at the right the period, what the cells show and Add a
@@ -4686,7 +4681,7 @@ button.iss-chip[aria-disabled="true"] {
 
 /* Logs.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The services under their hosts and, beside them, the reader. Each scrolls
    on its own, so that the list stays where it is while lines are read. */
@@ -5415,7 +5410,7 @@ button.iss-chip[aria-disabled="true"] {
 
 /* Tuning.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The page keeps its own spacing inside the frame's page box. */
 .tuning-page {
@@ -6052,7 +6047,7 @@ span.tu-dots {
 
 /* Settings.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* The list of pages at the left and the page beside it. On a phone the list
    is a picker above the page. */
@@ -6294,7 +6289,7 @@ span.tu-dots {
   font-weight: 600;
 }
 
-/* The wash says it here; the mark of the pages before is left out. */
+/* The wash says it here, so the mark is left out. */
 .set .error::before {
   content: none;
 }
@@ -6963,7 +6958,7 @@ label.set-check,
 
 /* Digests, sign-in, setup and connect.
    Styles that only this part of the app uses go between this comment and
-   the next of its kind, so that parts built side by side do not collide. */
+   the next of its kind. */
 
 /* What these screens share: the heading, the sentence under it, links in ink
    and the controls at the design's size. A link is told by its underline or
