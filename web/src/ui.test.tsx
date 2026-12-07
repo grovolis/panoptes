@@ -11,6 +11,7 @@ import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import {
   Button,
+  Held,
   SaveBar,
   Seg,
   Select,
@@ -515,4 +516,31 @@ test("the row fades at the edge where it goes on, draws no scrollbar, and the pa
   );
   // A row in a grid or flex column would otherwise widen the page to fit it.
   expect(css).toMatch(/\.tabs \{[^}]*min-width: 0;/);
+});
+
+test("a held block is still shapes, hidden from a screen reader, which is told only that it is being read", () => {
+  render(<Held words="Reading the rows." count={3} shape="row" />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Reading the rows.");
+  expect(status).toHaveClass("sr");
+  const held = status.parentElement as HTMLElement;
+  expect(held).toHaveAttribute("aria-busy", "true");
+  expect(held).toHaveClass("held", "held-row");
+  const shapes = held.querySelectorAll(".held-shape");
+  expect(shapes).toHaveLength(3);
+  for (const shape of shapes) {
+    expect(shape).toHaveAttribute("aria-hidden", "true");
+    expect(shape).toBeEmptyDOMElement();
+  }
+});
+
+test("held shapes do not move, and a forced palette still draws them", () => {
+  const rules = style.match(/\.held[\w-]*[^{]*\{[^}]*\}/g) ?? [];
+  expect(rules.length).toBeGreaterThan(0);
+  for (const rule of rules) {
+    expect(rule).not.toMatch(/animation|transition/);
+  }
+  expect(style).toMatch(
+    /@media \(forced-colors: active\) \{[^@]*\.held-shape \{[^}]*GrayText/,
+  );
 });

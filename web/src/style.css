@@ -213,6 +213,45 @@ pre,
   flex: none;
 }
 
+/* What a block shows until its first answer lands: still shapes on the
+   lightest of the data ramp, at about the height the block will have, so that
+   nothing under it moves when the answer comes. They never shimmer: motion
+   here follows only what happened. A line is as tall as a line of text with
+   its leading; a row as one of a list. */
+.held {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.held-shape {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--d0);
+}
+
+.held-row {
+  gap: 12px;
+}
+
+.held-row .held-shape {
+  height: 28px;
+}
+
+/* Lines end raggedly, as sentences do; the status words come first. */
+.held-line .held-shape:nth-child(3n + 2) {
+  width: 92%;
+}
+
+.held-line .held-shape:nth-child(3n) {
+  width: 78%;
+}
+
+.held-line .held-shape:last-child:not(:nth-child(2)) {
+  width: 54%;
+}
+
 /* The brand: the mark and the word. */
 .brand {
   display: flex;
@@ -812,6 +851,12 @@ a.btn.quiet:hover {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+
+  /* A held block's shapes are only ground, which a forced palette clears. */
+  .held-shape {
+    forced-color-adjust: none;
+    background: GrayText;
   }
 
   /* Off is told by its ground, which a forced palette flattens. */

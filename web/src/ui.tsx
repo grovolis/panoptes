@@ -283,6 +283,31 @@ export function SaveBar(props: {
 export type Kind =
   "needs" | "serious" | "ongoing" | "quiet" | "aside" | "resolved" | "ok";
 
+// What a block shows until its first answer lands: still shapes at about the
+// height it will have, so that nothing under it moves when the answer comes.
+// A screen reader hears the words once, and the shapes not at all.
+export function Held(props: {
+  words: string;
+  count: number;
+  // Lines of a sentence, or the rows of a list or a table.
+  shape: "line" | "row";
+  class?: string;
+}) {
+  return (
+    <div
+      class={`held held-${props.shape}${props.class === undefined ? "" : ` ${props.class}`}`}
+      aria-busy="true"
+    >
+      <span class="sr" role="status">
+        {props.words}
+      </span>
+      {Array.from({ length: props.count }, (_, at) => (
+        <span key={at} class="held-shape" aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 // The word carries the state; the mark's shape and colour repeat it for the
 // eye, so it is hidden from assistive technology.
 export function State(props: { children: string; kind: Kind }) {
