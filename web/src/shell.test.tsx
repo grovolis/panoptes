@@ -9,7 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import type { RunTiming } from "./run";
 import { Bare, type Section, Shell } from "./shell";
-import style from "./style.css?raw";
+import stylesheet from "./style.css?raw";
 import {
   deletedClassesIn,
   healthy,
@@ -17,6 +17,10 @@ import {
   stubUserAgent,
 } from "./test-helpers";
 import { PageHead } from "./ui";
+
+// The frame's own styles end where the pages' sections begin, each of which
+// has media blocks of its own.
+const style = stylesheet.slice(0, stylesheet.indexOf("\n/* Today."));
 
 afterEach(() => {
   vi.useRealTimers();
