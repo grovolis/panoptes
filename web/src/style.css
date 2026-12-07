@@ -8544,6 +8544,768 @@ svg.bars .mk-text {
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */
 
+/* The services under their hosts and, beside them, the reader. Each scrolls
+   on its own, so that the list stays where it is while lines are read. */
+.logs {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  height: 100vh;
+}
+
+.logs-tree {
+  padding: 20px 12px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+
+.logs-find,
+.logs-search {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rim);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+.logs-find {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.logs-search {
+  width: 220px;
+}
+
+.logs-find::placeholder,
+.logs-search::placeholder {
+  color: var(--ink-3);
+}
+
+.logs-host {
+  padding: 10px 8px 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.logs-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logs-tree li a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.logs-tree li a:hover {
+  background: var(--bg-sunk);
+  text-decoration: none;
+}
+
+.logs-tree li a > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logs-tree .rate {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.logs-tree li a[aria-current="true"] {
+  background: var(--select);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* On the chosen one's ground the third ink is too faint for small text. */
+.logs-tree li a[aria-current="true"] .rate {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.logs-none {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.logs-reader {
+  padding: 24px 28px 48px;
+  overflow: auto;
+}
+
+.logs-picker {
+  margin-bottom: 16px;
+}
+
+.logs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 8px;
+}
+
+.logs-head > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.logs-head h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.logs-lede {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+/* The period on a line of its own, over the view and Follow live, whatever
+   the length of the sentence beside them. */
+.logs-tools {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+
+.logs-tools > :first-child {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+/* The page's buttons are the design's: 32 px, in the small size, and flat. */
+.logs .btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-color: var(--line-2);
+  background: var(--bg-raise);
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.logs .btn:hover {
+  border-color: var(--ink-3);
+  text-decoration: none;
+}
+
+.logs .btn[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.logs .btn[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--bg-sunk);
+  color: var(--ink-3);
+}
+
+.logs-note,
+.logs-status,
+.logs-foot {
+  max-width: 100ch;
+  font-size: 13px;
+}
+
+.logs-note {
+  margin-bottom: 8px;
+  color: var(--ink-3);
+}
+
+.logs-status {
+  margin: 8px 0;
+  color: var(--ink-2);
+}
+
+.logs-foot {
+  margin-top: 14px;
+  color: var(--ink-3);
+}
+
+.logs-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+/* The stream's lines each hour, a bar an hour, coloured by the worst the
+   hour held. The bar's whole column is the target. */
+.logs-hours {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+  height: 64px;
+  margin-top: 14px;
+}
+
+.logs-hours button {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.logs-hours i,
+.logs-legend i {
+  display: block;
+  border-radius: 2px;
+  background: var(--d1);
+  /* Colours that say what an hour held, which a forced palette would erase. */
+  forced-color-adjust: none;
+}
+
+.logs-hours i {
+  width: 100%;
+}
+
+.logs-hours .cap-warning i,
+.logs-legend .cap-warning {
+  background: var(--d3);
+}
+
+.logs-hours .cap-error i,
+.logs-legend .cap-error {
+  background: var(--d5);
+}
+
+.logs-hours .cap-needs i,
+.logs-legend .cap-needs {
+  background: var(--amber);
+}
+
+.logs-hours button:hover i,
+.logs-hours button[aria-pressed="true"] i {
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+
+.logs-hours button[aria-pressed="true"] {
+  background: var(--select);
+}
+
+.logs-axis {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.logs-axis span {
+  grid-column: span 3;
+}
+
+.logs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 8px 0 16px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.logs-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.logs-legend i {
+  width: 12px;
+  height: 12px;
+}
+
+/* What the lines are narrowed to, with the way back. */
+.logs-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  font-size: 13px;
+}
+
+.logs-scope > span {
+  min-width: 0;
+}
+
+.logs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.logs-levels {
+  display: contents;
+}
+
+.logs-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.logs-chip:hover {
+  border-color: var(--ink-3);
+}
+
+.logs-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* A line: a coloured edge, its time, level and text in the mono face, and in
+   the margin what became of it. The text keeps to one line until the line is
+   opened, and then wraps within its own column. */
+.logs-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logline {
+  display: grid;
+  grid-template-columns: 4px minmax(0, 1fr) 280px;
+  align-items: baseline;
+  gap: 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.logline:hover,
+.logline.open {
+  background: var(--bg-sunk);
+}
+
+.logline > i {
+  grid-row: 1 / span 3;
+  align-self: stretch;
+  border-radius: 2px;
+  forced-color-adjust: none;
+}
+
+.logline > button {
+  display: grid;
+  grid-template-columns: 70px 62px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 12px;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  text-align: left;
+  cursor: pointer;
+}
+
+.logline > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.logline time,
+.logline .level,
+.logs-patterns .level {
+  color: var(--ink-3);
+}
+
+.logline .text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.logline.open .text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.logline .made {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way to a line's issue, underlined so that it is not told by colour. */
+.logline .made a,
+.logs-patterns .made a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.logline .made a:hover,
+.logs-patterns .made a:hover {
+  text-decoration-color: currentcolor;
+}
+
+.logs-patterns .made {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.m-known > i,
+.m-known .pattern i {
+  background: var(--d1);
+}
+
+.m-new > i,
+.m-new .pattern i {
+  background: var(--d5);
+}
+
+.m-new .made {
+  color: var(--ink);
+}
+
+.m-issue > i,
+.m-issue .pattern i {
+  background: var(--d3);
+}
+
+.m-issue .made {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* Amber only where the line's issue needs the owner. */
+.m-needs > i,
+.m-needs .pattern i {
+  background: var(--amber);
+}
+
+.m-needs .made {
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+
+.logline.m-ignored time,
+.logline.m-ignored .text,
+.m-ignored .pattern {
+  color: var(--ink-3);
+}
+
+/* A part of a pattern that varies, and what the hub redacted. */
+.logs-tok {
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink-2);
+}
+
+.logs-detail {
+  grid-column: 2 / -1;
+  padding: 4px 0 12px 156px;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.logs-detail p {
+  margin-bottom: 10px;
+  color: var(--ink-2);
+}
+
+.logs-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.logs-what .level {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.logs-what .made {
+  white-space: normal;
+}
+
+.logs-pattern {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.logs-detail .logs-pattern {
+  margin-bottom: 6px;
+}
+
+.logs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The lines folded to their patterns. The table keeps its columns and, where
+   there is no room for them, scrolls within its own box. */
+.logs-scroll {
+  /* Positioned, so that the words for a screen reader in the table's head
+     stay within the box when it scrolls sideways. */
+  position: relative;
+  overflow-x: auto;
+}
+
+.logs-patterns {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.logs-patterns th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.logs-patterns td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.logs-patterns th:first-child,
+.logs-patterns td:first-child {
+  padding-left: 0;
+}
+
+.logs-patterns th:last-child,
+.logs-patterns td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.logs-patterns .pattern {
+  width: 40%;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.logs-patterns .pattern > div {
+  display: flex;
+  gap: 12px;
+}
+
+.logs-patterns .pattern i {
+  flex: none;
+  width: 4px;
+  border-radius: 2px;
+  forced-color-adjust: none;
+}
+
+.logs-patterns .level {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.logs-patterns .lines {
+  text-align: right;
+}
+
+.logs-patterns .lines,
+.logs-patterns .level,
+.logs-patterns .seen {
+  white-space: nowrap;
+}
+
+/* The pattern's share of the lines, as a bar in a track of its own width:
+   a cell's own would give way to its neighbours. */
+.logs-patterns .share span {
+  display: block;
+  width: 72px;
+  height: 6px;
+  border-radius: 4px;
+  background: var(--d0);
+  forced-color-adjust: none;
+}
+
+.logs-patterns .share i {
+  display: block;
+  min-width: 2px;
+  height: 6px;
+  border-radius: 4px;
+  background: var(--d3);
+}
+
+/* With less room a line's margin goes under its text. */
+@media (max-width: 1279px) {
+  .logline {
+    grid-template-columns: 4px minmax(0, 1fr);
+  }
+
+  .logline > .made {
+    grid-column: 2;
+    padding: 0 0 4px 156px;
+    white-space: normal;
+  }
+
+  .logs-patterns .share {
+    display: none;
+  }
+}
+
+/* With no room for the list the services are a select over the reader, and
+   the page scrolls as one. */
+@media (max-width: 1080px) {
+  .logs {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .logs-reader {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 820px) {
+  .logs-reader {
+    padding: 20px 16px 32px;
+  }
+
+  .logs-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .logs-tools {
+    justify-content: start;
+  }
+
+  .logs-tools > :first-child {
+    justify-self: start;
+  }
+
+  .logs .btn {
+    min-height: 40px;
+  }
+
+  .logs-search {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .logs-axis span:nth-child(even) {
+    visibility: hidden;
+  }
+
+  .logline > button {
+    grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .logs-detail {
+    padding-left: 0;
+  }
+
+  /* Its own width, which a least width would not give its columns their
+     shares of. */
+  .logs-patterns {
+    width: max(100%, 680px);
+  }
+}
+
+@media (pointer: coarse) {
+  .logs .btn,
+  .logs-chip,
+  .logs-tree li a,
+  .logs-find,
+  .logs-search {
+    min-height: 44px;
+  }
+
+  /* Smaller, and a phone's browser zooms in on the field. */
+  .logs-find,
+  .logs-search {
+    font-size: 16px;
+  }
+
+  .logline > button {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .logs-tree li a[aria-current="true"],
+  .logs-chip[aria-pressed="true"],
+  .logs .btn[aria-pressed="true"],
+  .logs-hours button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
 /* Tuning.
    Styles that only this part of the app uses go between this comment and
    the next of its kind, so that parts built side by side do not collide. */

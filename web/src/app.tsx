@@ -119,7 +119,13 @@ function Redirect(props: { to: string }) {
   return null;
 }
 
-type Page = { current: Section | null; body: ComponentChildren };
+type Page = {
+  current: Section | null;
+  body: ComponentChildren;
+  // The page lays out the whole of the main area itself, as the logs do with
+  // their list of services beside the reader.
+  whole?: boolean;
+};
 
 function pageFor(
   path: string,
@@ -157,7 +163,7 @@ function pageFor(
     };
   }
   if (match("/logs", path) !== null) {
-    return { current: "logs", body: <Logs /> };
+    return { current: "logs", body: <Logs />, whole: true };
   }
   if (match("/digests", path) !== null) {
     // The digests are earlier days of Today.
@@ -581,7 +587,11 @@ function Screens() {
         >
           <RunContext.Provider value={run}>
             {/* The pages not yet rebuilt expect the old page box around them. */}
-            <div class="page">{page.body}</div>
+            {page.whole === true ? (
+              page.body
+            ) : (
+              <div class="page">{page.body}</div>
+            )}
           </RunContext.Provider>
         </Shell>
       );

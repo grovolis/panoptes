@@ -673,7 +673,7 @@ test("a host's name and the hub's sentences are rendered as text", async () => {
   expect(document.querySelector("img")).toBeNull();
 });
 
-test("the logs picker names a host as docker · media-box", async () => {
+test("the logs list names an agent's host by its own name", async () => {
   stubApi(
     signedInRoutes({
       "GET /api/sources/streams": pickerSources([
@@ -706,13 +706,8 @@ test("the logs picker names a host as docker · media-box", async () => {
   );
   window.history.replaceState(null, "", "/logs");
   render(<App />);
-  const option = await screen.findByRole("option", {
-    name: "web on media-box",
-  });
-  expect(option.closest("optgroup")).toHaveAttribute(
-    "label",
-    "docker · media-box",
-  );
+  const services = await screen.findByRole("list", { name: "media-box" });
+  expect(services).toHaveTextContent(/^web/);
 });
 
 test("add host with a network", async () => {

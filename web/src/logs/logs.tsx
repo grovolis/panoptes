@@ -3,23 +3,25 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { count } from "../format";
 import { typing, useKeysSetting } from "../issues/keys";
+import { useMedia } from "../media";
 import { navigate, useQuery } from "../router";
-import { type PickerSource, StreamOptions, useSources } from "../streams";
-import { ErrorAlert, messageOf, useTitle } from "../ui";
+import { ErrorAlert, messageOf, Seg, useTitle } from "../ui";
+import { HOUR, type Hour, HourBars, hourOf } from "./hours";
 import {
+  Detail,
   type Fold,
   followed,
+  levelWord,
   type Made,
   MadeWords,
-  madeClasses,
+  madeClass,
   type Named,
-  Opened,
   type Pattern,
   PatternText,
   seenWords,
   worth,
 } from "./made";
-import { HOUR, hourOf, Volume, type VolumeHour } from "./volume";
+import { serviceOf, ServicePicker, ServiceTree, useServices } from "./services";
 
 type Range = "15m" | "1h" | "24h";
 type LevelName = "info" | "warning" | "error";
@@ -28,7 +30,7 @@ type View = "lines" | "patterns";
 type Choice = {
   stream: string;
   range: Range;
-  // A window of its own, from a bar of the strip or a link from an issue.
+  // A window of its own, from a bar of the chart or a link from an issue.
   from: number | null;
   to: number | null;
   q: string;
@@ -76,12 +78,13 @@ const RANGES: [Range, string, string, number][] = [
   ["1h", "1 hour", "the last hour", 60 * MIN],
   ["24h", "24 hours", "the last 24 hours", 1440 * MIN],
 ];
+const PERIODS = RANGES.map(([range, words]) => [range, words] as const);
 const DEFAULT_RANGE: Range = "1h";
 // Periods the page offered before, by the one now offered that holds all of
 // it, so that an old link shows no fewer lines: six hours and a day both open
 // the last 24 hours, since an hour would leave most of six hours out.
 const OLD_RANGES: Record<string, Range> = { "6h": "24h", "1d": "24h" };
-const VIEWS: [View, string][] = [
+const VIEWS: readonly (readonly [View, string])[] = [
   ["lines", "Lines"],
   ["patterns", "Patterns"],
 ];
@@ -90,14 +93,6 @@ const LEVEL_CHIPS: [LevelName, string][] = [
   ["warning", "Warning"],
   ["error", "Error"],
 ];
-// The level as a line's own word, with the colour of its chip.
-const LEVEL_WORDS: Record<number, [string, LevelName]> = {
-  10: ["Debug", "info"],
-  20: ["Info", "info"],
-  30: ["Warning", "warning"],
-  40: ["Error", "error"],
-  50: ["Critical", "error"],
-};
 // About a screen and a half of lines: the newest, since a log is read back
 // from now. A bar or a search narrows to older ones.
 const LIMIT = 170;
@@ -109,6 +104,11 @@ const KEEP = 2_000;
 const READ_TIMEOUT_MS = 15_000;
 const MAX_FILTER = 200;
 const TYPING_MS = 300;
+// The widths under which the stylesheet drops the list of services, and
+// under which a line has no room for its level and its margin. The
+// stylesheet has the same figures.
+const NO_LIST = "(max-width: 1080px)";
+const PHONE = "(max-width: 820px)";
 
 function stamp(text: string | null): number | null {
   if (text === null || !/^\d{1,15}$/.test(text)) return null;
@@ -164,6 +164,12 @@ function address(choice: Choice): string {
   if (choice.pattern !== null) query.set("pattern", choice.pattern);
   const search = query.toString();
   return search === "" ? "/logs" : `/logs?${search}`;
+}
+
+// Another service keeps the period and what narrows the lines, and lets go
+// of the hour and the pattern, which were the service's own.
+function serviceAddress(choice: Choice, stream: string): string {
+  return address({ ...choice, stream, from: null, to: null, pattern: null });
 }
 
 function narrowing(choice: Choice, query: URLSearchParams) {
@@ -441,15 +447,15 @@ function useLogs(choice: Choice, hidden: boolean) {
   };
 }
 
-// The stream's stored hours, for the strip; a strip that cannot be read is
+// The stream's stored hours, for the chart; a chart that cannot be read is
 // left out, and the lines are shown without it.
-function useHours(stream: string): VolumeHour[] | null {
-  const [hours, setHours] = useState<VolumeHour[] | null>(null);
+function useHours(stream: string): Hour[] | null {
+  const [hours, setHours] = useState<Hour[] | null>(null);
   useEffect(() => {
     setHours(null);
     if (stream === "") return;
     const controller = new AbortController();
-    read<{ hours: VolumeHour[] }>(`/api/streams/${stream}/hours`, controller)
+    read<{ hours: Hour[] }>(`/api/streams/${stream}/hours`, controller)
       .then((body) => {
         setHours(body.hours);
       })
@@ -488,7 +494,7 @@ function SearchField(props: {
   return (
     <input
       ref={props.field}
-      class="lg-search"
+      class="logs-search"
       type="search"
       placeholder="Search these lines"
       aria-label="Search these lines"
@@ -515,7 +521,7 @@ function Text(props: { text: string }) {
     <>
       {parts.map((part, index) => (
         <span key={index}>
-          {index > 0 && <span class="lg-tok">redacted</span>}
+          {index > 0 && <span class="logs-tok">redacted</span>}
           {part}
         </span>
       ))}
@@ -523,53 +529,73 @@ function Text(props: { text: string }) {
   );
 }
 
+// Each line is a button that opens it in place. What became of it is in its
+// margin, outside the button, since for an issue's line that is a link. A
+// phone has room for the time and the text alone, so there the level and
+// what became of the line are said in the opened line.
 function Lines(props: {
   events: Shown[];
   patterns: Map<string, Pattern>;
   named: Named;
   period: string;
   now: number;
+  phone: boolean;
   onPattern: (fingerprint: string) => void;
 }) {
   const [opened, setOpened] = useState<number | null>(null);
   // Newest first, as a log is read back from now.
   const newest = [...props.events].reverse();
   return (
-    <ol class="lg-lines" aria-label="Lines, newest first">
+    <ol class="logs-lines" aria-label="Lines, newest first">
       {newest.map((event) => {
         const ms = millis(event.ts_ns);
-        const level = event.level === null ? null : LEVEL_WORDS[event.level];
+        const level = levelWord(event.level);
         const open = opened === event.n;
         const pattern =
           event.pattern === undefined
             ? undefined
             : props.patterns.get(event.pattern);
         return (
-          <li key={event.n}>
+          <li
+            key={event.n}
+            class={`logline${madeClass(event.made, props.named)}${open ? " open" : ""}`}
+          >
+            <i aria-hidden="true" />
             <button
               type="button"
-              class={`lg-ln${madeClasses(event.made, props.named)}${open ? " on" : ""}`}
               aria-expanded={open}
               onClick={() => {
                 setOpened(open ? null : event.n);
               }}
             >
               <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
-              <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
-                {level?.[0] ?? ""}
-              </span>
-              <span class="lg-txt">
+              {!props.phone && <span class="level">{level}</span>}
+              <span class="text">
                 <Text text={event.text} />
               </span>
-              <MadeWords made={event.made} named={props.named} />
             </button>
+            {!props.phone && event.made !== undefined && (
+              <span class="made">
+                <MadeWords made={event.made} named={props.named} />
+              </span>
+            )}
             {open && (
-              <Opened
+              <Detail
                 text={event.text}
                 pattern={pattern}
                 made={event.made}
                 period={props.period}
                 now={props.now}
+                what={
+                  props.phone && (level !== "" || event.made !== undefined) ? (
+                    <p class="logs-what">
+                      {level !== "" && <span class="level">{level}</span>}
+                      <span class="made">
+                        <MadeWords made={event.made} named={props.named} />
+                      </span>
+                    </p>
+                  ) : undefined
+                }
                 onPattern={() => {
                   if (event.pattern !== undefined)
                     props.onPattern(event.pattern);
@@ -593,53 +619,54 @@ function Patterns(props: {
 }) {
   const rows = props.patterns.filter((p) => !props.only || worth(p.made));
   const total = Math.max(1, props.fold?.lines ?? 0);
-  if (rows.length === 0) return <p class="lg-foot">No pattern matches.</p>;
+  if (rows.length === 0) return <p class="logs-foot">No pattern matches.</p>;
   return (
-    <div class="lg-pats-box">
-      <table class="lg-pats">
+    <div class="logs-scroll">
+      <table class="logs-patterns">
         <thead>
           <tr>
             <th scope="col">Pattern</th>
             <th scope="col">Level</th>
-            <th scope="col" class="num">
+            <th scope="col" class="lines">
               Lines
             </th>
-            <th scope="col" class="lg-share">
+            <th scope="col" class="share">
               <span class="sr">Share of the lines</span>
             </th>
             <th scope="col">First seen</th>
             <th scope="col">What Panoptes made of it</th>
             <th scope="col">
-              <span class="sr">Lines</span>
+              <span class="sr">Its lines</span>
             </th>
           </tr>
         </thead>
         <tbody>
           {rows.map((pattern) => {
-            const level =
-              pattern.level === null ? null : LEVEL_WORDS[pattern.level];
             const share = Math.max(1, (pattern.lines / total) * 100);
             return (
               <tr
                 key={pattern.fingerprint}
-                class={`lg-prow${madeClasses(pattern.made, props.named)}`}
+                class={madeClass(pattern.made, props.named).trim()}
               >
-                <td class="lg-pat">
-                  <PatternText text={pattern.text} />
+                <td class="pattern">
+                  <div>
+                    <i aria-hidden="true" />
+                    <span>
+                      <PatternText text={pattern.text} />
+                    </span>
+                  </div>
                 </td>
-                <td class="lg-plv">
-                  <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
-                    {level?.[0] ?? ""}
+                <td class="level">{levelWord(pattern.level)}</td>
+                <td class="lines">{count(pattern.lines)}</td>
+                <td class="share">
+                  <span>
+                    <i style={{ width: `${share.toFixed(1)}%` }} />
                   </span>
                 </td>
-                <td class="num">{count(pattern.lines)}</td>
-                <td class="lg-share">
-                  <i style={{ width: `${share.toFixed(1)}%` }} />
-                </td>
-                <td class="lg-seen">
+                <td class="seen">
                   {seenWords(pattern.first_seen_ms, props.now)}
                 </td>
-                <td>
+                <td class="made">
                   <MadeWords made={pattern.made} named={props.named} />
                 </td>
                 <td>
@@ -673,73 +700,50 @@ function linesWord(n: number): string {
   return n === 1 ? "line" : "lines";
 }
 
-function Summary(props: {
-  choice: Choice;
-  matched: number;
-  cut: boolean;
-  shown: boolean;
-  fold: Fold | null;
-}) {
-  const { choice, fold } = props;
+// The sentence under the heading, which folds the lines to their patterns.
+function summary(
+  choice: Choice,
+  matched: number,
+  cut: boolean,
+  fold: Fold | null,
+): string {
   const narrowed = choice.q !== "" || choice.levels.length > 0;
-  if (!props.shown) return null;
-  const lines = fold?.lines ?? props.matched;
-  const head = (
-    <>
-      <b>
-        {props.cut ? "More than " : ""}
-        {count(lines)} {linesWord(lines)}
-      </b>{" "}
-      {rangeWords(choice)}
-      {narrowed ? (lines === 1 ? " that matches" : " that match") : ""}
-    </>
-  );
-  if (fold === null) return <p class="lg-sum">{head}.</p>;
+  const lines = fold?.lines ?? matched;
+  const head = `${cut ? "More than " : ""}${count(lines)} ${linesWord(lines)} ${rangeWords(choice)}${
+    narrowed ? (lines === 1 ? " that matches" : " that match") : ""
+  }`;
+  if (fold === null) return `${head}.`;
   const ignored =
     fold.lines > 0 ? Math.round((fold.ignored / fold.lines) * 100) : 0;
-  return (
-    <p class="lg-sum">
-      {head} {lines === 1 ? "comes" : "come"} down to{" "}
-      <b>
-        {count(fold.patterns)} {fold.patterns === 1 ? "pattern" : "patterns"}
-      </b>
-      .{" "}
-      {fold.in_issue > 0 ? (
-        <>
-          <b>{count(fold.in_issue)}</b> of them{" "}
-          {fold.in_issue === 1 ? "belongs" : "belong"} to an open issue
-        </>
-      ) : (
-        "None belongs to an open issue"
-      )}
-      {fold.lines > 0 && fold.ignored > 0
-        ? `, and your rules ignore ${String(ignored)} % of the lines`
-        : ""}
-      .
-    </p>
-  );
-}
-
-function hostOf(sources: PickerSource[] | null, stream: string) {
-  const source = sources?.find((s) =>
-    s.streams.some((st) => String(st.id) === stream),
-  );
-  const found = source?.streams.find((st) => String(st.id) === stream);
-  return { source, name: found?.name ?? null };
+  const folded = `${head} ${lines === 1 ? "comes" : "come"} down to ${count(fold.patterns)} ${
+    fold.patterns === 1 ? "pattern" : "patterns"
+  }.`;
+  const inIssue =
+    fold.in_issue > 0
+      ? `${count(fold.in_issue)} of them ${fold.in_issue === 1 ? "belongs" : "belong"} to an open issue`
+      : "None belongs to an open issue";
+  const rules =
+    fold.lines > 0 && fold.ignored > 0
+      ? `, and your rules ignore ${String(ignored)} % of the lines`
+      : "";
+  return `${folded} ${inIssue}${rules}.`;
 }
 
 export function Logs() {
   const query = useQuery();
   const choice = choiceOf(query);
-  const sources = useSources();
+  const { listed, reload } = useServices();
   const hidden = useHidden();
   const [keys] = useKeysSetting();
-  const { source, name } = hostOf(sources, choice.stream);
-  const fromHomeAssistant = source?.kind === "home_assistant";
+  const noList = useMedia(NO_LIST);
+  const phone = useMedia(PHONE);
+  const found = serviceOf(listed, choice.stream);
+  const fromHomeAssistant = found?.host.kind === "home_assistant";
   const windowed = choice.from !== null;
   // Home Assistant's journal cannot be followed by time, since many of its
-  // lines carry none; and until the sources are known, neither can be told.
-  const canFollow = sources !== null && !fromHomeAssistant && !windowed;
+  // lines carry none; and until the services are known, neither can be told.
+  const canFollow =
+    listed.kind !== "loading" && !fromHomeAssistant && !windowed;
   const live = choice.live && canFollow;
   const logs = useLogs({ ...choice, live }, hidden);
   const hours = useHours(choice.stream);
@@ -790,19 +794,17 @@ export function Logs() {
     choice.from % HOUR === 0
       ? choice.from
       : null;
-  const noStreams =
-    sources !== null && sources.every((s) => s.streams.length === 0);
+  const none =
+    listed.kind === "listed" &&
+    listed.hosts.every((host) => host.streams.length === 0);
   const title =
-    name === null
-      ? "Logs"
-      : source === undefined
-        ? name
-        : `${name} on ${source.name}`;
-  useTitle(name === null ? "Logs" : `Logs of ${title}`);
+    found === null ? "Logs" : `${found.service.name} on ${found.host.name}`;
+  useTitle(found === null ? "Logs" : `Logs of ${title}`);
   const shownCount = logs.events.length;
   const byPattern = new Map(logs.patterns.map((p) => [p.fingerprint, p]));
   const scoped =
     choice.pattern === null ? undefined : byPattern.get(choice.pattern);
+  const more = logs.matched > shownCount;
 
   function shownWords(): string {
     const narrowed =
@@ -834,264 +836,252 @@ export function Logs() {
   function showPattern(fingerprint: string) {
     choose({ pattern: fingerprint, view: "lines" });
   }
-  const more = logs.matched > shownCount;
 
   return (
-    <div class="logs-page">
-      <header class="lg-head">
-        <div>
-          <h1>{title}</h1>
-          {choice.stream === "" ? (
-            <p class="lg-sum">
-              {noStreams
-                ? "There are no streams to read yet."
-                : "Choose a stream to read its lines."}
-            </p>
-          ) : (
-            <Summary
-              choice={choice}
-              matched={logs.matched}
-              cut={logs.cut}
-              shown={logs.state.kind === "shown"}
-              fold={logs.fold}
-            />
-          )}
-        </div>
-        <div class="lg-controls">
-          <span class="select-box">
-            <select
-              class="select"
-              aria-label="Stream"
-              aria-describedby={fromHomeAssistant ? liveNote : undefined}
-              value={choice.stream}
-              onChange={(event) => {
-                choose({
-                  stream: event.currentTarget.value,
-                  from: null,
-                  to: null,
-                });
-              }}
-            >
-              {choice.stream === "" && (
-                <option value="">Choose a stream</option>
-              )}
-              {/* A stream the list does not hold, or not yet, is still chosen. */}
-              {choice.stream !== "" && name === null && (
-                <option value={choice.stream}>Stream {choice.stream}</option>
-              )}
-              {sources !== null && <StreamOptions sources={sources} on />}
-            </select>
-          </span>
-          <div class="seg" role="group" aria-label="Period">
-            {RANGES.map(([range, words]) => (
-              <button
-                key={range}
-                type="button"
-                aria-pressed={!windowed && choice.range === range}
-                onClick={() => {
-                  choose({ range, from: null, to: null });
-                }}
-              >
-                {words}
-              </button>
-            ))}
-          </div>
-          <div class="seg" role="group" aria-label="View">
-            {VIEWS.map(([view, words]) => (
-              <button
-                key={view}
-                type="button"
-                aria-pressed={choice.view === view}
-                onClick={() => {
-                  if (choice.view !== view) choose({ view });
-                }}
-              >
-                {words}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-      <div class="lg-tools">
-        <SearchField
-          value={choice.q}
-          field={search}
-          keys={keys}
-          onChange={(q) => {
-            choose({ q });
-          }}
+    <div class="logs">
+      {!noList && (
+        <ServiceTree
+          listed={listed}
+          chosen={choice.stream}
+          hrefOf={(id) => serviceAddress(choice, String(id))}
+          onRetry={reload}
         />
-        <div class="lg-chips" role="group" aria-label="Level">
-          {LEVEL_CHIPS.map(([level, words]) => (
-            <button
-              key={level}
-              type="button"
-              class={`lg-chip lv-${level}`}
-              aria-pressed={choice.levels.includes(level)}
-              onClick={() => {
-                toggleLevel(level);
-              }}
-            >
-              {words}
-            </button>
-          ))}
-        </div>
-        <label class="lg-check">
-          <input
-            type="checkbox"
-            checked={choice.only}
-            disabled={choice.stream === ""}
-            onChange={(event) => {
-              choose({ only: event.currentTarget.checked });
-            }}
-          />
-          Only what is new or part of an issue
-        </label>
-        <label class="lg-check live">
-          <input
-            type="checkbox"
-            checked={live}
-            disabled={!canFollow || choice.stream === ""}
-            aria-describedby={
-              fromHomeAssistant || windowed ? liveNote : undefined
+      )}
+      <div class="logs-reader">
+        {noList && (
+          <ServicePicker
+            listed={listed}
+            chosen={choice.stream}
+            describedBy={
+              fromHomeAssistant && choice.stream !== "" ? liveNote : undefined
             }
-            onChange={(event) => {
-              choose({ live: event.currentTarget.checked });
+            onChoose={(stream) => {
+              navigate(serviceAddress(choice, stream));
             }}
+            onRetry={reload}
           />
-          Follow live
-        </label>
-        {fromHomeAssistant && (
-          <p id={liveNote} class="lg-note">
+        )}
+        <header class="logs-head">
+          <div>
+            <h1>{title}</h1>
+            {choice.stream === "" ? (
+              <p class="logs-lede">
+                {none
+                  ? "There are no services to read yet."
+                  : "Choose a service to read its lines."}
+              </p>
+            ) : logs.state.kind === "loading" ? (
+              <p class="logs-lede" role="status">
+                Reading the lines.
+              </p>
+            ) : (
+              logs.state.kind === "shown" && (
+                <p class="logs-lede">
+                  {summary(choice, logs.matched, logs.cut, logs.fold)}
+                </p>
+              )
+            )}
+          </div>
+          {choice.stream !== "" && (
+            <div class="logs-tools">
+              <Seg<Range | "window">
+                label="Period"
+                value={windowed ? "window" : choice.range}
+                options={PERIODS}
+                again
+                onChange={(range) => {
+                  if (range !== "window")
+                    choose({ range, from: null, to: null });
+                }}
+              />
+              <Seg
+                label="View"
+                value={choice.view}
+                options={VIEWS}
+                onChange={(view) => {
+                  choose({ view });
+                }}
+              />
+              <button
+                type="button"
+                class="btn"
+                aria-pressed={live}
+                aria-disabled={canFollow ? undefined : "true"}
+                aria-describedby={
+                  fromHomeAssistant || windowed ? liveNote : undefined
+                }
+                onClick={() => {
+                  if (canFollow) choose({ live: !live });
+                }}
+              >
+                Follow live
+              </button>
+            </div>
+          )}
+        </header>
+        {choice.stream !== "" && fromHomeAssistant && (
+          <p id={liveNote} class="logs-note">
             Home Assistant's logs show their latest 500 entries, and a line
             without a time of its own takes the time of the line before it, so
             they cannot be followed live. Choose the period again to see newer
             entries.
           </p>
         )}
-        {windowed && !fromHomeAssistant && (
-          <p id={liveNote} class="lg-note">
+        {choice.stream !== "" && windowed && !fromHomeAssistant && (
+          <p id={liveNote} class="logs-note">
             Follow live reads on from now, so it waits until the whole period is
             shown again.
           </p>
         )}
-      </div>
-      {choice.stream !== "" && (
-        <section class="lg-well" aria-label="Log lines">
-          {hours !== null && hours.length > 0 && (
-            <Volume
-              hours={hours}
-              chosen={chosenHour}
-              now={now}
-              onChoose={chooseHour}
-            />
-          )}
-          {(windowed || choice.pattern !== null) && (
-            <div class="lg-scope">
-              <span>
-                {choice.from !== null &&
-                  choice.to !== null &&
-                  (chosenHour !== null
-                    ? `Only ${hourOf(chosenHour)} to ${hourOf(chosenHour + HOUR)}. `
-                    : `Only ${timeOf(choice.from)} to ${timeOf(choice.to)}. `)}
-                {choice.pattern !== null && (
-                  <>
-                    Only the pattern{" "}
-                    <span class="lg-mono">
-                      {scoped === undefined ? (
-                        "you chose"
-                      ) : (
-                        <PatternText text={scoped.text} />
-                      )}
-                    </span>
-                  </>
+        {choice.stream !== "" && (
+          <section aria-label="Log lines">
+            {hours !== null && hours.length > 0 && (
+              <HourBars
+                hours={hours}
+                chosen={chosenHour}
+                now={now}
+                onChoose={chooseHour}
+              />
+            )}
+            {(windowed || choice.pattern !== null) && (
+              <div class="logs-scope">
+                <span>
+                  {choice.from !== null &&
+                    choice.to !== null &&
+                    (chosenHour !== null
+                      ? `Only ${hourOf(chosenHour)} to ${hourOf(chosenHour + HOUR)}. `
+                      : `Only ${timeOf(choice.from)} to ${timeOf(choice.to)}. `)}
+                  {choice.pattern !== null && (
+                    <>
+                      Only the pattern{" "}
+                      <span class="logs-pattern">
+                        {scoped === undefined ? (
+                          "you chose"
+                        ) : (
+                          <PatternText text={scoped.text} />
+                        )}
+                      </span>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    choose({ from: null, to: null, pattern: null });
+                  }}
+                >
+                  Show everything again
+                </button>
+              </div>
+            )}
+            <div class="logs-bar">
+              <SearchField
+                value={choice.q}
+                field={search}
+                keys={keys}
+                onChange={(q) => {
+                  choose({ q });
+                }}
+              />
+              <div class="logs-levels" role="group" aria-label="Level">
+                {LEVEL_CHIPS.map(([level, words]) => (
+                  <button
+                    key={level}
+                    type="button"
+                    class="logs-chip"
+                    aria-pressed={choice.levels.includes(level)}
+                    onClick={() => {
+                      toggleLevel(level);
+                    }}
+                  >
+                    {words}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                class="logs-chip"
+                aria-pressed={choice.only}
+                onClick={() => {
+                  choose({ only: !choice.only });
+                }}
+              >
+                Only what is new or part of an issue
+              </button>
+            </div>
+            {live && (
+              <p class="logs-status" role="status">
+                {hidden
+                  ? "Paused while this page is hidden."
+                  : "Following live: new lines are read every 3 s and shown at the top."}
+              </p>
+            )}
+            {logs.state.kind === "failed" && (
+              <div class="logs-failed">
+                <ErrorAlert message={logs.state.message} />
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    void logs.load();
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+            {logs.state.kind === "shown" && (
+              <>
+                {logs.tailError !== null && (
+                  <div class="logs-failed">
+                    <ErrorAlert message={logs.tailError} />
+                  </div>
                 )}
-              </span>
-              <button
-                type="button"
-                class="btn"
-                onClick={() => {
-                  choose({ from: null, to: null, pattern: null });
-                }}
-              >
-                Show everything again
-              </button>
-            </div>
-          )}
-          {live && (
-            <p class="lg-status" role="status">
-              {hidden
-                ? "Paused while this page is hidden."
-                : "Following live: new lines are read every 3 s and shown at the top."}
-            </p>
-          )}
-          {logs.state.kind === "loading" && (
-            <p role="status" class="lg-foot">
-              Reading the lines.
-            </p>
-          )}
-          {logs.state.kind === "failed" && (
-            <div class="lg-failed">
-              <ErrorAlert message={logs.state.message} />
-              <button
-                type="button"
-                class="btn"
-                onClick={() => {
-                  void logs.load();
-                }}
-              >
-                Try again
-              </button>
-            </div>
-          )}
-          {logs.state.kind === "shown" && (
-            <>
-              {logs.tailError !== null && (
-                <div class="lg-failed">
-                  <ErrorAlert message={logs.tailError} />
-                </div>
-              )}
-              {logs.skipped && (
-                <p class="lg-status">
-                  Lines came faster than Panoptes reads them; some were skipped.
-                </p>
-              )}
-              {choice.view === "patterns" ? (
-                <Patterns
-                  patterns={logs.patterns}
-                  fold={logs.fold}
-                  named={logs.named}
-                  only={choice.only}
-                  now={now}
-                  onPattern={showPattern}
-                />
-              ) : (
-                shownCount > 0 && (
-                  <Lines
-                    events={logs.events}
-                    patterns={byPattern}
+                {logs.skipped && (
+                  <p class="logs-status">
+                    Lines came faster than Panoptes reads them; some were
+                    skipped.
+                  </p>
+                )}
+                {choice.view === "patterns" ? (
+                  <Patterns
+                    patterns={logs.patterns}
+                    fold={logs.fold}
                     named={logs.named}
-                    period={rangeWords(choice)}
+                    only={choice.only}
                     now={now}
                     onPattern={showPattern}
                   />
-                )
-              )}
-              {choice.view === "lines" && (
-                <p class="lg-foot">
-                  {`${shownWords()} Read from ${source?.name ?? "the host"} just now and redacted; Panoptes stores none of it.`}
-                </p>
-              )}
-              {logs.rulesCut && (
-                <p class="lg-foot">
-                  Your pattern rules took too long on these lines, so some were
-                  judged without them.
-                </p>
-              )}
-            </>
-          )}
-        </section>
-      )}
+                ) : (
+                  shownCount > 0 && (
+                    <Lines
+                      events={logs.events}
+                      patterns={byPattern}
+                      named={logs.named}
+                      period={rangeWords(choice)}
+                      now={now}
+                      phone={phone}
+                      onPattern={showPattern}
+                    />
+                  )
+                )}
+                {choice.view === "lines" && (
+                  <p class="logs-foot">
+                    {`${shownWords()} Read from ${found?.host.name ?? "the host"} just now and redacted on the hub. Panoptes stores none of it.`}
+                  </p>
+                )}
+                {logs.rulesCut && (
+                  <p class="logs-foot">
+                    Your pattern rules took too long on these lines, so some
+                    were judged without them.
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+        )}
+      </div>
     </div>
   );
 }
