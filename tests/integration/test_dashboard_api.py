@@ -67,6 +67,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "last_run_ms": 0,
         "next_run_ms": 0,
         "learning": [],
+        "things": 1,
     }
     assert body["needs"] == [
         {
