@@ -8989,8 +8989,8 @@ svg.bars .mk-text {
 }
 
 .hs-kind {
-  flex: 1 1 64px;
-  min-width: 64px;
+  flex: 1 1 96px;
+  min-width: 96px;
   overflow: hidden;
   color: var(--ink-3);
   font-size: 13px;
@@ -9000,8 +9000,8 @@ svg.bars .mk-text {
 }
 
 .hs-image {
-  flex: 1 1 64px;
-  min-width: 64px;
+  flex: 1 1 96px;
+  min-width: 96px;
   overflow: hidden;
   color: var(--ink-3);
   font-family: var(--mono);

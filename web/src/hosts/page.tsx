@@ -58,6 +58,7 @@ import {
 import type {
   Change,
   HostReach,
+  Lane,
   ReachBody,
   SourceView,
   StreamView,
@@ -193,7 +194,10 @@ function Watch(props: {
 }) {
   const { trouble, now } = props;
   const body = trouble.body;
-  if (body === null) {
+  const days = spansOf("30d", now);
+  // What was read for a shorter period is still shown while the 30 days are
+  // on their way, and says nothing of them.
+  if (body === null || body.first_hour_ms >= (days[1]?.start ?? 0)) {
     return (
       <p class="hs-note" role="status">
         {trouble.failed
@@ -202,7 +206,7 @@ function Watch(props: {
       </p>
     );
   }
-  const rows = watchList(body, spansOf("30d", now), now);
+  const rows = watchList(body, days, now);
   const [top] = rows;
   // A host as a whole is no service, so its row leaves the count of the rest.
   const untroubled = Math.max(
@@ -271,6 +275,9 @@ function AddPane(props: {
 }) {
   const [kind, setKind] = useState<Adding>("host");
   const body = useRef<HTMLDivElement>(null);
+  // The host already saved as waiting for pairing, once the form is past its
+  // first step.
+  const waiting = useRef<string | null>(null);
   const shown = props.hasHome ? "host" : kind;
   // Beside the list the pane does not take the focus by itself, and the
   // button that opened it is a whole matrix away from its first field.
@@ -281,7 +288,12 @@ function AddPane(props: {
     <Pane
       label="Add a host"
       title="Add a host"
-      onClose={props.onClose}
+      onClose={() => {
+        // Closed part of the way through, the host stays, and the owner is
+        // told where to go on.
+        if (waiting.current === null) props.onClose();
+        else props.onLeftWaiting(waiting.current);
+      }}
       head={
         !props.hasHome && (
           <div class="acts">
@@ -306,6 +318,9 @@ function AddPane(props: {
             networks={props.networks}
             onAdded={props.onAdded}
             onLeftWaiting={props.onLeftWaiting}
+            onWaiting={(name) => {
+              waiting.current = name;
+            }}
           />
         ) : (
           <HomeAssistantForm
@@ -320,8 +335,8 @@ function AddPane(props: {
   );
 }
 
-// The name of the row that opens this address, which is what J, K and a
-// closing pane hand the keyboard to.
+// The name of the row that opens this address, which a closing pane hands
+// the keyboard back to.
 function rowLink(href: string): HTMLElement | null {
   const row = [
     ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
@@ -387,9 +402,21 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     () => new Map((reach.body?.hosts ?? []).map((h) => [h.source_id, h])),
     [reach.body],
   );
+  // No further back than the period shown, since a month of every issue's
+  // hours is a large answer; the panes' last 24 hours are in any of them.
   const trouble = useRead<TroubleBody>(
-    `/api/issues/trouble?hours=${String(hoursBack(monthFrom, now, MOST_TROUBLE_HOURS))}`,
+    `/api/issues/trouble?hours=${String(hoursBack(spans[0]?.start ?? now, now, MOST_TROUBLE_HOURS))}`,
     refresh,
+  );
+  // An hour of lanes is enough: only what each host asks of the owner now is
+  // read from them.
+  const lanes = useRead<{ lanes: Lane[] }>(
+    "/api/sources/lanes?hours=1",
+    refresh,
+  );
+  const laneOf = useMemo(
+    () => new Map((lanes.body?.lanes ?? []).map((l) => [l.source_id, l])),
+    [lanes.body],
   );
   const changes = useRead<{ changes: Change[] }>(
     `/api/changes?since_ms=${String(weekFrom)}`,
@@ -422,25 +449,16 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   );
 
   // What the trouble read says of now: which services and hosts have an
-  // issue that needs the owner, and how many of a host's can wait.
+  // issue that needs the owner.
   const asked = useMemo(() => {
     const streams = new Set<number>();
-    const needs = new Map<number, number>();
-    const canWait = new Map<number, number>();
+    const sources = new Set<number>();
     for (const issue of trouble.body?.issues ?? []) {
-      const into =
-        issue.bucket === "needs"
-          ? needs
-          : issue.bucket === "wait"
-            ? canWait
-            : null;
-      if (into === null) continue;
-      into.set(issue.source.id, (into.get(issue.source.id) ?? 0) + 1);
-      if (issue.bucket === "needs" && issue.stream !== null) {
-        streams.add(issue.stream.id);
-      }
+      if (issue.bucket !== "needs") continue;
+      sources.add(issue.source.id);
+      if (issue.stream !== null) streams.add(issue.stream.id);
     }
-    return { streams, needs, canWait };
+    return { streams, sources };
   }, [trouble.body]);
 
   // The week's updates, for the mark over a cell, by service and by host.
@@ -484,8 +502,11 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         s,
         {
           waiting: isWaiting(s),
-          needs: asked.needs.get(s.id) ?? 0,
-          canWait: asked.canWait.get(s.id) ?? 0,
+          needs:
+            asked.sources.has(s.id) ||
+            (laneOf.get(s.id)?.need ?? null) !== null ||
+            views?.get(s.id)?.state === "attention",
+          canWait: laneOf.get(s.id)?.can_wait ?? 0,
         },
         now,
       ),
@@ -510,7 +531,10 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       const all = streams.map((stream) => ({
         stream,
         state: serviceState(stream, first, updates.today.has(stream.id), now),
-        needs: asked.streams.has(stream.id),
+        needs:
+          asked.streams.has(stream.id) ||
+          stream.state === "attention" ||
+          stream.state === "unread",
       }));
       const changed = all.filter((s) => s.state.look !== "log");
       services += all.length;
@@ -537,7 +561,6 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       : views
           ?.get(chosenHost.id)
           ?.streams.find((s) => String(s.id) === props.stream);
-  const open = adding || chosenHost !== undefined;
 
   function paneHref(host: number, stream?: number): string {
     const service = stream === undefined ? "" : `/services/${String(stream)}`;
@@ -558,8 +581,23 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     window.scrollTo(0, y);
   }
 
-  function choose(href: string) {
+  // A row opened with the keyboard takes the keyboard into its pane, where
+  // Escape hands it back; one opened with the pointer, or passed with J and
+  // K, leaves it in the list.
+  const intoPane = useRef(false);
+  useEffect(() => {
+    if (!intoPane.current) return;
+    const shown = document.querySelector<HTMLElement>(
+      "aside.pane:not(.hs-none)",
+    );
+    if (shown === null) return;
+    intoPane.current = false;
+    shown.focus();
+  });
+
+  function choose(href: string, byKey = false) {
     setAdding(false);
+    intoPane.current = byKey;
     go(href);
   }
 
@@ -765,6 +803,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               ),
               stateOf(chosenHost.id),
               asked.streams.has(chosenStream.id),
+              chosenStream.state,
             ),
             reach: paneReach,
             trouble: {
@@ -833,7 +872,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       : `Trouble over ${periodWords(period)}`;
 
   return (
-    <div class={open ? "page split hs hs-open" : "page split hs"}>
+    <div class="page split hs">
       <div class="list">
         <header class="hs-head">
           <div>

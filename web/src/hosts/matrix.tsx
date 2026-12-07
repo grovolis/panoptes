@@ -39,7 +39,8 @@ type Shared = {
   draw: (source: Source, stream: StreamView | null) => Drawn | null;
   paneHref: (host: number, stream?: number) => string;
   issuesHref: (host: number, stream?: number) => string;
-  onChoose: (href: string) => void;
+  // `byKey` when the keyboard opened the row, which then goes into the pane.
+  onChoose: (href: string, byKey?: boolean) => void;
   onFold: (host: number) => void;
 };
 
@@ -48,7 +49,7 @@ type Shared = {
 function RowLink(props: {
   href: string;
   current: boolean;
-  onChoose: (href: string) => void;
+  onChoose: (href: string, byKey?: boolean) => void;
   children: string;
 }) {
   return (
@@ -70,7 +71,8 @@ function RowLink(props: {
           return;
         }
         event.preventDefault();
-        props.onChoose(props.href);
+        // Enter on a link is a click that no pointer made.
+        props.onChoose(props.href, event.detail === 0);
       }}
     >
       {props.children}
@@ -111,6 +113,7 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
     service.state,
     host.state,
     props.needs.has(stream.id),
+    stream.state,
   );
   const drawn = props.draw(host.source, stream);
   const what = stream.version ?? stream.image;
@@ -154,7 +157,7 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
       </td>
       <td class="hs-strip hs-wide">
         {drawn !== null && (
-          <Strip thin cells={drawn.cells} label={drawn.label} />
+          <Strip thin oneStop cells={drawn.cells} label={drawn.label} />
         )}
       </td>
     </tr>
@@ -220,7 +223,9 @@ function HostRows(props: Shared & { host: HostRow }) {
           />
         </td>
         <td class="hs-strip hs-wide">
-          {drawn !== null && <Strip cells={drawn.cells} label={drawn.label} />}
+          {drawn !== null && (
+            <Strip oneStop cells={drawn.cells} label={drawn.label} />
+          )}
         </td>
       </tr>
       {!host.folded &&

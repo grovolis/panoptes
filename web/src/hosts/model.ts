@@ -242,7 +242,7 @@ export function hostState(
     state: string;
     learning_until_ms: number;
   },
-  found: { waiting: boolean; needs: number; canWait: number },
+  found: { waiting: boolean; needs: boolean; canWait: number },
   now: number,
 ): HostState {
   if (found.waiting) return { kind: "quiet", word: "Waiting for pairing" };
@@ -252,7 +252,7 @@ export function hostState(
   if (source.state === "unreachable") {
     return { kind: "serious", word: "Out of reach" };
   }
-  if (found.needs > 0 || source.state === "attention") {
+  if (found.needs || source.state === "attention") {
     return { kind: "needs", word: "Needs you" };
   }
   if (source.state === "not_read") {
@@ -373,16 +373,20 @@ export function sortServices(rows: Service[], sort: Sort): Service[] {
 
 // How a service's state is shown in the matrix and its pane: a mark and a
 // word, or a quiet word alone for one that just logs. A service of a host
-// out of reach is not read, whatever it was doing; one that needs the owner
-// says so before what else is true of it.
+// out of reach is not read, whatever it was doing; one that is not read
+// though its host is, or that needs the owner, says so before what else is
+// true of it. `read` is the hub's own state of the stream.
 export function serviceShown(
   state: ServiceState,
   host: HostState,
   needs: boolean,
+  read = "reading",
 ): { kind: Kind | null; word: string } {
   if (state.look === "gone") return { kind: "aside", word: state.word };
   if (host.kind === "serious") return { kind: "quiet", word: "Not read" };
-  if (needs) return { kind: "needs", word: "Needs you" };
+  if (read === "unread") return { kind: "needs", word: "Not read" };
+  if (needs || read === "attention")
+    return { kind: "needs", word: "Needs you" };
   if (state.look === "silent") return { kind: "ongoing", word: state.word };
   if (state.look === "new") return { kind: "ok", word: state.word };
   return { kind: null, word: state.word };

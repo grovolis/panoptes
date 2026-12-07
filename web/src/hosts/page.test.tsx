@@ -4,7 +4,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import { KEYS } from "../issues/keys";
 import css from "../style.css?raw";
-import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  deletedClassesIn,
+  selectsOutOfSystem,
+  signedInRoutes,
+  stubApi,
+} from "../test-helpers";
 
 // Thursday 3 December 2026 at 22:47.
 const H = 3_600_000;
@@ -352,6 +357,19 @@ async function openAt(path: string, routes: Routes = {}) {
         },
       },
       "GET /api/issues/trouble": TROUBLE,
+      "GET /api/sources/lanes": {
+        body: {
+          first_hour_ms: HOUR,
+          hours: 1,
+          lanes: [1, 2, 3].map((id) => ({
+            source_id: id,
+            events: [0],
+            marks: [null],
+            need: null,
+            can_wait: id === 2 ? 3 : 0,
+          })),
+        },
+      },
       "GET /api/changes": UPDATES,
       "GET /api/sources/1/changes": CHANGES,
       "GET /api/sources/1/routines": ROUTINES,
@@ -488,7 +506,7 @@ test("the matrix has a row for each network, host and service, with its state an
   expect(
     within(db).getByRole("link", { name: "13 open issues on db-1" }),
   ).toHaveAttribute("href", "/issues?source=1");
-  expect(within(row("web-1")).getByText("Quiet, 1 can wait")).toHaveClass(
+  expect(within(row("web-1")).getByText("Quiet, 3 can wait")).toHaveClass(
     "s-quiet",
   );
   expect(row("files-1")).toHaveTextContent("Docker, on the hub, 0 services");
@@ -627,6 +645,68 @@ test("30 days name the one to watch, with how the others have gone, and show tro
       "Lines are kept by the hour for 7 days, so 30 days show trouble only.",
     ),
   ).toBeInTheDocument();
+});
+
+test("the trouble is asked no further back than the period shown", async () => {
+  const fetched = await openAt("/hosts");
+  await settled();
+  const asked = () =>
+    fetched.to("GET /api/issues/trouble").map((c) => c.path.split("=")[1]);
+  expect(asked()).toEqual(["24"]);
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  await vi.waitFor(() => {
+    expect(asked()).toHaveLength(2);
+  });
+  // From the page's midnight 29 days back to the current hour.
+  expect(Number(asked()[1])).toBeGreaterThan(29 * 24);
+  expect(Number(asked()[1])).toBeLessThanOrEqual(HOURS);
+});
+
+test("the day's trouble says nothing of the 30 days while they are being read", async () => {
+  const day = {
+    body: {
+      ...TROUBLE.body,
+      first_hour_ms: HOUR - 23 * H,
+      hours: 24,
+      issues: [],
+    },
+  };
+  await openAt("/hosts", {
+    "GET /api/issues/trouble": (call) =>
+      call.path.endsWith("=24") ? day : { hang: true },
+  });
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  expect(
+    await screen.findByText("Reading the last 30 days."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Where it hurts" })).toBeNull();
+});
+
+test("a host the hub says needs the owner says so, whatever the trouble read holds", async () => {
+  await openAt("/hosts", {
+    "GET /api/issues/trouble": { body: { ...TROUBLE.body, issues: [] } },
+    "GET /api/sources/lanes": {
+      body: {
+        first_hour_ms: HOUR,
+        hours: 1,
+        lanes: [
+          {
+            source_id: 2,
+            events: [0],
+            marks: [null],
+            need: { reason: "new", title: "disk nearly full", stream: "app" },
+            can_wait: 0,
+          },
+        ],
+      },
+    },
+  });
+  await settled();
+  expect(await within(row("web-1")).findByText("Needs you")).toHaveClass(
+    "s-needs",
+  );
+  expect(within(row("db-1")).getByText("Quiet")).toHaveClass("s-quiet");
 });
 
 test("the lead is left out of the shorter periods, and says so when nothing had trouble", async () => {
@@ -816,6 +896,30 @@ test("J and K move through the rows, and a row opens its pane", async () => {
   ).toHaveFocus();
 });
 
+test("Enter on a row's name takes the keyboard into its pane, and Escape hands it back", async () => {
+  await openAt("/hosts");
+  await settled();
+  const name = within(row("web-1")).getByRole("link", { name: "web-1" });
+  name.focus();
+  // As the browser sends Enter on a link: a click with no pointer behind it.
+  fireEvent.click(name, { detail: 0 });
+  await vi.waitFor(() => {
+    expect(pane()).toHaveAccessibleName("The chosen host");
+    expect(pane()).toHaveFocus();
+  });
+  fireEvent.keyDown(pane(), { key: "Escape" });
+  expect(window.location.pathname).toBe("/hosts");
+  expect(
+    within(row("web-1")).getByRole("link", { name: "web-1" }),
+  ).toHaveFocus();
+  // A pointer's click leaves the keyboard where it was.
+  fireEvent.click(name, { detail: 1 });
+  await vi.waitFor(() => {
+    expect(pane()).toHaveAccessibleName("The chosen host");
+  });
+  expect(pane()).not.toHaveFocus();
+});
+
 test("the keys stay off when the owner turned them off, and an unknown host opens nothing", async () => {
   window.localStorage.setItem(KEYS, "off");
   await openAt("/hosts/99");
@@ -841,7 +945,7 @@ test("a host's pane shows its state, where it is, its reach, its trouble and its
     ),
   ).toBeInTheDocument();
   expect(shown.querySelector("header .state")).toHaveTextContent(
-    "Quiet, 1 can wait",
+    "Quiet, 3 can wait",
   );
   const reach = await within(shown).findByRole("img", {
     name: "web-1: Out of reach for 40 minutes on Tuesday, with maintenance.",
@@ -878,6 +982,7 @@ test("a host's pane shows its state, where it is, its reach, its trouble and its
   expect(
     await within(shown).findByText(/^None yet\. A job that logs on a schedule/),
   ).toBeInTheDocument();
+  expect(deletedClassesIn()).toEqual([]);
   // Escape closes it, and the period stays.
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(window.location.pathname + window.location.search).toBe(
@@ -1192,6 +1297,8 @@ test("a service's pane shows its state, what runs, its lines, its trouble and it
   expect(
     within(shown).getByRole("link", { name: "All 12 in Issues" }),
   ).toHaveAttribute("href", "/issues?stream=1");
+  expect(deletedClassesIn()).toEqual([]);
+  expect(selectsOutOfSystem()).toEqual([]);
 });
 
 test("a service's pane shows its routine and what Panoptes has been told about it", async () => {
@@ -1411,13 +1518,18 @@ test("a page left open reads again when the window comes back", async () => {
   const fetched = await openAt("/hosts");
   await settled();
   const reads = () =>
-    ["sources", "dashboard", "issues/trouble", "changes", "sources/reach"].map(
-      (path) => fetched.to(`GET /api/${path}`).length,
-    );
-  expect(reads()).toEqual([1, 1, 1, 1, 1]);
+    [
+      "sources",
+      "dashboard",
+      "issues/trouble",
+      "changes",
+      "sources/reach",
+      "sources/lanes",
+    ].map((path) => fetched.to(`GET /api/${path}`).length);
+  expect(reads()).toEqual([1, 1, 1, 1, 1, 1]);
   fireEvent.focus(window);
   await vi.waitFor(() => {
-    expect(reads()).toEqual([2, 2, 2, 2, 2]);
+    expect(reads()).toEqual([2, 2, 2, 2, 2, 2]);
   });
   // What was shown stays while it is read again.
   expect(names()).toContain("postgres");

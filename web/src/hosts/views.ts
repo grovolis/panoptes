@@ -114,3 +114,11 @@ export type HoursBody = {
   hours: number;
   streams: { id: number; events: number[] }[];
 };
+
+// What the hub says each host asks of the owner now: the most pressing thing
+// that needs them, and how many of its issues can wait.
+export type Lane = {
+  source_id: number;
+  need: { reason: string; title: string; stream: string | null } | null;
+  can_wait: number;
+};

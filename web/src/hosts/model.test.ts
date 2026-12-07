@@ -235,7 +235,7 @@ describe("a host's reach over the week", () => {
 
 describe("a host's state", () => {
   const healthy = { enabled: true, state: "healthy", learning_until_ms: 0 };
-  const none = { waiting: false, needs: 0, canWait: 0 };
+  const none = { waiting: false, needs: false, canWait: 0 };
 
   test("is quiet when nothing asks for the owner, with what can wait", () => {
     expect(hostState(healthy, none, NOW)).toEqual({
@@ -251,14 +251,14 @@ describe("a host's state", () => {
     expect(
       hostState(
         { ...healthy, state: "unreachable" },
-        { ...none, needs: 2 },
+        { ...none, needs: true },
         NOW,
       ),
     ).toEqual({ kind: "serious", word: "Out of reach" });
   });
 
   test("needs the owner when an issue of its own does", () => {
-    expect(hostState(healthy, { ...none, needs: 1 }, NOW)).toEqual({
+    expect(hostState(healthy, { ...none, needs: true }, NOW)).toEqual({
       kind: "needs",
       word: "Needs you",
     });
@@ -316,6 +316,16 @@ describe("how a service's state is shown", () => {
       kind: "aside",
       word: "Gone",
     });
+  });
+
+  test("a stream the hub says needs the owner, or cannot read, says so", () => {
+    expect(serviceShown(logging, quiet, false, "attention")).toEqual({
+      kind: "needs",
+      word: "Needs you",
+    });
+    expect(
+      serviceShown({ word: "Not read", look: "log" }, quiet, false, "unread"),
+    ).toEqual({ kind: "needs", word: "Not read" });
   });
 
   test("silence is ongoing, and what is new or updated is fine", () => {

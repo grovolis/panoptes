@@ -10,6 +10,7 @@ import { expect, test, vi } from "vitest";
 import { App } from "../app";
 import css from "../style.css?raw";
 import {
+  deletedClassesIn,
   fill,
   press,
   signedInRoutes,
@@ -186,6 +187,7 @@ test("adds a host in two steps, in order, and pins the fingerprint it was shown"
   });
   expect(fetched.to("POST /api/sources/hosts/5/pin")).toHaveLength(0);
 
+  expect(deletedClassesIn()).toEqual([]);
   press("It matches, add");
   expect(await screen.findByText("media-box is added.")).toBeInTheDocument();
   expect(fetched.to("POST /api/sources/hosts/5/pin")[0]?.body).toEqual({
@@ -256,6 +258,32 @@ test("cancelling at the snippet drops it and leaves the host waiting", async () 
     within(row("media-box")).getByText("Waiting for pairing"),
   ).toBeVisible();
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
+});
+
+test("closing the pane at the snippet says that the host waits, as Cancel does", async () => {
+  await openPage([listOf([docker()]), listOf([docker(), waiting()])], {
+    "POST /api/sources/hosts": {
+      status: 201,
+      body: { id: 5, snippet: SNIPPET },
+    },
+  });
+  openAddHost();
+  fill("Host name", "media-box");
+  press("Add host");
+  await screen.findByLabelText("Compose snippet");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(holdsToken()).toBe(false);
+  expect(
+    await screen.findByText(
+      "media-box waits for pairing. Continue pairing from its pane when its agent runs.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
+  // Before anything is saved, closing says nothing.
+  openAddHost();
+  fireEvent.click(within(pane()).getByRole("button", { name: /^Close/ }));
+  expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
+  expect(screen.getAllByText(/waits for pairing/)).toHaveLength(1);
 });
 
 test("Copy puts the snippet on the clipboard", async () => {

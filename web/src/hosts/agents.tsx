@@ -282,8 +282,15 @@ export function AddHostForm(props: {
   // The Hosts page asks for a network; a caller that does not leaves it out.
   network?: boolean;
   networks?: string[];
+  // Told the name of the host that would be left waiting were the form closed
+  // now, and null while there is none.
+  onWaiting?: (name: string | null) => void;
 }) {
   const [step, setStep] = useState<Step>({ at: "name" });
+  const waitingName = step.at === "name" ? null : step.name;
+  useEffect(() => {
+    props.onWaiting?.(waitingName);
+  }, [waitingName]);
   const [name, setName] = useState("");
   const [port, setPort] = useState(AGENT_PORT);
   const [network, setNetwork] = useState("");
