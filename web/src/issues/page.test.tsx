@@ -1502,10 +1502,13 @@ test("while it is read the page says so, and without the totals the rows still s
   open("/issues?tab=ongoing", {
     "GET /api/issues": { status: 500, body: { detail: "No totals." } },
   });
-  expect(await screen.findByText("Reading the issues.")).toHaveAttribute(
-    "role",
-    "status",
-  );
+  // Said to a screen reader; the eye sees the table's rows held.
+  const reading = await screen.findByText("Reading the issues.");
+  expect(reading).toHaveAttribute("role", "status");
+  expect(reading).toHaveClass("sr");
+  expect(
+    reading.closest(".held")?.querySelectorAll(".held-shape"),
+  ).toHaveLength(8);
   await listed("Failed jobs");
   expect(
     screen.getByText("Seen today and carrying on. The digest covers them."),

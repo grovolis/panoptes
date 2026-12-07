@@ -471,6 +471,17 @@ test("opened again, the hosts are drawn from the last answer while they are read
   expect(screen.queryByText("Loading the hosts.")).toBeNull();
 });
 
+test("while the hosts are first read, their rows are held and a screen reader is told", async () => {
+  stubApi(signedInRoutes({ "GET /api/sources": { hang: true } }));
+  window.history.replaceState(null, "", "/hosts");
+  render(<App />);
+  const reading = await screen.findByText("Loading the hosts.");
+  expect(reading).toHaveClass("sr");
+  expect(reading.closest(".held")?.querySelectorAll(".held-shape").length).toBe(
+    6,
+  );
+});
+
 test("the heading says every host is read, and under it how the week has drifted", async () => {
   await openAt("/hosts");
   expect(

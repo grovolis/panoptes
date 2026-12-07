@@ -282,9 +282,11 @@ test("while the checks are read the page says so", () => {
   expect(
     screen.getByRole("heading", { level: 1, name: "Status" }),
   ).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "Reading the hub's checks.",
-  );
+  const reading = screen.getByRole("status");
+  expect(reading).toHaveTextContent("Reading the hub's checks.");
+  // Said to a screen reader; the eye sees the list's rows held.
+  expect(reading).toHaveClass("sr");
+  expect(reading.closest(".held")).toHaveAttribute("aria-busy", "true");
 });
 
 test("opened again, the checks are the last ones at once, with the time they were made", async () => {

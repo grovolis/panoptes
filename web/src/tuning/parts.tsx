@@ -2,16 +2,13 @@ import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { midnight } from "../format";
-import { Button, ErrorAlert } from "../ui";
+import { Button, ErrorAlert, Held } from "../ui";
 
 export type Named = { id: number; name: string };
 
+// A tab's list before its first answer: rows held at about a list's height.
 export function Reading(props: { children: string }) {
-  return (
-    <p class="tu-note" role="status">
-      {props.children}
-    </p>
-  );
+  return <Held words={props.children} count={4} shape="row" class="tu-held" />;
 }
 
 export function Failed(props: { message: string; onRetry: () => void }) {

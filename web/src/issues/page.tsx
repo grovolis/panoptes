@@ -10,7 +10,7 @@ import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
 import { RunContext } from "../tab";
 import { useToast } from "../toast";
-import { messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
+import { Held, messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
 import { Act, Ask, Key, RulesWhere } from "./acts";
 import {
   address,
@@ -1241,9 +1241,12 @@ export function IssuesPage(props: {
         </div>
       )}
       {shown.kind === "loading" && (
-        <p class="iss-empty" role="status">
-          Reading the issues.
-        </p>
+        <Held
+          words="Reading the issues."
+          count={8}
+          shape="row"
+          class="iss-held"
+        />
       )}
       {data !== null && tab === "needs" && down + unread > 0 && (
         <p class="iss-narrow">

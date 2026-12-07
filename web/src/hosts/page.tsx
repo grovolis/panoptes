@@ -6,7 +6,7 @@ import { byNetwork } from "../networks";
 import { useBeside } from "../beside";
 import { Pane } from "../pane";
 import { Link, navigate, useQuery } from "../router";
-import { Button, ErrorAlert, Seg, State, useTitle } from "../ui";
+import { Button, ErrorAlert, Held, Seg, State, useTitle } from "../ui";
 import {
   AddHostForm,
   AGENT_NOT_TOLD,
@@ -952,9 +952,12 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         {sources === null ? (
           <div class="hs-state">
             {found.error === null ? (
-              <p role="status" class="hs-note">
-                Loading the hosts.
-              </p>
+              <Held
+                words="Loading the hosts."
+                count={6}
+                shape="row"
+                class="hs-held"
+              />
             ) : (
               <>
                 <ErrorAlert message={found.error} />

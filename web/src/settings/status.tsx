@@ -5,7 +5,7 @@ import { clock, count, lasting } from "../format";
 import { useHealth } from "../health";
 import { Link } from "../router";
 import { RunContext } from "../tab";
-import { type Kind, State, messageOf } from "../ui";
+import { Held, type Kind, State, messageOf } from "../ui";
 import { PAGES } from "./index";
 import { SettingsHead } from "./layout";
 import { Waiting } from "./parts";
@@ -215,14 +215,23 @@ export function Status() {
     return (
       <>
         <SettingsHead title="Settings" heading="Status" />
-        <Waiting
-          words="Reading the hub's checks."
-          error={shown.kind === "failed" ? shown.message : null}
-          onRetry={() => {
-            setShown({ kind: "reading" });
-            setTries((n) => n + 1);
-          }}
-        />
+        {shown.kind === "reading" ? (
+          <Held
+            words="Reading the hub's checks."
+            count={6}
+            shape="row"
+            class="set-held"
+          />
+        ) : (
+          <Waiting
+            words="Reading the hub's checks."
+            error={shown.message}
+            onRetry={() => {
+              setShown({ kind: "reading" });
+              setTries((n) => n + 1);
+            }}
+          />
+        )}
       </>
     );
   }

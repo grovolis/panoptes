@@ -3210,6 +3210,17 @@ button.iss-chip[aria-disabled="true"] {
   }
 }
 
+/* The table's rows held while the first read is out, each about a row's
+   height. */
+.iss-held {
+  gap: 19px;
+  padding: 10px 10px 0;
+}
+
+.iss-held .held-shape {
+  height: 40px;
+}
+
 .iss-empty {
   padding: 40px 28px;
   color: var(--ink-3);
@@ -4170,6 +4181,16 @@ button.iss-chip[aria-disabled="true"] {
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+/* The hosts' rows held while the list is read. */
+.hs-held {
+  flex: 1;
+  gap: 6px;
+}
+
+.hs-held .held-shape {
+  height: 26px;
 }
 
 .hs-state .hs-note {
@@ -5797,6 +5818,11 @@ button.iss-chip[aria-disabled="true"] {
   margin: 8px 0;
 }
 
+/* A tab's rows held while its first read is out. */
+.tu-held {
+  margin: 8px 0;
+}
+
 .tu-foot {
   display: grid;
   gap: 4px;
@@ -7128,6 +7154,16 @@ label.set-check,
   gap: 4px 16px;
   padding: 10px 0;
   border-top: 1px solid var(--line);
+}
+
+/* The checks held while they are read, each about a check's height. */
+.set-held {
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.set-held .held-shape {
+  height: 26px;
 }
 
 .set-doctor > li:first-child {

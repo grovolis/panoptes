@@ -63,6 +63,15 @@ function startAdding(facts: HTMLElement) {
   fireEvent.click(within(facts).getByRole("button", { name: "Add a fact" }));
 }
 
+test("while the facts are first read, the list's rows are held", async () => {
+  open({ "GET /api/facts": { hang: true } });
+  const facts = await screen.findByRole("region", { name: "Facts" });
+  const reading = within(facts).getByRole("status");
+  expect(reading).toHaveTextContent("Reading the facts.");
+  expect(reading).toHaveClass("sr");
+  expect(facts.querySelector(".held")).toHaveAttribute("aria-busy", "true");
+});
+
 test("opened again, the facts are the last list at once, and a read that fails says it may be out of date", async () => {
   open({ "GET /api/facts": listing([fact()]) });
   expect(rows(await panel())).toHaveLength(1);
