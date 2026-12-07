@@ -495,9 +495,9 @@ test("the page tells the shell how many are open", async () => {
       body: suggestion({ status: "dismissed" }),
     },
   });
-  const nav = await screen.findByRole("navigation", { name: "Main" });
+  const nav = await screen.findByRole("navigation", { name: "Pages" });
   expect(
-    await within(nav).findByRole("link", { name: "Learning 2 suggestions" }),
+    await within(nav).findByRole("link", { name: "Tuning 2 suggestions" }),
   ).toBeInTheDocument();
   fireEvent.click(
     screen.getByRole("button", {
@@ -505,7 +505,7 @@ test("the page tells the shell how many are open", async () => {
     }),
   );
   expect(
-    await within(nav).findByRole("link", { name: "Learning" }),
+    await within(nav).findByRole("link", { name: "Tuning" }),
   ).toBeInTheDocument();
 });
 

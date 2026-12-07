@@ -9,6 +9,7 @@ import {
   dateOf,
   dayAt,
   every,
+  everyWords,
   lasting,
   midnight,
   localInput,
@@ -67,6 +68,16 @@ test("counts group thousands and intervals read as the shell shows them", () => 
   expect(every(45)).toBe("45 s");
   expect(every(90)).toBe("90 s");
   expect(every(7200)).toBe("2 h");
+});
+
+test("an interval in words is in the largest unit that keeps it whole", () => {
+  expect(everyWords(300)).toBe("5 minutes");
+  expect(everyWords(60)).toBe("1 minute");
+  expect(everyWords(3600)).toBe("1 hour");
+  expect(everyWords(7200)).toBe("2 hours");
+  expect(everyWords(45)).toBe("45 seconds");
+  expect(everyWords(90)).toBe("90 seconds");
+  expect(everyWords(1)).toBe("1 second");
 });
 
 test("lasting, rate, times and midnight", () => {

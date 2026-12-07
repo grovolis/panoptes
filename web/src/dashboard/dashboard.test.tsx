@@ -473,7 +473,7 @@ test("each verdict state shows its sentence as the page title", async () => {
 test("the sidebar counts down to the next read the dashboard gave", async () => {
   open(dashboard());
   const count = await screen.findByText(/^Next read in 4:\d\d$/);
-  expect(document.querySelector(".rail")).toContainElement(count);
+  expect(document.querySelector(".sidebar")).toContainElement(count);
 });
 
 test("the Issues count is what needs attention", async () => {
@@ -595,14 +595,14 @@ async function signInAgain() {
 }
 
 function sidebar(): HTMLElement {
-  const found = document.querySelector<HTMLElement>("header.rail");
+  const found = document.querySelector<HTMLElement>("header.sidebar");
   if (found === null) throw new Error("the page has no sidebar");
   return found;
 }
 
 function expectBarForgotten() {
   const bar = sidebar();
-  expect(bar.querySelector(".needs-count")).toBeNull();
+  expect(bar.querySelector(".n.hot")).toBeNull();
   expect(bar).not.toHaveTextContent(/Next read|Reading/);
   expect(document.querySelector(".next-read")).toBeNull();
   expect(document.title).not.toMatch(/^\(3\)/);
@@ -627,7 +627,7 @@ test("signing out forgets the count and the run, so the next session starts with
   });
   await screen.findByText("3 things need you.");
   const bar = sidebar();
-  expect(bar.querySelector(".needs-count")).toHaveTextContent("3");
+  expect(bar.querySelector(".n.hot")).toHaveTextContent("3");
   expect(bar).toHaveTextContent(/Next read in/);
 
   await act(() => {

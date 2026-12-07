@@ -174,8 +174,8 @@ test("each page the app knows opens inside the shell", async () => {
     ["/issues", "Issues"],
     ["/logs", "Logs"],
     ["/digests", "Digests"],
-    ["/ignore-rules", "Ignore rules"],
-    ["/learning", "Learning"],
+    ["/tuning/rules", "Ignore rules"],
+    ["/tuning", "Learning"],
   ] as const) {
     window.history.replaceState(null, "", path);
     stubApi(
@@ -215,16 +215,17 @@ test("unknown paths show No such page inside the shell", async () => {
   expect(
     screen.getByText(/There is no page at this address/).closest(".panel"),
   ).toHaveClass("headless");
-  expect(
-    screen.getByRole("link", { name: "Go to the overview" }),
-  ).toHaveAttribute("href", "/");
+  expect(screen.getByRole("link", { name: "Go to Today" })).toHaveAttribute(
+    "href",
+    "/",
+  );
   expect(deletedClassesIn()).toEqual([]);
   const side = screen.getByRole("banner");
-  expect(within(side).getByRole("link", { name: "Overview" })).toBeVisible();
+  expect(within(side).getByRole("link", { name: "Today" })).toBeVisible();
   expect(
     within(side).queryByRole("link", { current: "page" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(within(side).getByRole("link", { name: "Overview" }));
+  fireEvent.click(within(side).getByRole("link", { name: "Today" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "Overview" }),
   ).toBeInTheDocument();
@@ -240,7 +241,7 @@ test("signed out, every path shows sign-in", async () => {
       await screen.findByRole("heading", { level: 1, name: "Sign in" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("navigation", { name: "Main" }),
+      screen.queryByRole("navigation", { name: "Pages" }),
     ).not.toBeInTheDocument();
     // The address is kept, so that signing in opens the page that was asked for.
     expect(window.location.pathname).toBe(path);
@@ -320,6 +321,68 @@ test("the old sources address opens the Hosts page at its new address", async ()
   );
 });
 
+const TUNING_ROUTES = {
+  "GET /api/ignore-rules": { body: { rules: [] } },
+  "GET /api/learning": { body: { sources: [], patterns: [], total: 0 } },
+};
+
+test.each([
+  ["/learning", "/tuning", "Learning"],
+  ["/ignore-rules", "/tuning/rules", "Ignore rules"],
+] as const)(
+  "the old address %s opens Tuning at %s, in place of its entry in the history",
+  async (old, now, title) => {
+    stubApi(signedInRoutes(TUNING_ROUTES));
+    window.history.replaceState(null, "", old);
+    const before = window.history.length;
+    render(<App />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe(now);
+    expect(window.history.length).toBe(before);
+    expect(screen.getByRole("link", { name: "Tuning" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  },
+);
+
+test("an old address keeps its query and its hash on the way", async () => {
+  stubApi(signedInRoutes(TUNING_ROUTES));
+  window.history.replaceState(null, "", "/ignore-rules?source=3#rule-7");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Ignore rules" });
+  const { pathname, search, hash } = window.location;
+  expect(pathname + search + hash).toBe("/tuning/rules?source=3#rule-7");
+});
+
+test("Today is the frame's name for the first page, and the digests are part of it", async () => {
+  stubApi(signedInRoutes({ "GET /api/digests": { body: { digests: [] } } }));
+  window.history.replaceState(null, "", "/digests");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Digests" });
+  const today = screen.getByRole("link", { name: "Today" });
+  expect(today).toHaveAttribute("href", "/");
+  expect(today).toHaveAttribute("aria-current", "page");
+  expect(
+    screen.getAllByRole("link", { current: "page" }).map((l) => l.textContent),
+  ).toEqual(["Today"]);
+});
+
+test("a page not yet rebuilt sits in the page box inside the frame's main", async () => {
+  signedInAt("/nowhere/at/all");
+  render(<App />);
+  const heading = await screen.findByRole("heading", {
+    level: 1,
+    name: "No such page",
+  });
+  const main = screen.getByRole("main");
+  expect(main).toHaveClass("main");
+  expect(main.firstElementChild).toHaveClass("page");
+  expect(main.firstElementChild).toContainElement(heading);
+});
+
 function attention(needs: number, suggestions = 0) {
   return {
     body: {
@@ -350,24 +413,24 @@ test("opened on a page that reads no needs, the icon, title and Issues count fol
     expect(svgIcon()).toBe("/favicon-attention.svg");
   });
   expect(document.title.startsWith("(2) ")).toBe(true);
-  expect(document.querySelector(".needs-count")).toHaveTextContent("2");
+  expect(document.querySelector(".nav .n.hot")).toHaveTextContent("2");
   // Coming back to the tab reads it again.
   fireEvent.focus(window);
   await waitFor(() => {
     expect(svgIcon()).toBe("/favicon.svg");
   });
   expect(document.title.startsWith("(")).toBe(false);
-  expect(document.querySelector(".needs-count")).toBeNull();
+  expect(document.querySelector(".nav .n.hot")).toBeNull();
 });
 
-test("the attention read's suggestions show beside Learning and leave the Issues count alone", async () => {
+test("the attention read's suggestions show beside Tuning and leave the Issues count alone", async () => {
   window.history.replaceState(null, "", "/settings");
   stubApi(signedInRoutes({ "GET /api/attention": attention(0, 3) }));
   render(<App />);
   expect(
-    await screen.findByRole("link", { name: "Learning 3 suggestions" }),
+    await screen.findByRole("link", { name: "Tuning 3 suggestions" }),
   ).toBeInTheDocument();
-  expect(document.querySelector(".needs-count")).toBeNull();
+  expect(document.querySelector(".nav .n.hot")).toBeNull();
   expect(svgIcon()).toBe("/favicon.svg");
 });
 

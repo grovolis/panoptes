@@ -86,3 +86,61 @@ export const UndoIcon = () => (
     <path d="M2.5 6.5H9.5a3.5 3.5 0 010 7H7" />
   </Icon>
 );
+
+// The frame's six pages, and the glass on its Jump button.
+export const TodayIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="2.6" />
+    <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" />
+  </Icon>
+);
+
+export const IssuesIcon = () => (
+  <Icon>
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h7" />
+  </Icon>
+);
+
+export const HostsIcon = () => (
+  <Icon>
+    <rect x="2" y="2.5" width="12" height="4.5" rx="1.2" />
+    <rect x="2" y="9" width="12" height="4.5" rx="1.2" />
+    <path d="M4.6 4.8h.1M4.6 11.3h.1" />
+  </Icon>
+);
+
+export const LogsIcon = () => (
+  <Icon>
+    <path d="M3 3.5h10M3 6.5h6M3 9.5h10M3 12.5h4" />
+  </Icon>
+);
+
+export const TuningIcon = () => (
+  <Icon>
+    <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
+    <circle cx="10" cy="4.5" r="1.5" />
+    <circle cx="6" cy="11.5" r="1.5" />
+  </Icon>
+);
+
+// A hub: a centre and the ring of what it watches.
+export const SettingsIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="1.9" />
+    <circle
+      cx="8"
+      cy="8"
+      r="5"
+      stroke-width="2.6"
+      stroke-dasharray="2.2 1.73"
+      stroke-linecap="butt"
+    />
+  </Icon>
+);
+
+export const SearchIcon = () => (
+  <Icon>
+    <circle cx="7" cy="7" r="4.2" />
+    <path d="m10.2 10.2 3.3 3.3" />
+  </Icon>
+);

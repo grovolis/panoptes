@@ -11,6 +11,13 @@ import {
   CopyIcon,
   EyeIcon,
   ExternalIcon,
+  HostsIcon,
+  IssuesIcon,
+  LogsIcon,
+  SearchIcon,
+  SettingsIcon,
+  TodayIcon,
+  TuningIcon,
 } from "./icons";
 
 test("icons are 16 px marks in the text colour that are hidden from assistive technology", () => {
@@ -24,6 +31,13 @@ test("icons are 16 px marks in the text colour that are hidden from assistive te
     BellOffIcon,
     BanIcon,
     CopyIcon,
+    TodayIcon,
+    IssuesIcon,
+    HostsIcon,
+    LogsIcon,
+    TuningIcon,
+    SettingsIcon,
+    SearchIcon,
   ]) {
     const { container, unmount } = render(<Icon />);
     const svg = container.querySelector("svg");

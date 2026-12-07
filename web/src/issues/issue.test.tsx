@@ -1850,7 +1850,7 @@ test("the code block, the grid and the pill are set as the design has them", () 
     /\.issue-cols \{[^}]*grid-template-columns: minmax\(0, 1fr\) 300px;/,
   );
   expect(block(".pill")).toContain("background: var(--amber-wash);");
-  expect(block(".pill")).toContain("color: var(--amber);");
+  expect(block(".pill")).toContain("color: var(--amber-ink);");
   expect(block(".pill.done")).toContain("background: var(--sunk);");
   expect(block(".pill.down")).toContain("color: var(--red);");
 });

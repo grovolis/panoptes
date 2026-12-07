@@ -67,7 +67,7 @@ test("digests list shows kinds as words", async () => {
   expect(table).toHaveClass("stack-sm");
   expect(deletedClassesIn()).toEqual([]);
   expect(
-    screen.getByRole("link", { name: "Digests", current: "page" }),
+    screen.getByRole("link", { name: "Today", current: "page" }),
   ).toBeInTheDocument();
 });
 

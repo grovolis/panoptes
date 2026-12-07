@@ -107,11 +107,13 @@ function Unavailable(props: { onRetry: () => void }) {
   );
 }
 
-// The sources page moved from Settings to Hosts; an old link or bookmark
-// replaces its entry in the history rather than adding one to it.
+// A page that moved, as the sources page did from Settings to Hosts: an old
+// link or bookmark replaces its entry in the history rather than adding one
+// to it, and keeps its query and its hash.
 function Redirect(props: { to: string }) {
   useEffect(() => {
-    navigate(props.to, { replace: true });
+    const { search, hash } = window.location;
+    navigate(props.to + search + hash, { replace: true });
   }, [props.to]);
   return null;
 }
@@ -129,7 +131,7 @@ function pageFor(
 ): Page {
   if (match("/", path) !== null) {
     return {
-      current: "overview",
+      current: "today",
       body: (
         <Dashboard
           recoveryCodesLeft={recoveryCodesLeft}
@@ -157,23 +159,32 @@ function pageFor(
     return { current: "logs", body: <Logs /> };
   }
   if (match("/digests", path) !== null) {
-    return { current: "digests", body: <Digests /> };
+    // The digests are earlier days of Today.
+    return { current: "today", body: <Digests /> };
   }
   const digest = match("/digests/:id", path);
   if (digest !== null) {
     return {
-      current: "digests",
+      current: "today",
       body: <Digest key={digest.id} id={digest.id ?? ""} />,
     };
   }
-  if (match("/ignore-rules", path) !== null) {
-    return { current: "rules", body: <IgnoreRules /> };
-  }
-  if (match("/learning", path) !== null) {
+  // Tuning is the Learning page and the ignore rules, each as it was, until
+  // its own step makes them tabs of one page.
+  if (match("/tuning", path) !== null) {
     return {
-      current: "learning",
+      current: "tuning",
       body: <Learning onSuggestions={onSuggestions} />,
     };
+  }
+  if (match("/tuning/rules", path) !== null) {
+    return { current: "tuning", body: <IgnoreRules /> };
+  }
+  if (match("/learning", path) !== null) {
+    return { current: "tuning", body: <Redirect to="/tuning" /> };
+  }
+  if (match("/ignore-rules", path) !== null) {
+    return { current: "tuning", body: <Redirect to="/tuning/rules" /> };
   }
   if (match("/settings", path) !== null) {
     return {
@@ -324,8 +335,7 @@ function pageFor(
         <PageHead title="No such page" />
         <section class="panel surface headless">
           <p class="body muted">
-            There is no page at this address.{" "}
-            <Link href="/">Go to the overview</Link>
+            There is no page at this address. <Link href="/">Go to Today</Link>
           </p>
         </section>
       </>
@@ -568,7 +578,10 @@ function Screens() {
           suggestions={suggestions}
           run={run}
         >
-          <RunContext.Provider value={run}>{page.body}</RunContext.Provider>
+          <RunContext.Provider value={run}>
+            {/* The pages not yet rebuilt expect the old page box around them. */}
+            <div class="page">{page.body}</div>
+          </RunContext.Provider>
         </Shell>
       );
     }

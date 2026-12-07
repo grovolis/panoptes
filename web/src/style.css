@@ -1,78 +1,197 @@
-/* Geist and Geist Mono, served by the hub; both are variable in weight. */
+/* Red Hat Text, Display and Mono, served by the hub; each is variable in
+   weight and comes in two files, so that the wider Latin is fetched only by a
+   page that sets it. */
 @font-face {
-  font-family: "Geist";
+  font-family: "Red Hat Text";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 300 700;
   font-display: swap;
-  src: url("/fonts/geist.woff2") format("woff2");
+  src: url("/fonts/red-hat-text-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Red Hat Text";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 300 700;
   font-display: swap;
-  src: url("/fonts/geist-mono.woff2") format("woff2");
+  src: url("/fonts/red-hat-text-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Graphite: one token set, light by default, dark when the system asks for
-   it. The contrast floors are checked in tokens.test.ts. Amber says that
-   something needs attention and red that a host is out of reach; nothing
-   else uses either. */
+@font-face {
+  font-family: "Red Hat Display";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/red-hat-display-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Red Hat Display";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/red-hat-display-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Red Hat Mono";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/red-hat-mono-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Red Hat Mono";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/red-hat-mono-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* One token set, light by default, dark when the system asks for it; there is
+   no switch. The contrast floors are checked in tokens.test.ts. Colour says
+   what a thing asks of the owner: amber that it needs them, red that it is
+   serious or out of reach, and everything else is ink. */
 :root {
   color-scheme: light dark;
-  /* Surfaces, from the page up. */
-  --page: #f6f6f7;
-  --rail: #f0f1f3;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --sunk: #f0f1f3;
-  --line: #e8e9eb;
-  --line2: #dcdee1;
-  /* A control's border, which needs 3:1 where a line does not. */
-  --edge: #868b94;
-  --ink: #121417;
-  --ink2: #585d66;
-  /* For marks only: it reaches 3:1, not the 4.5:1 text needs. */
-  --ink3: #868b94;
-  --link: #1f5fd1;
-  --focus: #2f6fed;
-  --amber: #8a4b00;
-  /* Dark enough for 3:1 on the page, which a mark needs to be seen. */
-  --amber-mark: #c47a00;
-  --amber-wash: #fdf3e1;
-  --amber-edge: #e9c98b;
-  --red: #b93026;
-  --type-obs: #2d5b8a;
-  --type-obs-wash: #eaf1f8;
-  --type-error: #6b3fa0;
-  --type-error-wash: #f2ecf9;
-  --type-warning: #1d6763;
-  --type-warning-wash: #e5f2f1;
-  /* Info's mark, the third ink's grey: never its words, which are in the
-     second. */
-  --type-info: #868b94;
-  /* The cells' colour as rgb, taken at 0.05, 0.14, 0.30 and 0.58. */
-  --cell: 18, 20, 23;
-  /* Depth, each in two layers: a card, a sign-in card, what pops up. */
-  --sh-1: 0 1px 1px rgba(16, 18, 22, 0.03), 0 1px 3px rgba(16, 18, 22, 0.04);
-  --sh-2:
-    0 1px 2px rgba(16, 18, 22, 0.04), 0 10px 30px -12px rgba(16, 18, 22, 0.12),
-    0 30px 60px -30px rgba(16, 18, 22, 0.1);
-  --sh-pop:
-    0 2px 4px rgba(16, 18, 22, 0.06), 0 16px 40px -8px rgba(16, 18, 22, 0.22);
+  --bg: #ffffff;
+  --bg-side: #f3f4f7;
+  --bg-sunk: #f6f7f9;
+  --bg-raise: #ffffff;
+  --line: #e3e6eb;
+  --line-2: #cfd4dc;
+  --ink: #0f1728;
+  --ink-2: #414b5c;
+  --ink-3: #647084;
+  --amber: #f5a524;
+  --amber-ink: #8a4b00;
+  --amber-wash: #fff3d9;
+  /* Words set on the amber itself, as a count is. */
+  --amber-on: #2b1a00;
+  --red: #c4281c;
+  --red-wash: #fdecea;
+  --green: #17724a;
+  --green-wash: #e6f4ec;
+  /* The data ramp, from nothing to the most. */
+  --d0: #eef1f5;
+  --d1: #d5deeb;
+  --d2: #a9bbd6;
+  --d3: #7089b3;
+  --d4: #3c5688;
+  --d5: #1b2f57;
+  --focus: #2b5fd9;
+  --select: #e4ebfa;
+  --shadow: 0 1px 2px rgba(15, 23, 40, 0.06), 0 8px 24px rgba(15, 23, 40, 0.08);
+  /* The lift of the chosen one of a set: the current page, a pressed choice. */
+  --shadow-low: 0 1px 2px rgba(15, 23, 40, 0.06);
+  /* What dims the page behind the box that jumps. */
+  --veil: rgba(10, 14, 22, 0.35);
 
-  /* The type scale; nothing is set smaller than 13 px. */
+  --sans: "Red Hat Text", system-ui, sans-serif;
+  --display: "Red Hat Display", "Red Hat Text", system-ui, sans-serif;
+  --mono: "Red Hat Mono", ui-monospace, "SF Mono", monospace;
+
+  font: 400 14px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1219;
+    --bg-side: #0a0d13;
+    --bg-sunk: #131924;
+    --bg-raise: #161c28;
+    --line: #222a38;
+    --line-2: #323c4e;
+    --ink: #e9edf3;
+    --ink-2: #b3bdcc;
+    --ink-3: #8a96a9;
+    --amber: #f5a524;
+    --amber-ink: #ffc56e;
+    --amber-wash: #33260b;
+    --amber-on: #2b1a00;
+    --red: #ff6f61;
+    --red-wash: #3a1614;
+    --green: #55c794;
+    --green-wash: #10291e;
+    --d0: #171e2a;
+    --d1: #22304a;
+    --d2: #33496f;
+    --d3: #5271a6;
+    --d4: #86a3d6;
+    --d5: #c3d4f2;
+    --focus: #7aa2ff;
+    --select: #1c2843;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
+    --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --veil: rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Temporary aliases, removed in the sweep. The pages not yet rebuilt are
+   written in the names of the design of 4 December; each name here stands on
+   the new tokens, so that those pages take the new colours and type until
+   their own step rewrites them. Nothing below the line "The fresh design"
+   may use one. */
+:root {
+  --page: var(--bg);
+  --surface: var(--bg-raise);
+  --raised: var(--bg-raise);
+  --sunk: var(--bg-sunk);
+  --line2: var(--line-2);
+  --edge: var(--ink-3);
+  --ink2: var(--ink-2);
+  --ink3: var(--ink-3);
+  --link: var(--focus);
+  --amber-mark: var(--amber-ink);
+  --amber-edge: color-mix(in srgb, var(--amber-ink) 45%, var(--bg));
+  --type-obs: var(--d4);
+  --type-obs-wash: var(--d0);
+  --type-error: var(--d5);
+  --type-error-wash: var(--d1);
+  --type-warning: var(--ink-2);
+  --type-warning-wash: var(--bg-sunk);
+  --type-info: var(--ink-3);
+  /* The ink as an rgb triple, for the old cells' rgba(). */
+  --cell: 15, 23, 40;
+  --sh-1: var(--shadow-low);
+  --sh-2: var(--shadow);
+  --sh-pop: var(--shadow);
+
   --t-13: 13px;
   --t-14: 14px;
   --t-16: 16px;
   --t-20: 20px;
   --t-28: 28px;
   --t-44: 44px;
-  /* One radius for each level. */
-  --r-window: 16px;
-  --r-card: 14px;
-  --r-control: 9px;
+  --r-window: 12px;
+  --r-card: 12px;
+  --r-control: 7px;
   --r-tag: 6px;
 
   --s1: 4px;
@@ -82,50 +201,14 @@
   --s5: 24px;
   --s6: 32px;
   --s7: 48px;
-
-  --sans: "Geist", system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
-
-  font: 400 14px/1.45 var(--sans);
-  /* The single-storey a and the plain zero of Geist's first stylistic set. */
-  font-feature-settings: "ss01";
-  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0a0b0d;
-    --rail: #0d0e10;
-    --surface: #121316;
-    --raised: #181a1e;
-    --sunk: #0e0f12;
-    --line: #1d1f23;
-    --line2: #2a2d32;
-    --edge: #5f646c;
-    --ink: #eef0f2;
-    --ink2: #a2a7af;
-    --ink3: #6c7179;
-    --link: #8fb2ff;
-    --focus: #7aa5ff;
-    --amber: #ffc266;
-    --amber-mark: #f5a524;
-    --amber-wash: #2a2010;
-    --amber-edge: #5a3d0c;
-    --red: #ff6b5e;
-    --type-obs: #8fb4dd;
-    --type-obs-wash: #16202b;
-    --type-error: #c4a6f0;
-    --type-error-wash: #221a2e;
-    --type-warning: #7fcfc8;
-    --type-warning-wash: #132624;
-    --type-info: #80868f;
-    --cell: 232, 235, 240;
-    --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --sh-2: 0 1px 2px rgba(0, 0, 0, 0.5), 0 20px 50px -20px rgba(0, 0, 0, 0.7);
-    --sh-pop:
-      0 2px 6px rgba(0, 0, 0, 0.5), 0 20px 50px -10px rgba(0, 0, 0, 0.8);
+    --cell: 233, 237, 243;
   }
 }
+/* End of the temporary aliases. */
 
 *,
 *::before,
@@ -134,7 +217,7 @@
 }
 
 /* The browsers' own rule for these sets the features back to normal on the
-   element, which would drop ss01 and the tabular figures of :root. */
+   element, which would drop the tabular figures of :root. */
 button,
 input,
 select,
@@ -218,146 +301,6 @@ a.brand {
   overflow: visible;
 }
 
-/* Shell: the sidebar, and beside it the page with the hub's line at its
-   foot. The sizes are the reference pages' frame, carried over as they are so
-   that the two match in pictures. */
-.shell {
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  min-height: 100vh;
-  -webkit-font-smoothing: antialiased;
-}
-
-.rail {
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  padding: 20px 12px 16px;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
-}
-
-.rail .brand {
-  gap: 10px;
-  padding: 0 10px 22px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.rail .brand-mark {
-  width: 26px;
-  height: auto;
-}
-
-.rail-nav a {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 7px 10px;
-  border-radius: 7px;
-  color: var(--ink2);
-}
-
-.rail-nav a:hover {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.rail-nav a[aria-current="page"] {
-  background: var(--raised);
-  color: var(--ink);
-  font-weight: 550;
-}
-
-/* Learning's count is calm; only what needs the owner is amber. */
-.nav-count {
-  padding: 0 6px;
-  border-radius: 5px;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.nav-count.needs-count {
-  background: var(--amber-wash);
-  color: var(--amber);
-}
-
-.rail-foot {
-  display: grid;
-  gap: 12px;
-  margin-top: auto;
-  padding: 0 10px;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.next-read {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.next-read svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  transform: rotate(-90deg);
-}
-
-.next-read circle {
-  fill: none;
-  stroke-width: 2.5;
-}
-
-.next-read .track {
-  stroke: var(--line2);
-}
-
-.next-read .run {
-  stroke: var(--ink);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 1s linear;
-}
-
-.next-read.reading .run {
-  animation: blink 1s ease-in-out 2;
-}
-
-@keyframes blink {
-  50% {
-    opacity: 0.25;
-  }
-}
-
-.frame {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto;
-  min-width: 0;
-}
-
-.hub {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1) var(--s5);
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.hub b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-footer.hub {
-  width: 100%;
-  max-width: 1440px;
-  margin: 0 auto;
-  padding: var(--s4) 40px var(--s5);
-}
-
 /* The bar of the pages outside the shell: the brand, and a word at its
    right. Its band runs the full width; what is in it keeps to the page's
    width and gutters. */
@@ -420,56 +363,6 @@ footer.hub {
 @media (min-width: 720px) {
   .page {
     gap: var(--s5);
-  }
-}
-
-/* Below 860 px the sidebar is a bar across the top, which scrolls sideways
-   within itself rather than wrap or hide a page behind a menu. */
-@media (max-width: 860px) {
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-
-  /* Relative, so that the words out of sight in its counts stay within the
-     bar it scrolls rather than widen the page. */
-  .rail {
-    position: relative;
-    height: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    overflow-x: auto;
-  }
-
-  .rail .brand {
-    padding: 0 8px 0 4px;
-  }
-
-  .rail-nav {
-    display: flex;
-    gap: 2px;
-  }
-
-  .rail-nav a {
-    white-space: nowrap;
-    gap: 6px;
-  }
-
-  .rail-foot {
-    display: none;
-  }
-
-  .page {
-    padding: 22px 16px 40px;
-  }
-
-  footer.hub {
-    padding-right: 16px;
-    padding-left: 16px;
   }
 }
 
@@ -633,7 +526,7 @@ footer.hub {
 
 .state.worse,
 .state.new {
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 
 .state.quiet,
@@ -655,7 +548,7 @@ footer.hub {
   border: 1px solid transparent;
   border-radius: 999px;
   background: var(--amber-wash);
-  color: var(--amber);
+  color: var(--amber-ink);
   font-size: var(--t-13);
   font-weight: 600;
   white-space: nowrap;
@@ -1034,7 +927,7 @@ a.hint {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  color: var(--amber);
+  color: var(--amber-ink);
   font-size: 13px;
   font-weight: 600;
 }
@@ -1958,7 +1851,7 @@ textarea.input {
   align-items: baseline;
   gap: var(--s2);
   margin-top: var(--s1);
-  color: var(--amber);
+  color: var(--amber-ink);
   font-size: 13px;
 }
 
@@ -2085,38 +1978,6 @@ textarea.input {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-}
-
-.seg {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--sunk);
-}
-
-.seg button {
-  height: 28px;
-  font-family: var(--sans);
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--r-tag);
-  background: none;
-  color: var(--ink2);
-  font-size: var(--t-14);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.seg button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line2);
-}
-
-.seg button:disabled {
-  cursor: default;
 }
 
 .watch {
@@ -2602,7 +2463,7 @@ textarea.input {
 .chosen-pill.need {
   border-color: var(--amber-edge);
   background: var(--amber-wash);
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 550;
 }
 
@@ -4212,10 +4073,8 @@ a.btn.quiet:hover {
     forced-color-adjust: none;
   }
 
-  /* The ring's two strokes are all that tells how far off the read is, so a
-     forced palette keeps them apart. */
-  .bare-bar .brand .track,
-  .next-read .track {
+  /* The still track where the mark's disc is stays apart from its bars. */
+  .bare-bar .brand .track {
     stroke: GrayText;
   }
 
@@ -4225,10 +4084,6 @@ a.btn.quiet:hover {
 
   .auth-mark .idle {
     stroke: GrayText;
-  }
-
-  .next-read .run {
-    stroke: CanvasText;
   }
 
   /* The bars keep their own colours too, each with a rule round its track so
@@ -5333,7 +5188,7 @@ td.act {
 }
 
 .il-tail b.need {
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 600;
 }
 
@@ -5797,7 +5652,7 @@ button.il-n:hover,
 }
 
 .it-state.need {
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 600;
 }
 
@@ -6140,7 +5995,7 @@ button.wh-cell.mnt {
 }
 
 .wh-tail b.need {
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 600;
 }
 
@@ -6399,7 +6254,7 @@ button.wh-cell.mnt {
 }
 
 .hp-state.need {
-  color: var(--amber);
+  color: var(--amber-ink);
   font-weight: 600;
 }
 
@@ -7759,4 +7614,913 @@ button.wh-cell.mnt {
   min-height: 44px;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* The fresh design. Everything from here down is written in the new tokens
+   alone, and a page's styles move below this line when its step rebuilds
+   it. Type is set longhand throughout, since the font shorthand would set the
+   tabular figures of :root back to normal. */
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The frame: the sidebar, and beside it the page. On a phone the sidebar
+   gives way to a bar along the bottom. */
+.frame {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 16px 12px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.sidebar .brand {
+  gap: 10px;
+  padding: 4px 8px 18px;
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+.sidebar .brand:hover {
+  text-decoration: none;
+}
+
+.sidebar .brand-mark {
+  width: 26px;
+  height: auto;
+}
+
+/* The eye's disc turns amber while something needs the owner. */
+.sidebar .brand .disc {
+  fill: currentColor;
+}
+
+.sidebar .brand.needs .disc {
+  fill: var(--amber);
+}
+
+.jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 13px;
+  /* A button does not inherit the page's line height by itself. */
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jump:hover {
+  border-color: var(--ink-3);
+}
+
+.jump .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.jump kbd {
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.nav a:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.nav a[aria-current="page"] {
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow-low);
+}
+
+.nav .n,
+.tabs .n {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nav .n {
+  margin-left: auto;
+}
+
+.nav .n.hot,
+.tabs .n.hot {
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--amber);
+  color: var(--amber-on);
+  line-height: 18px;
+}
+
+.nav hr {
+  margin: 10px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* When the hub reads next, said in words beside a ring that fills as the
+   interval goes. */
+.next-read {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: auto;
+  padding: 12px 10px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.next-read.idle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.next-read svg {
+  grid-row: span 2;
+  width: 28px;
+  height: 28px;
+  transform: rotate(-90deg);
+}
+
+.next-read circle {
+  fill: none;
+  stroke-width: 3;
+}
+
+.next-read .track {
+  stroke: var(--line-2);
+}
+
+.next-read .run {
+  stroke: var(--ink);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear;
+}
+
+.next-read.reading .run {
+  animation: blink 1s ease-in-out 2;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.next-read b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The hub's version, and its database when that cannot be read: in the
+   sidebar's foot, and under the page where there is no sidebar. */
+.hub-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 8px 10px 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.page {
+  max-width: 1320px;
+  margin: 0;
+  padding: 28px 36px 64px;
+}
+
+/* The split view: a list, and beside it the pane of what was chosen in it. */
+.page.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 500px;
+  /* One row the height of the window, in which each side scrolls. */
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  max-width: none;
+  height: 100vh;
+  padding: 0;
+}
+
+.page.split > .list {
+  padding: 28px 28px 48px 36px;
+  overflow: auto;
+}
+
+.page.split > .pane {
+  border-left: 1px solid var(--line);
+}
+
+.tabbar {
+  display: none;
+}
+
+/* A state: always a mark and a word. The word says it and the mark's shape
+   and colour repeat it, so the mark is hidden from a screen reader. */
+.s-needs,
+.s-serious,
+.s-ongoing,
+.s-quiet,
+.s-aside,
+.s-resolved,
+.s-ok {
+  gap: 7px;
+  font-size: 13px;
+}
+
+:is(.s-needs, .s-serious, .s-ongoing, .s-quiet, .s-aside, .s-resolved, .s-ok)
+  > .mark {
+  border: 2px solid var(--ink-3);
+  border-radius: 50%;
+}
+
+.s-needs {
+  color: var(--amber-ink);
+}
+
+.s-needs > .mark {
+  border-color: var(--amber);
+  background: var(--amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 28%, transparent);
+}
+
+.s-serious {
+  color: var(--red);
+}
+
+.s-serious > .mark {
+  border-color: var(--red);
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent);
+}
+
+.s-ongoing {
+  color: var(--ink-2);
+}
+
+.s-ongoing > .mark {
+  border-color: var(--d3);
+  background: var(--d3);
+}
+
+.s-quiet,
+.s-aside {
+  color: var(--ink-3);
+}
+
+.s-aside > .mark {
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--ink-3);
+}
+
+.s-resolved,
+.s-ok {
+  color: var(--green);
+}
+
+.s-resolved > .mark,
+.s-ok > .mark {
+  border-color: var(--green);
+  background: var(--green);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .s-needs > .mark {
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    50% {
+      box-shadow: 0 0 0 6px color-mix(in srgb, var(--amber) 0%, transparent);
+    }
+  }
+}
+
+/* A strip of cells: one an hour, six hours or a day, shaded on the data
+   ramp, amber in the hours that needed the owner. */
+.cellstrip {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+  height: 20px;
+}
+
+.cellstrip.thin {
+  gap: 1px;
+  height: 14px;
+}
+
+.cellstrip > * {
+  display: block;
+  border-radius: 2px;
+  background: var(--d0);
+  /* Shades that say how much, which a forced palette would otherwise erase. */
+  forced-color-adjust: none;
+}
+
+.cellstrip .v1 {
+  background: var(--d1);
+}
+
+.cellstrip .v2 {
+  background: var(--d2);
+}
+
+.cellstrip .v3 {
+  background: var(--d3);
+}
+
+.cellstrip .v4 {
+  background: var(--d4);
+}
+
+.cellstrip .v5 {
+  background: var(--d5);
+}
+
+.cellstrip .a1 {
+  background: color-mix(in srgb, var(--amber) 45%, var(--d0));
+}
+
+.cellstrip .a2 {
+  background: color-mix(in srgb, var(--amber) 75%, var(--d0));
+}
+
+.cellstrip .a3 {
+  background: var(--amber);
+}
+
+/* Out of reach is striped in red, and a maintenance window hatched. */
+.cellstrip .down {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--red) 0 2px,
+    transparent 2px 4px
+  );
+}
+
+.cellstrip .maint {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--d2) 0 2px,
+    var(--d0) 2px 5px
+  );
+}
+
+.cellstrip [data-tip] {
+  cursor: pointer;
+}
+
+.cellstrip > :hover,
+.cellstrip > :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+
+/* A small mark above the cell in which something was changed. */
+.cellstrip .chg {
+  position: relative;
+}
+
+.cellstrip .chg::after {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  margin-left: -4px;
+  border: 4px solid transparent;
+  border-top-color: var(--ink);
+  content: "";
+}
+
+/* Bars by the hour, with the usual rate as a dashed line and what happened
+   marked on the axis. */
+svg.bars {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  forced-color-adjust: none;
+}
+
+svg.bars .b {
+  fill: var(--d3);
+}
+
+svg.bars .b.hot {
+  fill: var(--amber);
+}
+
+svg.bars .b.red {
+  fill: var(--red);
+}
+
+svg.bars .usual {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+svg.bars .axis {
+  stroke: var(--line-2);
+}
+
+svg.bars text {
+  fill: var(--ink-3);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+svg.bars .mk {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+svg.bars .mk-dot {
+  fill: var(--ink);
+}
+
+svg.bars .mk-text {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+/* Now against usual: a bar for the rate now and a tick at the usual one. */
+.bullet {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--d0);
+  forced-color-adjust: none;
+}
+
+.bullet i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 4px;
+  background: var(--d3);
+}
+
+.bullet i.over {
+  background: var(--amber);
+}
+
+.bullet b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ink);
+}
+
+/* A choice of a few, one of them pressed. */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--bg-raise);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--shadow-low);
+}
+
+.seg button:disabled {
+  cursor: default;
+}
+
+/* Tabs: the parts of a page, each its own address, with a count. */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.tabs a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -1px;
+  padding: 9px 12px 10px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-3);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.tabs a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.tabs a[aria-current="page"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* The pane: one issue, host or service, beside the list it was chosen in. Its
+   head stays in view while its body scrolls. */
+.pane {
+  overflow: auto;
+  background: var(--bg);
+}
+
+.pane > header.top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 18px 24px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.pane .pane-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.pane h2.title {
+  margin: 8px 0 4px;
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.pane .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.pane > .body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  padding: 18px 24px 40px;
+}
+
+.pane h3 {
+  margin-bottom: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.pane .close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pane .close:hover {
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
+/* A key's name beside what it does. */
+.key {
+  padding: 0 4px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  opacity: 0.55;
+}
+
+/* The box that jumps to a page, a host, a service or an issue by name. */
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: start center;
+  padding-top: 14vh;
+  background: var(--veil);
+}
+
+.palette {
+  width: min(620px, 92vw);
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg-raise);
+  box-shadow: var(--shadow);
+}
+
+.palette input {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+}
+
+/* The field holds the focus for as long as the box is open, and its caret
+   says so; a ring round it would only frame the box's top. */
+.palette input:focus-visible {
+  outline: none;
+}
+
+.palette ul {
+  max-height: 340px;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+}
+
+.palette li a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--ink);
+}
+
+.palette li a:hover,
+.palette li[aria-selected="true"] a {
+  background: var(--bg-sunk);
+  text-decoration: none;
+}
+
+.palette li a span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette li small {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.palette .none {
+  padding: 14px 10px;
+  color: var(--ink-3);
+}
+
+/* What a cell or a bar says when pointed at. */
+.tip {
+  position: fixed;
+  z-index: 30;
+  max-width: 280px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+/* Under 1180 px the pane lies over the list at the right. */
+@media (max-width: 1180px) {
+  .page.split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    height: auto;
+  }
+
+  .page.split > .pane {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 10;
+    width: min(520px, 100vw);
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow);
+  }
+}
+
+/* A phone: no sidebar, the five pages in a bar along the bottom, and the pane
+   over the whole screen. */
+@media (max-width: 820px) {
+  .frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  /* Room for the bar under whatever the page ends with. */
+  .main {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+
+  .page,
+  .page.split > .list {
+    padding: 20px 16px 32px;
+  }
+
+  .hub-foot {
+    padding: 0 16px 20px;
+  }
+
+  .tabbar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 9;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line);
+    background: var(--bg-side);
+  }
+
+  .tabbar a {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 8px 0 7px;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .tabbar a:hover {
+    text-decoration: none;
+  }
+
+  .tabbar a[aria-current="page"] {
+    color: var(--ink);
+  }
+
+  .tabbar .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .tabs a {
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .page.split > .pane {
+    width: 100vw;
+    border-left: 0;
+  }
+
+  .pane > header.top,
+  .pane > .body {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .pane > .body {
+    padding-bottom: 96px;
+  }
+
+  .key {
+    display: none;
+  }
+}
+
+/* On a touch screen each of the frame's controls is a 44 px target. */
+@media (pointer: coarse) {
+  .nav a,
+  .jump,
+  .tabs a,
+  .palette li a,
+  .pane .close {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  /* What is told by its ground alone takes the system's selection colours. */
+  .nav a[aria-current="page"],
+  .tabbar a[aria-current="page"],
+  .palette li[aria-selected="true"] a {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .tabs a[aria-current="page"] {
+    border-color: Highlight;
+  }
+
+  /* The ring's two strokes are all that tells how far off the read is. */
+  .next-read .track {
+    stroke: GrayText;
+  }
+
+  .next-read .run {
+    stroke: CanvasText;
+  }
+
+  .sidebar .brand.needs .disc {
+    fill: currentColor;
+  }
+
+  /* Its ground is the ink, which a forced palette takes away. */
+  .tip {
+    border: 1px solid CanvasText;
+  }
 }

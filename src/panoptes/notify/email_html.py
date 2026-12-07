@@ -39,7 +39,8 @@ from panoptes.notify.message import (
 )
 
 # Night Watch's light tokens, kept here so that a message does not change when the web app's look
-# does. The web app's Geist is not sent (no remote resources), so the system fonts stand in for it.
+# does. The web app's typefaces are not sent (no remote resources), so the system fonts stand in
+# for them.
 PAGE = "#f6f6f7"
 WINDOW = "#ffffff"
 EDGE = "#e6e7ea"

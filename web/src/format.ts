@@ -113,6 +113,17 @@ export function every(seconds: number): string {
   return `${String(seconds)} s`;
 }
 
+// The same interval in a sentence, as the frame says how often the hub reads.
+export function everyWords(seconds: number): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) {
+    return plural(seconds / 3600, "hour");
+  }
+  if (seconds >= 60 && seconds % 60 === 0) {
+    return plural(seconds / 60, "minute");
+  }
+  return plural(seconds, "second");
+}
+
 // How long something has lasted, as the "Since" column shows it.
 export function lasting(ms: number, now: number): string {
   const seconds = Math.max(0, Math.floor((now - ms) / 1000));

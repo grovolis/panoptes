@@ -3,6 +3,7 @@ import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 import { PasskeyError } from "./auth/webauthn";
+import { count } from "./format";
 import { ChevronRightIcon } from "./icons";
 import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
@@ -296,16 +297,91 @@ export function SaveBar(props: {
   );
 }
 
+// What a thing asks of the owner: it needs them, it is serious or out of
+// reach, it is going on as usual, it has gone quiet, it was set aside, or it
+// is resolved or fine.
+export type Kind =
+  "needs" | "serious" | "ongoing" | "quiet" | "aside" | "resolved" | "ok";
+
+// The marks of the design of 4 December, for the pages not yet rebuilt;
+// removed in the sweep.
 export type Mark = "down" | "worse" | "new" | "quiet" | "done";
 
-// The word carries the state; the mark's shape repeats it for the eye, so it
-// is hidden from assistive technology.
-export function State(props: { mark: Mark; children: string }) {
+// The word carries the state; the mark's shape and colour repeat it for the
+// eye, so it is hidden from assistive technology.
+export function State(
+  props: { children: string } & ({ kind: Kind } | { mark: Mark }),
+) {
+  if ("kind" in props) {
+    return (
+      <span class={`state s-${props.kind}`}>
+        <i class="mark" aria-hidden="true" />
+        {props.children}
+      </span>
+    );
+  }
   return (
     <span class={`state ${props.mark}`}>
       <span class={`mark ${props.mark}`} aria-hidden="true" />
       {props.children}
     </span>
+  );
+}
+
+// A choice of a few, one of them pressed: a group of toggle buttons, named
+// for what they choose between.
+export function Seg<T extends string>(props: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div class="seg" role="group" aria-label={props.label}>
+      {props.options.map(([value, words]) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={value === props.value}
+          onClick={() => {
+            if (value !== props.value) props.onChange(value);
+          }}
+        >
+          {words}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export type Tab = {
+  href: string;
+  label: string;
+  count?: number;
+  // The count is of what needs the owner, and is set on the amber.
+  hot?: boolean;
+};
+
+// The parts of a page, each at its own address, so that one can be linked to
+// and the back button moves between them.
+export function Tabs(props: { label: string; tabs: Tab[]; current: string }) {
+  return (
+    <nav class="tabs" aria-label={props.label}>
+      {props.tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          aria-current={tab.href === props.current ? "page" : undefined}
+        >
+          {tab.label}
+          {tab.count !== undefined && (
+            <span class={tab.hot === true && tab.count > 0 ? "n hot" : "n"}>
+              {count(tab.count)}
+            </span>
+          )}
+        </Link>
+      ))}
+    </nav>
   );
 }
 
