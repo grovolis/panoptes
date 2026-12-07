@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/preact";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
@@ -405,4 +411,108 @@ test("the tabs scroll within themselves and are touch-sized on a touch screen", 
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\] \{ border-color: Highlight; \}/,
   );
+});
+
+// A row of tabs 300 px wide inside a window, holding tabs of 120 px each, laid
+// out as a browser would, scrolled as far as the test sets.
+function layTabs(width = 300, each = 120) {
+  const tabs = (el: Element) => el.closest(".tabs");
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains("tabs") ? width : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains("tabs")
+        ? this.querySelectorAll("a").length * each
+        : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const row = tabs(this) as HTMLElement | null;
+      if (row === this) return new DOMRect(0, 0, width, 40);
+      if (row === null) return new DOMRect();
+      const index = Array.from(row.querySelectorAll("a")).indexOf(
+        this as HTMLAnchorElement,
+      );
+      return new DOMRect(index * each - row.scrollLeft, 0, each, 40);
+    },
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const FIVE: { href: string; label: string }[] = [
+  { href: "/tuning", label: "Suggestions" },
+  { href: "/tuning/facts", label: "Facts" },
+  { href: "/tuning/rules", label: "Ignore rules" },
+  { href: "/tuning/pins", label: "Pins" },
+  { href: "/tuning/quiet", label: "Quiet hours" },
+];
+
+function row(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Tuning" });
+}
+
+test("a row of tabs too wide for its room brings the current one into view, when the page opens and when it changes", () => {
+  layTabs();
+  const view = render(
+    <Tabs label="Tuning" current="/tuning/quiet" tabs={FIVE} />,
+  );
+  // The fifth, from 480 to 600, centred as far as the row goes.
+  expect(row().scrollLeft).toBe(300);
+  view.rerender(<Tabs label="Tuning" current="/tuning" tabs={FIVE} />);
+  expect(row().scrollLeft).toBe(0);
+});
+
+test("a tab already in view does not move the row", () => {
+  layTabs();
+  const view = render(<Tabs label="Tuning" current="/tuning" tabs={FIVE} />);
+  row().scrollLeft = 20;
+  view.rerender(<Tabs label="Tuning" current="/tuning/facts" tabs={FIVE} />);
+  expect(row().scrollLeft).toBe(20);
+});
+
+test("the row says at which edge it goes on, and says nothing when it fits", async () => {
+  layTabs();
+  const view = render(<Tabs label="Tuning" current="/tuning" tabs={FIVE} />);
+  expect(row()).toHaveAttribute("data-more", "after");
+  row().scrollLeft = 100;
+  await act(() => {
+    fireEvent.scroll(row());
+  });
+  expect(row()).toHaveAttribute("data-more", "both");
+  row().scrollLeft = 300;
+  await act(() => {
+    fireEvent.scroll(row());
+  });
+  expect(row()).toHaveAttribute("data-more", "before");
+  view.unmount();
+  vi.restoreAllMocks();
+  layTabs(1000);
+  render(<Tabs label="Tuning" current="/tuning" tabs={FIVE} />);
+  expect(row()).not.toHaveAttribute("data-more");
+});
+
+test("the row fades at the edge where it goes on, draws no scrollbar, and the page itself never scrolls sideways for it", () => {
+  const css = style.replace(/\s+/g, " ");
+  expect(css).toMatch(
+    /\.tabs \{[^}]*overflow-x: auto;[^}]*scrollbar-width: none;/,
+  );
+  expect(css).toMatch(/\.tabs::-webkit-scrollbar \{ display: none; \}/);
+  expect(css).toMatch(
+    /\.tabs\[data-more="after"\] \{ mask-image: linear-gradient\(to right, black calc\(100% - 32px\), transparent\); \}/,
+  );
+  expect(css).toMatch(
+    /\.tabs\[data-more="before"\] \{ mask-image: linear-gradient\(to left, black calc\(100% - 32px\), transparent\); \}/,
+  );
+  expect(css).toMatch(
+    /\.tabs\[data-more="both"\] \{ mask-image: linear-gradient\( ?to right, transparent, black 32px, black calc\(100% - 32px\), transparent ?\); \}/,
+  );
+  // A row in a grid or flex column would otherwise widen the page to fit it.
+  expect(css).toMatch(/\.tabs \{[^}]*min-width: 0;/);
 });

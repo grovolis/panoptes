@@ -1458,13 +1458,39 @@ svg.bars .mk-text {
   cursor: default;
 }
 
-/* Tabs: the parts of a page, each its own address, with a count. */
+/* Tabs: the parts of a page, each its own address, with a count. A row too
+   wide for its room scrolls within itself, without a bar drawn, and fades at
+   the edge where it goes on. */
 .tabs {
   display: flex;
   gap: 4px;
+  min-width: 0;
   margin-bottom: 4px;
   overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--line-2);
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs[data-more="after"] {
+  mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="before"] {
+  mask-image: linear-gradient(to left, black calc(100% - 32px), transparent);
+}
+
+.tabs[data-more="both"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 32px,
+    black calc(100% - 32px),
+    transparent
+  );
 }
 
 .tabs a {
