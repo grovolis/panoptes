@@ -1,0 +1,1379 @@
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
+
+import { api } from "../api";
+import { count, plural } from "../format";
+import { useMaintenance } from "../maintenance";
+import { useMedia } from "../media";
+import { Link, navigate, useQuery } from "../router";
+import { useSources } from "../streams";
+import { RunContext } from "../tab";
+import { useToast } from "../toast";
+import { messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
+import { Act, Ask, Key, RulesWhere } from "./acts";
+import {
+  address,
+  type Filters,
+  filtersOf,
+  firstDir,
+  narrowed,
+  nextSort,
+  openedBefore,
+  reviewHref,
+  type SortKey,
+  type TabName,
+  TABS,
+} from "./address";
+import type { IssueDetail, IssueRow } from "./issue";
+import { OpenIssue } from "./issue-link";
+import { IssuePane } from "./issue-pane";
+import { typing, useFinePointer, useKeysSetting } from "./keys";
+import { MAX_SEARCH } from "./kinds";
+import {
+  fits,
+  type ListAction,
+  MUTE_DAY,
+  outcomeText,
+  rowSuggestion,
+  runAction,
+} from "./list-actions";
+import { ProblemTable } from "./problem-table";
+import {
+  everyProblem,
+  issuesOf,
+  MAX_BULK,
+  PAGE,
+  type Problem,
+  type ProblemsBody,
+  readGroup,
+  readProblems,
+  readTotals,
+  suggestsIgnore,
+  type Totals,
+} from "./problems";
+import type { Story } from "./stories";
+import { undoOf } from "./undo";
+import { issueName, tabOf } from "./words";
+
+// Under this width the frame has no sidebar and the pane covers the screen.
+const PHONE = "(max-width: 820px)";
+const TYPING_MS = 300;
+
+const TAB_NAMES: Record<TabName, string> = {
+  needs: "Needs you",
+  ongoing: "Ongoing",
+  quiet: "Gone quiet",
+  aside: "Set aside",
+  resolved: "Resolved",
+};
+
+const TYPE_NAMES: [string, string][] = [
+  ["observation", "Observation"],
+  ["critical", "Critical"],
+  ["error", "Error"],
+  ["warning", "Warning"],
+  ["info", "Info"],
+  ["debug", "Debug"],
+  ["other", "Other"],
+];
+// Critical shows while the hub counts any; Debug and Other, which in practice
+// are set aside, only while chosen.
+const ALWAYS = new Set(["observation", "error", "warning", "info"]);
+
+const SEVERITY_NAMES: [string, string][] = [
+  ["alert", "Alert"],
+  ["digest", "Digest"],
+  ["ignore", "Noise"],
+];
+
+const SORTS: [SortKey, string][] = [
+  ["state", "What to do first"],
+  ["issue", "Name"],
+  ["host", "Host"],
+  ["svc", "Service"],
+  ["began", "Newest"],
+  ["last", "Last seen"],
+  ["seen", "Most seen"],
+];
+
+type Data = {
+  // The address the rows were read for.
+  key: string;
+  body: ProblemsBody;
+  totals: Totals | null;
+  // The stories of what needs the owner, read with that tab alone.
+  stories: Story[];
+  needsFrom: Map<number, number> | null;
+  // The hub's clock when it answered, and how far it is ahead of this
+  // browser's.
+  now: number;
+  offset: number;
+};
+
+type Shown =
+  | { kind: "loading" }
+  | { kind: "failed"; message: string }
+  | { kind: "shown"; data: Data };
+
+type Undo = { run: () => Promise<void> };
+
+// A question the page asks before it sends anything.
+type Asking =
+  | { what: "clear"; rows: IssueRow[]; capped: boolean; problems: number }
+  | { what: "rules"; rows: IssueRow[]; capped: boolean }
+  | { what: "ignore"; rows: IssueRow[] };
+
+// The digest is daily, so its time alone says which one, even tomorrow's.
+function digestCovers(nextDigestMs: number | null | undefined): string {
+  if (nextDigestMs === null || nextDigestMs === undefined) {
+    return "The digest covers them.";
+  }
+  const at = new Date(nextDigestMs);
+  const hhmm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  return `The digest at ${hhmm} covers them.`;
+}
+
+// Each tab in a sentence: what it holds and what becomes of it.
+export function tabNote(tab: TabName, totals: Totals | null): string {
+  switch (tab) {
+    case "needs":
+      return "You were alerted about these, or they are new or worse and nobody has looked.";
+    case "ongoing":
+      return `Seen today and carrying on. ${digestCovers(totals?.next_digest_ms)}`;
+    case "quiet":
+      return "Nothing seen for twelve hours or more. Any that come back will say so.";
+    case "aside": {
+      const suggested = totals?.suggested_ignores ?? 0;
+      return `Judged harmless, muted, or on a host you turned off. They never alert.${suggested > 0 ? ` Panoptes suggests an ignore rule for ${count(suggested)} of them.` : ""}`;
+    }
+    case "resolved":
+      return "Resolved by you or by Panoptes. One that is seen again comes back.";
+  }
+}
+
+async function readStories(signal: AbortSignal): Promise<Story[]> {
+  try {
+    const found = await api<{ stories: Story[] }>(
+      "GET",
+      "/api/stories",
+      undefined,
+      signal,
+    );
+    return found.stories;
+  } catch (caught) {
+    if (signal.aborted) throw caught;
+    // Without its stories the table is still whole, one problem to a row.
+    return [];
+  }
+}
+
+// Since when each issue seen today has needed the owner, for the amber of
+// its row's cells.
+async function readNeedsFrom(
+  signal: AbortSignal,
+): Promise<Map<number, number> | null> {
+  try {
+    const found = await api<{
+      issues: { id: number; needs_from_ms: number | null }[];
+    }>("GET", "/api/issues/trouble?hours=24", undefined, signal);
+    return new Map(
+      found.issues.flatMap((issue) =>
+        issue.needs_from_ms === null
+          ? []
+          : [[issue.id, issue.needs_from_ms] as const],
+      ),
+    );
+  } catch (caught) {
+    if (signal.aborted) throw caught;
+    return null;
+  }
+}
+
+function SearchField(props: {
+  value: string;
+  onChange: (value: string) => void;
+  field: { current: HTMLInputElement | null };
+}) {
+  const [text, setText] = useState(props.value);
+  const onChange = useRef(props.onChange);
+  onChange.current = props.onChange;
+  // The address changes it too, when the filters are cleared.
+  useEffect(() => {
+    if (props.value !== text.trim()) setText(props.value);
+  }, [props.value]);
+  useEffect(() => {
+    if (text.trim() === props.value) return;
+    const timer = window.setTimeout(() => {
+      onChange.current(text.trim());
+    }, TYPING_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [text]);
+  return (
+    <input
+      ref={props.field}
+      class="input iss-search"
+      type="search"
+      placeholder="Search issues"
+      aria-label="Search issues"
+      aria-keyshortcuts="/"
+      maxLength={MAX_SEARCH}
+      spellcheck={false}
+      autocapitalize="off"
+      value={text}
+      onInput={(event) => {
+        setText(event.currentTarget.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        // Leaves the field and goes no further, so that the pane stays open.
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+function Choice(props: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select
+      aria-label={props.label}
+      value={props.value}
+      onChange={(event) => {
+        props.onChange(event.currentTarget.value);
+      }}
+    >
+      {props.options.map(([value, words]) => (
+        <option key={value} value={value}>
+          {words}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+// The keys the page answers to, and the way to turn them off; off, only the
+// way to turn them on again.
+function Keys(props: { on: boolean; onToggle: () => void }) {
+  const keys: [string[], string][] = [
+    [["J", "K"], "move"],
+    [["Enter"], "open"],
+    [["X"], "select"],
+    [["E"], "resolve"],
+    [["M"], "mute"],
+    [["A"], "take the suggestion"],
+    [["I"], "ignore"],
+    [["Z"], "undo"],
+    [["/"], "search"],
+  ];
+  return (
+    <p class="iss-keys">
+      {props.on &&
+        keys.map(([names, words]) => (
+          <span key={words} aria-hidden="true">
+            {names.map((name) => (
+              <span key={name} class="key">
+                {name}
+              </span>
+            ))}
+            {words}
+          </span>
+        ))}
+      <button type="button" class="iss-link" onClick={props.onToggle}>
+        {props.on ? "Turn the shortcuts off" : "Turn the shortcuts on"}
+      </button>
+    </p>
+  );
+}
+
+function rowLinks(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".issues [data-row]")];
+}
+
+// The row that holds the focus, by its lead's id: its name, its box or its
+// suggestion.
+function focusedRow(): number | null {
+  const active = document.activeElement;
+  if (!(active instanceof Element)) return null;
+  const id = active.closest("tr")?.querySelector<HTMLElement>("[data-row]")
+    ?.dataset.row;
+  return id === undefined ? null : Number(id);
+}
+
+function readKey(filters: Filters): string {
+  return address(filters);
+}
+
+function current(): Filters {
+  return filtersOf(new URLSearchParams(window.location.search));
+}
+
+// Every problem, one row each, by what there is to do about it, with the
+// chosen issue's pane beside the list. `id` is the issue at `/issues/:id`.
+export function IssuesPage(props: {
+  id?: string;
+  // The count of what needs the owner is not what it was at the last read:
+  // the frame's count, which is the hub's count of things, is read again.
+  onNeedsChanged?: () => void;
+}) {
+  // The tab is named for the issue in the pane, once it is read.
+  const [paneName, setPaneName] = useState<string | null>(null);
+  useTitle(props.id === undefined ? "Issues" : (paneName ?? "Issues"));
+  const query = useQuery();
+  const filters = filtersOf(query);
+  const key = readKey(filters);
+  const phone = useMedia(PHONE);
+  // On a phone the pane is all there is, and the list waits behind it unread.
+  const covered = phone && props.id !== undefined;
+  const [sourcesRead, setSourcesRead] = useState(0);
+  const sources = useSources(sourcesRead);
+  const windows = useMaintenance();
+  const toast = useToast();
+  const [shown, setShown] = useState<Shown>({ kind: "loading" });
+  const shownNow = useRef<Shown>(shown);
+  shownNow.current = shown;
+  const [fetching, setFetching] = useState(false);
+  // The rows ticked, each by its lead.
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  // Every row that matches is ticked, not only those on the page.
+  const [allMatching, setAllMatching] = useState(false);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyNow = useRef(false);
+  const [refresh, setRefresh] = useState(0);
+  const undos = useRef<Undo[]>([]);
+  const reading = useRef<AbortController | null>(null);
+  const needsSeen = useRef<number | null>(null);
+  const loaded = useRef<string | null>(null);
+  // Changed behind the pane on a phone, and read again once it closes.
+  const stale = useRef(false);
+  const search = useRef<HTMLInputElement | null>(null);
+  const paneIssue = useRef<IssueDetail | null>(null);
+  const paneReload = useRef<(() => Promise<void>) | null>(null);
+  const scrollAt = useRef(0);
+  const fine = useFinePointer();
+  const [keysOn, toggleKeys] = useKeysSetting();
+  const keys = fine && keysOn;
+  const id = props.id;
+  const idNow = useRef(id);
+  idNow.current = id;
+
+  // A move that keeps the reader's place in the list, which a change of path
+  // would otherwise send to the top.
+  function go(path: string, opts: { replace?: boolean; state?: unknown }) {
+    const at = window.scrollY;
+    navigate(path, opts);
+    if (at > 0) window.scrollTo(0, at);
+  }
+
+  function choose(change: Partial<Filters>) {
+    const was = current();
+    const next = { ...was, ...change };
+    // Another tab, filter or sort is another table, read from its first page.
+    if (change.page === undefined) next.page = 1;
+    go(address(next, idNow.current), { replace: true });
+  }
+
+  function open(issue: number) {
+    const now = current();
+    if (idNow.current === undefined) {
+      scrollAt.current = window.scrollY;
+      // The list's own address, which Close goes back to.
+      go(address(now, issue), { state: { pane: address(now) } });
+    } else {
+      go(address(now, issue), {
+        replace: true,
+        state: window.history.state,
+      });
+    }
+  }
+
+  function close() {
+    const now = current();
+    const state = window.history.state as { pane?: unknown } | null;
+    if (state !== null && state.pane === address(now)) window.history.back();
+    else go(address(now), { replace: true });
+  }
+
+  // An address of the page before this one, whose row or story opens here as
+  // its issue's pane.
+  const before = id === undefined ? openedBefore(query) : null;
+  const beforeKey = before === null ? "" : JSON.stringify(before);
+  useEffect(() => {
+    if (before === null) return;
+    if ("issue" in before) {
+      navigate(address(current(), before.issue), { replace: true });
+      return;
+    }
+    const controller = new AbortController();
+    api<Story>(
+      "GET",
+      `/api/stories/${before.story}`,
+      undefined,
+      controller.signal,
+    ).then(
+      (story) => {
+        const lead =
+          story.members.find((member) => member.shown) ?? story.members[0];
+        navigate(address(current(), lead?.issue_id), { replace: true });
+      },
+      () => {
+        // A story that is gone leaves the list as it is.
+        if (!controller.signal.aborted) {
+          navigate(address(current()), { replace: true });
+        }
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [beforeKey]);
+
+  // The tab of the pane's issue, for an address that names an issue and no
+  // tab, as a link in a notification does.
+  async function tabOfPane(signal: AbortSignal): Promise<TabName | null> {
+    if (idNow.current === undefined) return null;
+    try {
+      const issue = await api<IssueRow>(
+        "GET",
+        `/api/issues/${encodeURIComponent(idNow.current)}`,
+        undefined,
+        signal,
+      );
+      return tabOf(issue);
+    } catch (caught) {
+      if (signal.aborted) throw caught;
+      return null;
+    }
+  }
+
+  async function read(
+    signal: AbortSignal,
+    had: Data | null,
+  ): Promise<Data | null> {
+    const asked = current();
+    const askedKey = readKey(asked);
+    const totalsRead = readTotals(asked, signal).catch(() => ({
+      totals: null,
+      now: null,
+    }));
+    // A tab the address names, else the one shown, else the page's choice:
+    // the pane's issue's own, or the first that holds anything.
+    let tab = asked.tab ?? (had?.key === askedKey ? had.body.tab : null);
+    let free = false;
+    if (tab === null) {
+      const ofPane = await tabOfPane(signal);
+      tab = ofPane ?? "needs";
+      free = ofPane === null;
+    }
+    let body = await readProblems(asked, tab, signal);
+    if (free && body.tabs[tab] === 0) {
+      const first = TABS.find((name) => body.tabs[name] > 0);
+      if (first !== undefined) body = await readProblems(asked, first, signal);
+    }
+    if (body.problems.length === 0 && body.total > 0 && body.offset > 0) {
+      // A page past the last steps back to the last.
+      choose({ page: Math.ceil(body.total / PAGE) });
+      return null;
+    }
+    const needs = body.tab === "needs";
+    const [totals, stories, needsFrom] = await Promise.all([
+      totalsRead,
+      needs ? readStories(signal) : Promise.resolve([]),
+      needs ? readNeedsFrom(signal) : Promise.resolve(null),
+    ]);
+    const now = body.now_ms;
+    return {
+      key: askedKey,
+      body,
+      totals: totals.totals,
+      stories,
+      needsFrom,
+      now,
+      offset: now - Date.now(),
+    };
+  }
+
+  // The first read shows that it is reading; one for another address keeps
+  // the rows until the new ones come; one that reads the same again says
+  // nothing unless it fails.
+  async function load(mode: "first" | "changed" | "again") {
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
+    const had =
+      shownNow.current.kind === "shown" ? shownNow.current.data : null;
+    if (mode === "first") setShown({ kind: "loading" });
+    else setFetching(true);
+    try {
+      const data = await read(controller.signal, had);
+      if (controller.signal.aborted || data === null) return;
+      setShown({ kind: "shown", data });
+      const before = needsSeen.current;
+      needsSeen.current = data.body.tabs.needs;
+      if (before !== null && before !== data.body.tabs.needs) {
+        props.onNeedsChanged?.();
+      }
+    } catch (caught) {
+      if (controller.signal.aborted) return;
+      if (mode === "again" && had !== null) toast(messageOf(caught));
+      else setShown({ kind: "failed", message: messageOf(caught) });
+    } finally {
+      if (reading.current === controller) setFetching(false);
+    }
+  }
+
+  useEffect(() => {
+    if (covered) return;
+    const have = shownNow.current.kind === "shown";
+    if (loaded.current === key && have && !stale.current) return;
+    const mode = loaded.current === key ? "again" : have ? "changed" : "first";
+    if (loaded.current !== key) {
+      setPicked(new Set());
+      setAllMatching(false);
+      setAsking(null);
+    }
+    loaded.current = key;
+    stale.current = false;
+    void load(mode);
+  }, [key, covered]);
+
+  useEffect(
+    () => () => {
+      reading.current?.abort();
+    },
+    [],
+  );
+
+  // Back from the pane on a phone, the list is where it was left.
+  useEffect(() => {
+    if (!covered && phone && scrollAt.current > 0) {
+      window.scrollTo(0, scrollAt.current);
+      scrollAt.current = 0;
+    }
+  }, [covered]);
+
+  // A page left open stays true: it reads again after each of the hub's
+  // reads and when the tab comes back, but never under the owner's hand.
+  const run = useContext(RunContext);
+  const lastRun = run?.lastMs ?? null;
+  const seenRun = useRef(lastRun);
+  const waiting = useRef(false);
+  const holding = picked.size > 0 || asking !== null || busy;
+  // Asked by listeners set a paint ago, which must see it as it is now.
+  const holdingNow = useRef(holding);
+  holdingNow.current = holding;
+
+  async function reload(): Promise<void> {
+    setRefresh((n) => n + 1);
+    const pane = paneReload.current?.() ?? Promise.resolve();
+    if (covered) stale.current = true;
+    await Promise.all([pane, covered ? Promise.resolve() : load("again")]);
+  }
+
+  function again() {
+    if (shownNow.current.kind !== "shown" && !covered) return;
+    if (holdingNow.current) waiting.current = true;
+    else void reload();
+  }
+  useEffect(() => {
+    if (lastRun === seenRun.current) return;
+    seenRun.current = lastRun;
+    again();
+  }, [lastRun]);
+  useEffect(() => {
+    function back() {
+      if (document.visibilityState !== "hidden") again();
+    }
+    window.addEventListener("focus", back);
+    return () => {
+      window.removeEventListener("focus", back);
+    };
+  });
+  useEffect(() => {
+    if (holding || !waiting.current) return;
+    waiting.current = false;
+    void reload();
+  }, [holding]);
+
+  const data = shown.kind === "shown" ? shown.data : null;
+  const now = data === null ? Date.now() : Date.now() + data.offset;
+  const tab = data?.body.tab ?? filters.tab ?? "needs";
+  const problems = data?.body.problems ?? [];
+  const totals = data?.totals ?? null;
+  const total = data?.body.total ?? 0;
+  const pickedProblems = problems.filter((p) => picked.has(p.lead.id));
+
+  // One request at a time across the page and its pane.
+  async function locked(work: () => Promise<void>) {
+    if (busyNow.current) return;
+    busyNow.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } finally {
+      busyNow.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function act(targets: IssueRow[], action: ListAction) {
+    if (targets.length === 0) return;
+    const fitting = targets.filter((target) => fits(target, action));
+    const at = rowLinks().findIndex(
+      (el) => Number(el.dataset.row) === focusedRow(),
+    );
+    const hubNow = () => Date.now() + (data?.offset ?? 0);
+    await locked(async () => {
+      const outcome = await runAction(targets, action);
+      const text = outcomeText(action, outcome);
+      const was = new Map(fitting.map((target) => [target.id, target]));
+      const backs = outcome.done
+        .map((answer) =>
+          undoOf(action, was.get(answer.id) ?? answer, answer, hubNow),
+        )
+        .filter((back): back is () => Promise<void> => back !== null);
+      const undo =
+        backs.length > 0
+          ? {
+              run: async () => {
+                for (const back of backs) await back();
+              },
+            }
+          : null;
+      if (undo !== null) undos.current.push(undo);
+      const resolved = action.kind === "resolve" ? outcome.done : [];
+      toast(
+        text,
+        undo === null
+          ? undefined
+          : () => {
+              void takeBack(undo);
+            },
+        resolved.length > 0
+          ? {
+              // A reason given after the resolve, kept with each it resolved.
+              reason: async (why: string) => {
+                for (const issue of resolved) {
+                  await api("POST", `/api/issues/${String(issue.id)}/reason`, {
+                    reason: why,
+                  });
+                }
+                return "Reason kept.";
+              },
+            }
+          : {},
+      );
+      // What failed stays ticked, to be tried again or looked at.
+      if (outcome.failed.length === 0) setPicked(new Set());
+      setAllMatching(false);
+      setSourcesRead((n) => n + 1);
+      await reload();
+    });
+    // The focus goes to the row now in the place of the one acted on.
+    if (at >= 0) {
+      const rows = rowLinks();
+      rows[Math.min(at, rows.length - 1)]?.focus();
+    }
+  }
+
+  async function takeBack(undo: Undo) {
+    undos.current = undos.current.filter((u) => u !== undo);
+    try {
+      await undo.run();
+      toast("Undone.");
+    } catch (caught) {
+      toast(messageOf(caught));
+    }
+    setSourcesRead((n) => n + 1);
+    await reload();
+  }
+
+  // The pane's own work, such as a severity choice, under the page's lock.
+  function runLocked(work: () => Promise<string | null>) {
+    void locked(async () => {
+      try {
+        const said = await work();
+        if (said !== null) toast(said);
+      } catch (caught) {
+        toast(messageOf(caught));
+      }
+      await reload();
+    });
+  }
+
+  // The problems an action over the ticks is taken on: those ticked, or with
+  // every match ticked the whole tab, read page after page.
+  function chosenProblems(): Promise<Problem[]> {
+    return allMatching
+      ? everyProblem(current(), tab)
+      : Promise.resolve(pickedProblems);
+  }
+
+  // Each issue of the problems, read where a problem holds several.
+  async function withIssues(
+    from: Promise<Problem[]> | Problem[],
+    then: (rows: IssueRow[]) => void | Promise<void>,
+  ) {
+    try {
+      const rows = await issuesOf(await from);
+      await then(rows.slice(0, MAX_BULK));
+    } catch (caught) {
+      toast(messageOf(caught));
+    }
+  }
+
+  function bulk(action: ListAction) {
+    void withIssues(chosenProblems(), (rows) => act(rows, action));
+  }
+
+  function askIgnore(from: Promise<Problem[]> | Problem[]) {
+    void withIssues(from, (rows) => {
+      if (rows.some((row) => fits(row, { kind: "ignore" }))) {
+        setAsking({ what: "ignore", rows });
+      } else {
+        toast("None of these is a log pattern, so there is no rule to add.");
+      }
+    });
+  }
+
+  async function askWhole(what: "clear" | "rules") {
+    try {
+      const asked = current();
+      if (what === "clear") {
+        const found = await readGroup(asked, "stopped");
+        setAsking({ what, ...found, problems: data?.body.tabs.quiet ?? 0 });
+      } else {
+        const found = await readGroup(asked, "aside");
+        setAsking({
+          what,
+          rows: found.rows.filter(suggestsIgnore),
+          capped: found.capped,
+        });
+      }
+    } catch (caught) {
+      toast(messageOf(caught));
+    }
+  }
+
+  // A suggestion taken from its row or by its key: one that ignores asks
+  // first, and the details to copy are the pane's to give.
+  function takeSuggestion(issue: IssueRow) {
+    const suggested = rowSuggestion(issue);
+    if (suggested === null || suggested.run === "copy") return;
+    if (suggested.run === "ignore") {
+      if (fits(issue, { kind: "ignore" })) {
+        setAsking({ what: "ignore", rows: [issue] });
+      }
+    } else void act([issue], suggested.run);
+  }
+
+  function pick(ids: number[], on: boolean) {
+    if (!on) setAllMatching(false);
+    setPicked((was) => {
+      const next = new Set(was);
+      for (const one of ids) {
+        if (on) next.add(one);
+        else next.delete(one);
+      }
+      return next;
+    });
+  }
+
+  // What a key acts on: the ticked rows, else the row that holds the focus,
+  // since the keys move it, else the pane's issue.
+  function keyTargets(): { problems: Problem[]; issue: IssueRow | null } {
+    if (picked.size > 0) return { problems: pickedProblems, issue: null };
+    const focused = focusedRow();
+    const row = problems.find((p) => p.lead.id === focused);
+    if (row !== undefined) return { problems: [row], issue: null };
+    return { problems: [], issue: paneIssue.current };
+  }
+
+  // The page's keys, on one listener while they are on.
+  const handlers = useRef<(event: KeyboardEvent) => void>(() => {});
+  handlers.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (typing(event.target)) return;
+    if (document.querySelector('[aria-modal="true"]') !== null) return;
+    if (asking !== null || covered) return;
+    const name = event.key.toLowerCase();
+    if (name === "/") {
+      event.preventDefault();
+      search.current?.focus();
+      return;
+    }
+    if (name === "j" || name === "k") {
+      const rows = rowLinks();
+      if (rows.length === 0) return;
+      event.preventDefault();
+      // From the pane's row when no row holds the focus.
+      const from = focusedRow() ?? paneProblem?.lead.id ?? null;
+      const here = rows.findIndex((el) => Number(el.dataset.row) === from);
+      const next =
+        here < 0
+          ? 0
+          : Math.max(
+              0,
+              Math.min(rows.length - 1, here + (name === "j" ? 1 : -1)),
+            );
+      const row = rows[next];
+      row?.focus();
+      // With the pane open it follows the row, as a reader's does.
+      if (id !== undefined && row !== undefined) {
+        open(Number(row.dataset.row));
+      }
+      return;
+    }
+    if (name === "z") {
+      const last = undos.current.at(-1);
+      // An action already done can be taken back while the rows are read
+      // again after it.
+      if (last !== undefined) {
+        event.preventDefault();
+        void takeBack(last);
+      }
+      return;
+    }
+    if (name === "x") {
+      const focused = focusedRow();
+      if (focused === null) return;
+      event.preventDefault();
+      pick([focused], !picked.has(focused));
+      return;
+    }
+    if (!["e", "m", "a", "i"].includes(name) || busyNow.current) return;
+    const target = keyTargets();
+    if (target.problems.length === 0 && target.issue === null) return;
+    event.preventDefault();
+    const rows = target.issue === null ? target.problems : Promise.resolve([]);
+    const one = target.issue;
+    if (name === "e" || name === "m") {
+      const action: ListAction = name === "e" ? { kind: "resolve" } : MUTE_DAY;
+      if (one !== null) void act([one], action);
+      else void withIssues(rows, (found) => act(found, action));
+    } else if (name === "i") {
+      if (one === null) askIgnore(rows);
+      else if (fits(one, { kind: "ignore" })) {
+        setAsking({ what: "ignore", rows: [one] });
+      }
+    } else {
+      const issue =
+        one ??
+        (target.problems.length === 1 ? target.problems[0]?.lead : undefined);
+      if (issue !== undefined) takeSuggestion(issue);
+    }
+  };
+  useEffect(() => {
+    if (!keys) return;
+    function down(event: KeyboardEvent) {
+      handlers.current(event);
+    }
+    document.addEventListener("keydown", down);
+    return () => {
+      document.removeEventListener("keydown", down);
+    };
+  }, [keys]);
+
+  // Escape takes a question back before it closes the pane. Heard on the way
+  // down, so that the pane, which listens on the document too, sees it done.
+  const asked = useRef(asking);
+  asked.current = asking;
+  useEffect(() => {
+    function down(event: KeyboardEvent) {
+      if (event.key !== "Escape" || asked.current === null) return;
+      if (document.querySelector('[aria-modal="true"]') !== null) return;
+      event.preventDefault();
+      setAsking(null);
+    }
+    document.addEventListener("keydown", down, true);
+    return () => {
+      document.removeEventListener("keydown", down, true);
+    };
+  }, []);
+
+  const tabs: Tab[] = TABS.map((name) => ({
+    href: address({ ...filters, tab: name, page: 1 }),
+    label: TAB_NAMES[name],
+    ...(data === null ? {} : { count: data.body.tabs[name] }),
+    hot: name === "needs",
+  }));
+  const typeCounts = totals?.types ?? {};
+  const types = TYPE_NAMES.filter(
+    ([type]) =>
+      ALWAYS.has(type) ||
+      (type === "critical" && (typeCounts[type] ?? 0) > 0) ||
+      type === filters.type,
+  );
+  const everything = address({
+    ...filters,
+    tab: null,
+    source: "",
+    stream: "",
+    severity: "",
+    topic: "",
+    maintenance: "",
+    page: 1,
+  });
+  const filtered = narrowed(filters) || filters.q !== "" || filters.type !== "";
+  const learning = (sources ?? []).some(
+    (source) => source.learning_until_ms > Date.now(),
+  );
+  const down = totals?.down ?? 0;
+  const unread = totals?.unread ?? 0;
+  const suggestedIgnores = totals?.suggested_ignores ?? 0;
+  const pageTicked =
+    problems.length > 0 && problems.every((p) => picked.has(p.lead.id));
+  const ignoring =
+    asking?.what === "ignore"
+      ? asking.rows.filter((row) => fits(row, { kind: "ignore" }))
+      : [];
+  const skipping =
+    asking?.what === "ignore" ? asking.rows.length - ignoring.length : 0;
+  const paneProblem =
+    id === undefined
+      ? undefined
+      : problems.find((p) => p.ids.includes(Number(id)));
+
+  const question =
+    asking === null ? null : asking.what === "clear" ? (
+      <Ask
+        title={`Resolve all ${count(asking.problems)} that have gone quiet?`}
+        confirm={`Resolve all ${count(asking.problems)}`}
+        onConfirm={() => {
+          const rows = asking.rows;
+          setAsking(null);
+          void act(rows, { kind: "resolve" });
+        }}
+        onCancel={() => {
+          setAsking(null);
+        }}
+      >
+        {`${asking.rows.length === asking.problems ? "" : `That is ${plural(asking.rows.length, "issue")}. `}Each is resolved, and comes back if it is seen again.${asking.capped ? ` Only the first ${count(MAX_BULK)} are taken.` : ""}`}
+      </Ask>
+    ) : asking.what === "rules" ? (
+      <Ask
+        title={`Add ${plural(asking.rows.length, "ignore rule")}?`}
+        confirm="Add the rules"
+        onConfirm={() => {
+          const rows = asking.rows;
+          setAsking(null);
+          void act(rows, { kind: "ignore" });
+        }}
+        onCancel={() => {
+          setAsking(null);
+        }}
+      >
+        {`Panoptes stops raising each of these patterns on its service and resolves its issue.${asking.capped ? ` Only the first ${count(MAX_BULK)} set aside were looked through.` : ""} `}
+        <RulesWhere many />
+      </Ask>
+    ) : (
+      <Ask
+        title={
+          ignoring.length === 1
+            ? "Ignore this pattern?"
+            : `Ignore ${plural(ignoring.length, "pattern")}?`
+        }
+        confirm={
+          ignoring.length === 1 ? "Ignore the pattern" : "Ignore the patterns"
+        }
+        reason
+        onConfirm={(why) => {
+          const rows = asking.rows;
+          setAsking(null);
+          void act(rows, {
+            kind: "ignore",
+            ...(why === undefined ? {} : { reason: why }),
+          });
+        }}
+        onCancel={() => {
+          setAsking(null);
+        }}
+      >
+        {ignoring.length === 1
+          ? `Panoptes stops raising this pattern on ${ignoring[0]?.stream?.name ?? ""} and resolves its issue.`
+          : "Panoptes stops raising each pattern on its service and resolves its issue."}
+        {skipping > 0 &&
+          ` ${count(skipping)} selected ${skipping === 1 ? "is" : "are"} not a log pattern and will be skipped.`}{" "}
+        <RulesWhere many={ignoring.length !== 1} />
+      </Ask>
+    );
+
+  const list = (
+    <div class="list">
+      <header class="iss-head">
+        <h1>Issues</h1>
+        <div class="iss-tools">
+          <SearchField
+            value={filters.q}
+            field={search}
+            onChange={(q) => {
+              choose({ q });
+            }}
+          />
+          <Choice
+            label="Host"
+            value={filters.source}
+            options={[
+              ["", "Host: all"],
+              ...(sources ?? []).map((source): [string, string] => [
+                String(source.id),
+                source.name,
+              ]),
+            ]}
+            onChange={(source) => {
+              choose({ source, stream: "" });
+            }}
+          />
+          <Choice
+            label="Type"
+            value={filters.type}
+            options={[["", "Type: all"], ...types]}
+            onChange={(type) => {
+              choose({ type });
+            }}
+          />
+          <Choice
+            label="Severity"
+            value={filters.severity}
+            options={[["", "Severity: all"], ...SEVERITY_NAMES]}
+            onChange={(severity) => {
+              choose({ severity });
+            }}
+          />
+          <Choice
+            label="Sort by"
+            value={filters.sort.key}
+            options={SORTS}
+            onChange={(chosen) => {
+              const sortKey = chosen as SortKey;
+              choose({ sort: { key: sortKey, dir: firstDir(sortKey) } });
+            }}
+          />
+        </div>
+      </header>
+      <Tabs
+        label="What to do"
+        tabs={tabs}
+        current={address({ ...filters, tab, page: 1 })}
+      />
+      {picked.size > 0 || allMatching ? (
+        <div class="iss-bar" role="group" aria-label="Selected issues">
+          <b aria-live="polite">
+            {allMatching
+              ? `All ${count(total)} that match are selected`
+              : `${count(pickedProblems.length)} selected`}
+          </b>
+          {!allMatching && pageTicked && total > pickedProblems.length && (
+            <Act
+              small
+              onClick={() => {
+                setAllMatching(true);
+              }}
+            >
+              {`Select all ${count(total)} that match`}
+            </Act>
+          )}
+          <span class="iss-grow" />
+          <Act
+            small
+            primary
+            busy={busy}
+            onClick={() => {
+              bulk({ kind: "resolve" });
+            }}
+          >
+            Resolve<Key shown={keys}>E</Key>
+          </Act>
+          <Act
+            small
+            busy={busy}
+            onClick={() => {
+              bulk(MUTE_DAY);
+            }}
+          >
+            Mute for a day<Key shown={keys}>M</Key>
+          </Act>
+          <Act
+            small
+            busy={busy}
+            onClick={() => {
+              askIgnore(chosenProblems());
+            }}
+          >
+            Add an ignore rule<Key shown={keys}>I</Key>
+          </Act>
+          <Act
+            small
+            quiet
+            onClick={() => {
+              setPicked(new Set());
+              setAllMatching(false);
+            }}
+          >
+            Clear
+          </Act>
+        </div>
+      ) : (
+        <div class="iss-bar">
+          <p class="iss-w">{tabNote(tab, totals)}</p>
+          <span class="iss-grow" />
+          {tab === "quiet" && total > 0 && (
+            <Act
+              small
+              busy={busy}
+              onClick={() => {
+                void askWhole("clear");
+              }}
+            >
+              {`Resolve all ${count(data?.body.tabs.quiet ?? total)}`}
+            </Act>
+          )}
+          {tab === "aside" && suggestedIgnores > 0 && (
+            <Act
+              small
+              busy={busy}
+              onClick={() => {
+                void askWhole("rules");
+              }}
+            >
+              {`Add ${count(suggestedIgnores)} suggested ignore ${suggestedIgnores === 1 ? "rule" : "rules"}`}
+            </Act>
+          )}
+        </div>
+      )}
+      {question}
+      {narrowed(filters) && (
+        <p class="iss-narrow">
+          Showing issues
+          {filters.source !== "" &&
+            ` on ${sources?.find((s) => String(s.id) === filters.source)?.name ?? "one host"}`}
+          {filters.stream !== "" &&
+            ` on ${(() => {
+              for (const source of sources ?? []) {
+                const found = source.streams.find(
+                  (stream) => String(stream.id) === filters.stream,
+                );
+                if (found !== undefined) {
+                  return `${found.name} on ${source.name}`;
+                }
+              }
+              return "one service";
+            })()}`}
+          {filters.severity !== "" &&
+            ` with ${(SEVERITY_NAMES.find(([value]) => value === filters.severity)?.[1] ?? filters.severity).toLowerCase()} severity`}
+          {filters.topic !== "" && ` about “${filters.topic}”`}
+          {filters.maintenance !== "" &&
+            ` ${(() => {
+              const found = windows.find(
+                (w) => String(w.id) === filters.maintenance,
+              );
+              return found === undefined
+                ? "after one window of maintenance"
+                : `after ${found.words}`;
+            })()}`}
+          {". "}
+          <Link href={everything}>Show every open issue</Link>
+        </p>
+      )}
+      {learning && (
+        <p class="iss-narrow">
+          Issues from hosts that are still learning are listed here but not yet
+          assessed or alerted on, so Today shows fewer.{" "}
+          <Link href="/tuning/learning">What learning does</Link>
+        </p>
+      )}
+      {shown.kind === "failed" && (
+        <div class="iss-empty" role="alert">
+          <b>The issues could not be read.</b>
+          <p>{shown.message}</p>
+          <Act
+            onClick={() => {
+              void load("first");
+            }}
+          >
+            Try again
+          </Act>
+        </div>
+      )}
+      {shown.kind === "loading" && (
+        <p class="iss-empty" role="status">
+          Reading the issues.
+        </p>
+      )}
+      {data !== null && tab === "needs" && down + unread > 0 && (
+        <p class="iss-narrow">
+          {down > 0 && (
+            <Link href="/hosts">
+              {down === 1
+                ? "1 host cannot be reached"
+                : `${count(down)} hosts cannot be reached`}
+            </Link>
+          )}
+          {down > 0 && unread > 0 && ". "}
+          {unread > 0 && (
+            <Link href="/hosts">
+              {unread === 1
+                ? "1 stream has not been read yet"
+                : `${count(unread)} streams have not been read yet`}
+            </Link>
+          )}
+          .
+        </p>
+      )}
+      {data !== null && problems.length > 0 && (
+        <ProblemTable
+          problems={problems}
+          tab={tab}
+          now={now}
+          sort={filters.sort}
+          onSort={(sortKey) => {
+            choose({ sort: nextSort(current().sort, sortKey) });
+          }}
+          stories={data.stories}
+          needsFrom={data.needsFrom}
+          picked={picked}
+          onPick={pick}
+          chosen={id === undefined ? null : Number(id)}
+          hrefOf={(issue) => address(filters, issue)}
+          onOpen={open}
+          onSuggested={takeSuggestion}
+          busy={busy}
+          reading={fetching}
+        />
+      )}
+      {data !== null && problems.length === 0 && (
+        <div class="iss-empty">
+          {tab === "needs" && !filtered ? (
+            <>
+              <b>Nothing needs you.</b>
+              <p>
+                New and worsening problems land here, and you are alerted about
+                the serious ones.
+              </p>
+            </>
+          ) : (
+            <>
+              <b>{filtered ? "No issues match." : "Nothing here."}</b>
+              {filtered && (
+                <p>
+                  <Link
+                    href={address({
+                      ...filters,
+                      q: "",
+                      type: "",
+                      source: "",
+                      stream: "",
+                      severity: "",
+                      topic: "",
+                      maintenance: "",
+                      page: 1,
+                    })}
+                  >
+                    Clear the filters
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <footer class="iss-foot">
+        {data !== null && total > 0 && (
+          <div class="iss-paging">
+            <span class="iss-w">
+              {`Rows ${count(data.body.offset + 1)} to ${count(data.body.offset + problems.length)} of ${count(total)}.`}
+            </span>
+            {total > PAGE && (
+              <>
+                <Act
+                  small
+                  busy={filters.page <= 1}
+                  onClick={() => {
+                    choose({ page: filters.page - 1 });
+                  }}
+                >
+                  Previous
+                </Act>
+                <Act
+                  small
+                  busy={data.body.offset + problems.length >= total}
+                  onClick={() => {
+                    choose({ page: filters.page + 1 });
+                  }}
+                >
+                  Next
+                </Act>
+              </>
+            )}
+          </div>
+        )}
+        {(totals?.suggestions ?? 0) > 0 && filters.maintenance === "" && (
+          <p class="iss-review-way">
+            <b>
+              {totals?.suggestions === 1
+                ? "1 suggestion is waiting."
+                : `${count(totals?.suggestions ?? 0)} suggestions are waiting.`}
+            </b>{" "}
+            <Link href={reviewHref(filters)}>Review them one at a time</Link>
+          </p>
+        )}
+        {fine && <Keys on={keysOn} onToggle={toggleKeys} />}
+      </footer>
+    </div>
+  );
+
+  return (
+    <div class="page split issues" aria-busy={busy ? "true" : undefined}>
+      <OpenIssue.Provider value={open}>
+        {!covered && list}
+        {id === undefined ? (
+          <aside class="pane iss-none" aria-label="The chosen issue">
+            <div class="iss-empty">
+              <b>Choose an issue</b>
+              <p>
+                Its assessment, activity, log lines and history open here.
+                {keys &&
+                  " J and K move through the list, E resolves and M mutes for a day."}
+              </p>
+            </div>
+          </aside>
+        ) : (
+          <IssuePane
+            id={id}
+            now={now}
+            keys={keys}
+            busy={busy}
+            refresh={refresh}
+            reloader={paneReload}
+            problem={
+              paneProblem === undefined
+                ? null
+                : {
+                    patterns: paneProblem.patterns,
+                    members: paneProblem.members,
+                  }
+            }
+            hrefOf={(issue) => address(filters, issue)}
+            onClose={close}
+            onAct={(issues, action) => {
+              void act(issues, action);
+            }}
+            run={runLocked}
+            onIssue={(issue) => {
+              paneIssue.current = issue;
+              setPaneName(issue === null ? null : issueName(issue));
+            }}
+          />
+        )}
+      </OpenIssue.Provider>
+    </div>
+  );
+}

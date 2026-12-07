@@ -635,12 +635,21 @@ test("says when the model has no known price", async () => {
   });
 });
 
-test("the page is reached from the settings index with crumbs back", async () => {
+test("the page is in the settings list, with Status a link away", async () => {
   await openModel();
-  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+  const list = screen.getByRole("navigation", { name: "Settings" });
+  expect(within(list).getByRole("link", { name: "Status" })).toHaveAttribute(
+    "href",
+    "/settings",
+  );
+  expect(within(list).getByRole("link", { current: "page" })).toHaveTextContent(
+    "Model providers",
+  );
   expect(
-    within(crumbs).getByRole("link", { name: "Settings" }),
-  ).toHaveAttribute("href", "/settings");
+    screen.getByText(
+      "The model that assesses issues and writes the digest, and its key.",
+    ),
+  ).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Settings", current: "page" }),
   ).toBeInTheDocument();

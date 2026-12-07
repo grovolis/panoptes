@@ -3,21 +3,17 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
 import { Connect } from "./auth/connect";
+import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
-import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
-import { describeHealth, useHealth } from "./health";
-import { Issue } from "./issues/issue";
-import { IssueList } from "./issues/list";
+import { describeHealth, type HealthState, useHealth } from "./health";
+import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
-import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
-import { IgnoreRules } from "./rules/rules";
 import { AccessPage } from "./settings/access";
 import { AccountSettings, type Via } from "./settings/account";
-import { SettingsIndex } from "./settings/index";
 import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
@@ -27,14 +23,18 @@ import { Notifications } from "./settings/notifications";
 import { RebuildPage } from "./settings/rebuild";
 import { HostsPage } from "./hosts/page";
 import { Spending } from "./settings/spending";
+import { Status } from "./settings/status";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
-import { Bare, type Section, Shell } from "./shell";
+import { isTab, Tuning } from "./tuning/page";
+import { type Section, Shell } from "./shell";
+import { Tips } from "./tip";
 import { Toaster } from "./toast";
-import { Button, PageHead, State, useTitle } from "./ui";
+import { Button, type Kind, State, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
@@ -80,6 +80,14 @@ function screenFor(state: AuthState, notice?: string): Screen {
 
 const ACCOUNT_PATH = "/settings/account";
 
+// A hub that does not answer is out of reach; one that answers but cannot
+// say who is signed in needs its owner.
+const HUB_KINDS: Record<HealthState["kind"], Kind> = {
+  loading: "quiet",
+  unreachable: "serious",
+  reported: "needs",
+};
+
 function Unavailable(props: { onRetry: () => void }) {
   const health = useHealth();
   // The hub answers /api/health even when it cannot read its database, which
@@ -89,34 +97,53 @@ function Unavailable(props: { onRetry: () => void }) {
       ? "The hub could not say who is signed in."
       : describeHealth(health);
   return (
-    <main class="narrow">
-      <div class="page-head">
-        <h1>Panoptes</h1>
-      </div>
-      <section class="panel surface headless" aria-label="The hub">
-        <div class="body stack">
-          <p role="status" class="hub-down">
-            <State mark="new">{text}</State>
-          </p>
-          <div class="actions">
-            <Button onClick={props.onRetry}>Try again</Button>
-          </div>
+    <GateColumn
+      version={health.kind === "reported" ? health.health.version : undefined}
+      needs={health.kind !== "loading"}
+      heading
+    >
+      <section class="gate-panel gate-down" aria-label="The hub">
+        <p role="status">
+          <State kind={HUB_KINDS[health.kind]}>{text}</State>
+        </p>
+        <div class="gate-acts">
+          <Button onClick={props.onRetry}>Try again</Button>
         </div>
       </section>
-    </main>
+    </GateColumn>
   );
 }
 
-// The sources page moved from Settings to Hosts; an old link or bookmark
-// replaces its entry in the history rather than adding one to it.
+function NoSuchPage() {
+  useTitle("No such page");
+  return (
+    <div class="lost">
+      <h1>No such page</h1>
+      <p>
+        There is no page at this address. <Link href="/">Go to Today</Link>
+      </p>
+    </div>
+  );
+}
+
+// A page that moved, as the sources page did from Settings to Hosts: an old
+// link or bookmark replaces its entry in the history rather than adding one
+// to it, and keeps its query and its hash.
 function Redirect(props: { to: string }) {
   useEffect(() => {
-    navigate(props.to, { replace: true });
+    const { search, hash } = window.location;
+    navigate(props.to + search + hash, { replace: true });
   }, [props.to]);
   return null;
 }
 
-type Page = { current: Section | null; body: ComponentChildren };
+type Page = {
+  current: Section | null;
+  body: ComponentChildren;
+  // The page lays out the whole of the main area itself, as the logs do with
+  // their list of services beside the reader.
+  whole?: boolean;
+};
 
 function pageFor(
   path: string,
@@ -126,63 +153,83 @@ function pageFor(
   onNeeds: (n: number) => void,
   onRun: (t: RunTiming) => void,
   onSuggestions: (n: number) => void,
+  onNeedsChanged: () => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
-      current: "overview",
+      current: "today",
       body: (
-        <Dashboard
+        <Today
           recoveryCodesLeft={recoveryCodesLeft}
           onNeeds={onNeeds}
           onRun={onRun}
+          onSuggestions={onSuggestions}
         />
       ),
     };
   }
   if (match("/issues", path) !== null) {
-    return { current: "issues", body: <IssueList onNeeds={onNeeds} /> };
+    return {
+      current: "issues",
+      whole: true,
+      body: <IssuesPage onNeedsChanged={onNeedsChanged} />,
+    };
   }
   // Before an issue's own address, which would read "review" as its id.
   if (match("/issues/review", path) !== null) {
     return { current: "issues", body: <ReviewPage /> };
   }
+  // The same page with that issue's pane open, so that the list stays as it
+  // was while the pane moves from issue to issue.
   const issue = match("/issues/:id", path);
   if (issue !== null) {
     return {
       current: "issues",
-      body: <Issue key={issue.id} id={issue.id ?? ""} />,
+      whole: true,
+      body: <IssuesPage id={issue.id ?? ""} onNeedsChanged={onNeedsChanged} />,
     };
   }
   if (match("/logs", path) !== null) {
-    return { current: "logs", body: <Logs /> };
+    return { current: "logs", body: <Logs />, whole: true };
   }
   if (match("/digests", path) !== null) {
-    return { current: "digests", body: <Digests /> };
+    // The digests are earlier days of Today.
+    return { current: "today", body: <Digests /> };
   }
   const digest = match("/digests/:id", path);
   if (digest !== null) {
     return {
-      current: "digests",
+      current: "today",
       body: <Digest key={digest.id} id={digest.id ?? ""} />,
     };
   }
-  if (match("/ignore-rules", path) !== null) {
-    return { current: "rules", body: <IgnoreRules /> };
+  if (match("/tuning", path) !== null) {
+    return {
+      current: "tuning",
+      body: <Tuning tab="suggestions" onSuggestions={onSuggestions} />,
+    };
+  }
+  // The first tab's address is the page's own.
+  const tab = match("/tuning/:tab", path)?.tab ?? "";
+  if (isTab(tab) && tab !== "suggestions") {
+    return {
+      current: "tuning",
+      body: <Tuning tab={tab} onSuggestions={onSuggestions} />,
+    };
   }
   if (match("/learning", path) !== null) {
-    return {
-      current: "learning",
-      body: <Learning onSuggestions={onSuggestions} />,
-    };
+    return { current: "tuning", body: <Redirect to="/tuning" /> };
+  }
+  if (match("/ignore-rules", path) !== null) {
+    return { current: "tuning", body: <Redirect to="/tuning/rules" /> };
   }
   if (match("/settings", path) !== null) {
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Settings" />
-          <SettingsIndex />
-        </>
+        <SettingsLayout title="Settings" head={false}>
+          <Status />
+        </SettingsLayout>
       ),
     };
   }
@@ -210,7 +257,7 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <SettingsLayout title="Spending">
+        <SettingsLayout title="Spending" head={false}>
           <Spending />
         </SettingsLayout>
       ),
@@ -220,6 +267,7 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage />,
+      whole: true,
     };
   }
   const host = match("/hosts/:id", path);
@@ -227,6 +275,15 @@ function pageFor(
     return {
       current: "hosts",
       body: <HostsPage id={host.id ?? ""} />,
+      whole: true,
+    };
+  }
+  const service = match("/hosts/:id/services/:stream", path);
+  if (service !== null) {
+    return {
+      current: "hosts",
+      body: <HostsPage id={service.id ?? ""} stream={service.stream ?? ""} />,
+      whole: true,
     };
   }
   if (match("/settings/sources", path) !== null) {
@@ -319,17 +376,7 @@ function pageFor(
   return {
     // An address under Settings that names no page is still in Settings.
     current: path.startsWith("/settings/") ? "settings" : null,
-    body: (
-      <>
-        <PageHead title="No such page" />
-        <section class="panel surface headless">
-          <p class="body muted">
-            There is no page at this address.{" "}
-            <Link href="/">Go to the overview</Link>
-          </p>
-        </section>
-      </>
-    ),
+    body: <NoSuchPage />,
   };
 }
 
@@ -338,26 +385,26 @@ function pageFor(
 function SetupAccount(props: { session: Session; onLeave: () => void }) {
   useTitle("Account and security");
   return (
-    <Bare label="Setup">
-      <main class="narrow wide-narrow">
-        <div class="page-head">
-          <nav class="crumbs" aria-label="Breadcrumb">
-            <Link href="/">Back to setup</Link>
-          </nav>
-          <h1>Account and security</h1>
-        </div>
-        <AccountSettings
-          via={props.session.via}
-          passkey={props.session.passkey}
-          onLeave={props.onLeave}
-        />
-      </main>
-    </Bare>
+    <GateColumn width="page">
+      <div class="gate-part">
+        <p>
+          <Link href="/">Back to setup</Link>
+        </p>
+        <h1>Account and security</h1>
+      </div>
+      <AccountSettings
+        via={props.session.via}
+        passkey={props.session.passkey}
+        onLeave={props.onLeave}
+      />
+    </GateColumn>
   );
 }
 
 type AttentionBody = {
-  needs: number;
+  // What needs the owner, counted as the owner is told it: issues that began
+  // together, or that share a topic on one host, are one thing.
+  things: number;
   suggestions: number;
   last_run_ms: number | null;
   next_run_ms: number | null;
@@ -390,6 +437,8 @@ function useAttention(
   setNeeds: (n: number) => void,
   setSuggestions: (n: number) => void,
   setRun: (t: RunTiming) => void,
+  // Counts up when a page has seen the count change, to read it again at once.
+  asked: number,
 ) {
   useEffect(() => {
     if (!on) return;
@@ -406,7 +455,7 @@ function useAttention(
           undefined,
           controller.signal,
         );
-        setNeeds(body.needs);
+        setNeeds(body.things);
         setSuggestions(body.suggestions);
         setRun({
           lastMs: body.last_run_ms,
@@ -436,7 +485,7 @@ function useAttention(
       window.removeEventListener("focus", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [on]);
+  }, [on, asked]);
 }
 
 function Screens() {
@@ -444,7 +493,7 @@ function Screens() {
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
-  // Known once the overview has been read.
+  // Known once Today has been read.
   const [needs, setNeeds] = useState<number | undefined>(undefined);
   // Open suggestions, which the nav counts but which never need attention.
   const [suggestions, setSuggestions] = useState<number | undefined>(undefined);
@@ -487,14 +536,16 @@ function Screens() {
 
   // The consent page stands alone, on a listener that serves nothing else.
   const connecting = match("/connect", path) !== null;
+  const [asked, setAsked] = useState(0);
   useAttention(
     screen.kind === "home" && !connecting,
     setNeeds,
     setSuggestions,
     setRun,
+    asked,
   );
 
-  // What the overview said belongs to the session that read it.
+  // What Today said belongs to the session that read it.
   useEffect(() => {
     if (screen.kind !== "home") forget();
   }, [screen.kind]);
@@ -507,24 +558,20 @@ function Screens() {
   switch (screen.kind) {
     case "loading":
       return (
-        <Bare>
-          <main class="narrow">
-            <p role="status" class="muted">
-              Checking the hub.
-            </p>
-          </main>
-        </Bare>
+        <GateColumn>
+          <p role="status" class="gate-wait">
+            Checking the hub.
+          </p>
+        </GateColumn>
       );
     case "unavailable":
       return (
-        <Bare>
-          <Unavailable
-            onRetry={() => {
-              setScreen({ kind: "loading" });
-              load();
-            }}
-          />
-        </Bare>
+        <Unavailable
+          onRetry={() => {
+            setScreen({ kind: "loading" });
+            load();
+          }}
+        />
       );
     case "wizard":
       if (screen.from === 4 && match(ACCOUNT_PATH, path) !== null) {
@@ -560,6 +607,9 @@ function Screens() {
         setNeeds,
         setRun,
         setSuggestions,
+        () => {
+          setAsked((n) => n + 1);
+        },
       );
       return (
         <Shell
@@ -568,7 +618,14 @@ function Screens() {
           suggestions={suggestions}
           run={run}
         >
-          <RunContext.Provider value={run}>{page.body}</RunContext.Provider>
+          <RunContext.Provider value={run}>
+            {/* A page that does not lay out the whole main area sits in the page box. */}
+            {page.whole === true ? (
+              page.body
+            ) : (
+              <div class="page">{page.body}</div>
+            )}
+          </RunContext.Provider>
         </Shell>
       );
     }
@@ -580,6 +637,7 @@ export function App() {
     <>
       <Screens />
       <Toaster />
+      <Tips />
     </>
   );
 }

@@ -227,6 +227,9 @@ async def test_where_it_hurts_holds_the_month_of_each_issue_not_set_aside(
     assert by_id[disk]["bucket"] == "needs"
     assert by_id[disk]["seen"][-1] == MONTH - 1
     assert by_id[cache]["bucket"] is None and by_id[cache]["status"] == "resolved"
+    # How often it was seen in each of its hours, beside the hours.
+    assert by_id[slow]["counts"] == [3, 3]
+    assert by_id[disk]["counts"] == [1] * len(by_id[disk]["seen"])
     # The maintenance is one entry for each service its issues were on, over the hours they were.
     [explained] = body["maintenance"]
     assert explained["id"] == window
@@ -235,6 +238,56 @@ async def test_where_it_hurts_holds_the_month_of_each_issue_not_set_aside(
     assert "postgres" in explained["words"]
     first = current_hour(seed) - (MONTH - 1) * H
     assert explained["seen"] == [(now - 5 * DAY + 3 * MIN - first) // H]
+
+
+async def test_where_it_hurts_says_each_issues_usual_rate_and_since_when_it_needs_the_owner(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    host = await seed.source("db-1")
+    postgres = await seed.stream(host, "postgres")
+    usual = await seed.issue(
+        host, postgres, "slow queries", status="open", severity="digest", baseline_per_hour=2.5
+    )
+    await seen_in(seed, usual, 3, count=9)
+    await seen_in(seed, usual, 1, count=2)
+    new = await seed.issue(host, postgres, "refused", status="new", episode_started_ms=now - 2 * H)
+    worse = await seed.issue(
+        host,
+        postgres,
+        "retries",
+        status="worse",
+        baseline_per_hour=4.0,
+        episode_started_ms=now - 9 * DAY,
+        escalated_ms=now - 3 * H,
+    )
+    back = await seed.issue(
+        host,
+        postgres,
+        "timeouts",
+        status="open",
+        severity="alert",
+        first_seen_ms=now - 20 * DAY,
+        episode_started_ms=now - 5 * H,
+    )
+    done = await seed.issue(
+        host, postgres, "gone", status="resolved", hard_rule=True, resolved_ms=now - MIN
+    )
+    down = await seed.source("far", unreachable_since_ms=now - 40 * MIN, last_error="Gone.")
+    lost = await seed.observation(
+        down, None, "unreachable", status="open", hard_rule=True, episode_started_ms=now - 30 * MIN
+    )
+    by_id = {i["id"]: i for i in (await got(signed_in, "/api/issues/trouble?hours=24"))["issues"]}
+    assert set(by_id) == {usual, new, worse, back, done, lost}
+    assert [by_id[i]["baseline_per_hour"] for i in (usual, new, worse)] == [2.5, None, 4.0]
+    assert (by_id[usual]["seen"], by_id[usual]["counts"]) == ([20, 22], [9, 2])
+    # Only what needs the owner now has a time it began to: its episode, or when it got worse.
+    assert by_id[usual]["needs_from_ms"] is None and by_id[usual]["bucket"] == "live"
+    assert by_id[done]["needs_from_ms"] is None
+    assert by_id[new]["needs_from_ms"] == now - 2 * H
+    assert by_id[worse]["needs_from_ms"] == now - 3 * H
+    assert by_id[back]["needs_from_ms"] == now - 5 * H
+    assert by_id[lost]["needs_from_ms"] == now - 30 * MIN
 
 
 async def test_where_it_hurts_joins_the_hours_of_what_a_window_explained(

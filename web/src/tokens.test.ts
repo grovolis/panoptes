@@ -2,76 +2,92 @@ import { describe, expect, test } from "vitest";
 
 import html from "../index.html?raw";
 import licence from "../public/fonts/OFL.txt?raw";
-import mono from "../public/fonts/geist-mono.woff2?inline";
-import sans from "../public/fonts/geist.woff2?inline";
+import displayLatinExt from "../public/fonts/red-hat-display-latin-ext.woff2?inline";
+import displayLatin from "../public/fonts/red-hat-display-latin.woff2?inline";
+import monoLatinExt from "../public/fonts/red-hat-mono-latin-ext.woff2?inline";
+import monoLatin from "../public/fonts/red-hat-mono-latin.woff2?inline";
+import textLatinExt from "../public/fonts/red-hat-text-latin-ext.woff2?inline";
+import textLatin from "../public/fonts/red-hat-text-latin.woff2?inline";
+import manifest from "../public/site.webmanifest?raw";
 import css from "./style.css?raw";
 import { DELETED_CLASSES } from "./test-helpers";
 
+// The design's tokens, light and dark, as its prototype has them.
 const TOKENS = {
-  page: ["#f6f6f7", "#0a0b0d"],
-  // The sidebar's ground, a step off the page's.
-  rail: ["#f0f1f3", "#0d0e10"],
-  surface: ["#ffffff", "#121316"],
-  raised: ["#ffffff", "#181a1e"],
-  sunk: ["#f0f1f3", "#0e0f12"],
-  line: ["#e8e9eb", "#1d1f23"],
-  line2: ["#dcdee1", "#2a2d32"],
-  edge: ["#868b94", "#5f646c"],
-  ink: ["#121417", "#eef0f2"],
-  ink2: ["#585d66", "#a2a7af"],
-  ink3: ["#868b94", "#6c7179"],
-  link: ["#1f5fd1", "#8fb2ff"],
-  focus: ["#2f6fed", "#7aa5ff"],
-  amber: ["#8a4b00", "#ffc266"],
-  "amber-mark": ["#c47a00", "#f5a524"],
-  "amber-wash": ["#fdf3e1", "#2a2010"],
-  // The edge of what needs the owner where it is a pill.
-  "amber-edge": ["#e9c98b", "#5a3d0c"],
-  red: ["#b93026", "#ff6b5e"],
-  // An issue's type, in soft hues that are neither amber nor red, so that
-  // types are told apart without reading as attention.
-  "type-obs": ["#2d5b8a", "#8fb4dd"],
-  "type-obs-wash": ["#eaf1f8", "#16202b"],
-  "type-error": ["#6b3fa0", "#c4a6f0"],
-  "type-error-wash": ["#f2ecf9", "#221a2e"],
-  "type-warning": ["#1d6763", "#7fcfc8"],
-  "type-warning-wash": ["#e5f2f1", "#132624"],
-  // Info's mark on the timeline, which is never set as words.
-  "type-info": ["#868b94", "#80868f"],
+  bg: ["#ffffff", "#0e1219"],
+  "bg-side": ["#f3f4f7", "#0a0d13"],
+  "bg-sunk": ["#f6f7f9", "#131924"],
+  "bg-raise": ["#ffffff", "#161c28"],
+  line: ["#e3e6eb", "#222a38"],
+  "line-2": ["#cfd4dc", "#323c4e"],
+  // The prototype's, each moved the least that brings it to 3:1 on every
+  // ground: five steps darker in light, one step lighter in dark.
+  rim: ["#858e9d", "#5e687a"],
+  ink: ["#0f1728", "#e9edf3"],
+  "ink-2": ["#414b5c", "#b3bdcc"],
+  "ink-3": ["#647084", "#8a96a9"],
+  amber: ["#f5a524", "#f5a524"],
+  "amber-ink": ["#8a4b00", "#ffc56e"],
+  "amber-wash": ["#fff3d9", "#33260b"],
+  // The prototype's colour for words on the amber, which it wrote where it
+  // used it.
+  "amber-on": ["#2b1a00", "#2b1a00"],
+  red: ["#c4281c", "#ff6f61"],
+  "red-wash": ["#fdecea", "#3a1614"],
+  green: ["#17724a", "#55c794"],
+  "green-wash": ["#e6f4ec", "#10291e"],
+  d0: ["#eef1f5", "#171e2a"],
+  d1: ["#d5deeb", "#22304a"],
+  d2: ["#a9bbd6", "#33496f"],
+  d3: ["#7089b3", "#5271a6"],
+  d4: ["#3c5688", "#86a3d6"],
+  d5: ["#1b2f57", "#c3d4f2"],
+  focus: ["#2b5fd9", "#7aa2ff"],
+  select: ["#e4ebfa", "#1c2843"],
 };
 
-// Defined in both blocks but not as a hex colour: the cells' rgb and the
-// three depths.
-const OTHER = ["cell", "sh-1", "sh-2", "sh-pop"];
+// Defined in both themes but not as a hex colour: the two depths, and what
+// dims the page behind the box that jumps.
+const OTHER = {
+  shadow: [
+    "0 1px 2px rgba(15, 23, 40, 0.06), 0 8px 24px rgba(15, 23, 40, 0.08)",
+    "0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45)",
+  ],
+  "shadow-low": [
+    "0 1px 2px rgba(15, 23, 40, 0.06)",
+    "0 1px 2px rgba(0, 0, 0, 0.4)",
+  ],
+  veil: ["rgba(10, 14, 22, 0.35)", "rgba(0, 0, 0, 0.55)"],
+};
 
-const OLD = [
-  "wash",
-  "rule",
-  "rule2",
-  "blue",
-  "amber-dim",
-  "cell2",
-  "cell3",
-  "band",
-  "bg",
-  "panel",
-  "border",
-  "strong",
-  "muted",
-  "neu",
-  "neu-bg",
-  "accent",
-  "accent-bg",
-  "on-accent",
-  "code-bg",
-  "att",
-  "att-bg",
-  "att-bar",
-  "ser",
-  "ser-bg",
-  "ok",
-  "ok-bg",
-  "bar",
+// The names and scales of the design of 4 December, which stood on these
+// tokens as aliases while the pages were rebuilt. None is defined or used.
+const GONE = [
+  "page",
+  "surface",
+  "raised",
+  "sunk",
+  "line2",
+  "edge",
+  "ink2",
+  "ink3",
+  "link",
+  "amber-mark",
+  "amber-edge",
+  "type-obs",
+  "type-obs-wash",
+  "type-error",
+  "type-error-wash",
+  "type-warning",
+  "type-warning-wash",
+  "type-info",
+  "cell",
+  "sh-1",
+  "sh-2",
+  "sh-pop",
+  ...["13", "14", "16", "20", "28", "44"].map((n) => `t-${n}`),
+  ...["window", "card", "control", "tag"].map((n) => `r-${n}`),
+  ...["1", "2", "3", "4", "5", "6", "7"].map((n) => `s${n}`),
 ];
 
 // The body of the first block that opens with this selector, braces balanced.
@@ -100,10 +116,37 @@ function colours(body: string): Map<string, string> {
   return found;
 }
 
-const light = colours(block(css, /^:root\s*\{/m));
-const dark = colours(
-  block(block(css, /@media \(prefers-color-scheme: dark\)\s*\{/), /:root\s*\{/),
-);
+// Every custom property a block defines, its value on one line.
+function properties(body: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const [, name, value] of body
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .matchAll(/--([\w-]+):\s*([^;]+);/g)) {
+    if (name !== undefined && value !== undefined) {
+      found.set(name, value.replace(/\s+/g, " ").trim());
+    }
+  }
+  return found;
+}
+
+const DARK = /@media \(prefers-color-scheme: dark\)\s*\{/;
+
+// The stylesheet without its two blocks of tokens: every rule of the app.
+function withoutTokens(text: string): string {
+  let rest = text;
+  for (const opening of [/^:root\s*\{/m, DARK]) {
+    const body = block(rest, opening);
+    rest = rest.replace(body, "");
+  }
+  return rest;
+}
+
+const sheet = withoutTokens(css);
+
+const lightBody = block(css, /^:root\s*\{/m);
+const darkBody = block(block(css, DARK), /:root\s*\{/);
+const light = colours(lightBody);
+const dark = colours(darkBody);
 
 function luminance(hex: string): number {
   const channel = (i: number) => {
@@ -118,41 +161,47 @@ function contrast(a: string, b: string): number {
   return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
 }
 
+const GROUNDS = ["bg", "bg-side", "bg-sunk", "bg-raise"];
+
 const FLOORS: [string, string, number][] = [
-  ...["ink", "ink2", "link", "amber", "red"].flatMap(
-    (fg): [string, string, number][] => [
-      [fg, "page", 4.5],
-      [fg, "surface", 4.5],
-      [fg, "sunk", 4.5],
-    ],
+  // The three inks are all text, on every ground the pages have.
+  ...["ink", "ink-2", "ink-3"].flatMap((fg): [string, string, number][] =>
+    GROUNDS.map((bg) => [fg, bg, 4.5]),
   ),
-  // The sidebar: its words, the current page's on its raised ground, and the
-  // count of what needs the owner.
-  ["ink", "rail", 4.5],
-  ["ink2", "rail", 4.5],
-  ["ink", "raised", 4.5],
-  ["amber", "amber-wash", 4.5],
-  ...["obs", "error", "warning"].flatMap((type): [string, string, number][] => [
-    [`type-${type}`, "surface", 4.5],
-    [`type-${type}`, `type-${type}-wash`, 4.5],
-  ]),
-  // The timeline's bars are marks on the overview's surface.
-  ...["type-obs", "type-error", "type-warning", "type-info", "amber-mark"].map(
-    (fg): [string, string, number] => [fg, "surface", 3],
+  // A chosen row keeps its two darker inks.
+  ["ink", "select", 4.5],
+  ["ink-2", "select", 4.5],
+  // What a state says in colour, on the page, a raised panel and its wash.
+  ...["bg", "bg-raise", "bg-sunk", "amber-wash"].map(
+    (bg): [string, string, number] => ["amber-ink", bg, 4.5],
   ),
-  ["page", "ink", 4.5],
-  ...["edge", "ink3", "amber-mark", "red"].flatMap(
-    (fg): [string, string, number][] => [
-      [fg, "page", 3],
-      [fg, "surface", 3],
-    ],
+  ...["bg", "bg-raise", "bg-sunk", "red-wash"].map(
+    (bg): [string, string, number] => ["red", bg, 4.5],
   ),
+  ...["bg", "bg-raise", "bg-sunk", "green-wash"].map(
+    (bg): [string, string, number] => ["green", bg, 4.5],
+  ),
+  // The count on the amber, and the words of a filled button, a tooltip and a
+  // toast, which are the page's colour on the ink.
+  ["amber-on", "amber", 4.5],
+  ["bg", "ink", 4.5],
+  // Marks and edges that carry meaning need 3:1: the focus ring and a
+  // field's edge on each ground, the mark of what is ongoing and the bars of
+  // a chart, and the ramp's two darkest steps on its lightest. The amber mark
+  // is not held to it in the light theme, where the design keeps the amber
+  // bright: its word always stands beside it.
+  ...GROUNDS.map((bg): [string, string, number] => ["focus", bg, 3]),
+  ...GROUNDS.map((bg): [string, string, number] => ["rim", bg, 3]),
+  ["d3", "bg", 3],
+  ["d3", "bg-raise", 3],
+  ["d4", "d0", 3],
+  ["d5", "d0", 3],
 ];
 
 describe.each([
-  ["light", light, 0],
-  ["dark", dark, 1],
-] as const)("the %s theme", (_, theme, index) => {
+  ["light", light, lightBody, 0],
+  ["dark", dark, darkBody, 1],
+] as const)("the %s theme", (_, theme, body, index) => {
   test("defines exactly the design's colour tokens", () => {
     expect([...theme.keys()].sort()).toEqual(Object.keys(TOKENS).sort());
     for (const [name, values] of Object.entries(TOKENS)) {
@@ -160,127 +209,196 @@ describe.each([
     }
   });
 
+  test("defines the depths and the veil as the design has them", () => {
+    const found = properties(body);
+    for (const [name, values] of Object.entries(OTHER)) {
+      expect(found.get(name), name).toBe(values[index]);
+    }
+  });
+
   test.each(FLOORS)("%s on %s reaches %d:1", (fg, bg, floor) => {
     const ratio = contrast(theme.get(fg) ?? "", theme.get(bg) ?? "");
     expect(ratio).toBeGreaterThanOrEqual(floor);
   });
+
+  // The ramp runs one way, so that a darker cell always says more.
+  test("the data ramp moves steadily away from the page", () => {
+    const steps = ["d0", "d1", "d2", "d3", "d4", "d5"].map((name) =>
+      contrast(theme.get(name) ?? "", theme.get("bg") ?? ""),
+    );
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(new Set(steps).size).toBe(steps.length);
+  });
 });
 
-test("the dark block defines nothing but the colour tokens", () => {
-  const body = block(
-    block(css, /@media \(prefers-color-scheme: dark\)\s*\{/),
-    /:root\s*\{/,
+test("the dark block defines nothing but the colours, the depths and the veil", () => {
+  expect([...properties(darkBody).keys()].sort()).toEqual(
+    [...Object.keys(TOKENS), ...Object.keys(OTHER)].sort(),
   );
-  const names = [...body.matchAll(/--([\w-]+)\s*:/g)].map((m) => m[1]);
-  expect(names.sort()).toEqual([...Object.keys(TOKENS), ...OTHER].sort());
+  // The light block has the three typefaces besides.
+  expect([...properties(lightBody).keys()].sort()).toEqual(
+    [
+      ...Object.keys(TOKENS),
+      ...Object.keys(OTHER),
+      "sans",
+      "display",
+      "mono",
+    ].sort(),
+  );
 });
 
-test("the cells' colour is an rgb triple in both themes", () => {
-  const triple = /--cell:\s*\d+, \d+, \d+;/;
-  expect(block(css, /^:root\s*\{/m)).toMatch(triple);
-  expect(
-    block(
-      block(css, /@media \(prefers-color-scheme: dark\)\s*\{/),
-      /:root\s*\{/,
-    ),
-  ).toMatch(triple);
+test("the theme follows the system and nothing else", () => {
+  expect(lightBody).toMatch(/color-scheme:\s*light dark;/);
+  expect(css).not.toMatch(/data-theme/);
+  expect(html).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
 });
+
+describe("the names of the design before this one", () => {
+  test("are neither defined nor used", () => {
+    for (const name of GONE) {
+      expect(Object.keys(TOKENS), name).not.toContain(name);
+      expect(css, name).not.toMatch(new RegExp(`--${name}(?![\\w-])`));
+    }
+  });
+
+  test("leave no property but the tokens, and no use of one that is not defined", () => {
+    expect([...properties(sheet).keys()]).toEqual([]);
+    const defined = [...properties(lightBody).keys()];
+    for (const [, name] of sheet.matchAll(/var\(--([\w-]+)/g)) {
+      expect(defined, name).toContain(name);
+    }
+  });
+});
+
+test("the stylesheet writes no colour of its own", () => {
+  const plain = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(plain).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  expect(plain).not.toMatch(/\b(rgba?|hsla?)\(/);
+});
+
+// The sizes the design sets type in.
+const SIZES = [
+  "11",
+  "12",
+  "12.5",
+  "13",
+  "13.5",
+  "14",
+  "15",
+  "16",
+  "17",
+  "19",
+  "20",
+  "24",
+  "27",
+  "34",
+];
 
 test("every font size is on the scale", () => {
-  // The number inside a setup step's 22 px circle is a mark, not text.
-  const allowed = [".steps .n"];
-  for (const rule of rules(css)) {
+  const found = rules(sheet);
+  expect(found.length).toBeGreaterThan(0);
+  for (const rule of found) {
     // A relative size would slip past the scale, so it is refused outright.
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(
       /font(-size)?:\s*[^;]*?\d(em|rem)\b/,
     );
     const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
     if (size === undefined) continue;
-    if (rule.selectors.every((s) => allowed.includes(s))) continue;
-    expect(
-      ["13", "14", "16", "20", "28", "44"],
-      rule.selectors.join(", "),
-    ).toContain(size);
+    expect(SIZES, rule.selectors.join(", ")).toContain(size);
   }
 });
 
-test("no old token name is left", () => {
-  for (const name of OLD) {
-    expect(css, name).not.toMatch(new RegExp(`--${name}(?![\\w-])`));
+test("text is never smaller than the design allows", () => {
+  // Small text is 12 px, and only a chart's ticks, a key's name and the
+  // labels of the phone's bar go down to 11.
+  const small = ["svg.bars text", ".key", ".tabbar a"];
+  for (const rule of rules(sheet)) {
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
+    if (size === null || Number(size[1]) >= 12) continue;
+    expect(Number(size[1])).toBe(11);
+    for (const selector of rule.selectors) {
+      expect(small, `${selector} at ${size[1] ?? ""} px`).toContain(selector);
+    }
   }
+});
+
+// The font shorthand sets the variants back to normal, the tabular figures of
+// :root among them.
+test("type is set longhand, so that figures stay tabular", () => {
+  for (const rule of rules(sheet)) {
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
+  }
+  expect(lightBody).toMatch(
+    /font:\s*400 14px\/1\.45 var\(--sans\);\s*font-variant-numeric:\s*tabular-nums;/,
+  );
 });
 
 test("no uppercase labels", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
 });
 
-test("a shadow is a depth token or an inset ring", () => {
+test("a shadow is a depth token or a ring", () => {
+  const colour =
+    "(var\\(--[\\w-]+\\)|color-mix\\(in srgb, var\\(--[\\w-]+\\) \\d+%, transparent\\))";
+  const allowed = new RegExp(
+    `^(var\\(--(shadow|shadow-low)\\)|inset 0 0 0 [\\d.]+px [^,]+|0 0 0 [\\d.]+px ${colour}(, var\\(--shadow-low\\))?)$`,
+  );
   for (const rule of rules(css)) {
-    const shadow = /box-shadow:\s*([^;]+);/.exec(rule.body)?.[1]?.trim();
+    const shadow = /box-shadow:\s*([^;]+);/
+      .exec(rule.body)?.[1]
+      ?.replace(/\s+/g, " ")
+      .trim();
     if (shadow === undefined || shadow === "none") continue;
-    expect(shadow, rule.selectors.join(", ")).toMatch(
-      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+)$/,
-    );
+    expect(shadow, rule.selectors.join(", ")).toMatch(allowed);
   }
 });
 
-test("no rule sets text in Info's grey, which is a mark", () => {
-  for (const rule of rules(css)) {
-    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
-      /(^|[;\s])color:\s*var\(--type-info\)/,
-    );
-  }
-});
+// Hairlines and space before boxes: the radii are the design's few, no wash
+// is a gradient (a hatch is drawn with a repeating one), and no box has a bar
+// down one side.
+describe("the shapes", () => {
+  test("take their radius from the design's few", () => {
+    const radii = [
+      "0",
+      "1px",
+      "2px",
+      "4px",
+      "6px",
+      "7px",
+      "8px",
+      "9px",
+      "12px",
+      "50%",
+    ];
+    let seen = 0;
+    for (const rule of rules(sheet)) {
+      const radius = /border-radius:\s*([^;]+);/.exec(rule.body)?.[1];
+      if (radius === undefined) continue;
+      seen += 1;
+      for (const part of radius.trim().split(/\s+/)) {
+        expect(radii, rule.selectors.join(", ")).toContain(part);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
 
-// The third ink reaches 3:1 for a mark and no more, so text is never set in it.
-test("no rule sets text in the third ink", () => {
-  for (const rule of rules(css)) {
-    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
-      /(^|[;\s])color:\s*var\(--ink3\)/,
-    );
-  }
-});
+  test("have no gradient but a hatch", () => {
+    const plain = sheet.replace(/repeating-linear-gradient/g, "hatch");
+    expect(plain).not.toMatch(/gradient/);
+  });
 
-// The review's small buttons are 32 px for a fine pointer; a finger gets 44.
-test("the review's small buttons are touch-sized on a touch screen", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const starts = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
-    (m) => m.index,
-  );
-  const coarse = starts
-    .map((at) => text.slice(at, text.indexOf("\n}", at)))
-    .join("\n");
-  expect(coarse).toMatch(/\.lopen-btn\s*\{[^}]*min-height:\s*44px;/);
-  expect(coarse).toMatch(
-    /\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
-  );
-});
-
-// Below 860 px the Issues page's rows drop their words at the end and keep
-// to the window, as its reference does.
-test("on a phone the issues' rows drop their tail and wrap their track's words", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const narrow = [...text.matchAll(/@media \(max-width: 860px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 860px\) \{/))
-    .join("\n");
-  expect(narrow).toMatch(
-    /\.il-grid3 > \.il-tail(,[^{]*)?\s*\{[^}]*display:\s*none;/,
-  );
-  expect(narrow).toMatch(/\.il-earlier\s*\{[^}]*white-space:\s*normal;/);
-  expect(narrow).toMatch(/\.il-keys\s*\{[^}]*display:\s*none;/);
-});
-
-// Inside an opened row the small buttons are 32 px, edged in the second line
-// colour, 13 px at 550, and lie flat.
-test("the opened row's small buttons follow the board", () => {
-  const [base] = rules(css).filter((r) => r.selectors.includes(".lopen-btn"));
-  expect(base).toBeDefined();
-  const body = base?.body ?? "";
-  expect(body).toMatch(/min-height:\s*32px;/);
-  expect(body).toMatch(/border:\s*1px solid var\(--line2\);/);
-  expect(body).toMatch(/font-size:\s*var\(--t-13\);/);
-  expect(body).toMatch(/font-weight:\s*550;/);
-  expect(body).not.toMatch(/box-shadow/);
+  test("have no bar down one side of a box", () => {
+    // A select's chevron is two borders of a small square, turned.
+    const chevrons = [".select-box::after", ".pick-box::after"];
+    for (const rule of rules(sheet)) {
+      if (rule.selectors.every((s) => chevrons.includes(s))) continue;
+      const side = /border-(left|right)(-width)?:\s*(\d+(?:\.\d+)?)px/.exec(
+        rule.body,
+      );
+      if (side === null) continue;
+      expect(Number(side[3]), rule.selectors.join(", ")).toBeLessThanOrEqual(1);
+    }
+  });
 });
 
 test("no rule is left for a class the redesign deleted", () => {
@@ -310,7 +428,7 @@ function subject(selector: string): string {
 }
 
 test("the page itself never scrolls sideways", () => {
-  const page = /^(html|body|main)(?![\w-])|^\.page(?![\w-])/;
+  const page = /^(html|body|main)(?![\w-])|^\.(page|main|frame)(?![\w-])/;
   const found = new Set<string>();
   for (const rule of rules(css)) {
     for (const selector of rule.selectors) {
@@ -325,25 +443,15 @@ test("the page itself never scrolls sideways", () => {
   // A test that matched nothing would pass whatever the stylesheet says.
   expect(found).toContain("body");
   expect(found).toContain(".page");
-});
-
-test("secondary text is never smaller than 13 px", () => {
-  // The number inside a setup step's 22 px circle is a mark, not text.
-  const allowed = [".steps .n"];
-  for (const rule of rules(css)) {
-    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
-    if (size === null || Number(size[1]) >= 13) continue;
-    for (const selector of rule.selectors) {
-      expect(allowed, `${selector} at ${size[1] ?? ""} px`).toContain(selector);
-    }
-  }
+  expect(found).toContain(".main");
+  expect(found).toContain(".frame");
 });
 
 test("no width is asked of a typeface that has none", () => {
   expect(css).not.toMatch(/font-stretch/);
 });
 
-test("no triangle is drawn with borders but the worse mark", () => {
+test("no triangle is drawn with borders", () => {
   for (const rule of rules(css)) {
     // Two opposite sides left transparent: an underline has only one.
     const clear = (side: string) =>
@@ -352,7 +460,7 @@ test("no triangle is drawn with borders but the worse mark", () => {
       );
     const triangle =
       (clear("top") && clear("bottom")) || (clear("left") && clear("right"));
-    if (triangle) expect(rule.selectors).toEqual([".mark.worse"]);
+    expect(triangle, rule.selectors.join(", ")).toBe(false);
   }
 });
 
@@ -361,13 +469,7 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     /\s+/g,
     " ",
   );
-  for (const selector of [
-    '.seg button[aria-pressed="true"]',
-    '.hp-h[aria-pressed="true"]',
-    '.hp-chip[aria-pressed="true"]',
-    '.lg-chip[aria-pressed="true"]',
-    '.lg-cols button[aria-pressed="true"]',
-  ]) {
+  for (const selector of ['.seg button[aria-pressed="true"]']) {
     const rule = new RegExp(
       `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
     ).exec(forced);
@@ -397,22 +499,17 @@ function forcedRules(): { selectors: string[]; body: string }[] {
   return found;
 }
 
-function forcedAdjust(selector: string): string | null {
-  let value: string | null = null;
-  for (const rule of forcedRules()) {
-    if (!rule.selectors.includes(selector)) continue;
-    const said = /forced-color-adjust: (\w+)/.exec(rule.body)?.[1];
-    if (said !== undefined) value = said;
-  }
-  return value;
-}
-
 test("marks drawn in colour alone keep it under a forced palette", () => {
-  for (const selector of [".pulse", ".tl-bar", ".hp-gap", ".hp-mnt"]) {
-    expect(forcedAdjust(selector), selector).toBe("none");
+  // Each says it where it is drawn.
+  for (const selector of [
+    ".state > .mark",
+    ".cellstrip > *",
+    "svg.bars",
+    ".bullet",
+  ]) {
+    const [rule] = rules(sheet).filter((r) => r.selectors.includes(selector));
+    expect(rule?.body, selector).toMatch(/forced-color-adjust:\s*none;/);
   }
-  const plain = css.replace(/\s+/g, " ");
-  expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
 });
 
 test("nothing is fetched from another site", () => {
@@ -420,54 +517,116 @@ test("nothing is fetched from another site", () => {
   expect(html).not.toMatch(/(href|src)\s*=\s*["']?\s*(https?:)?\/\//i);
 });
 
-test.each([
-  ["Geist", "geist"],
-  ["Geist Mono", "geist-mono"],
-])("%s is declared as bundled", (family, file) => {
-  const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(
-    (m) => m[1] ?? "",
-  );
-  const face = faces.find((f) => f.includes(`font-family: "${family}";`));
-  expect(face, family).toBeDefined();
-  expect(face).toMatch(/font-weight:\s*100 900;/);
-  expect(face).toMatch(/font-display:\s*swap;/);
-  expect(face).toContain(`src: url("/fonts/${file}.woff2") format("woff2");`);
+const FACES: [string, string, string, string][] = [
+  ["Red Hat Text", "red-hat-text", "300 700", textLatin],
+  ["Red Hat Text", "red-hat-text", "300 700", textLatinExt],
+  ["Red Hat Display", "red-hat-display", "300 900", displayLatin],
+  ["Red Hat Display", "red-hat-display", "300 900", displayLatinExt],
+  ["Red Hat Mono", "red-hat-mono", "300 700", monoLatin],
+  ["Red Hat Mono", "red-hat-mono", "300 700", monoLatinExt],
+];
+
+const declared = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(
+  (m) => m[1] ?? "",
+);
+
+test("the three typefaces are declared as bundled, and no other", () => {
+  expect(declared).toHaveLength(FACES.length);
+  for (const [at, [family, file, weights]] of FACES.entries()) {
+    const part = at % 2 === 0 ? "latin" : "latin-ext";
+    const face = declared.find((f) =>
+      f.includes(`src: url("/fonts/${file}-${part}.woff2") format("woff2");`),
+    );
+    expect(face, `${file}-${part}`).toBeDefined();
+    expect(face).toContain(`font-family: "${family}";`);
+    expect(face).toMatch(new RegExp(`font-weight:\\s*${weights};`));
+    expect(face).toMatch(/font-style:\s*normal;/);
+    expect(face).toMatch(/font-display:\s*swap;/);
+    // Basic Latin belongs to the first file of each, and the wider Latin to
+    // the second, so that a page fetches only what it sets.
+    expect(/unicode-range:[^;]*U\+0000-00FF/.test(face ?? "")).toBe(
+      part === "latin",
+    );
+    expect(/unicode-range:[^;]*U\+0100-02BA/.test(face ?? "")).toBe(
+      part === "latin-ext",
+    );
+  }
 });
 
-test("text is set in Geist and log text in Geist Mono", () => {
-  expect(css).toMatch(/--sans:\s*"Geist", system-ui, sans-serif;/);
-  expect(css).toMatch(
-    /--mono:\s*"Geist Mono", ui-monospace, Menlo, Consolas, monospace;/,
-  );
+test("no weight is asked of a typeface that does not have it", () => {
+  for (const rule of rules(css)) {
+    const weight = /font-weight:\s*(\d+)/.exec(rule.body)?.[1];
+    if (weight === undefined) continue;
+    expect(Number(weight), rule.selectors.join(", ")).toBeGreaterThanOrEqual(
+      300,
+    );
+    expect(Number(weight), rule.selectors.join(", ")).toBeLessThanOrEqual(900);
+    // Red Hat Text and Mono stop at 700; only the display face goes on.
+    if (Number(weight) > 700) {
+      expect(rule.body, rule.selectors.join(", ")).toMatch(
+        /font-family:\s*var\(--display\)/,
+      );
+    }
+  }
 });
 
-test("the page preloads the text face and names the dark page colour", () => {
+test("text is set in Red Hat Text, headings in Display and log text in Mono", () => {
+  expect(lightBody).toMatch(/--sans:\s*"Red Hat Text", system-ui, sans-serif;/);
+  expect(lightBody).toMatch(
+    /--display:\s*"Red Hat Display", "Red Hat Text", system-ui, sans-serif;/,
+  );
+  expect(lightBody).toMatch(
+    /--mono:\s*"Red Hat Mono", ui-monospace, "SF Mono", monospace;/,
+  );
+  expect(css).not.toMatch(/geist/i);
+  expect(html).not.toMatch(/geist/i);
+  // Geist's stylistic set, which Red Hat has none of.
+  expect(css).not.toMatch(/ss01/);
+});
+
+test("the page preloads the text and display faces and names each theme's page colour", () => {
+  for (const file of ["red-hat-text-latin", "red-hat-display-latin"]) {
+    expect(html).toMatch(
+      new RegExp(
+        `<link\\s+rel="preload"\\s+href="/fonts/${file}\\.woff2"\\s+as="font"\\s+type="font/woff2"\\s+crossorigin\\s*/>`,
+      ),
+    );
+  }
+  expect(html.match(/rel="preload"/g)).toHaveLength(2);
   expect(html).toMatch(
-    /<link\s+rel="preload"\s+href="\/fonts\/geist\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
+    new RegExp(
+      `content="${TOKENS.bg[0] ?? ""}"\\s+media="\\(prefers-color-scheme: light\\)"`,
+    ),
   );
-  expect(html).not.toMatch(/archivo/);
   expect(html).toMatch(
-    /content="#0a0b0d"\s+media="\(prefers-color-scheme: dark\)"/,
+    new RegExp(
+      `content="${TOKENS.bg[1] ?? ""}"\\s+media="\\(prefers-color-scheme: dark\\)"`,
+    ),
   );
+  const app = JSON.parse(manifest) as Record<string, string>;
+  expect(app.theme_color).toBe(TOKENS.bg[1]);
+  expect(app.background_color).toBe(TOKENS.bg[1]);
 });
 
-test.each([
-  ["geist", sans],
-  ["geist-mono", mono],
-])("%s is a WOFF2 of at most 200 KB", (_, file) => {
+test.each(FACES)("%s is a WOFF2 of at most 40 KB (%s, %s)", (...face) => {
+  const file = face[3];
   const bytes = atob(file.slice(file.indexOf(",") + 1));
   expect(bytes.slice(0, 4)).toBe("wOF2");
-  expect(bytes.length).toBeLessThanOrEqual(200 * 1024);
+  expect(bytes.length).toBeLessThanOrEqual(40 * 1024);
 });
 
 test("the fonts' licence ships with them", () => {
   expect(licence).toContain("SIL OPEN FONT LICENSE Version 1.1");
-  expect(licence).toContain("Vercel");
+  expect(licence).toContain("The Red Hat Project Authors");
+  for (const family of ["Red Hat Display", "Red Hat Text", "Red Hat Mono"]) {
+    expect(licence).toContain(family);
+  }
+  expect(licence).not.toMatch(/Vercel|Geist/);
 });
 
 test("controls take their type longhand and inherit the root's features", () => {
   // The font shorthand, the browsers' own for buttons and inputs included,
-  // sets ss01 and the tabular figures back to normal.
+  // sets the tabular figures back to normal.
   for (const rule of rules(css)) {
     if (!rule.selectors.some((s) => /^(\.btn|\.input|\.tok)$/.test(s)))
       continue;
@@ -489,18 +648,18 @@ function rulesFor(match: RegExp): { selectors: string[]; body: string }[] {
 
 describe("the select", () => {
   const own = rulesFor(/^\.select$/);
-  const base = own.find((rule) => /min-height:\s*36px/.test(rule.body));
+  const base = own.find((rule) => /min-height:\s*32px/.test(rule.body));
 
   test("is the text field's box with its chevron drawn by the CSS", () => {
     expect(base).toBeDefined();
     const body = base?.body ?? "";
     expect(body).toMatch(/appearance:\s*none;/);
-    expect(body).toMatch(/border:\s*1px solid var\(--edge\);/);
-    expect(body).toMatch(/border-radius:\s*var\(--r-control\);/);
-    expect(body).toMatch(/background:\s*var\(--surface\);/);
-    expect(body).toMatch(/box-shadow:\s*var\(--sh-1\);/);
+    expect(body).toMatch(/border:\s*1px solid var\(--rim\);/);
+    expect(body).toMatch(/border-radius:\s*7px;/);
+    expect(body).toMatch(/background:\s*var\(--bg-raise\);/);
+    expect(body).not.toMatch(/box-shadow/);
     // Room at the right for the chevron.
-    expect(body).toMatch(/padding:\s*0 (var\(--s7\)|3\dpx) 0 var\(--s3\);/);
+    expect(body).toMatch(/padding:\s*0 32px 0 10px;/);
   });
 
   test("has the text field's focus ring and disabled look", () => {
@@ -547,8 +706,8 @@ describe("the select", () => {
     const supports = block(css, /@supports \(appearance: base-select\)\s*\{/);
     expect(supports).toMatch(/\.select,[^{]*\{[^}]*appearance:\s*base-select;/);
     expect(supports).toMatch(/::picker\(select\)/);
-    expect(supports).toMatch(/var\(--sh-pop\)/);
-    expect(supports).toMatch(/var\(--raised\)/);
+    expect(supports).toMatch(/var\(--shadow\)/);
+    expect(supports).toMatch(/var\(--bg-raise\)/);
     expect(supports).toMatch(/::picker-icon[^{]*\{[^}]*display:\s*none;/);
   });
 });
@@ -562,29 +721,8 @@ describe("the sentence's select", () => {
     expect(body).toMatch(/border-bottom:\s*[\d.]+px solid currentcolor;/i);
     const pick = rulesFor(/^\.pick$/).find((r) => /appearance/.test(r.body));
     expect(pick?.body).toMatch(/border:\s*0;/);
-    // Room for the chevron after the value and none before it, as the board draws a pick.
+    // Room for the chevron after the value and none before it.
     expect(pick?.body).toMatch(/padding:\s*0 16px 0 0;/);
-  });
-});
-
-describe("the logs", () => {
-  test("wrap a long line within its own column, never past it", () => {
-    const text = rulesFor(/^\.lg-txt$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(text).toMatch(/white-space:\s*pre-wrap;/);
-    expect(text).toMatch(/overflow-wrap:\s*anywhere;/);
-    const line = rulesFor(/^\.lg-ln$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(line).toMatch(/minmax\(0, 1fr\)/);
-  });
-
-  test("set Info's level in the second ink, since its grey is a mark's", () => {
-    const info = rulesFor(/^\.lg-lv\.lv-info$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(info).toMatch(/color:\s*var\(--ink2\);/);
   });
 });
 

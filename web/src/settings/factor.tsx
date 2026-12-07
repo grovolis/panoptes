@@ -52,16 +52,16 @@ export function FactorField(props: {
   }, [props.withPasskey]);
 
   return (
-    <div class="stack">
+    <div class="set-stack">
       {props.withPasskey ? (
-        <p class="hint">
+        <p class="set-note">
           Your device asks for your passkey when you press {props.action}.
         </p>
       ) : (
         <SecretField label={CODE_LABEL} inputRef={props.inputRef} />
       )}
       {(props.canPasskey || props.withPasskey) && (
-        <div class="actions">
+        <div class="set-acts">
           <Button
             onClick={() => {
               back.current = props.withPasskey;

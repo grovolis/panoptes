@@ -130,7 +130,7 @@ and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests 
 
 ## When something goes wrong
 
-The hub reads each host on every pass. When a read fails it marks the host unreachable with one of these sentences, on the Hosts page and in the dashboard, and the next pass tries again.
+The hub reads each host on every pass. When a read fails it marks the host unreachable with one of these sentences, on the Hosts page and on Today, and the next pass tries again.
 
 - **The agent on this host does not answer; check that its container is running and that its port is reachable from the hub.** Nothing completed a TLS handshake at the address and port: the agent is stopped, the port is not published, a firewall drops it, or the address has changed.
 - **The agent's certificate has changed. Check the fingerprint again on the Hosts page.** The agent answered with another certificate than the one pinned, so the hub sent it nothing. This happens when the agent's volume was removed or replaced, and it made a new key. Choose **Check the fingerprint again** on the host, compare the new fingerprint with the agent's log as when you added it, and pin it: the host keeps its streams, issues and learning. If you did not expect a change, find out what answered before you pin it.
@@ -143,7 +143,7 @@ The hub reads each host on every pass. When a read fails it marks the host unrea
 
 ## Revoking a host
 
-On the Hosts page, choose the host, then **Revoke** at the foot of its page. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
+On the Hosts page, choose the host, then **Revoke** in the pane that opens. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
 
 When the agent did not answer, because it was stopped or could not be reached, the page says so. The hub has forgotten the token, but the agent does not know it was revoked and would still accept it from anyone who has it, and the token is still in the host's `compose.yaml`. Stop and remove the agent's container on the host (`docker compose down`), and delete the service from the file.
 

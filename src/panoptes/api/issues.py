@@ -18,6 +18,7 @@ from panoptes.store import actions
 from panoptes.store.buckets import BUCKETS
 from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
+from panoptes.store.problems import PROBLEM_SORTS, TABS, problem_page
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
@@ -383,6 +384,62 @@ async def issue_table(request: Request) -> JSONResponse:
             "total": page.total,
             "offset": offset or 0,
             "groups": [dataclasses.asdict(g) for g in page.groups],
+            "now_ms": now_ms,
+        }
+    )
+
+
+NOT_FOR_PROBLEMS = "{} is not taken by the problems, which a tab holds."
+
+
+# Registered before /api/issues/{issue_id}, which would otherwise take the path.
+@router.get("/api/issues/problems")
+async def issue_problems(request: Request) -> JSONResponse:
+    """A page of the Issues table, one row for each problem under a tab, sorted by the hub over
+    every problem that matches, with how many problems each tab holds under the same filters."""
+    for name in ("status", "bucket"):
+        if request.query_params.get(name) is not None:
+            raise HTTPException(status_code=422, detail=NOT_FOR_PROBLEMS.format(name))
+    found = _filters_of(request)
+    tab = choice(request, "tab", TABS, "tab must be needs, ongoing, quiet, aside or resolved.")
+    sort = choice(
+        request, "sort", PROBLEM_SORTS, "sort must be issue, host, svc, state, began, last or seen."
+    )
+    direction = choice(request, "dir", ("asc", "desc"), "dir must be asc or desc.")
+    offset = whole_number(
+        request, "offset", 0, MAX_OFFSET, f"offset must be a whole number from 0 to {MAX_OFFSET}."
+    )
+    limit = whole_number(
+        request, "limit", 1, MAX_LIST, f"limit must be a whole number from 1 to {MAX_LIST}."
+    )
+    now_ms = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        page = await problem_page(
+            conn,
+            now_ms=now_ms,
+            tab=tab or "needs",
+            source_id=found.source_id,
+            stream_id=found.stream_id,
+            q=found.q,
+            min_level=found.min_level,
+            kind=found.kind,
+            severity=found.severity,
+            topic=found.topic,
+            title=found.title,
+            type_=found.type_,
+            maintenance=found.maintenance,
+            sort=sort or "state",
+            descending=direction == "desc",
+            offset=offset or 0,
+            limit=DEFAULT_LIMIT if limit is None else limit,
+        )
+    return JSONResponse(
+        {
+            "problems": [dataclasses.asdict(problem) for problem in page.problems],
+            "total": page.total,
+            "offset": offset or 0,
+            "tab": tab or "needs",
+            "tabs": page.tabs,
             "now_ms": now_ms,
         }
     )

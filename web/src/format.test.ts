@@ -9,13 +9,11 @@ import {
   dateOf,
   dayAt,
   every,
+  everyWords,
   lasting,
   midnight,
-  localInput,
   plural,
-  precise,
   rate,
-  kindName,
   sourceLabel,
   times,
   usd,
@@ -69,6 +67,16 @@ test("counts group thousands and intervals read as the shell shows them", () => 
   expect(every(7200)).toBe("2 h");
 });
 
+test("an interval in words is in the largest unit that keeps it whole", () => {
+  expect(everyWords(300)).toBe("5 minutes");
+  expect(everyWords(60)).toBe("1 minute");
+  expect(everyWords(3600)).toBe("1 hour");
+  expect(everyWords(7200)).toBe("2 hours");
+  expect(everyWords(45)).toBe("45 seconds");
+  expect(everyWords(90)).toBe("90 seconds");
+  expect(everyWords(1)).toBe("1 second");
+});
+
 test("lasting, rate, times and midnight", () => {
   const now = new Date(2026, 10, 11, 14, 5, 30).getTime();
   expect(lasting(now - 14 * 60_000, now)).toBe("14 min");
@@ -113,30 +121,7 @@ test("plural and source labels", () => {
   expect(sourceLabel("home_assistant", "Home Assistant")).toBe(
     "Home Assistant",
   );
-  expect(kindName("docker_local")).toBe("Docker");
-  expect(kindName("docker_agent")).toBe("Docker");
-  expect(kindName("home_assistant")).toBe("Home Assistant");
-  expect(kindName("other")).toBe("other");
   expect(sourceLabel(undefined, "nas")).toBe("nas");
-});
-
-test("precise gives the second and millisecond, and the day when not today", () => {
-  const now = new Date(2026, 10, 11, 14, 5, 30).getTime();
-  expect(precise(new Date(2026, 10, 11, 9, 4, 3, 7).getTime(), now)).toBe(
-    "09:04:03.007",
-  );
-  expect(precise(new Date(2026, 10, 3, 23, 59, 59, 999).getTime(), now)).toBe(
-    "3 Nov 23:59:59.999",
-  );
-  expect(precise(new Date(2025, 0, 1, 0, 0, 0, 0).getTime(), now)).toBe(
-    "1 Jan 2025 00:00:00.000",
-  );
-});
-
-test("localInput writes a time as a datetime-local field reads it", () => {
-  const at = new Date(2026, 1, 3, 4, 5, 6, 700).getTime();
-  expect(localInput(at)).toBe("2026-02-03T04:05:06");
-  expect(new Date(localInput(at)).getTime()).toBe(at - 700);
 });
 
 test("costText never writes an unknown cost as a figure", () => {

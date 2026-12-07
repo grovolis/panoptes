@@ -1,19 +1,11 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { FormEvent } from "preact/compat";
 
 import { api } from "../api";
 import { clock } from "../format";
-import { Link } from "../router";
-import {
-  Button,
-  ErrorAlert,
-  messageOf,
-  Panel,
-  SaveBar,
-  State,
-  useAction,
-} from "../ui";
+import { Button, ErrorAlert, SaveBar, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
+import { Section, Waiting, useRead } from "./parts";
 
 type HeartbeatBody = {
   url_set: boolean;
@@ -43,46 +35,23 @@ const NONE: HeartbeatBody = {
 
 export const HEARTBEAT_PATH = "/settings/heartbeat";
 
-// Rendered only while the heartbeat fails: a monitor that is told nothing
-// reports the hub as down, which the owner should hear from here first.
-export function HeartbeatLine(props: {
-  heartbeat: DashboardHeartbeat;
-  now?: number;
-}) {
-  const { heartbeat } = props;
-  if (!heartbeat.configured || heartbeat.ok !== false) return null;
-  const since = heartbeat.failing_since_ms;
-  const now = props.now ?? Date.now();
-  return (
-    <p class="stale">
-      <State mark="new">Heartbeat failing</State>
-      <span>
-        {since === null
-          ? "The heartbeat to your outside monitor has failed."
-          : `The heartbeat to your outside monitor has failed since ${clock(since, now)}.`}{" "}
-        <Link href={HEARTBEAT_PATH}>Heartbeat</Link>
-      </span>
-    </p>
-  );
-}
-
 function Outcome(props: { ok: boolean | null; problem: string | null }) {
   return props.ok === true ? (
-    <State mark="done">Answered</State>
+    <State kind="ok">Answered</State>
   ) : (
-    <State mark="new">{props.problem ?? "Did not answer"}</State>
+    <State kind="needs">{props.problem ?? "Did not answer"}</State>
   );
 }
 
 function LastPing(props: { body: HeartbeatBody }) {
   const { last_ms: last, ok, problem } = props.body;
   return (
-    <div class="stack">
+    <div class="set-stack">
       <h3>Last ping</h3>
       {last === null ? (
-        <p class="muted">No ping has been sent yet.</p>
+        <p class="set-words">No ping has been sent yet.</p>
       ) : (
-        <p class="heartbeat-last">
+        <p class="set-ping">
           <time dateTime={new Date(last).toISOString()}>{clock(last)}</time>
           <Outcome ok={ok} problem={problem} />
         </p>
@@ -125,15 +94,15 @@ function Stored(props: {
   }
 
   return (
-    <Panel title="Address">
-      <div class="body stack">
-        <div class="secret-row">
+    <Section title="Address">
+      <div class="set-stack">
+        <div class="set-secret">
           <p>
             <b>Address set</b>
             <span>It is sealed on the hub and never shown again.</span>
           </p>
           {!confirming && (
-            <div class="actions">
+            <div class="set-acts">
               <Button
                 onClick={() => {
                   setError(null);
@@ -164,7 +133,7 @@ function Stored(props: {
               Panoptes stops sending the heartbeat, and your monitor will report
               the hub as down.
             </p>
-            <div class="actions">
+            <div class="set-acts">
               <Button disabled={busy} onClick={remove}>
                 Remove
               </Button>
@@ -178,12 +147,12 @@ function Stored(props: {
             </div>
           </ConfirmBox>
         )}
-        <div class="actions">
+        <div class="set-acts">
           <Button disabled={busy} onClick={test}>
             Send a test ping
           </Button>
           {/* Mounted empty, so that a screen reader announces what fills it. */}
-          <p role="status" aria-live="polite" class="heartbeat-test">
+          <p role="status" aria-live="polite" class="set-ping">
             {tested !== null && (
               <Outcome ok={tested.ok} problem={tested.problem} />
             )}
@@ -192,7 +161,7 @@ function Stored(props: {
         <ErrorAlert message={error} />
         <LastPing body={props.body} />
       </div>
-    </Panel>
+    </Section>
   );
 }
 
@@ -220,56 +189,48 @@ function AddressForm(props: {
   }
 
   return (
-    <form class="stack" onSubmit={submit} noValidate>
-      <Panel title="Address">
-        <div class="body stack">
-          <SecretField
-            label="Heartbeat address"
-            inputRef={field}
-            hint="The address your monitor gave you, starting with http:// or https://."
-            onEdit={() => {
-              setError(null);
-              setTyped((field.current?.value ?? "") !== "");
-            }}
-          />
-          <ErrorAlert message={error} />
-          <SaveBar
-            changed={typed}
-            busy={busy}
-            saved={false}
-            label="Save address"
-          />
-          {props.replacing && (
-            <div class="actions">
-              <Button
-                onClick={() => {
-                  take(field);
-                  props.onCancel();
-                }}
-              >
-                Keep the current address
-              </Button>
-            </div>
-          )}
-        </div>
-      </Panel>
-    </form>
+    <Section title="Address">
+      <form class="set-form" onSubmit={submit} noValidate>
+        <SecretField
+          label="Heartbeat address"
+          inputRef={field}
+          hint="The address your monitor gave you, starting with http:// or https://."
+          onEdit={() => {
+            setError(null);
+            setTyped((field.current?.value ?? "") !== "");
+          }}
+        />
+        <ErrorAlert message={error} />
+        <SaveBar
+          changed={typed}
+          busy={busy}
+          saved={false}
+          label="Save address"
+        />
+        {props.replacing && (
+          <div class="set-acts">
+            <Button
+              onClick={() => {
+                take(field);
+                props.onCancel();
+              }}
+            >
+              Keep the current address
+            </Button>
+          </div>
+        )}
+      </form>
+    </Section>
   );
 }
 
 export function HeartbeatPage() {
   const [body, setBody] = useState<HeartbeatBody | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
-
-  useEffect(() => {
-    api<HeartbeatBody>("GET", "/api/settings/heartbeat").then(
-      setBody,
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
-  }, []);
+  const first = useRead(
+    () => api<HeartbeatBody>("GET", "/api/settings/heartbeat"),
+    setBody,
+  );
 
   function changed(next: HeartbeatBody | null) {
     setReplacing(false);
@@ -278,9 +239,9 @@ export function HeartbeatPage() {
   }
 
   return (
-    <div class="stack">
-      <Panel title="What it is">
-        <div class="body stack">
+    <>
+      <Section title="What it is">
+        <div class="set-stack">
           <p>
             After every pass Panoptes sends one request to this address, with
             nothing about your setup in it. If the requests stop, your monitor
@@ -292,18 +253,15 @@ export function HeartbeatPage() {
             address your monitor redirects to.
           </p>
         </div>
-      </Panel>
+      </Section>
       {body === null ? (
-        <Panel title="Address">
-          <div class="body">
-            {loadError === null && (
-              <p role="status" class="muted">
-                Loading the heartbeat.
-              </p>
-            )}
-            <ErrorAlert message={loadError} />
-          </div>
-        </Panel>
+        <Section title="Address">
+          <Waiting
+            words="Loading the heartbeat."
+            error={first.error}
+            onRetry={first.again}
+          />
+        </Section>
       ) : body.url_set && !replacing ? (
         <Stored
           body={body}
@@ -321,6 +279,6 @@ export function HeartbeatPage() {
           onSaved={changed}
         />
       )}
-    </div>
+    </>
   );
 }

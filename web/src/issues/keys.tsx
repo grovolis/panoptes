@@ -1,4 +1,3 @@
-import { createContext } from "preact";
 import { useState } from "preact/hooks";
 
 // Where the choice to turn the keys off is kept in the browser.
@@ -54,16 +53,6 @@ export function useFinePointer(): boolean {
   );
   return fine;
 }
-
-// What a key asks of one row that the row's own state holds: its Mute menu
-// or Ignore confirm opened, or whichever menu is open closed. The one that
-// does it settles the ask, so that it is never done twice.
-export type Ask = { id: number; what: "mute" | "ignore" } | { what: "close" };
-
-export const KeyAsk = createContext<{
-  ask: Ask | null;
-  settle: () => void;
-}>({ ask: null, settle: () => {} });
 
 // A modal dialog owns the keys while it is open: nothing behind it is moved
 // or changed.

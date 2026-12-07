@@ -82,7 +82,7 @@ MAX_LANE_ROWS = 12
 # Said only when nothing else would be, since a channel refuses a message with no body.
 ALL_CLEAR_TEXT = "Nothing to report for this period."
 LINK_TEXT = "Open the full digest"
-# A need's reason in words, as the web app's `states.ts` writes them on the dashboard.
+# A need's reason in words, as the web app's Today writes them (`today/model.ts`).
 _SEEN = {
     "unreachable": "Unreachable",
     "hard_rule": "Serious",
@@ -583,9 +583,9 @@ def _period_words(content: DigestInput) -> str:
 
 
 def _need(need: Need, base_url: str | None) -> Item:
-    """A need as the dashboard shows it: what it is, where, why in its words, and the page the
-    dashboard links it to (`href()` in web/src/dashboard/needs.tsx): the issue's, a fold's issues
-    on its source, or else the source's."""
+    """A need as Today shows it: what it is, where, why in its words, and the page Today links it
+    to (the blocks of web/src/today/model.ts): the issue's, a fold's issues on its source, or else
+    the source's."""
     title = fold_label(need.fold, need.folded) if need.fold else need.summary or need.title
     source = need.source.name
     where = source if need.stream is None else f"{need.stream.name} on {source}"
@@ -655,9 +655,9 @@ def _upgrade_sentence(upgrades: Sequence[DigestUpgrade]) -> str:
         [only] = upgrades
         return (
             f"After the upgrade of {_cut(only.stream)} on {_cut(only.host)}, {changed};"
-            " see the Learning page."
+            " see the Tuning page."
         )
-    return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Learning page."
+    return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Tuning page."
 
 
 def _suggestions_line(content: DigestInput) -> list[Section]:
@@ -672,7 +672,7 @@ def _suggestions_line(content: DigestInput) -> list[Section]:
     if n <= 0:
         return []
     what = "1 new suggestion" if n == 1 else f"{n:,} new suggestions"
-    return [Section(None, f"{what} on the Learning page.", False)]
+    return [Section(None, f"{what} on the Tuning page.", False)]
 
 
 def digest_message(

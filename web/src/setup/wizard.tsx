@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { AuthFrame, AuthNotice } from "../brand";
+import { Gate, GateNote, Lockup } from "../brand";
 import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { ChannelForm, ChannelList, useChannels } from "../settings/channels";
@@ -28,7 +28,6 @@ import {
   VolumeChoice,
   useVolumePrivacy,
 } from "../settings/volume";
-import { Bare } from "../shell";
 import {
   HowToSetUp,
   type Need,
@@ -36,11 +35,11 @@ import {
   StillNeedsSecret,
 } from "./restore";
 import { StepHead } from "./step-head";
-import { reachState } from "../states";
 import {
   Button,
   CopyButton,
   ErrorAlert,
+  type Kind,
   PASSWORDS_DIFFER,
   State,
   TextField,
@@ -86,17 +85,17 @@ function Steps({ names, now }: { names: string[]; now: number }) {
   const total = names === CHOOSING ? "" : ` of ${String(names.length)}`;
   return (
     <>
-      <ol class="steps" aria-label="Steps">
+      <ol class="wiz-steps" aria-label="Steps">
         {names.map((name, index) => {
           const n = index + 1;
-          const state = n < now ? "done" : n === now ? "now" : "";
+          const state = n < now ? "done" : n === now ? "now" : undefined;
           return (
             <li
               key={name}
               class={state}
               aria-current={n === now ? "step" : undefined}
             >
-              <span class="n" aria-hidden="true">
+              <span class="wiz-n" aria-hidden="true">
                 {n < now ? <CheckIcon /> : String(n)}
               </span>
               <span>
@@ -107,12 +106,12 @@ function Steps({ names, now }: { names: string[]; now: number }) {
           );
         })}
       </ol>
-      <div class="progress" aria-hidden="true">
+      <div class="wiz-progress" aria-hidden="true">
         {names.map((name, index) => (
           <span key={name} class={index < now ? "on" : undefined} />
         ))}
       </div>
-      <p class="progress-label">
+      <p class="wiz-now">
         Step {String(now)}
         {total}: {names[now - 1]}
       </p>
@@ -126,20 +125,21 @@ function SetupLayout(props: {
   children: ComponentChildren;
 }) {
   useTitle("Set up");
+  // Laid out as the app's own frame is, with the steps where its pages are:
+  // a column at the side on a wide screen, and above the step on a phone.
   return (
-    <Bare label="Setup">
-      <main class="setup">
-        <div class="intro">
-          <h1>Set up Panoptes</h1>
-          <p>
-            About five minutes. Panoptes only reads what it watches, and sends
-            something only to the model and the channels you choose.
-          </p>
-          <Steps names={props.names} now={props.now} />
-        </div>
-        <div class="setup-main">{props.children}</div>
-      </main>
-    </Bare>
+    <div class="gate wiz">
+      <header class="wiz-side">
+        <Lockup />
+        <h1>Set up Panoptes</h1>
+        <p class="wiz-about">
+          About five minutes. Panoptes only reads what it watches, and sends
+          something only to the model and the channels you choose.
+        </p>
+        <Steps names={props.names} now={props.now} />
+      </header>
+      <main class="wiz-main">{props.children}</main>
+    </div>
   );
 }
 
@@ -170,11 +170,11 @@ function Account(props: { onPending: (pending: Pending) => void }) {
   return (
     <form aria-labelledby={id} onSubmit={submit}>
       <h1 id={id}>Create the owner's account</h1>
-      <p class="lead">
+      <p class="gate-lede">
         Step 1 of {String(STEPS.length)}. This is the only account, and the
         hub's settings are reached through it.
       </p>
-      <AuthNotice message={error} />
+      <GateNote message={error} />
       <TextField
         label="Setup code"
         value={setupCode}
@@ -242,14 +242,14 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="setup-step surface" aria-labelledby={id} onSubmit={submit}>
+    <form class="wiz-step" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Add a second factor"
         lead="Scan the code with an authenticator app, then enter the six digits it shows."
       />
-      <div class="setup-body two">
-        <div class="qr">
+      <div class="wiz-body wiz-two">
+        <div class="wiz-qr">
           <img
             src={props.pending.qr}
             alt="QR code for your authenticator app"
@@ -257,16 +257,16 @@ function SecondFactor(props: {
             height="176"
           />
         </div>
-        <div class="stack">
+        <div class="wiz-stack">
           <div class="field">
             <p class="label">Or enter this key by hand</p>
-            <div class="secret">
+            <div class="wiz-secret">
               <code>{props.pending.secret}</code>
               <CopyButton text={props.pending.secret} label="Copy secret" />
             </div>
             {/* A link opens whatever its scheme names, so only an authenticator's is ever one. */}
             {props.pending.uri.startsWith("otpauth://") && (
-              <a class="hint" href={props.pending.uri}>
+              <a class="gate-link" href={props.pending.uri}>
                 Open in an authenticator app on this device
               </a>
             )}
@@ -284,7 +284,7 @@ function SecondFactor(props: {
         </div>
       </div>
       <footer>
-        <span class="left">
+        <span class="wiz-aside">
           The account is created when this code is confirmed.
         </span>
         {lapsed ? (
@@ -305,15 +305,15 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Save your recovery codes"
         lead="Each code signs you in once if you lose your authenticator. They are shown only now, so keep them somewhere safe."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         <RecoveryCodes codes={props.codes} />
-        <label class="check">
+        <label class="gate-check">
           <input
             type="checkbox"
             checked={saved}
@@ -333,9 +333,15 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   );
 }
 
+// A host that does not answer is out of reach, which is said in red.
 function reachability(docker: Docker) {
-  const [mark, word] = reachState(docker.reachable);
-  return <State mark={mark}>{word}</State>;
+  const [kind, word]: [Kind, string] =
+    docker.reachable === true
+      ? ["ok", "Reachable"]
+      : docker.reachable === false
+        ? ["serious", "Not reachable"]
+        : ["quiet", "Not checked yet"];
+  return <State kind={kind}>{word}</State>;
 }
 
 function Choice(props: {
@@ -347,7 +353,7 @@ function Choice(props: {
 }) {
   const id = useId();
   return (
-    <label class={props.checked ? "chosen" : undefined}>
+    <label class={props.checked ? "picked" : undefined}>
       <input
         type="radio"
         name="watch"
@@ -395,15 +401,15 @@ function DockerHost(props: { onContinue: () => void }) {
   }
 
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Confirm the Docker host"
         lead="Panoptes reads the Docker on the machine it runs on, with GET requests only."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {docker === null && error === null && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Checking the Docker host.
           </p>
         )}
@@ -416,19 +422,19 @@ function DockerHost(props: { onContinue: () => void }) {
         )}
         {docker?.configured === true && (
           <>
-            <div class="host">
-              <span class="name">{docker.name}</span>
+            <div class="wiz-host">
+              <b>{docker.name}</b>
               {reachability(docker)}
-              <div class="meta">
+              <p>
                 <span>
                   <b>{String(docker.containers)}</b> containers
                 </span>
                 {docker.error !== null && (
-                  <span class="problem">{docker.error}</span>
+                  <span class="wiz-problem">{docker.error}</span>
                 )}
-              </div>
+              </p>
             </div>
-            <fieldset class="choice">
+            <fieldset class="set-choice">
               <legend class="sr">Whether to watch this Docker host</legend>
               <Choice
                 title="Watch this Docker host"
@@ -503,21 +509,21 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add Home Assistant"
         lead="Panoptes can read the logs and health of Home Assistant beside Docker, and notice when it is updated. This is optional, and you can add it later on the Hosts page."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {!loaded && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Checking for Home Assistant.
           </p>
         )}
         {loaded && added !== null && (
-          <p role="status" class="notice ok">
-            {added.name} is added.
+          <p role="status" class="gate-said">
+            <State kind="ok">{`${added.name} is added.`}</State>
           </p>
         )}
         {loaded && added === null && (
@@ -531,7 +537,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
         <ErrorAlert message={skipping.error} />
       </div>
       <footer>
-        <span class="left">
+        <span class="wiz-aside">
           Panoptes only reads Home Assistant, and keeps its token sealed.
         </span>
         {added === null ? (
@@ -635,20 +641,15 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form
-      class="setup-step surface"
-      aria-labelledby={id}
-      onSubmit={submit}
-      noValidate
-    >
+    <form class="wiz-step" aria-labelledby={id} onSubmit={submit} noValidate>
       <StepHead
         id={id}
         title="Choose a model provider"
         lead="Panoptes sends what is left after its filters to this model to decide what matters. You can change it later in Settings."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {presets === null && loadError === null && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Loading the providers.
           </p>
         )}
@@ -726,7 +727,7 @@ function ModelProvider(props: { onContinue: () => void }) {
         <ErrorAlert message={error} />
       </div>
       <footer>
-        <span class="left">
+        <span class="wiz-aside">
           Without a model, hard rules still alert and every issue is listed.
         </span>
         <Button disabled={busy} onClick={props.onContinue}>
@@ -749,24 +750,24 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const saving = v.choosing.busy || v.protecting.busy;
 
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose volume and privacy"
         lead="How much is sent to the model, and what is hidden from it."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {(volume === null || privacy === null) && v.loadError === null && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Loading the settings.
           </p>
         )}
         {volume !== null && privacy !== null && (
           <>
-            <section class="setup-group" aria-labelledby={volumeId}>
+            <section class="wiz-group" aria-labelledby={volumeId}>
               <h3 id={volumeId}>Volume</h3>
               {volume === "custom" && (
-                <p class="notice">
+                <p class="gate-warn">
                   You have custom values; choosing a preset replaces them.
                 </p>
               )}
@@ -777,20 +778,20 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
                 allowCustom={false}
               />
               {preview === null && v.previewError !== null && (
-                <p class="muted">
+                <p class="gate-wait">
                   The last 24 hours could not be estimated. {v.previewError}
                 </p>
               )}
               <ErrorAlert message={v.choosing.error} />
-              <p role="status" aria-live="polite" class="result notice ok">
+              <p role="status" aria-live="polite" class="gate-result">
                 {v.chosen}
               </p>
             </section>
-            <section class="setup-group" aria-labelledby={privacyId}>
+            <section class="wiz-group" aria-labelledby={privacyId}>
               <h3 id={privacyId}>Privacy</h3>
               <PrivacyChoice value={privacy} onChoose={v.protect} />
               <ErrorAlert message={v.protecting.error} />
-              <p role="status" aria-live="polite" class="result notice ok">
+              <p role="status" aria-live="polite" class="gate-result">
                 {v.privacySaved}
               </p>
               <StrictDoesNotHide />
@@ -838,15 +839,15 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add a notification channel"
-        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so the Overview stays mostly empty for its first days."
+        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {channels.loading && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Loading the channels.
           </p>
         )}
@@ -873,7 +874,7 @@ function NotificationChannels(props: { onDone: () => void }) {
       </div>
       <footer>
         {none && (
-          <span class="left">
+          <span class="wiz-aside">
             Without a channel nothing is sent. Issues are still listed here.
           </span>
         )}
@@ -1052,9 +1053,9 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
   // sign-in; the steps that follow carry the list of what is left.
   if (step.kind === "account") {
     return (
-      <AuthFrame title="Set up" firstStart>
+      <Gate title="Set up" firstStart>
         {body}
-      </AuthFrame>
+      </Gate>
     );
   }
   const [names, now] = NOW[step.kind];

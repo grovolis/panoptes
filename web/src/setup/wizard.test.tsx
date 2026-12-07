@@ -540,6 +540,12 @@ test("with no local Docker host the step says so and lets the owner go on", asyn
   );
 });
 
+test("the Home Assistant form keeps to a field's width inside its step", () => {
+  expect(css.replace(/\s+/g, " ")).toMatch(
+    /\.wiz-step \.hs-form \{ max-width: 480px; \}/,
+  );
+});
+
 test("lists every step, Home Assistant among them, and nothing as later", async () => {
   stubApi({
     "GET /api/auth/state": authState({
@@ -929,10 +935,6 @@ test("Continue waits while a key is on its way to the hub", async () => {
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
 });
 
-test("a step's empty sentences sit on the column's edge", () => {
-  expect(css).toMatch(/\n\.setup-body \.empty \{\s*padding-inline: 0;\s*\}/);
-});
-
 test("none and continue runs both jobs without a model", async () => {
   const fetched = await reachModel({
     "GET /api/settings/model": {
@@ -1213,11 +1215,11 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   expect(
     screen.getByText(/Panoptes sends alerts, the daily digest/),
   ).toHaveTextContent(
-    "Each host first learns what normal looks like, so the Overview stays mostly empty for its first days.",
+    "Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
   );
   press("Finish setup");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
@@ -1321,7 +1323,7 @@ test("the notifications step says what it sends and takes all three kinds by def
   await reachNotifications();
   expect(
     screen.getByText(
-      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so the Overview stays mostly empty for its first days.",
+      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("Step 8 of 8: Notifications")).toBeInTheDocument();
@@ -1376,7 +1378,7 @@ test("adds a channel and sends a test", async () => {
   ).not.toBeInTheDocument();
   press("Finish setup");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
@@ -1396,7 +1398,7 @@ test("skip finishes without a channel", async () => {
   const fetched = await reachNotifications();
   press("Skip for now");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
   expect(fetched.to(`POST ${NOTIFICATIONS}/channels`)).toHaveLength(0);
@@ -1468,15 +1470,80 @@ test("a refused channel stays on the step with the hub's sentence and no secret"
   ).toBeInTheDocument();
 });
 
-// A step is a ruled section in the narrow column beside the steps, never a
-// card, and the step it names is the one marked current.
+// A step is a ruled section in the page beside the steps, never a card: its
+// heading, what it asks, and what completes it at its foot.
 function expectRuledStep(name: string) {
   const heading = screen.getByRole("heading", { level: 2, name });
-  const step = heading.closest(".setup-step");
+  const step = heading.closest(".wiz-step");
   expect(step, name).not.toBeNull();
-  expect(step?.parentElement).toHaveClass("setup-main");
+  expect(step?.parentElement).toBe(screen.getByRole("main"));
+  expect(step?.parentElement).toHaveClass("wiz-main");
+  expect(
+    Array.from(step?.children ?? []).map((part) => part.tagName),
+    name,
+  ).toEqual(["DIV", "DIV", "FOOTER"].slice(0, step?.children.length));
+  expect(step?.firstElementChild).toHaveClass("wiz-head");
   expect(deletedClassesIn(), name).toEqual([]);
 }
+
+test("the steps stand in a column of their own beside the step, as the app's pages do", async () => {
+  stubApi({
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+  });
+  render(<App />);
+  await chooseScratch();
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  const side = screen.getByRole("banner");
+  expect(side).toHaveClass("wiz-side");
+  expect(side.parentElement).toHaveClass("gate", "wiz");
+  expect(
+    within(side).getByRole("heading", { level: 1, name: "Set up Panoptes" }),
+  ).toBeInTheDocument();
+  expect(side).toHaveTextContent(
+    "About five minutes. Panoptes only reads what it watches, and sends something only to the model and the channels you choose.",
+  );
+  expect(side).toContainElement(screen.getByRole("list", { name: "Steps" }));
+  // The mark and the name, as the sidebar has them, with the disc in ink.
+  expect(side.querySelector("svg.gate-mark")).not.toHaveClass("needs");
+  expect(side.querySelector(".gate-name")).toHaveTextContent("Panoptes");
+  // Nothing to navigate to until setup is finished.
+  expect(screen.queryByRole("navigation")).toBeNull();
+  expect(within(side).queryByRole("link")).toBeNull();
+  expect(document.title).toBe("Set up · Panoptes");
+});
+
+test("a step done has a tick, the step now its number, and the phone's line says both", async () => {
+  stubApi({
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+  });
+  render(<App />);
+  await chooseScratch();
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  const items = within(
+    screen.getByRole("list", { name: "Steps" }),
+  ).getAllByRole("listitem");
+  expect(items[0]).toHaveClass("done");
+  expect(items[0]?.querySelector(".wiz-n svg")).not.toBeNull();
+  expect(items[0]?.querySelector(".wiz-n")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(items[3]).toHaveClass("now");
+  expect(items[3]?.querySelector(".wiz-n")).toHaveTextContent("4");
+  expect(items[4]?.className).toBe("");
+  const bars = document.querySelector(".wiz-progress");
+  expect(bars).toHaveAttribute("aria-hidden", "true");
+  expect(bars?.querySelectorAll(".on")).toHaveLength(4);
+  expect(bars?.children).toHaveLength(8);
+});
 
 test("every step is a ruled section in the narrow column, not a card", async () => {
   await reachRecoveryCodes({
@@ -1512,7 +1579,7 @@ test("every step is a ruled section in the narrow column, not a card", async () 
   expectRuledStep("Add a notification channel");
 });
 
-test("the account step opens like sign-in: the brand head, one card and no sidebar", async () => {
+test("the account step opens like sign-in: the brand head, one panel and no sidebar", async () => {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),
@@ -1527,12 +1594,13 @@ test("the account step opens like sign-in: the brand head, one card and no sideb
   expect(screen.queryByRole("list", { name: "Steps" })).not.toBeInTheDocument();
   const column = screen.getByRole("main").firstElementChild as HTMLElement;
   const [brand, card] = Array.from(column.children);
-  expect(brand?.querySelector(".wordmark")).toHaveTextContent("Panoptes");
-  expect(brand?.querySelector(".tagline")).toHaveTextContent(
+  expect(brand?.querySelector(".gate-name")).toHaveTextContent("Panoptes");
+  expect(brand?.querySelector(".gate-tag")).toHaveTextContent(
     "Watches your hosts and tells you only what needs you.",
   );
-  expect(card).toHaveClass("surface", "auth-card");
+  expect(card).toHaveClass("gate-panel");
   expect(card).toContainElement(heading);
+  expect(deletedClassesIn()).toEqual([]);
   expect(
     within(card as HTMLElement).getByText(
       "Step 1 of 8. This is the only account, and the hub's settings are reached through it.",
@@ -1546,8 +1614,8 @@ test("the account step opens like sign-in: the brand head, one card and no sideb
     screen.getByText(/The hub prints it in its log when it starts/),
   ).toBeInTheDocument();
   expect(await screen.findByText("0.1.0.dev0")).toBeInTheDocument();
-  expect(document.querySelector(".auth-foot")).toHaveTextContent(
-    "Hub 0.1.0.dev0 · first start",
+  expect(document.querySelector(".gate-foot")).toHaveTextContent(
+    "Hub 0.1.0.dev0, first start",
   );
 });
 
@@ -1567,7 +1635,7 @@ test("a refusal on the account step is the same neutral notice", async () => {
   fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   const notice = await screen.findByRole("alert");
-  expect(notice).toHaveClass("auth-notice");
+  expect(notice).toHaveClass("gate-note");
   expect(notice).not.toHaveClass("error");
 });
 
@@ -1601,10 +1669,27 @@ test("the Docker host's reach is a state with its mark", async () => {
   });
   render(<App />);
   await chooseScratch();
-  expect(await screen.findByText("Not reachable")).toHaveClass("state", "down");
+  // Out of reach, which is said in red.
+  expect(await screen.findByText("Not reachable")).toHaveClass(
+    "state",
+    "s-serious",
+  );
   press("Check again");
   expect(await screen.findByText("Not checked yet")).toHaveClass(
     "state",
-    "quiet",
+    "s-quiet",
   );
+});
+
+test("a Docker host that answers is fine, in green", async () => {
+  stubApi({
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+  });
+  render(<App />);
+  await chooseScratch();
+  expect(await screen.findByText("Reachable")).toHaveClass("state", "s-ok");
 });

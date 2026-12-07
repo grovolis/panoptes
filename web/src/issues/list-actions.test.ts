@@ -82,9 +82,26 @@ describe("outcomeText", () => {
   test("says what was done", () => {
     expect(outcomeText(RESOLVE, done(3))).toBe("Resolved 3.");
     expect(outcomeText(DAY, done(2))).toBe("Muted 2 for 1 day.");
-    expect(outcomeText(FOREVER, done(1))).toBe("Muted 1 until you unmute.");
+    expect(outcomeText(FOREVER, done(2))).toBe("Muted 2 until you unmute.");
     expect(outcomeText(IGNORE, done(2))).toBe("Ignored 2 patterns.");
-    expect(outcomeText(IGNORE, done(1))).toBe("Ignored 1 pattern.");
+    expect(outcomeText({ kind: "unmute" }, done(2))).toBe("Unmuted 2.");
+  });
+
+  test("one issue on its own is told without a count", () => {
+    expect(outcomeText(RESOLVE, done(1))).toBe("Resolved.");
+    expect(outcomeText(DAY, done(1))).toBe("Muted for 1 day.");
+    expect(outcomeText(FOREVER, done(1))).toBe("Muted until you unmute.");
+    expect(outcomeText(IGNORE, done(1))).toBe(
+      "The pattern is ignored from now on, and its issue is resolved.",
+    );
+    expect(
+      outcomeText(
+        { kind: "pin", pin: "digest", label: "Digest only" },
+        done(1),
+      ),
+    ).toBe("Set to Digest only.");
+    expect(outcomeText({ kind: "unmute" }, done(1))).toBe("Unmuted.");
+    expect(outcomeText({ kind: "reopen" }, done(1))).toBe("Reopened.");
   });
 
   test("counts what was skipped and names the failure", () => {

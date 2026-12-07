@@ -117,7 +117,7 @@ Everything you set up and chose, by name:
 - the streams you pinned or wrote a rule for, or that have quiet hours, facts or a routine, by their host and their name;
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
-- the facts on the Learning page;
+- the facts on the Tuning page;
 - whether a heartbeat address was set.
 
 A stream pin set from a suggestion you accepted is not exported. Calibration may offer such a pin again once the rebuilt hub has gathered enough evidence.

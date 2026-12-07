@@ -1,40 +1,65 @@
-"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots and for
-comparing the web app with the reference pages in `docs/specs/2026-12-04-web-redesign/`, whose
-story this tells: five hosts on two networks on a Thursday evening at 22:47, when the disk on
-`db-1` needs the owner. Every name, address and line is synthetic. `now_ms` is that moment, and
-every time is counted back from it."""
+"""A hub's worth of made-up hosts, issues and history, for the documentation's screenshots. It
+tells the story of the reference pages the redesign of 4 December 2026 was drawn from, since
+removed: five hosts on two networks on a Thursday evening at 22:47, when the disk on `db-1`
+needs the owner. Around the story stands what the owner has tuned in the hub's seven weeks:
+facts, ignore rules, pins, quiet hours, routines, and the suggestions last night's step left.
+The same evening can be told two other ways: with `build-1` out of reach as well, and as a
+quiet day, on which the backup ran as usual and nothing needs the owner. Every name, address
+and line is synthetic. `now_ms` is that moment, and every time is counted back from it."""
 
 import dataclasses
+import functools
 import hashlib
 from dataclasses import dataclass, field
 from itertools import accumulate
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
+from panoptes.auth.grants import Scope
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
-from panoptes.learning import decisions, upgrades
+from panoptes.db.migrate import head_revision
+from panoptes.digest.schedule import date_text
+from panoptes.doctor import Check, DoctorSnapshot
+from panoptes.learning import calibration, decisions, rhythms, upgrades
+from panoptes.learning.calibration import CALIBRATION
+from panoptes.learning.forgetting import FORGETTING
+from panoptes.learning.producers import Producer
+from panoptes.learning.rhythms import RHYTHMS
+from panoptes.learning.routines import ROUTINES
+from panoptes.mcp import proposals
 from panoptes.model.presets import PRESETS
 from panoptes.notify.alerts import AlertIssue, alert_message
+from panoptes.notify.message import Message
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.lifecycle import baseline
+from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.runner import TOO_SLOW
 from panoptes.pipeline.stories import BEGINS_AGAIN_MS, TOGETHER_MS
 from panoptes.pipeline.types import Level
+from panoptes.sources.docker import AGENT_UNREACHABLE
+from panoptes.store import actions
+from panoptes.store import facts as facts_store
+from panoptes.store import quiet_hours as hours_store
+from panoptes.store import suggestions as suggestions_store
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
+from panoptes.store.digests import insert_digest
+from panoptes.store.grants import create_token_grant
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import (
     Assignment,
     add_channel,
+    channels_for,
     create_notification,
     set_notification_settings,
 )
 from panoptes.store.pipeline import ha_token_name
 from panoptes.store.secrets import put_secret
-from panoptes.store.settings import set_pipeline_settings
+from panoptes.store.settings import set_pipeline_settings, set_setting
 from panoptes.store.stories import judge_began
 from panoptes.store.suggestions import Proposed, offer
 from panoptes.store.views import MUTED_FOREVER, source_label
@@ -54,16 +79,27 @@ _SINCE_MIDNIGHT = 22 * H + 47 * MIN
 _DAYS_BACK = {"Thu": 0, "Wed": 1, "Tue": 2, "Mon": 3, "Sun": 4, "Sat": 5, "Fri": 6}
 
 
+# How the evening is told: as the story has it, with the disk needing the owner; the same with
+# `build-1` out of reach since 22:26; or with the backup run as usual and nothing needing them.
+Day = Literal["bad", "unreachable", "quiet"]
+
+
 @dataclass
 class Scene:
     """The ids the screenshots and the tests go to: hosts by name, streams as `host/stream`,
-    the named issues, the maintenance windows and the routines by name."""
+    the named issues, the maintenance windows and the routines by name, the ignore rules by
+    their notes and the open suggestions that are not facts by their kinds; and how the day is
+    told, with the host that is out of reach on it."""
 
+    day: Day = "bad"
     sources: dict[str, int] = field(default_factory=dict)
     streams: dict[str, int] = field(default_factory=dict)
     issues: dict[str, int] = field(default_factory=dict)
     windows: dict[str, int] = field(default_factory=dict)
     routines: dict[str, int] = field(default_factory=dict)
+    rules: dict[str, int] = field(default_factory=dict)
+    suggestions: dict[str, int] = field(default_factory=dict)
+    out_of_reach: str | None = None
 
 
 def _at(now_ms: int, moment: str) -> int:
@@ -114,9 +150,11 @@ def _spread(weights: list[float], n: int) -> int:
     return next(i for i, edge in enumerate(edges) if point < edge)
 
 
-async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene:
+async def build_scene(
+    engine: AsyncEngine, box: SecretBox, now_ms: int, *, day: Day = "bad"
+) -> Scene:
     seed = Seed(engine, now_ms)
-    scene = Scene()
+    scene = Scene(day=day, out_of_reach=_DOWN.host if day == "unreachable" else None)
     await _account(engine, box, now_ms)
     phone = await _settings(engine, box, now_ms)
     await _hosts(seed, scene)
@@ -127,7 +165,9 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _postgres(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
+    await _digests(seed, scene)
     await _suggestions(seed, scene)
+    await _tuning(seed, scene, phone)
     await _stories(seed, scene)
     return scene
 
@@ -148,6 +188,11 @@ async def _account(engine: AsyncEngine, box: SecretBox, now_ms: int) -> None:
         codes = new_recovery_codes()
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)
         await mark_setup_completed(conn, created)
+        # The owner last looked on Wednesday at 22:14, so that Today has a day of changes to
+        # list since then.
+        await conn.execute(
+            sa.update(schema.account).values(issues_looked_ms=_at(now_ms, "Wed 22:14"))
+        )
         # A passkey made at this hostname, so that sign-in leads with it. It is never used.
         await conn.execute(
             sa.insert(schema.passkeys).values(
@@ -167,8 +212,15 @@ async def _settings(engine: AsyncEngine, box: SecretBox, now_ms: int) -> int:
     """The settings, and the id of the channel that takes alerts."""
     created = _at(now_ms, "50d 09:30")
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
+        # A cap the month is far under, so that Today and Spending have one to measure against.
+        await set_model_settings(
+            conn, {"triage": {"preset": "anthropic"}, "monthly_cap_usd": "10.00"}, box=box
+        )
         await put_secret(conn, box, key_name("anthropic"), "made-up-key-for-screenshots", created)
+        # The nights have kept a month of history since the hub's first, which the producers
+        # that look back a month wait for before they suggest anything.
+        for mark in (calibration.SINCE, rhythms.SINCE):
+            await set_setting(conn, mark, created)
         # The story has issues at Info, and some that stopped days ago and are still listed,
         # which a hub with the settings it starts with would not hold.
         await set_pipeline_settings(
@@ -360,11 +412,33 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+@dataclass(frozen=True)
+class _Down:
+    host: str
+    # The end of the last pass that read it, the pass that first could not, and the pass ten
+    # minutes on, which raised its observation and alerted.
+    last_ok: str
+    since: str
+    raised: str
+
+
+# On the day it is told so, build-1 has not answered since the pass of 22:26, for the second
+# time this week.
+_DOWN = _Down("build-1", "22:22:00", "22:26:12", "22:36:12")
+
+
 async def _hosts(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
     added: dict[str, int] = {}
     for source in _HOSTS:
         added[source.name] = _at(now, source.created)
+        reach: dict[str, Any] = {"last_ok_ms": now}
+        if source.name == scene.out_of_reach:
+            reach = {
+                "last_ok_ms": _at(now, _DOWN.last_ok),
+                "unreachable_since_ms": _at(now, _DOWN.since),
+                "last_error": AGENT_UNREACHABLE,
+            }
         scene.sources[source.name] = await seed.source(
             source.name,
             kind=source.kind,
@@ -373,14 +447,16 @@ async def _hosts(seed: Seed, scene: Scene) -> None:
             facts=source.facts,
             created_ms=added[source.name],
             learning_until_ms=added[source.name] + 3 * DAY,
-            last_ok_ms=now,
+            **reach,
         )
     changed = {place: _at(now, moment) for place, moment, _, _ in _CHANGES}
-    for place, spec in _PLACES.items():
+    for place, spec in _told(scene.day).places.items():
         host = place.split("/")[0]
         # A stream as old as its host was found on the hub's first pass over it.
         first = added[host] + 10 * MIN if spec.first is None else _at(now, spec.first)
         last = _at(now, spec.last)
+        # A host out of reach lists nothing: its streams are as its last read left them.
+        listed = _at(now, _DOWN.last_ok) if host == scene.out_of_reach else now
         values: dict[str, Any] = {
             "key": spec.key,
             "image": spec.image,
@@ -388,7 +464,7 @@ async def _hosts(seed: Seed, scene: Scene) -> None:
             # the hub first saw it.
             "created_ms": changed.get(place, first - 20 * DAY),
             "first_seen_ms": first,
-            "last_listed_ms": last if spec.gone else now,
+            "last_listed_ms": last if spec.gone else listed,
             "last_event_ms": last,
             "gone": spec.gone,
             "status": "exited" if spec.gone else "running",
@@ -747,6 +823,9 @@ _EARLIER = (
         71,
         "The build cache passed 90 % and was pruned by its own schedule.",
         lines=(("21d 08:00:12", "cache volume nearly full at 92%, pruning at the next schedule"),),
+        # Alerted each of the three mornings, and muted by the owner each time: `_QUIETENED`.
+        severity="alert",
+        alerted="21d 08:10",
         resolved="13d 14:00",
     ),
     _Issue(
@@ -887,7 +966,7 @@ async def _event(seed: Seed, issue_id: int, at_ms: int, type_: str, **detail: An
 
 async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
     now = seed.now_ms
-    for spec in (*_ISSUES, *_EARLIER):
+    for spec in (*_told(scene.day).issues, *_EARLIER):
         host = spec.place.split("/")[0]
         source_id, stream_id = scene.sources[host], scene.streams[spec.place]
         began, seen = _at(now, spec.spans[0][0]), _seen(now, spec)
@@ -1010,8 +1089,32 @@ async def _outage(seed: Seed, scene: Scene, phone: int) -> None:
     scene.issues["outage"] = issue_id
     await _event(seed, issue_id, began, "created")
     label = source_label(_KINDS[host], host)
-    await _alert(seed, phone, began, issue_id, (scene.sources[host], None, label, label), words)
+    place = (scene.sources[host], None, label, label)
+    await _alert(seed, phone, began, issue_id, place, words)
     await _event(seed, issue_id, ended, "resolved")
+    if host != scene.out_of_reach:
+        return
+    # Out of reach again tonight: the same observation, back after three days, seen by each of
+    # the three passes since it was raised.
+    again, seen = _at(now, _DOWN.raised), now - _PASS_MS
+    await seed.insert(
+        schema.outages, source_id=scene.sources[host], start_ms=_at(now, _DOWN.since), end_ms=None
+    )
+    await seed.update(
+        schema.issues,
+        issue_id,
+        status="open",
+        resolved_ms=None,
+        episode_started_ms=again,
+        last_seen_ms=seen,
+        count=6 + (seen - again) // _INTERVAL_MS + 1,
+        returns=[again],
+        verdict=_verdict("alert", again, summary=words[0], cause=words[1], next_step=words[2])
+        | {"by": "template", "model": None, "model_severity": None},
+        triaged_ms=again,
+    )
+    await _event(seed, issue_id, again, "returned")
+    await _alert(seed, phone, again, issue_id, place, words)
 
 
 async def _silence(seed: Seed, scene: Scene) -> None:
@@ -1138,6 +1241,13 @@ _FILLERS = {
 }
 
 
+# Two of web-1's that can wait, both on app, which the model gave one topic: one problem of two
+# patterns on the Issues page, where every other is a problem of its own.
+_SHARED = {
+    ("web-1", 0): "Requests retried after timeouts",
+    ("web-1", 2): "Requests retried after timeouts",
+}
+
 # The services of each host that what can wait comes from.
 _TROUBLED = {
     "db-1": ("postgres", "replica"),
@@ -1166,7 +1276,7 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
     today = now - _SINCE_MIDNIGHT
     hours: list[dict[str, int]] = []
     began_on: dict[str, list[int]] = {}
-    for spec in (*_ISSUES, *_EARLIER):
+    for spec in (*_told(scene.day).issues, *_EARLIER):
         began_on.setdefault(spec.place.split("/")[0], []).append(_onset(now, spec))
     for host, (waiting, aside, ignorable) in _FILLERS.items():
         taken = began_on.setdefault(host, [])
@@ -1177,8 +1287,13 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
             for turn in range(len(_SAYINGS))
             for n, part in enumerate(parts)
         ]
-        # Only what logged today can have said any of it.
-        places = [p for p in scene.streams if p.startswith(host + "/") and _logs_today(now, p)]
+        # Only what logged today can have said any of it, and nothing is set aside on a stream
+        # the owner pinned to alert, where every issue would alert.
+        places = [
+            p
+            for p in scene.streams
+            if p.startswith(host + "/") and _logs_today(now, p) and p not in _ALERTING
+        ]
         # What can wait comes from services that had trouble earlier in the month, as small
         # trouble gathers where the large is, so that most services had none.
         troubled = [f"{host}/{name}" for name in _TROUBLED[host]]
@@ -1218,13 +1333,16 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 episode_started_ms=began,
                 onset_ms=onset,
                 count=count,
-                topic="",
+                topic=_SHARED.get((host, n), ""),
                 verdict=_verdict(
                     severity, began + MIN, summary=summary.format(part), action=action
                 ),
                 triaged_ms=began + MIN,
             )
             hours.append({"issue_id": issue_id, "hour_ms": _hour(seen), "count": min(count, 6)})
+            if (host, n) in _SHARED:
+                # The first of the two, which the Issues page leads their problem with.
+                scene.issues.setdefault("retried", issue_id)
     async with seed.engine.begin() as conn:
         await conn.execute(sa.insert(schema.issue_hours), hours)
 
@@ -1233,31 +1351,82 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
 # connections, the patterns seen since it was first read, and the temporary files a sort wrote
 # since 21:14, which triage judged harmless. Each is the pattern a pass makes of the line
 # `scene_logs.py` writes. Rules for the noise of two other streams stand beside it.
+@dataclass(frozen=True)
+class _Rule:
+    # None for a rule over every stream.
+    place: str | None
+    pattern: str
+    note: str
+    created: str
+    # The candidate lines it has taken, and when it last took one.
+    matches: int = 0
+    last: str | None = None
+    # Why the passes pass it over.
+    problem: str | None = None
+
+
+# The owner's ignore rules: three that take lines every day, one that has taken none since the
+# runner it was written for was replaced, which last night's step offers to remove, and one the
+# passes pass over.
 _RULES = (
-    ("db-1/postgres", "^connection authorized:", "Routine connections"),
-    ("web-1/app", "^GET /api/\\S+ 200 ", "Successful requests"),
-    ("Home Assistant/core", "^Finished fetching weather data", "Weather polling"),
+    _Rule(
+        "db-1/postgres",
+        "^INFO: connection authorized:",
+        "Routine connections",
+        "29d 10:00",
+        41_204,
+        "22:45",
+    ),
+    _Rule(
+        "web-1/app",
+        "^\\[info\\] GET /api/\\S+ 200 ",
+        "Successful requests",
+        "29d 10:00",
+        9_870,
+        "22:41",
+    ),
+    _Rule(
+        "Home Assistant/core",
+        "Finished fetching weather data",
+        "Weather polling",
+        "29d 10:00",
+        1_312,
+        "19:47",
+    ),
+    _Rule(
+        None, "deprecated.*will be removed", "From the old runner", "45d 11:00", 212, "31d 14:00"
+    ),
+    _Rule(
+        "web-1/caddy",
+        "(\\S+ ?)+handshake error$",
+        "TLS handshake noise",
+        "Mon 10:00",
+        problem=TOO_SLOW,
+    ),
 )
 _KNOWN = (
-    "connection authorized: user=app database=prod application_name=web",
-    'automatic vacuum of table "prod.public.invoices": index scans: 4',
-    "checkpoint complete: wrote 12 buffers (4%); write=2100.200 ms",
+    "INFO: connection authorized: user=app database=prod application_name=web",
+    'INFO: automatic vacuum of table "prod.public.invoices": index scans: 4',
+    "INFO: checkpoint complete: wrote 12 buffers (4%); write=2100.200 ms",
 )
-_TEMPORARY = 'temporary file: path "base/pgsql_tmp/pgsql_tmp101.2", size 4'
+_TEMPORARY = 'INFO: temporary file: path "base/pgsql_tmp/pgsql_tmp101.2", size 4'
 
 
 async def _postgres(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
     place = _PLACES["db-1/postgres"]
     source_id, stream_id = scene.sources["db-1"], scene.streams["db-1/postgres"]
-    for where, pattern, note in _RULES:
-        await seed.insert(
+    for rule in _RULES:
+        scene.rules[rule.note] = await seed.insert(
             schema.ignore_rules,
             kind="regex",
-            stream_id=scene.streams[where],
-            value=pattern,
-            note=note,
-            created_ms=_at(now, "29d 10:00"),
+            stream_id=None if rule.place is None else scene.streams[rule.place],
+            value=rule.pattern,
+            note=rule.note,
+            created_ms=_at(now, rule.created),
+            matches=rule.matches,
+            last_matched_ms=None if rule.last is None else _at(now, rule.last),
+            problem=rule.problem,
         )
     first = _at(now, place.first or "30d 00:00")
     rows = [
@@ -1472,6 +1641,51 @@ _ORDINARY_SENT = 14
 _PATTERNS = 1_374
 
 
+@dataclass(frozen=True)
+class _Told:
+    """What the way a day is told changes of the story: its named issues, where each stream
+    stands, what added to an hour's lines and what each of the drawn hours sent to the model."""
+
+    issues: tuple[_Issue, ...]
+    places: dict[str, _Stream]
+    bursts: dict[str, tuple[str, int]]
+    sent: tuple[int, ...]
+
+
+@functools.cache
+def _told(day: Day) -> _Told:
+    if day != "quiet":
+        return _Told(_ISSUES, _PLACES, _BURSTS, _SENT)
+    # The backup ran its usual forty minutes and wrote one copy: the disk never filled, the
+    # replica fell behind only in the afternoon, and the evening sent the model what an
+    # ordinary evening does.
+    lag = dataclasses.replace(
+        next(issue for issue in _ISSUES if issue.name == "lag"),
+        spans=(("13:20", "13:50"),),
+        count=19,
+        summary="The replica fell more than 30 seconds behind for half an hour this afternoon "
+        "and caught up by itself.",
+        cause="",
+        lines=(
+            ("13:20:41", "replication lag 34 s exceeds threshold 30 s"),
+            ("13:50:02", "replication lag back under threshold"),
+        ),
+    )
+    issues = tuple(
+        lag if issue.name == "lag" else issue
+        for issue in _ISSUES
+        if issue.name not in ("disk", "backup")
+    )
+    backup = dataclasses.replace(_PLACES["db-1/backup"], last="19:50:11")
+    evening = len(_LINES)
+    return _Told(
+        issues,
+        _PLACES | {"db-1/backup": backup},
+        {moment: burst for moment, burst in _BURSTS.items() if burst[0] != "db-1/backup"},
+        (*_SENT[:evening], *(min(sent, _ORDINARY_SENT) for sent in _SENT[evening:])),
+    )
+
+
 def _weight(now_ms: int, spec: _Stream, hour: int) -> float:
     """The lines an hour a stream that logs all day is good for in the hour starting at `hour`."""
     first = None if spec.first is None else _at(now_ms, spec.first)
@@ -1495,21 +1709,22 @@ def _job_lines(now_ms: int, spec: _Stream, hour: int) -> int:
     return round(spec.rate * max(0, min(end, hour + H) - max(start, hour)) / H)
 
 
-def _stream_hours(now_ms: int) -> dict[int, dict[str, int]]:
+def _stream_hours(now_ms: int, told: _Told) -> dict[int, dict[str, int]]:
     """Every stream's lines in each clock hour from Friday to now."""
     current = _hour(now_ms)
     drawn_from = _at(now_ms, _DRAWN_FROM)
-    bursts = {_hour(_at(now_ms, moment)): burst for moment, burst in _BURSTS.items()}
-    steady = [place for place, spec in _PLACES.items() if spec.job is None]
-    evening = sum(_weight(now_ms, _PLACES[place], current - H) for place in steady)
+    bursts = {_hour(_at(now_ms, moment)): burst for moment, burst in told.bursts.items()}
+    places = told.places
+    steady = [place for place, spec in places.items() if spec.job is None]
+    evening = sum(_weight(now_ms, places[place], current - H) for place in steady)
     # The part of the hour before that the last sixty minutes still cover, as the hub weighs it.
     covered = 1 - (now_ms % H) / H
     found: dict[int, dict[str, int]] = {}
     for hour in range(_hour(_at(now_ms, "Fri 00:00")), current + H, H):
         lines = {
-            place: _job_lines(now_ms, spec, hour) for place, spec in _PLACES.items() if spec.job
+            place: _job_lines(now_ms, spec, hour) for place, spec in places.items() if spec.job
         }
-        weights = [_weight(now_ms, _PLACES[place], hour) for place in steady]
+        weights = [_weight(now_ms, places[place], hour) for place in steady]
         column = (hour - drawn_from) // H
         if 0 <= column < len(_LINES):
             shared = _apportion(_LINES[column] - sum(lines.values()), weights)
@@ -1531,7 +1746,7 @@ def _stream_hours(now_ms: int) -> dict[int, dict[str, int]]:
                 place: spec.rate - round(spec.rate * covered)
                 if _at(now_ms, spec.last) >= current
                 else 0
-                for place, spec in _PLACES.items()
+                for place, spec in places.items()
             }
         if hour in bursts:
             place, extra = bursts[hour]
@@ -1540,9 +1755,35 @@ def _stream_hours(now_ms: int) -> dict[int, dict[str, int]]:
     return found
 
 
+# The scheduler's nightly clean-up, which warns of what it skips: a handful of lines worth a
+# look in the hour from 02:00 every night, and next to none in any other. Tuesday's was the
+# night it found no database.
+_NIGHTLY = ("web-1/scheduler", 2, 5)
+# How far back the hub knows which hours it read whole: the fortnight a daily job is judged
+# over, and a day more.
+_READ_DAYS = 15
+
+
+def _nightly(now_ms: int, volume: dict[int, dict[str, int]]) -> dict[tuple[str, int], int]:
+    """The lines worth a look of each night's clean-up, by stream and hour, with the hour's
+    lines raised to hold them on the days before the one drawn, whose hours are pinned."""
+    place, at, worth = _NIGHTLY
+    drawn_from = _at(now_ms, _DRAWN_FROM)
+    found = {}
+    for hour, lines in volume.items():
+        if (hour - (now_ms - _SINCE_MIDNIGHT)) % DAY != at * H:
+            continue
+        if hour < drawn_from:
+            lines[place] = max(lines[place], worth)
+        found[place, hour] = min(lines[place], worth)
+    return found
+
+
 async def _history(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
-    volume = _stream_hours(now)
+    told = _told(scene.day)
+    volume = _stream_hours(now, told)
+    worth = _nightly(now, volume)
     async with seed.engine.begin() as conn:
         await conn.execute(
             sa.insert(schema.stream_hours),
@@ -1551,15 +1792,45 @@ async def _history(seed: Seed, scene: Scene) -> None:
                     "stream_id": scene.streams[place],
                     "hour_ms": hour,
                     "events": lines,
-                    "candidates": lines // 25,
+                    "candidates": worth.get((place, hour), lines // 25),
                 }
                 for hour, by_place in volume.items()
                 for place, lines in by_place.items()
                 if lines
             ],
         )
-    await _passes(seed, {hour: sum(by_place.values()) for hour, by_place in volume.items()})
+    await _read_hours(seed, scene)
+    await _passes(
+        seed, {hour: sum(by_place.values()) for hour, by_place in volume.items()}, told.sent
+    )
     await _patterns(seed, scene)
+    await _earlier_spend(seed)
+
+
+async def _read_hours(seed: Seed, scene: Scene) -> None:
+    """Every hour each stream was read whole, up to the last full one: all of them since the
+    stream was first seen, but for a stream that has gone, and for a host's streams the hours
+    it was out of reach in."""
+    now = seed.now_ms
+    told = _told(scene.day)
+    host, went, _, back = _OUTAGE
+    away = {host: [(_hour(_at(now, went)), _at(now, back))]}
+    if scene.out_of_reach is not None:
+        away.setdefault(scene.out_of_reach, []).append((_hour(_at(now, _DOWN.since)), now))
+    rows = []
+    for place, spec in told.places.items():
+        first = _at(now, spec.first or f"{_READ_DAYS}d 00:00")
+        until = _at(now, spec.last) if spec.gone else now
+        gaps = away.get(place.split("/")[0], [])
+        rows += [
+            {"stream_id": scene.streams[place], "hour_ms": hour}
+            for hour in range(
+                _hour(max(first, _at(now, f"{_READ_DAYS}d 00:00")) + H), _hour(until), H
+            )
+            if not any(start <= hour < end for start, end in gaps)
+        ]
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.insert(schema.stream_read_hours), rows)
 
 
 # --- routines -----------------------------------------------------------------------------------
@@ -1589,9 +1860,11 @@ _ROUTINES = (
 )
 
 
-def _routine_runs(now_ms: int, spec: _Routine) -> list[tuple[int, int | None, int | None, str]]:
-    """Each slot from Friday's midnight to the last one judged: (slot, start, end, state)."""
-    last = _at(now_ms, _PLACES[spec.place].last)
+def _routine_runs(
+    now_ms: int, spec: _Routine, last: int
+) -> list[tuple[int, int | None, int | None, str]]:
+    """Each slot from Friday's midnight to the last one judged: (slot, start, end, state), for a
+    stream whose last line came at `last`."""
     runs: list[tuple[int, int | None, int | None, str]] = []
     slot = _at(now_ms, "Fri 00:00") + spec.phase_minute * MIN
     while slot + (spec.tolerance_minutes + 15) * MIN <= now_ms:
@@ -1630,7 +1903,7 @@ async def _routines(seed: Seed, scene: Scene) -> None:
             created_ms=_at(now, "21d 08:00"),
             judged_ms=now,
         )
-        runs = _routine_runs(now, spec)
+        runs = _routine_runs(now, spec, _at(now, _told(scene.day).places[spec.place].last))
         async with seed.engine.begin() as conn:
             await conn.execute(
                 sa.insert(schema.routine_runs),
@@ -1670,9 +1943,11 @@ async def _routines(seed: Seed, scene: Scene) -> None:
         scene.routines[spec.name] = routine
 
 
-def _sent(now_ms: int, hour: int) -> int:
+def _sent(now_ms: int, hour: int, drawn: tuple[int, ...]) -> int:
+    """What an hour sent to the model: the drawn hours as they are told, and an earlier day's
+    as an ordinary day's."""
     column = (hour - _at(now_ms, _DRAWN_FROM)) // H
-    return _SENT[column] if column >= 0 else min(_SENT[column % 24], _ORDINARY_SENT)
+    return drawn[column] if column >= 0 else min(_SENT[column % 24], _ORDINARY_SENT)
 
 
 async def _alerted(seed: Seed) -> list[int]:
@@ -1685,7 +1960,7 @@ async def _alerted(seed: Seed) -> list[int]:
         return [int(at_ms) for at_ms in found.scalars()]
 
 
-async def _passes(seed: Seed, lines: dict[int, int]) -> None:
+async def _passes(seed: Seed, lines: dict[int, int], drawn: tuple[int, ...]) -> None:
     """A pass every five minutes since Friday, which between them read every hour's lines and
     sent the model each hour's share."""
     now = seed.now_ms
@@ -1695,25 +1970,34 @@ async def _passes(seed: Seed, lines: dict[int, int]) -> None:
         by_hour.setdefault(_hour(started), []).insert(0, started)
     # Counted from 23:00 on Wednesday, so that the 24 hours the reference draws hold the whole
     # of its digest's items and of its cost, and today holds all but the first hour's.
-    sent_so_far = -sum(_sent(now, hour) for hour in by_hour if hour < _at(now, _DRAWN_FROM))
+    sent_so_far = -sum(_sent(now, hour, drawn) for hour in by_hour if hour < _at(now, _DRAWN_FROM))
     rows: list[dict[str, Any]] = []
     for hour in sorted(by_hour):
         starts = by_hour[hour]
         even = [1.0] * len(starts)
         shares = zip(
-            starts, _apportion(lines[hour], even), _apportion(_sent(now, hour), even), strict=True
+            starts,
+            _apportion(lines[hour], even),
+            _apportion(_sent(now, hour, drawn), even),
+            strict=True,
         )
         for started, read, sent in shares:
             before, sent_so_far = sent_so_far, sent_so_far + sent
             patterns = 18 + int(8 * _noise(f"pass:{started}")) + sent
+            # Of the lines worth a look, three of each pattern sent were new; the rest matched
+            # an ignore rule or, for nearly two in five, were of a pattern with nothing new.
+            routine = read // 25
+            ignored = routine * 62 // 100
             rows.append(
                 {
                     "started_ms": started,
                     "finished_ms": started + _PASS_MS,
                     "events_read": read,
-                    "candidates": read // 25 + 3 * sent,
+                    "candidates": routine + 3 * sent,
                     "patterns": patterns,
                     "known_or_ignored": patterns - sent,
+                    "ignored_events": ignored,
+                    "known_events": routine - ignored,
                     "new_issues": sent,
                     "truncated_streams": 0,
                     "triaged": sent,
@@ -1754,13 +2038,47 @@ def _part(sent: int, of: int) -> int:
     return sent * of // sum(_SENT)
 
 
+# What an ordinary day's triage cost, in micro-dollars, and the tokens a micro-dollar bought.
+_ORDINARY_COST_MICRO = 75_000
+_TOKENS_A_MICRO = 3.84
+
+
+async def _earlier_spend(seed: Seed) -> None:
+    """What the model cost on each day from the hub's first whole one to the Thursday before
+    the passes begin, a day's calls as one, so that Spending has the months before this one.
+    Nothing draws those days apart."""
+    now = seed.now_ms
+    calls = []
+    for back in range(49, _DAYS_BACK["Fri"], -1):
+        cost = round(_ORDINARY_COST_MICRO * (0.85 + 0.3 * _noise(f"spend:{back}")))
+        tokens = round(cost * _TOKENS_A_MICRO)
+        calls.append(
+            {
+                "at_ms": _at(now, f"{back}d 12:00"),
+                "job": "triage",
+                "preset": "anthropic",
+                "model": _MODEL,
+                "outcome": "ok",
+                "input_tokens": tokens * 6 // 7,
+                "output_tokens": tokens - tokens * 6 // 7,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "cost_micro": cost,
+                "cost_source": "price_table",
+            }
+        )
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.insert(schema.model_calls), calls)
+
+
 async def _patterns(seed: Seed, scene: Scene) -> None:
     """The patterns seen today, beside those of the named issues: the known ones, and the new
     ones in the hours that sent them to the model."""
     now = seed.now_ms
     midnight = now - _SINCE_MIDNIGHT
     drawn_from = _at(now, _DRAWN_FROM)
-    bursts = {_hour(_at(now, moment)): place for moment, (place, _) in _BURSTS.items()}
+    told = _told(scene.day)
+    bursts = {_hour(_at(now, moment)): place for moment, (place, _) in told.bursts.items()}
     places = [place for place in _PLACES if _logs_today(now, place)]
     rates = [float(_PLACES[place].rate) for place in places]
     async with seed.engine.connect() as conn:
@@ -1788,7 +2106,7 @@ async def _patterns(seed: Seed, scene: Scene) -> None:
         place = places[_spread(rates, n)]
         known_since = _at(now, _PLACES[place].first or "30d 00:00") + n % 20 * DAY
         add(place, min(known_since, midnight), midnight + n * 7919 * 1000 % _SINCE_MIDNIGHT)
-    for column, sent in enumerate(_SENT):
+    for column, sent in enumerate(told.sent):
         hour = drawn_from + column * H
         # What a change set off was said by the host it happened on.
         host = bursts[hour].split("/")[0] + "/" if hour in bursts else ""
@@ -1810,6 +2128,159 @@ async def _patterns(seed: Seed, scene: Scene) -> None:
 
 # Set-aside issues the owner muted with a reason: the host, the start of the issue's title, when
 # and what they said.
+# --- digests ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Digest:
+    # The morning it was made, for the day that ended then.
+    made: str
+    # What the model wrote, or why it wrote nothing and the digest is a list.
+    said: tuple[str, str, str] | str
+    # Each issue of the story it lists, by name: its category and how often it was seen.
+    items: tuple[tuple[str, str, int], ...]
+    ignored: int = 0
+
+
+# The six mornings before today's, oldest first, as the hub would have told them: the two
+# problems that have gone on for weeks, and what each day added. Today's own digest is left to
+# what reads the hub, since `scripts/mcp_costs.py` makes it from the story as it measures.
+_BILLING = (
+    "The app on web-1 still times out reaching the billing API about every quarter of an hour."
+)
+_BLUETOOTH = (
+    "The Bluetooth proxy in Home Assistant keeps failing its transactions, as it has for weeks."
+)
+_DIGESTS = (
+    _Digest(
+        "Fri 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 95), ("bt", "open", 2388))
+    ),
+    _Digest(
+        "Sat 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 97), ("bt", "open", 2420))
+    ),
+    _Digest(
+        "Sun 08:00",
+        (
+            "Queries on db-1 ran slower than two seconds for half an hour on Saturday afternoon, "
+            "and one address failed to sign in to Nextcloud 212 times in the evening before it "
+            "was blocked.",
+            _BILLING,
+            _BLUETOOTH,
+        ),
+        (("slow", "new", 9), ("logins", "new", 212), ("billing", "open", 96), ("bt", "open", 2395)),
+    ),
+    _Digest(
+        "Mon 08:00", ("", _BILLING, _BLUETOOTH), (("billing", "open", 96), ("bt", "open", 2407))
+    ),
+    _Digest(
+        "Tue 08:00",
+        "provider:timeout",
+        (
+            ("refused", "new", 14),
+            ("paused", "new", 6),
+            ("missed", "new", 2),
+            ("slow", "open", 22),
+            ("billing", "open", 94),
+            ("bt", "open", 2371),
+            ("oom", "fixed", 3),
+        ),
+        ignored=1,
+    ),
+    _Digest(
+        "Wed 08:00",
+        (
+            "The build cache on build-1 passed 90 % on Tuesday morning. Its own schedule prunes "
+            "it, as it did the last three times.",
+            "Slow queries came back on db-1 for over two hours on Tuesday afternoon, longer than "
+            f"on Monday. {_BILLING}",
+            _BLUETOOTH,
+        ),
+        (
+            ("cache", "new", 14),
+            ("slow", "worse", 31),
+            ("billing", "open", 96),
+            ("bt", "open", 2412),
+        ),
+        ignored=2,
+    ),
+)
+# The issues that have come back on several days, which a digest says of each.
+_RETURNING = frozenset({"slow"})
+
+
+async def _digests(seed: Seed, scene: Scene) -> None:
+    specs = {spec.name: spec for spec in (*_ISSUES, *_EARLIER)}
+    for told in _DIGESTS:
+        end = _at(seed.now_ms, told.made)
+        items: list[dict[str, Any]] = []
+        counts: dict[str, dict[str, dict[str, int]]] = {}
+        async with seed.engine.begin() as conn:
+            for name, category, seen in told.items:
+                spec = specs[name]
+                host, stream = spec.place.split("/")
+                row = (
+                    await conn.execute(
+                        sa.select(schema.issues.c.title, schema.issues.c.kind).where(
+                            schema.issues.c.id == scene.issues[name]
+                        )
+                    )
+                ).one()
+                items.append(
+                    {
+                        "issue_id": scene.issues[name],
+                        "title": row.title,
+                        "source": host,
+                        "stream": stream,
+                        "category": category,
+                        "severity": spec.severity,
+                        "count": seen,
+                        "summary": spec.summary,
+                        "flapping": name in _RETURNING,
+                        "known_since_learning": False,
+                        "kind": row.kind,
+                        "topic": spec.called if row.kind == "log" else None,
+                    }
+                )
+                by_stream = counts.setdefault(host, {}).setdefault(stream, {})
+                by_stream[category] = by_stream.get(category, 0) + 1
+            written = not isinstance(told.said, str)
+            digest_id = await insert_digest(
+                conn,
+                period=(end - DAY, end),
+                created_ms=end + 20_000,
+                kind="summary" if written else "list",
+                reason=None if written else str(told.said),
+                summary=dict(zip(("broke", "still_broken", "can_wait"), told.said, strict=True))
+                if written
+                else None,
+                items=items,
+                counts=counts,
+                muted=0,
+                ignored=told.ignored,
+                learning=0,
+            )
+            sent = await create_notification(
+                conn,
+                "digest",
+                Message(f"Digest for {date_text(end, 'Europe/London')}", (), None),
+                now_ms=end + 20_000,
+                channels=await channels_for(conn, "digest"),
+                digest_id=digest_id,
+                dedupe_key=f"digest:{end}",
+            )
+            await conn.execute(
+                sa.update(schema.deliveries)
+                .where(schema.deliveries.c.notification_id == sent)
+                .values(
+                    status="sent",
+                    attempts=1,
+                    last_attempt_ms=end + 22_000,
+                    sent_ms=end + 22_000,
+                    next_attempt_ms=None,
+                )
+            )
+
+
 _MUTED = (
     (
         "build-1",
@@ -2021,6 +2492,307 @@ async def _upgrade_suggestions(seed: Seed, scene: Scene) -> None:
         await offer(conn, upgrades.KIND, proposed, at_ms)
 
 
+# --- tuning ------------------------------------------------------------------------------------
+
+# The facts the owner wrote themselves: the host and stream, or neither for the whole hub, when
+# they wrote it, the fact, and when a request last carried it.
+_OWN_FACTS = (
+    (
+        None,
+        None,
+        "40d 20:15",
+        "The office and the warehouse are joined by a VPN that drops for a minute or two most "
+        "nights.",
+        "19:52",
+    ),
+    (
+        "web-1",
+        "caddy",
+        "20d 18:40",
+        "Caddy renews its certificates by itself, 30 days before they expire.",
+        "09:41",
+    ),
+)
+# What the owner did with the facts suggested from their reasons and after the update: the
+# fact, when they decided, when a request last carried one they accepted, and None for one
+# they dismissed.
+_DECIDED = (
+    ("wal-archiver is retired and is expected to stay silent.", "Sun 09:10", "Wed 21:05"),
+    ("WAL for db-1 is archived from files-1.", "Sun 09:10", "20:06"),
+    ("pgbouncer connects to Postgres again by itself after a restart.", "Mon 08:15", "Tue 02:16"),
+    ("The memory limit of the app is 3 GB.", "Tue 08:20", "22:31"),
+    ("Nothing on Home Assistant depends on the Bluetooth scanner.", "Wed 08:05", None),
+)
+# The streams the owner pinned: Home Assistant's recorder to ignore, three weeks ago, and the
+# new mailer to alert on the morning it appeared. Neither holds an issue the pin would move,
+# nor a suggestion it would stop: the recorder's issues are all set aside already, and the
+# mailer has none.
+_STREAM_PINS = (
+    ("Home Assistant/recorder", "ignore", "24d 20:10"),
+    ("web-1/mailer", "alert", "Wed 09:20"),
+)
+_ALERTING = frozenset(place for place, pin, _ in _STREAM_PINS if pin == "alert")
+# The issues the owner pinned, each to the severity it has, so that the pin moves nothing.
+_ISSUE_PINS = (
+    ("billing", "digest", "8d 09:15"),
+    ("oom", "alert", "Mon 14:45"),
+    ("gc", "ignore", "08:12"),
+)
+# Quiet hours in force: caddy's, accepted from a suggestion, over the hour its certificates are
+# checked in, and the owner's for build-1 over the toolchain mirror's Saturday night.
+_QUIET_HOURS = (
+    ("web-1/caddy", hours_store.ALL_DAYS, 2 * 60 + 30, 120, "12d 08:30", "suggestion"),
+    ("build-1", 1 << 5, 23 * 60, 120, "38d 19:00", "owner"),
+)
+# The second and third mornings the build cache alerted, after the first in `_EARLIER`, and
+# when the owner muted it on each of the three, until its schedule had pruned it.
+_QUIETENED = ("cache-earlier", ("14d 08:10", "13d 08:10"), ("21d 08:25", "14d 08:40", "13d 08:20"))
+# The registry's garbage collection, every night at 03:00 for about three minutes, but for the
+# night nine days ago when it did not run: the stream, the start, the minutes, its lines, the
+# nights back it is known for and the one it missed.
+_COLLECTION = ("build-1/registry", "03:00:20", 3, 12, 14, 9)
+# The program the owner let in twelve days ago, and what it proposed at 22:07.
+_ASSISTANT = ("Laptop assistant", "12d 21:30", "22:07")
+_PROPOSED_RULE = (
+    "web-1/redis",
+    "WARNING Memory overcommit must be enabled",
+    "Redis logs this at every start and nothing has followed from it in 19 days.",
+)
+
+
+async def _tuning(seed: Seed, scene: Scene, phone: int) -> None:
+    """What the owner has tuned and what is suggested to them, each made as the hub makes it:
+    the owner's changes through the store, the night's suggestions by the producers themselves
+    over the history written for them, and the assistant's through the check a proposal
+    passes. So every open suggestion can be accepted as it stands."""
+    await _facts(seed, scene)
+    await _pins(seed, scene)
+    await _quiet_hours(seed, scene)
+    await _night(seed, scene, phone)
+    await _assistant(seed, scene)
+
+
+async def _facts(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    s = schema.suggestions.c
+    async with seed.engine.begin() as conn:
+        for host, stream, written, text, used in _OWN_FACTS:
+            fact_id = await facts_store.add(
+                conn,
+                text=text,
+                source_id=None if host is None else scene.sources[host],
+                stream_id=None if stream is None else scene.streams[f"{host}/{stream}"],
+                now_ms=_at(now, written),
+            )
+            await facts_store.mark_used(conn, [fact_id], _at(now, used))
+    for fact, decided, carried in _DECIDED:
+        at_ms = _at(now, decided)
+        async with seed.engine.begin() as conn:
+            found = (
+                await conn.execute(
+                    sa.select(s.id, s.revision).where(
+                        s.status == "open", sa.func.json_extract(s.proposal, "$.text") == fact
+                    )
+                )
+            ).one()
+            if carried is None:
+                await suggestions_store.dismiss(conn, found.id, found.revision, at_ms)
+                continue
+        accepted = await suggestions_store.accept(seed.engine, found.id, found.revision, at_ms)
+        if accepted.outcome is not suggestions_store.Outcome.DONE:
+            raise RuntimeError(f"The fact could not be accepted: {accepted.sentence}")
+        async with seed.engine.begin() as conn:
+            kept = await conn.scalars(
+                sa.select(schema.facts.c.id).where(schema.facts.c.suggestion_id == found.id)
+            )
+            await facts_store.mark_used(conn, list(kept), _at(now, carried))
+
+
+async def _pins(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    async with seed.engine.begin() as conn:
+        for place, pin, at in _STREAM_PINS:
+            await actions.set_stream_pin(conn, scene.streams[place], pin, _at(now, at))
+        for name, pin, at in _ISSUE_PINS:
+            await actions.set_pin(conn, scene.issues[name], pin, _at(now, at))
+
+
+async def _quiet_hours(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    async with seed.engine.begin() as conn:
+        for where, weekdays, start, minutes, made, origin in _QUIET_HOURS:
+            await hours_store.add(
+                conn,
+                source_id=scene.sources.get(where),
+                stream_id=scene.streams.get(where),
+                weekdays=weekdays,
+                start_minute=start,
+                minutes=minutes,
+                now_ms=_at(now, made),
+                origin=origin,
+            )
+
+
+async def _night(seed: Seed, scene: Scene, phone: int) -> None:
+    """Last night's suggestions, each from the producer that looks for its kind, run at 03:30
+    over what the story holds for it: the rule gone quiet, the build cache's three muted
+    alerts, the scheduler's nightly burst and the registry's nightly collection."""
+    now = seed.now_ms
+    name, again, muted = _QUIETENED
+    spec = next(issue for issue in _EARLIER if issue.name == name)
+    host, stream = spec.place.split("/")
+    issue_id = scene.issues[name]
+    place = (
+        scene.sources[host],
+        scene.streams[spec.place],
+        stream,
+        source_label(_KINDS[host], host),
+    )
+    for at in again:
+        await _alert(
+            seed, phone, _at(now, at), issue_id, place, (spec.summary, spec.cause, spec.next_step)
+        )
+    for at in muted:
+        day_end = _at(now, at.split()[0] + " 23:59")
+        await _event(seed, issue_id, _at(now, at), "muted", by="owner", until_ms=day_end)
+    where, start, minutes, lines, nights, missed = _COLLECTION
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.bursts),
+            [
+                {
+                    "stream_id": scene.streams[where],
+                    "fingerprint": "",
+                    "start_ms": _at(now, f"{back}d {start}"),
+                    "end_ms": _at(now, f"{back}d {start}") + minutes * MIN,
+                    "lines": lines,
+                }
+                for back in range(nights, 0, -1)
+                if back != missed
+            ],
+        )
+    night = _at(now, "03:30")
+    producers: tuple[Producer, ...] = (FORGETTING, CALIBRATION, RHYTHMS, ROUTINES)
+    for producer in producers:
+        produced = await producer(seed.engine, night)
+        if len(produced.proposed) != 1:
+            found = produced.skipped or [p.title for p in produced.proposed]
+            raise RuntimeError(f"The scene has one suggestion for {producer.name}, not {found}.")
+        async with seed.engine.begin() as conn:
+            await suggestions_store.offer(conn, producer.kind, produced.proposed, night)
+            scene.suggestions[producer.kind] = await _open_suggestion(conn, producer.kind)
+
+
+async def _open_suggestion(conn: AsyncConnection, kind: str) -> int:
+    s = schema.suggestions.c
+    return int(
+        (await conn.execute(sa.select(s.id).where(s.kind == kind, s.status == "open"))).scalar_one()
+    )
+
+
+async def _assistant(seed: Seed, scene: Scene) -> None:
+    """The assistant's proposal of an ignore rule, built and stored as the `propose` tool does."""
+    now = seed.now_ms
+    name, allowed, proposed = _ASSISTANT
+    where, pattern, reason = _PROPOSED_RULE
+    at_ms = _at(now, proposed)
+    async with seed.engine.begin() as conn:
+        grant, _ = await create_token_grant(
+            conn,
+            name=name,
+            scopes=frozenset({Scope.READ, Scope.LOGS, Scope.ACT}),
+            privacy="standard",
+            audience="lan",
+            expires_ms=_at(now, allowed) + 90 * DAY,
+            now_ms=_at(now, allowed),
+        )
+        await conn.execute(
+            sa.update(schema.grants)
+            .where(schema.grants.c.id == grant.id)
+            .values(last_used_ms=at_ms)
+        )
+        change = proposals.IgnoreRuleChange(
+            kind="ignore_rule", rule="regex", stream_id=scene.streams[where], pattern=pattern
+        )
+        author = proposals.Author(
+            grant=grant,
+            reason=reason,
+            key=f"grant:{grant.id}:{_digest(change.model_dump_json())[:32]}",
+            redactor=Redactor(),
+            name_back=lambda text, escape: text,
+        )
+        built = await proposals.build(conn, change, author=author, now_ms=at_ms)
+        if isinstance(built, proposals.Refused):
+            raise RuntimeError(f"The assistant's proposal was refused: {built.sentence}")
+        await suggestions_store.offer_frozen(
+            conn, built.kind, built.proposed, grant_id=grant.id, now_ms=at_ms
+        )
+        scene.suggestions[built.kind] = await _open_suggestion(conn, built.kind)
+
+
+# --- the hub's own health -----------------------------------------------------------------------
+
+
+def doctor_checks(scene: Scene) -> list[Check]:
+    """The doctor's checks of the made-up hub, in the doctor's order and its words: healthy but
+    for last night's copy, which was not made, and for the host out of reach on the day that
+    has one. They are written here, since the real checks would be of the throwaway directory
+    the scene is built in and differ from run to run."""
+    listed = {host: sum(not s.gone for s in streams) for host, streams in _STREAMS.items()}
+    sources = [
+        Check(
+            f"source {host}",
+            "fail",
+            AGENT_UNREACHABLE,
+            "Open it on the Hosts page to test it or change how it is reached.",
+        )
+        if host == scene.out_of_reach
+        else Check(f"source {host}", "ok", f"{count} streams listed.")
+        for host, count in listed.items()
+    ]
+    return [
+        Check("data directory", "ok", "User 10001 can write to /data."),
+        Check("database", "ok", f"At schema revision {head_revision()}."),
+        Check("secret key", "ok", "From /data/secret.key; it opens the database's secrets."),
+        Check("sign-in", "ok", "Sign-in through a proxy is off."),
+        Check(
+            "addresses",
+            "ok",
+            "No public listener; programs reach the hub on its own port with tokens.",
+        ),
+        Check(
+            "backups",
+            "warn",
+            "The latest nightly copy is 43 h old; 7 nightly and 1 before an upgrade.",
+            "The hub copies the database each night at 03:30 in the digest's time zone. Look in "
+            "its log for why the copy failed, and check that /data/backups can be written to "
+            "and has room.",
+        ),
+        *sources,
+        Check(
+            "model triage and digest",
+            "ok",
+            f"{PRESETS['anthropic'].name} answered with its models.",
+        ),
+        Check("channel Phone", "ok", "Its address can be used. Nothing was sent."),
+        Check("channel Morning email", "ok", "Its address can be used. Nothing was sent."),
+        Check("heartbeat", "ok", "Not set."),
+        Check("registration", "ok", "Clients cannot register themselves."),
+        Check("free space", "ok", "61.2 GiB free under /data."),
+        Check("database size", "ok", "214.0 MiB."),
+    ]
+
+
+def scene_doctor(scene: Scene) -> DoctorSnapshot:
+    """The snapshot a hub over the scene keeps as `app.state.doctor`, whose checks are the
+    scene's own."""
+
+    async def probe(now_ms: int) -> list[Check]:
+        return doctor_checks(scene)
+
+    return DoctorSnapshot(probe)
+
+
 # --- stories -----------------------------------------------------------------------------------
 
 
@@ -2048,6 +2820,8 @@ async def _stories(seed: Seed, scene: Scene) -> None:
         ids = list(await conn.scalars(sa.select(schema.issues.c.id)))
         await judge_began(conn, ids, now_ms=seed.now_ms)
         for first, (title, cause, at) in _STORY_WORDS.items():
+            if first not in scene.issues:
+                continue
             story_id = await conn.scalar(
                 sa.select(m.story_id).where(m.issue_id == scene.issues[first])
             )

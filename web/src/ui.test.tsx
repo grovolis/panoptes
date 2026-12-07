@@ -1,17 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { ClockIcon } from "./icons";
+import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import {
   Button,
-  Fact,
-  GoLink,
-  Panel,
   SaveBar,
+  Seg,
   Select,
   SelectField,
   State,
+  Tabs,
   TextField,
 } from "./ui";
 import { selectsOutOfSystem } from "./test-helpers";
@@ -68,49 +67,6 @@ test("a disabled button stays focusable and ignores a press", () => {
   expect(pressed).toBe(0);
 });
 
-test("a panel is a titled section", () => {
-  render(
-    <Panel title="Sources" aside="3 sources">
-      <p>db-1</p>
-    </Panel>,
-  );
-  const panel = screen.getByRole("region", { name: "Sources" });
-  expect(panel).toHaveTextContent("3 sources");
-  expect(panel).toHaveTextContent("db-1");
-});
-
-test.each(["down", "worse", "new", "quiet", "done"] as const)(
-  "a %s state is a hidden mark and a word",
-  (mark) => {
-    const { container } = render(<State mark={mark}>Unreachable</State>);
-    const state = container.querySelector("span.state");
-    expect(state).toHaveTextContent("Unreachable");
-    const shape = state?.querySelector("span.mark");
-    expect(shape).toHaveClass("mark", mark);
-    expect(shape).toHaveAttribute("aria-hidden", "true");
-    expect(shape).toBeEmptyDOMElement();
-  },
-);
-
-test("a state's word is text, never markup", () => {
-  render(<State mark="new">{"<b>db-1</b>"}</State>);
-  expect(screen.getByText("<b>db-1</b>")).toBeInTheDocument();
-});
-
-test("a fact is a tag with no mark", () => {
-  const { container } = render(
-    <>
-      <Fact>Muted</Fact>
-      <Fact sent>Alert sent 13:12</Fact>
-    </>,
-  );
-  const [muted, sent] = container.querySelectorAll("span.fact");
-  expect(muted).toHaveTextContent("Muted");
-  expect(muted).not.toHaveClass("sent");
-  expect(sent).toHaveClass("fact", "sent");
-  expect(container.querySelector(".mark")).toBeNull();
-});
-
 test.each([
   [false, false, "Nothing has changed yet."],
   [true, false, "You have unsaved changes."],
@@ -145,55 +101,13 @@ test("a save bar's button is the one filled button of its form", () => {
   expect(filled[0]).toHaveTextContent("Save changes");
 });
 
-test("a panel is a surface", () => {
-  render(
-    <Panel title="Sources">
-      <p>Body</p>
-    </Panel>,
-  );
-  const panel = screen.getByRole("region", { name: "Sources" });
-  expect(panel).toHaveClass("panel", "surface");
-  expect(panel).not.toHaveClass("card");
-});
-
 test("a button with an icon shows it before its label", () => {
-  render(<Button icon={<ClockIcon />}>Snooze</Button>);
+  render(<Button icon={<CheckIcon />}>Snooze</Button>);
   const button = screen.getByRole("button", { name: "Snooze" });
   const svg = button.querySelector("svg");
   expect(svg).not.toBeNull();
   expect(svg?.nextSibling?.textContent).toBe("Snooze");
   expect(button.firstChild).toBe(svg);
-});
-
-test("a go link is a link named by its label, its chevron hidden", () => {
-  render(<GoLink href="/issues">All issues</GoLink>);
-  const link = screen.getByRole("link", { name: "All issues" });
-  expect(link).toHaveAttribute("href", "/issues");
-  expect(link).toHaveClass("go");
-  const chevron = link.querySelector("svg");
-  expect(chevron).not.toBeNull();
-  expect(chevron?.closest("[aria-hidden='true']")).not.toBeNull();
-});
-
-test("the go link is quiet text, with a focus ring and a 44 px target on touch", () => {
-  const css = style.replace(/\s+/g, " ");
-  expect(css).toMatch(/\.go \{[^}]*color: var\(--ink2\)/);
-  expect(css).toMatch(/\.go \{[^}]*font-size: var\(--t-13\)/);
-  expect(css).toMatch(/\.go \{[^}]*font-weight: 500/);
-  expect(css).toMatch(/\.go:hover \{[^}]*color: var\(--ink\)/);
-  expect(css).toMatch(
-    /\.go:focus-visible \{[^}]*outline: 2px solid var\(--focus\)/,
-  );
-  const coarse = /@media \(pointer: coarse\) \{ \.go \{[^}]*min-height: 44px/;
-  expect(css).toMatch(coarse);
-  // A rule more specific than .go would beat the touch size.
-  const others = [...css.matchAll(/([^{}@]*\.go\b[^{}]*) \{([^}]*)\}/g)]
-    .map((m) => [m[1]?.trim() ?? "", m[2] ?? ""] as const)
-    .filter(([sel, body]) => sel !== ".go" && /min-height|height/.test(body));
-  expect(others).toEqual([]);
-  expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.go \{[^}]*color: LinkText/,
-  );
 });
 
 test("a select field is a label, the select and its hint and error", () => {
@@ -276,4 +190,219 @@ test("a select set in a sentence is a pick inside its own box", () => {
   );
   expect(screen.getByLabelText("Status")).toHaveClass("pick");
   expect(selectsOutOfSystem()).toEqual([]);
+});
+
+test.each([
+  "needs",
+  "serious",
+  "ongoing",
+  "quiet",
+  "aside",
+  "resolved",
+  "ok",
+] as const)("a %s state is a mark and a word", (kind) => {
+  const { container } = render(<State kind={kind}>Came back</State>);
+  const state = screen.getByText("Came back");
+  expect(state).toHaveClass("state", `s-${kind}`);
+  const mark = container.querySelector(".mark");
+  expect(mark?.parentElement).toBe(state);
+  // The word says it; the mark only repeats it.
+  expect(mark).toHaveAttribute("aria-hidden", "true");
+  expect(mark).toBeEmptyDOMElement();
+  expect(state).toHaveTextContent(/^Came back$/);
+});
+
+test("each kind of state has its own mark and colour in the stylesheet", () => {
+  const css = style.replace(/\s+/g, " ");
+  const colour: Record<string, string> = {
+    needs: "--amber-ink",
+    serious: "--red",
+    ongoing: "--ink-2",
+    quiet: "--ink-3",
+    aside: "--ink-3",
+    resolved: "--green",
+    ok: "--green",
+  };
+  for (const [kind, token] of Object.entries(colour)) {
+    expect(css, kind).toMatch(
+      new RegExp(`\\.s-${kind}[^{>]*\\{ color: var\\(${token}\\); \\}`),
+    );
+  }
+  // An amber disc, a red square, a filled disc, a ring, a dash, a green disc.
+  expect(css).toMatch(/\.s-needs > \.mark \{[^}]*background: var\(--amber\);/);
+  expect(css).toMatch(
+    /\.s-serious > \.mark \{[^}]*border-radius: 2px;[^}]*background: var\(--red\);/,
+  );
+  expect(css).toMatch(/\.s-ongoing > \.mark \{[^}]*background: var\(--d3\);/);
+  expect(css).not.toMatch(/\.s-quiet > \.mark \{[^}]*background/);
+  expect(css).toMatch(/\.s-aside > \.mark \{[^}]*height: 2px;/);
+  expect(css).toMatch(
+    /\.s-resolved > \.mark, \.s-ok > \.mark \{[^}]*background: var\(--green\);/,
+  );
+});
+
+test("the mark of what needs the owner pulses only when motion is welcome", () => {
+  const css = style.replace(/\s+/g, " ");
+  const at = css.indexOf("@media (prefers-reduced-motion: no-preference)");
+  expect(at).toBeGreaterThan(0);
+  expect(css.slice(at)).toMatch(/\.s-needs > \.mark \{ animation: pulse/);
+  expect(css.slice(0, at)).not.toMatch(/animation: pulse/);
+});
+
+test("a state's text is rendered as text", () => {
+  render(<State kind="needs">{"<b>db-1</b>"}</State>);
+  expect(screen.getByText("<b>db-1</b>")).toBeInTheDocument();
+  expect(document.querySelector("b")).toBeNull();
+});
+
+test("a segmented choice is a named group of toggles, one pressed", () => {
+  const chosen: string[] = [];
+  render(
+    <Seg
+      label="Period"
+      value="7d"
+      options={[
+        ["24h", "24 hours"],
+        ["7d", "7 days"],
+        ["30d", "30 days"],
+      ]}
+      onChange={(value) => chosen.push(value)}
+    />,
+  );
+  const group = screen.getByRole("group", { name: "Period" });
+  expect(group).toHaveClass("seg");
+  const buttons = within(group).getAllByRole("button");
+  expect(buttons.map((b) => b.textContent)).toEqual([
+    "24 hours",
+    "7 days",
+    "30 days",
+  ]);
+  expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+    "false",
+    "true",
+    "false",
+  ]);
+  for (const button of buttons)
+    expect(button).toHaveAttribute("type", "button");
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  // Pressing what is already chosen changes nothing.
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  expect(chosen).toEqual(["30d"]);
+});
+
+test("a segmented choice that reads again says so when the pressed one is pressed", () => {
+  const chosen: string[] = [];
+  render(
+    <Seg
+      label="Period"
+      value="1h"
+      again
+      options={[
+        ["1h", "1 hour"],
+        ["24h", "24 hours"],
+      ]}
+      onChange={(value) => chosen.push(value)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
+  fireEvent.click(screen.getByRole("button", { name: "24 hours" }));
+  expect(chosen).toEqual(["1h", "24h"]);
+});
+
+test("a choice that cannot be made for now is disabled, and the others still work", () => {
+  const chosen: string[] = [];
+  render(
+    <Seg
+      label="What the cells show"
+      value="trouble"
+      options={[
+        ["trouble", "Trouble"],
+        ["volume", "Volume"],
+      ]}
+      off={["volume"]}
+      onChange={(value) => chosen.push(value)}
+    />,
+  );
+  const volume = screen.getByRole("button", { name: "Volume" });
+  expect(volume).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Trouble" })).toBeEnabled();
+  fireEvent.click(volume);
+  expect(chosen).toEqual([]);
+});
+
+test("the segmented choice is a 44 px target on a touch screen and keeps its state when forced", () => {
+  const css = style.replace(/\s+/g, " ");
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{[^@]*\.seg button \{ min-height: 44px; \}/,
+  );
+  expect(css).toMatch(
+    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
+  );
+  expect(css).toMatch(
+    /\.seg button\[aria-pressed="true"\] \{ background: var\(--bg-raise\);/,
+  );
+});
+
+test("tabs are a named navigation of links, the current one marked, each with its count", () => {
+  window.history.replaceState(null, "", "/issues");
+  render(
+    <Tabs
+      label="What to do"
+      current="/issues?tab=ongoing"
+      tabs={[
+        { href: "/issues", label: "Needs you", count: 2, hot: true },
+        { href: "/issues?tab=ongoing", label: "Ongoing", count: 1204 },
+        { href: "/issues?tab=quiet", label: "Gone quiet", count: 0, hot: true },
+        { href: "/issues?tab=aside", label: "Set aside" },
+      ]}
+    />,
+  );
+  const nav = screen.getByRole("navigation", { name: "What to do" });
+  expect(nav).toHaveClass("tabs");
+  const links = within(nav).getAllByRole("link");
+  expect(links.map((l) => l.getAttribute("href"))).toEqual([
+    "/issues",
+    "/issues?tab=ongoing",
+    "/issues?tab=quiet",
+    "/issues?tab=aside",
+  ]);
+  expect(
+    links.map((l) => l.getAttribute("aria-current")).filter(Boolean),
+  ).toEqual(["page"]);
+  expect(links[1]).toHaveAttribute("aria-current", "page");
+  expect(links[0]?.querySelector(".n")).toHaveClass("hot");
+  expect(links[0]?.querySelector(".n")).toHaveTextContent(/^2$/);
+  // Counted as the hub's figures are written, and amber only for something.
+  expect(links[1]?.querySelector(".n")).toHaveTextContent("1,204");
+  expect(links[1]?.querySelector(".n")).not.toHaveClass("hot");
+  expect(links[2]?.querySelector(".n")).not.toHaveClass("hot");
+  expect(links[3]?.querySelector(".n")).toBeNull();
+});
+
+test("a tab opens its address without a reload", () => {
+  window.history.replaceState(null, "", "/tuning");
+  render(
+    <Tabs
+      label="Tuning"
+      current="/tuning"
+      tabs={[
+        { href: "/tuning", label: "Suggestions" },
+        { href: "/tuning/rules", label: "Ignore rules" },
+      ]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Ignore rules" }));
+  expect(window.location.pathname).toBe("/tuning/rules");
+});
+
+test("the tabs scroll within themselves and are touch-sized on a touch screen", () => {
+  const css = style.replace(/\s+/g, " ");
+  expect(css).toMatch(/\.tabs \{[^}]*overflow-x: auto;/);
+  expect(css).toMatch(/\.tabs a \{[^}]*white-space: nowrap;/);
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{ \.nav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
+  );
+  expect(css).toMatch(
+    /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\] \{ border-color: Highlight; \}/,
+  );
 });

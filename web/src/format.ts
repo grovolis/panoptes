@@ -79,28 +79,6 @@ export function dayAt(ms: number, now: number = Date.now()): string {
   return `${longDate(ms, now)} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-function day(at: Date, today: Date): string {
-  if (at.toDateString() === today.toDateString()) return "";
-  const date = `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;
-  if (at.getFullYear() === today.getFullYear()) return `${date} `;
-  return `${date} ${String(at.getFullYear())} `;
-}
-
-// To the millisecond, for log lines that arrive several in a second.
-export function precise(ms: number, now: number = Date.now()): string {
-  const at = new Date(ms);
-  const time = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
-  const millis = String(at.getMilliseconds()).padStart(3, "0");
-  return `${day(at, new Date(now))}${time}.${millis}`;
-}
-
-// The local time as an <input type="datetime-local"> holds it, to the second.
-export function localInput(ms: number): string {
-  const at = new Date(ms);
-  const date = `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-  return `${date}T${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
-}
-
 export function count(n: number): string {
   return n.toLocaleString("en-GB");
 }
@@ -111,6 +89,17 @@ export function every(seconds: number): string {
   }
   if (seconds >= 60 && seconds % 60 === 0) return `${String(seconds / 60)} min`;
   return `${String(seconds)} s`;
+}
+
+// The same interval in a sentence, as the frame says how often the hub reads.
+export function everyWords(seconds: number): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) {
+    return plural(seconds / 3600, "hour");
+  }
+  if (seconds >= 60 && seconds % 60 === 0) {
+    return plural(seconds / 60, "minute");
+  }
+  return plural(seconds, "second");
 }
 
 // How long something has lasted, as the "Since" column shows it.
@@ -182,17 +171,6 @@ const KINDS: Record<string, string> = {
   docker_agent: "docker",
   home_assistant: "Home Assistant",
 };
-
-const KIND_NAMES: Record<string, string> = {
-  docker_local: "Docker",
-  docker_agent: "Docker",
-  home_assistant: "Home Assistant",
-};
-
-// A kind of source as a heading or a tag would name it.
-export function kindName(kind: string): string {
-  return KIND_NAMES[kind] ?? kind;
-}
 
 // As the hub names a source in its own sentences: "docker · nas".
 export function sourceLabel(kind: string | undefined, name: string): string {

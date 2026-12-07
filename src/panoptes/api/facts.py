@@ -1,4 +1,4 @@
-"""The facts the owner keeps about the setup, for the Learning page to list, add, edit, remove."""
+"""The facts the owner keeps about the setup, for the Tuning page to list, add, edit, remove."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

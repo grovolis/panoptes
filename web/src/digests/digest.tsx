@@ -1,12 +1,14 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import { clock, count, dateOf, times } from "../format";
+import { ChevronRightIcon } from "../icons";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
-import { digestItemState } from "../states";
-import { Button, ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
+import { Button, ErrorAlert, messageOf, State, useTitle } from "../ui";
 import { Delivered, KINDS, type DigestRow } from "./digests";
+import { itemState } from "./states";
 
 type Item = {
   issue_id: number;
@@ -20,9 +22,14 @@ type Item = {
   summary: string;
   flapping: boolean;
   known_since_learning: boolean;
+  // The model's name for the problem; none on an observation, on an issue it
+  // has not named, or in a digest stored before the name was kept.
+  topic?: string | null;
 };
 
 type Counts = Record<string, Record<string, Record<string, number>>>;
+
+type Neighbour = { id: number; period_end_ms: number };
 
 type DigestBody = DigestRow & {
   reason_sentence: string | null;
@@ -32,6 +39,9 @@ type DigestBody = DigestRow & {
   muted: number;
   ignored: number;
   learning: number;
+  // The digests made before and after this one.
+  older?: Neighbour | null;
+  newer?: Neighbour | null;
 };
 
 type Left = Pick<DigestBody, "muted" | "ignored" | "learning">;
@@ -54,37 +64,75 @@ type Shown =
   | { kind: "failed"; message: string }
   | { kind: "shown"; digest: DigestBody };
 
-function Crumbs(props: { here?: string }) {
-  return (
-    <nav class="crumbs" aria-label="Breadcrumb">
-      <Link href="/digests">Digests</Link>
-      <span aria-hidden="true">/</span>
-      {props.here !== undefined && <span class="here">{props.here}</span>}
-    </nav>
+// One way to the digest on either side. Where there is none the word stays,
+// greyed, so that the other does not move under the pointer.
+function Way(props: {
+  to: Neighbour | null | undefined;
+  word: string;
+  back?: boolean;
+}) {
+  const body = (
+    <>
+      {props.back === true && <ChevronRightIcon />}
+      {props.word}
+      {props.to != null && (
+        <span class="sr">, {dateOf(props.to.period_end_ms)}</span>
+      )}
+      {props.back !== true && <ChevronRightIcon />}
+    </>
   );
-}
-
-function Said(props: { text: string }) {
-  return props.text === "" ? (
-    <p class="muted">Nothing to say.</p>
+  const name = props.back === true ? "btn dg-back" : "btn";
+  return props.to == null ? (
+    <a class={name} role="link" aria-disabled="true">
+      {body}
+    </a>
   ) : (
-    <p>{props.text}</p>
+    <Link class={name} href={`/digests/${String(props.to.id)}`}>
+      {body}
+    </Link>
   );
 }
 
-function Summary(props: { summary: NonNullable<DigestBody["summary"]> }) {
-  const { summary } = props;
+function Head(props: {
+  title: string;
+  digest?: DigestBody;
+  children?: ComponentChildren;
+}) {
+  useTitle(props.title);
   return (
-    <Panel title="Summary">
-      <div class="body digest-summary">
-        <h3>What broke</h3>
-        <Said text={summary.broke} />
-        <h3>Still broken</h3>
-        <Said text={summary.still_broken} />
-        <h3>Can wait</h3>
-        <Said text={summary.can_wait} />
+    <header class="dg-head">
+      <div>
+        <h1>{props.title}</h1>
+        {props.children}
       </div>
-    </Panel>
+      <div class="dg-tools">
+        {props.digest !== undefined && (
+          <nav class="dg-step" aria-label="The digests before and after">
+            <Way to={props.digest.older} word="Previous" back />
+            <Way to={props.digest.newer} word="Next" />
+          </nav>
+        )}
+        <Link class="dg-more" href="/digests">
+          All digests
+        </Link>
+        <Link class="dg-more" href="/">
+          Back to Today
+        </Link>
+      </div>
+    </header>
+  );
+}
+
+function Said(props: { title: string; text: string }) {
+  return (
+    <>
+      <h2>{props.title}</h2>
+      {props.text === "" ? (
+        <p class="dg-nothing">Nothing to say.</p>
+      ) : (
+        <p>{props.text}</p>
+      )}
+    </>
   );
 }
 
@@ -94,46 +142,58 @@ function wherever(item: Item): string {
     : `${item.stream} on ${item.source}`;
 }
 
-function ItemState(props: { item: Item }) {
-  const [mark, word] = digestItemState(
-    props.item.category,
-    props.item.severity,
+function ItemRow(props: { item: Item }) {
+  const { item } = props;
+  const [kind, word] = itemState(item.category, item.severity);
+  const facts = [
+    wherever(item),
+    item.severity === null
+      ? null
+      : (SEVERITIES[item.severity] ?? item.severity),
+    item.kind === "observation" ? null : `Seen ${times(item.count)}`,
+    item.flapping ? "Keeps coming back" : null,
+    item.known_since_learning ? "There since learning" : null,
+  ].filter((part) => part !== null);
+  const named =
+    item.topic != null && item.topic !== "" && item.topic !== item.title;
+  return (
+    <li>
+      <State kind={kind}>{word}</State>
+      <div class="dg-what">
+        <Link href={`/issues/${String(item.issue_id)}`}>
+          {named ? item.topic : <Pattern text={item.title} />}
+        </Link>
+        {named && (
+          <p class="dg-pattern">
+            <Pattern text={item.title} />
+          </p>
+        )}
+        <p class="dg-where">
+          {facts.map((fact, index) => (
+            <span key={index}>{fact}</span>
+          ))}
+        </p>
+        {item.summary !== "" && <p class="dg-says">{item.summary}</p>}
+      </div>
+    </li>
   );
-  return <State mark={mark}>{word}</State>;
 }
 
 function Category(props: { title: string; items: Item[] }) {
+  const heading = useId();
   return (
-    <Panel title={props.title}>
-      <ul class="digest-items">
+    <section aria-labelledby={heading}>
+      <h2>
+        {/* The count stays out of the section's name. */}
+        <span id={heading}>{props.title}</span>
+        <span class="dg-n">{count(props.items.length)}</span>
+      </h2>
+      <ul class="dg-items">
         {props.items.map((item) => (
-          <li key={item.issue_id}>
-            <ItemState item={item} />
-            <div class="digest-what">
-              <Link href={`/issues/${String(item.issue_id)}`}>
-                <Pattern text={item.title} />
-              </Link>
-              <span class="sub">
-                {[
-                  wherever(item),
-                  item.severity === null
-                    ? null
-                    : (SEVERITIES[item.severity] ?? item.severity),
-                  item.kind === "observation"
-                    ? null
-                    : `Seen ${times(item.count)}`,
-                  item.flapping ? "Keeps coming back" : null,
-                  item.known_since_learning ? "There since learning" : null,
-                ]
-                  .filter((part) => part !== null)
-                  .join(" · ")}
-              </span>
-              {item.summary !== "" && <span class="said">{item.summary}</span>}
-            </div>
-          </li>
+          <ItemRow key={item.issue_id} item={item} />
         ))}
       </ul>
-    </Panel>
+    </section>
   );
 }
 
@@ -151,7 +211,7 @@ function LeftOut(props: { left: Left }) {
   const listed = parts.reduce((joined, part, n) =>
     n === parts.length - 1 ? `${joined} and ${part}` : `${joined}, ${part}`,
   );
-  return <p class="muted">{`Not listed: ${listed}.`}</p>;
+  return <p class="dg-left">{`Not listed: ${listed}.`}</p>;
 }
 
 function CountsTable(props: { counts: Counts; left: Left }) {
@@ -164,41 +224,44 @@ function CountsTable(props: { counts: Counts; left: Left }) {
     })),
   );
   return (
-    <section class="panel surface" aria-labelledby={heading}>
-      <header>
-        <h2 id={heading}>Counts</h2>
-      </header>
-      <table class="stack-sm" aria-labelledby={heading}>
-        <thead>
-          <tr>
-            <th scope="col">Host</th>
-            <th scope="col">Stream</th>
-            {CATEGORIES.map(([key, label]) => (
-              <th key={key} scope="col" class="num">
-                {label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ source, stream, found }) => (
-            <tr key={`${source}\n${stream}`}>
-              <td class="kind">{source}</td>
-              <td data-label="Stream">
-                {stream === "" ? "The whole host" : stream}
-              </td>
+    <section aria-labelledby={heading}>
+      <h2 id={heading}>Counts</h2>
+      {/* Six columns do not fit a phone, so the table scrolls in a box of its
+          own, which the keyboard reaches. */}
+      <div
+        class="dg-scroll"
+        role="group"
+        aria-labelledby={heading}
+        tabIndex={0}
+      >
+        <table class="dg-table dg-counts" aria-labelledby={heading}>
+          <thead>
+            <tr>
+              <th scope="col">Host</th>
+              <th scope="col">Stream</th>
               {CATEGORIES.map(([key, label]) => (
-                <td key={key} class="num" data-label={label}>
-                  {count(found[key] ?? 0)}
-                </td>
+                <th key={key} scope="col" class="dg-num">
+                  {label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <div class="panel-foot">
-        <LeftOut left={props.left} />
+          </thead>
+          <tbody>
+            {rows.map(({ source, stream, found }) => (
+              <tr key={`${source}\n${stream}`}>
+                <td>{source}</td>
+                <td>{stream === "" ? "The whole host" : stream}</td>
+                {CATEGORIES.map(([key]) => (
+                  <td key={key} class="dg-num">
+                    {count(found[key] ?? 0)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
+      <LeftOut left={props.left} />
     </section>
   );
 }
@@ -207,34 +270,34 @@ function Loaded(props: { digest: DigestBody }) {
   const { digest } = props;
   const date = dateOf(digest.period_end_ms);
   const hasCounts = Object.keys(digest.counts).length > 0;
+  const reason = useId();
   return (
     <>
-      <PageHead
-        title={`Digest for ${date}`}
-        meta={
-          <>
-            {`${clock(digest.period_start_ms)} to ${clock(digest.period_end_ms)} · `}
-            <b>{KINDS[digest.kind] ?? digest.kind}</b>
-            {" · "}
-            <Delivered delivered={digest.delivered} />
-          </>
-        }
-      >
-        <Crumbs here={date} />
-      </PageHead>
-      <div class="stack">
-        {digest.summary !== null && <Summary summary={digest.summary} />}
+      <Head title={`Digest for ${date}`} digest={digest}>
+        <p class="dg-facts">
+          <span>{`${clock(digest.period_start_ms)} to ${clock(digest.period_end_ms)}`}</span>
+          <span>{KINDS[digest.kind] ?? digest.kind}</span>
+          <Delivered delivered={digest.delivered} />
+        </p>
+      </Head>
+      <div class="dg-report">
+        {digest.summary !== null && (
+          <section class="dg-prose" aria-label="Summary">
+            <Said title="What broke" text={digest.summary.broke} />
+            <Said title="Still broken" text={digest.summary.still_broken} />
+            <Said title="Can wait" text={digest.summary.can_wait} />
+          </section>
+        )}
         {digest.reason_sentence !== null && (
-          <Panel title="Written without the model">
-            <p class="body">{digest.reason_sentence}</p>
-          </Panel>
+          <section class="dg-prose" aria-labelledby={reason}>
+            <h2 id={reason}>Written without the model</h2>
+            <p>{digest.reason_sentence}</p>
+          </section>
         )}
         {digest.kind === "all_clear" && (
-          <section class="panel surface headless" aria-label="All clear">
-            <div class="body">
-              <p>Nothing to report for this period.</p>
-              {!hasCounts && <LeftOut left={digest} />}
-            </div>
+          <section class="dg-prose" aria-label="All clear">
+            <p>Nothing to report for this period.</p>
+            {!hasCounts && <LeftOut left={digest} />}
           </section>
         )}
         {CATEGORIES.map(([key, label]) => {
@@ -276,40 +339,34 @@ export function Digest(props: { id: string }) {
     };
   }, [props.id]);
 
+  let body;
   switch (shown.kind) {
     case "loading":
-      return (
+      body = (
         <>
-          <PageHead title="Digest">
-            <Crumbs />
-          </PageHead>
-          <p role="status" class="muted">
+          <Head title="Digest" />
+          <p role="status" class="dg-wait">
             Reading the digest.
           </p>
         </>
       );
+      break;
     case "missing":
-      return (
-        <>
-          <PageHead title="No such digest">
-            <Crumbs />
-          </PageHead>
-          <section class="panel surface headless">
-            <p class="body muted">
-              There is no digest at this address.{" "}
-              <Link href="/digests">Go to the digests</Link>
-            </p>
-          </section>
-        </>
+      body = (
+        <Head title="No such digest">
+          <p class="dg-lede">
+            There is no digest at this address.{" "}
+            <Link href="/digests">Go to the digests</Link>
+          </p>
+        </Head>
       );
+      break;
     case "failed":
-      return (
+      body = (
         <>
-          <PageHead title="Digest">
-            <Crumbs />
-          </PageHead>
-          <ErrorAlert message={shown.message} />
-          <div class="actions">
+          <Head title="Digest" />
+          <div class="dg-failed">
+            <ErrorAlert message={shown.message} />
             <Button
               onClick={() => {
                 void load();
@@ -320,7 +377,10 @@ export function Digest(props: { id: string }) {
           </div>
         </>
       );
+      break;
     case "shown":
-      return <Loaded digest={shown.digest} />;
+      body = <Loaded digest={shown.digest} />;
+      break;
   }
+  return <div class="dg">{body}</div>;
 }

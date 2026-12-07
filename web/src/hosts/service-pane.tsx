@@ -1,0 +1,495 @@
+import { useState } from "preact/hooks";
+
+import { api } from "../api";
+import { type BarMark, Bars, Strip } from "../charts";
+import { clock, count, midnight, plural } from "../format";
+import { useMedia } from "../media";
+import { Pane } from "../pane";
+import { Link } from "../router";
+import { useToast } from "../toast";
+import { ErrorAlert, type Kind, SelectField, State, useAction } from "../ui";
+import {
+  lastDay,
+  spansOf,
+  type Sum,
+  troubleCells,
+  troubleWords,
+  type Update,
+} from "./cells";
+import { weekTime } from "./model";
+import { type Read, useRead } from "./reads";
+import { cadence, line } from "./routines";
+import { useRoutines } from "./routines-panel";
+import type { HostReach, HoursBody, Pin, PinOrigin, StreamView } from "./views";
+
+const H = 3_600_000;
+// How many open issues the pane lists before it leaves the rest to Issues.
+const ISSUES = 6;
+
+export type ServiceContext = {
+  host: { id: number; name: string };
+  hostHref: string;
+  state: { kind: Kind; word: string } | { kind: null; word: string };
+  reach: Read<HostReach | undefined>;
+  // Its trouble in each of the last 24 hours; null until it is read.
+  trouble: Read<Sum[] | undefined>;
+  // What was updated in it, each with its time and words.
+  updates: Update[];
+  now: number;
+  // Changes when the page reads again.
+  refresh: unknown;
+  issuesHref: string;
+  onClose: () => void;
+  onPinned: () => void;
+};
+
+type OpenIssue = {
+  id: number;
+  title: string;
+  // Written by a model: shown only as text.
+  topic: string | null;
+  hard_rule: boolean;
+  first_seen_ms: number;
+  bucket?: string | null;
+};
+
+const BUCKETS: Record<string, [Kind, string]> = {
+  needs: ["needs", "Needs you"],
+  live: ["ongoing", "Ongoing"],
+  wait: ["ongoing", "Ongoing"],
+  stopped: ["quiet", "Gone quiet"],
+  aside: ["aside", "Set aside"],
+};
+
+function issueState(issue: OpenIssue): [Kind, string] {
+  if (issue.bucket === "needs" && issue.hard_rule)
+    return ["serious", "Serious"];
+  return BUCKETS[issue.bucket ?? ""] ?? ["ongoing", "Open"];
+}
+
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function hourWords(ms: number): string {
+  const at = new Date(ms);
+  return `${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+// When the service last wrote a line: the time alone today, with its day
+// this week and its date before.
+function lastLine(ms: number | null, now: number): string {
+  if (ms === null) return " No line yet.";
+  const said = weekTime(ms, now);
+  return ms >= midnight(now) ? ` Last line at ${said}.` : ` Last line ${said}.`;
+}
+
+function Volume(props: { stream: StreamView; context: ServiceContext }) {
+  const { stream, context } = props;
+  const { now } = context;
+  const hours = useRead<HoursBody>(
+    `/api/sources/${String(context.host.id)}/hours?hours=24`,
+    context.refresh,
+  );
+  const narrow = useMedia("(max-width: 820px)");
+  const values = lastDay(hours.body ?? undefined, stream.id);
+  const first = now - (now % H) - 23 * H;
+  const marks: BarMark[] = context.updates
+    .filter((u) => u.at_ms >= first)
+    .map((u) => ({
+      at: Math.floor((u.at_ms - first) / H),
+      words: `${u.words}, ${hourWords(u.at_ms)}`,
+    }));
+  return (
+    <section>
+      <h3>Lines read, last 24 hours</h3>
+      {values === null ? (
+        <p class="hs-note">
+          {hours.failed || hours.body !== null
+            ? "Its lines by the hour could not be read."
+            : "Reading the last 24 hours."}
+        </p>
+      ) : (
+        <Bars
+          values={values}
+          // Drawn at the pane's width, so that the ticks keep their size.
+          width={narrow ? 320 : 452}
+          height={narrow ? 100 : 110}
+          marks={marks}
+          ticks={[0, 6, 12, 18, 23].map((at) => ({
+            at,
+            words: at === 23 ? "now" : hourWords(first + at * H),
+          }))}
+          label={`${plural(
+            values.reduce((sum, n) => sum + n, 0),
+            "line",
+          )} read in the last 24 hours`}
+        />
+      )}
+      <p class="hs-note">
+        {`About ${count(stream.events_per_hour)} an hour.${lastLine(stream.last_event_ms, now)}`}
+      </p>
+    </section>
+  );
+}
+
+function Trouble(props: { context: ServiceContext }) {
+  const { context } = props;
+  const { now, trouble } = context;
+  if (trouble.failed) {
+    return (
+      <section>
+        <h3>Trouble, last 24 hours</h3>
+        <p class="hs-note">The last 24 hours could not be read.</p>
+      </section>
+    );
+  }
+  const cells = troubleCells({
+    period: "24h",
+    spans: spansOf("24h", now),
+    now,
+    sums: trouble.body ?? undefined,
+    reach: context.reach.body ?? undefined,
+    updates: context.updates,
+    href: context.issuesHref,
+  });
+  return (
+    <section>
+      <h3>Trouble, last 24 hours</h3>
+      <Strip oneStop cells={cells} label={`${troubleWords(cells, "24h")}.`} />
+    </section>
+  );
+}
+
+function Issues(props: { stream: StreamView; context: ServiceContext }) {
+  const { context } = props;
+  const read = useRead<{ issues: OpenIssue[]; total: number }>(
+    `/api/issues/table?stream_id=${String(props.stream.id)}&status=open&limit=${String(ISSUES)}`,
+    context.refresh,
+  );
+  const body = read.body;
+  return (
+    <section>
+      <h3>Open issues</h3>
+      {read.failed && <p class="hs-note">Its open issues could not be read.</p>}
+      {body !== null &&
+        (body.issues.length === 0 ? (
+          <p class="hs-note">None.</p>
+        ) : (
+          <ul class="hs-issues">
+            {body.issues.map((issue) => {
+              const [kind, word] = issueState(issue);
+              return (
+                <li key={issue.id}>
+                  <div>
+                    <Link href={`/issues/${String(issue.id)}`}>
+                      {issue.topic !== null && issue.topic !== ""
+                        ? issue.topic
+                        : issue.title}
+                    </Link>
+                    <p>{`Since ${clock(issue.first_seen_ms, context.now)}`}</p>
+                  </div>
+                  <State kind={kind}>{word}</State>
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+      {body !== null && body.total > body.issues.length && (
+        <p class="hs-note">
+          <Link href={context.issuesHref}>
+            {`All ${count(body.total)} in Issues`}
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+// The routine learned for this service, or one offered for it; nothing
+// where there is neither.
+function Routine(props: { stream: StreamView; context: ServiceContext }) {
+  const { context } = props;
+  const [shown] = useRoutines(context.host.id, context.now, context.refresh);
+  if (shown.kind !== "shown") return null;
+  const own = shown.body.routines.filter(
+    (r) => r.stream.id === props.stream.id,
+  );
+  const offered = shown.body.offered.filter(
+    (r) => r.stream.id === props.stream.id,
+  );
+  if (own.length === 0 && offered.length === 0) return null;
+  return (
+    <section>
+      <h3>Its routine</h3>
+      {own.map((routine) => (
+        <p key={routine.id}>
+          <b>
+            {routine.name}, {cadence(routine.schedule)}.
+          </b>{" "}
+          {`${line(routine, context.now)}. `}
+          <Link href={context.hostHref}>Change what a missed run does</Link>
+        </p>
+      ))}
+      {offered.map((routine) => (
+        <p key={`offered-${String(routine.suggestion_id)}`}>
+          <b>
+            {routine.name}, {cadence(routine.schedule)}.
+          </b>{" "}
+          Offered in <Link href="/tuning">Tuning</Link>, not yet accepted.
+        </p>
+      ))}
+    </section>
+  );
+}
+
+type Fact = {
+  id: number;
+  scope: "hub" | "source" | "stream";
+  source_id: number | null;
+  stream_id: number | null;
+  text: string;
+};
+
+type Rule = {
+  id: number;
+  kind: string;
+  value: string;
+  stream: { id: number; name: string } | null;
+  note: string | null;
+};
+
+type QuietHours = {
+  id: number;
+  scope: "source" | "stream";
+  source_id: number;
+  stream_id: number | null;
+  weekdays: number;
+  start_minute: number;
+  minutes: number;
+};
+
+// Monday first, as the hub counts the days of quiet hours.
+const WEEKDAYS = [
+  "Mondays",
+  "Tuesdays",
+  "Wednesdays",
+  "Thursdays",
+  "Fridays",
+  "Saturdays",
+  "Sundays",
+];
+const EVERY_DAY = 0b1111111;
+
+function minuteWords(minute: number): string {
+  const day = minute % 1440;
+  return `${two(Math.floor(day / 60))}:${two(day % 60)}`;
+}
+
+function quietWords(hours: QuietHours): string {
+  const named = WEEKDAYS.filter((_, bit) => (hours.weekdays >> bit) & 1);
+  const last = named.pop() ?? "";
+  const days =
+    hours.weekdays === EVERY_DAY
+      ? "Every day"
+      : named.length === 0
+        ? last
+        : `${named.join(", ")} and ${last}`;
+  // Hours that run past midnight end on the next day's clock.
+  return `${days} ${minuteWords(hours.start_minute)} to ${minuteWords(hours.start_minute + hours.minutes)}`;
+}
+
+// A rule's pattern is the owner's own text, set as text in the log face.
+function RuleWords(props: { rule: Rule }) {
+  const { rule } = props;
+  if (rule.kind === "stream") return <span>Everything from it is ignored</span>;
+  if (rule.kind !== "regex") {
+    return <span>One of its patterns is ignored</span>;
+  }
+  return (
+    <span>
+      Lines matching <code class="hs-print">{rule.value}</code> are ignored
+    </span>
+  );
+}
+
+// What the owner has told Panoptes that names this service or its host as a
+// whole: facts, ignore rules and quiet hours, each kept in Tuning.
+function Told(props: { stream: StreamView; context: ServiceContext }) {
+  const { stream, context } = props;
+  const facts = useRead<{ facts: Fact[] }>("/api/facts", context.refresh);
+  const rules = useRead<{ rules: Rule[] }>(
+    "/api/ignore-rules",
+    context.refresh,
+  );
+  const quiet = useRead<{ quiet_hours: QuietHours[] }>(
+    "/api/quiet-hours",
+    context.refresh,
+  );
+  const about = (row: { stream_id: number | null; source_id: number | null }) =>
+    row.stream_id === stream.id ||
+    (row.stream_id === null && row.source_id === context.host.id);
+  const ownFacts = (facts.body?.facts ?? []).filter(
+    (f) => f.scope !== "hub" && about(f),
+  );
+  const ownRules = (rules.body?.rules ?? []).filter(
+    (r) => r.stream?.id === stream.id,
+  );
+  const ownQuiet = (quiet.body?.quiet_hours ?? []).filter(about);
+  const failed = facts.failed || rules.failed || quiet.failed;
+  const read =
+    facts.body !== null && rules.body !== null && quiet.body !== null;
+  const none =
+    ownFacts.length === 0 && ownRules.length === 0 && ownQuiet.length === 0;
+  const whole = (row: { stream_id: number | null }) =>
+    row.stream_id === null ? ` (all of ${context.host.name})` : "";
+  return (
+    <section>
+      <h3>What Panoptes has been told about it</h3>
+      {failed && (
+        <p class="hs-note">Not all of what it was told could be read.</p>
+      )}
+      {!none && (
+        <ul class="hs-told">
+          {ownFacts.map((fact) => (
+            <li key={`fact-${String(fact.id)}`}>
+              <span>{`${fact.text}${whole(fact)}`}</span>
+              <Link href="/tuning/facts">Fact</Link>
+            </li>
+          ))}
+          {ownRules.map((rule) => (
+            <li key={`rule-${String(rule.id)}`}>
+              <RuleWords rule={rule} />
+              <Link href="/tuning/rules">Ignore rule</Link>
+            </li>
+          ))}
+          {ownQuiet.map((hours) => (
+            <li key={`quiet-${String(hours.id)}`}>
+              <span>{`${quietWords(hours)}${whole(hours)}`}</span>
+              <Link href="/tuning/quiet-hours">Quiet hours</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {read && none && (
+        <p class="hs-note">
+          No facts, ignore rules or quiet hours name this service.{" "}
+          <Link href="/tuning/facts">Add a fact</Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+const PINS: [string, string][] = [
+  ["", "As assessed"],
+  ["alert", "Always alert"],
+  ["digest", "Digest only"],
+  ["ignore", "Noise"],
+];
+
+const ORIGINS: Record<PinOrigin, string> = {
+  owner: "Set by you.",
+  suggestion:
+    "Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.",
+};
+
+function Severity(props: { stream: StreamView; context: ServiceContext }) {
+  const { stream } = props;
+  // What the owner chose here, until the page reads the stream again.
+  const [chosen, setChosen] = useState<{ pin: Pin | null } | null>(null);
+  const action = useAction();
+  const toast = useToast();
+  const pin = chosen === null ? stream.pin : chosen.pin;
+  const origin: PinOrigin | null =
+    chosen === null ? stream.pin_origin : chosen.pin === null ? null : "owner";
+
+  function change(value: string) {
+    if (action.busy) return;
+    const next = value === "" ? null : (value as Pin);
+    void action.run(async () => {
+      await api("POST", `/api/streams/${String(stream.id)}/pin`, {
+        pin: next,
+      });
+      setChosen({ pin: next });
+      toast(
+        next === null
+          ? `${stream.name} is as assessed again.`
+          : `Everything on ${stream.name} is now ${(PINS.find(([v]) => v === next)?.[1] ?? next).toLowerCase()}.`,
+      );
+      props.context.onPinned();
+    });
+  }
+
+  return (
+    <section>
+      <SelectField
+        label={`Severity for everything on ${stream.name}`}
+        value={pin ?? ""}
+        options={PINS}
+        hint={
+          pin === null || origin === null
+            ? "Each issue is assessed on its own. An issue's own choice wins over this one."
+            : `${ORIGINS[origin]} An issue's own choice wins over this one.`
+        }
+        onChange={change}
+      />
+      <ErrorAlert message={action.error} />
+    </section>
+  );
+}
+
+// The chosen service: its state and what runs, its logs a step away, its
+// lines and trouble over the day, its open issues, its routine, what
+// Panoptes was told about it and the severity of everything on it.
+export function ServicePane(props: {
+  stream: StreamView;
+  context: ServiceContext;
+}) {
+  const { stream, context } = props;
+  const what = stream.version ?? stream.image;
+  return (
+    <Pane
+      label="The chosen service"
+      title={stream.name}
+      onClose={context.onClose}
+      state={
+        context.state.kind === null ? (
+          <span class="hs-tag">{context.state.word}</span>
+        ) : (
+          <State kind={context.state.kind}>{context.state.word}</State>
+        )
+      }
+      head={
+        <>
+          <p class="hs-sub">
+            On <Link href={context.hostHref}>{context.host.name}</Link>.
+            {what != null && what !== "" && (
+              <>
+                {" "}
+                <span class="mono">{what}</span>
+              </>
+            )}
+          </p>
+          {stream.error !== null && <p class="hs-error">{stream.error}</p>}
+          {stream.no_logs !== null && <p class="hs-error">{stream.no_logs}</p>}
+          <div class="acts">
+            <Link
+              class="btn primary"
+              href={`/logs?stream=${String(stream.id)}`}
+            >
+              Read its logs
+            </Link>
+          </div>
+        </>
+      }
+    >
+      <Volume stream={stream} context={context} />
+      <Trouble context={context} />
+      <Issues stream={stream} context={context} />
+      <Routine stream={stream} context={context} />
+      <Told stream={stream} context={context} />
+      <Severity stream={stream} context={context} />
+    </Pane>
+  );
+}

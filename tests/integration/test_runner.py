@@ -473,6 +473,46 @@ async def test_title_rule_ignores_matching_events_on_its_stream_only(env: Env) -
     assert s.known_or_ignored == 1
 
 
+async def test_a_run_counts_the_lines_a_rule_took_and_the_lines_with_nothing_new(env: Env) -> None:
+    app = env.fake.add("app")
+    await env.run(T0)
+    app_id = (await env.stream("app")).id
+    title = title_of(template(err("job 4 failed")))
+    await env.insert(
+        schema.ignore_rules, kind="title", stream_id=app_id, value=title, created_ms=T0
+    )
+    env.fake.log(app, [err("job 4 failed"), err("job 9 failed"), err("disk almost full")])
+    s = await env.run(T0 + 5 * MIN)
+    # Lines, where `known_or_ignored` counts patterns: the rule took two of one pattern.
+    assert (s.candidates, s.ignored_events, s.known_events, s.new_issues) == (3, 2, 0, 1)
+    assert s.known_or_ignored == 1
+    env.fake.log(app, [err("disk almost full"), err("disk almost full"), err("job 5 failed")])
+    s = await env.run(T0 + 10 * MIN)
+    # The same pattern again changes nothing about its issue.
+    assert (s.candidates, s.ignored_events, s.known_events, s.new_issues) == (3, 1, 2, 0)
+    runs = await env.rows(schema.runs)
+    assert [(r.candidates, r.ignored_events, r.known_events) for r in runs] == [
+        (0, 0, 0),
+        (3, 2, 0),
+        (3, 1, 2),
+    ]
+
+
+async def test_a_muted_issues_lines_count_as_known(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    async with env.engine.begin() as conn:
+        assert await actions.resolve(conn, issue.id, T0 + MIN)
+        assert await actions.set_mute(conn, issue.id, T0 + DAY, now_ms=T0 + MIN)
+    env.fake.log(app, [err("job 5 failed"), err("job 6 failed")], at_ms=T0 + 2 * MIN)
+    s = await env.run(T0 + 5 * MIN)
+    # It came back, which a mute keeps from being news.
+    events = await env.rows(schema.issue_events, schema.issue_events.c.issue_id == issue.id)
+    assert "returned" in [event.type for event in events]
+    assert (s.candidates, s.ignored_events, s.known_events, s.new_issues) == (2, 0, 2, 0)
+
+
 async def test_a_regex_rule_reads_only_the_redacted_text(env: Env) -> None:
     app = env.fake.add("app")
     await env.run(T0)
@@ -782,6 +822,8 @@ async def test_lines_written_before_the_owner_resolved_do_not_reopen_it(env: Env
     resolved = await env.issue(key)
     assert (resolved.status, resolved.count, resolved.resolved_ms) == ("resolved", 1, T0 + 2 * MIN)
     assert (s.known_or_ignored, s.new_issues) == (1, 0)
+    # Its one stale line raised nothing new.
+    assert (s.candidates, s.ignored_events, s.known_events) == (1, 0, 1)
     env.fake.stamp(app, T0 + 6 * MIN, err("job 6 failed"))
     s = await env.run(T0 + 10 * MIN)
     returned = await env.issue(key)

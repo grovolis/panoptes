@@ -209,6 +209,97 @@ test("a missed night is named with what ran", () => {
   expect(marks(backup, NOW)[4]?.mark).toBe("miss");
 });
 
+describe("a run that did not come", () => {
+  const nightly = {
+    period_minutes: 1440,
+    weekdays: 127,
+    phase_minute: 180,
+    tolerance_minutes: 5,
+  };
+  // Ran until Monday, then missed Tuesday, Wednesday and Thursday.
+  const stopped = WEEK.map((d) =>
+    d >= 1 && d <= 3 ? missed(at(d, 3)) : ran(at(d, 3), 10),
+  );
+
+  test("is owed from the last run on while its issue needs the owner", () => {
+    const backup = routine({
+      schedule: nightly,
+      runs: stopped,
+      last_run: ran(at(30, 3), 10),
+      issue: { id: 9, needs_you: true },
+    });
+    const days = marks(backup, NOW);
+    expect(days.map((d) => d.mark)).toEqual([
+      "ok",
+      "ok",
+      "ok",
+      "ok",
+      "owed",
+      "owed",
+      "owed",
+    ]);
+    // In words it is a miss either way.
+    expect(marksLabel(days)).toBe(
+      "Ran on 4 of the last 7 days, missed Tuesday, Wednesday and Thursday",
+    );
+    expect(line(backup, NOW)).toBe("Last ran 3 days ago");
+  });
+
+  test("is only a miss while its issue can wait, or there is none", () => {
+    for (const issue of [null, { id: 9, needs_you: false }]) {
+      const backup = routine({
+        schedule: nightly,
+        runs: stopped,
+        last_run: ran(at(30, 3), 10),
+        issue,
+      });
+      expect(
+        marks(backup, NOW)
+          .slice(4)
+          .map((d) => d.mark),
+      ).toEqual(["miss", "miss", "miss"]);
+    }
+  });
+
+  test("is only a miss once a run has come since, whatever needs the owner now", () => {
+    const runs = WEEK.map((d) =>
+      d === 1 ? missed(at(d, 3)) : ran(at(d, 3), 10),
+    );
+    const backup = routine({
+      schedule: nightly,
+      runs,
+      last_run: runs.at(-1) ?? null,
+      issue: { id: 9, needs_you: true },
+    });
+    expect(marks(backup, NOW).map((d) => d.mark)).toEqual([
+      "ok",
+      "ok",
+      "ok",
+      "ok",
+      "miss",
+      "ok",
+      "ok",
+    ]);
+  });
+
+  test("stays owed over the days after it on which it was not due", () => {
+    const weekly = routine({
+      schedule: { ...nightly, period_minutes: 10080, weekdays: 2 },
+      runs: [missed(at(1, 3))],
+      issue: { id: 9, needs_you: true },
+    });
+    expect(marks(weekly, NOW).map((d) => d.mark)).toEqual([
+      "",
+      "",
+      "",
+      "",
+      "owed",
+      "",
+      "",
+    ]);
+  });
+});
+
 test("a late last run says how long it took", () => {
   const runs = WEEK.map((d) =>
     ran(at(d, 4, 30), d === 3 ? 14 : 5, d === 3 ? "late" : "ok"),

@@ -3,7 +3,14 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  deletedClassesIn,
+  fill,
+  healthy,
+  press,
+  stubApi,
+} from "../test-helpers";
 import { away } from "./connect";
 
 const CLIENT_ID = "https://claude.ai/oauth/claude-code-client-metadata";
@@ -66,8 +73,10 @@ test("the client's name is shown as its own words, beside its id, kind and callb
   expect(lead).toHaveTextContent("<b>Claude Code</b>");
   expect(lead.querySelector("b")).toBeNull();
   expect(lead).toHaveTextContent("chose that name itself");
-  expect(screen.getByText(CLIENT_ID)).toHaveClass("client-id");
-  expect(screen.getByText(CALLBACK)).toHaveClass("client-id");
+  // Each is one long word, set in the mono face and let wrap.
+  expect(screen.getByText(CLIENT_ID)).toHaveClass("gate-word");
+  expect(screen.getByText(CALLBACK)).toHaveClass("gate-word");
+  expect(deletedClassesIn()).toEqual([]);
   expect(screen.getByText(/published details/)).toBeInTheDocument();
   // Only the page's own reads: no sidebar, no dashboard.
   expect(api.to("GET /api/attention")).toHaveLength(0);
@@ -82,6 +91,16 @@ test("logs and act start unticked, and only what was asked for is offered", asyn
   expect(screen.getByRole("checkbox", { name: /Logs/ })).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: /Act/ })).not.toBeChecked();
   expect(screen.getByLabelText("Privacy")).toHaveValue("strict");
+});
+
+test("what Act allows names the page where a proposal is decided", async () => {
+  await openPage({ "GET /api/oauth/consent": asked() });
+  await screen.findByText(/asks to reach this hub/);
+  expect(
+    screen.getByRole("checkbox", { name: /Act/ }),
+  ).toHaveAccessibleDescription(
+    "Notes and acknowledgements in an issue's history, a pass asked for now, proposals you decide in Tuning and, with Logs, an assessment previewed at the model's cost. None of these can keep an alert from being sent.",
+  );
 });
 
 test("a request for reading alone offers nothing more", async () => {
@@ -185,7 +204,31 @@ test("signed out, the page asks the owner to sign in first", async () => {
 
 test("the facts fall into one column on a phone", () => {
   expect(css).toMatch(
-    /@media \(max-width: 479px\) \{\s*\.connect-facts \{\s*grid-template-columns: minmax\(0, 1fr\);/,
+    /@media \(max-width: 479px\) \{\s*\.gate-facts \{\s*grid-template-columns: minmax\(0, 1fr\);/,
+  );
+});
+
+test("the page stands alone in the wide column, with the mark's disc in ink", async () => {
+  await openPage({ "GET /api/oauth/consent": asked() });
+  const main = screen.getByRole("main");
+  expect(main).toHaveClass("gate");
+  expect(main.firstElementChild).toHaveClass("gate-col", "wide");
+  expect(main.querySelector("svg.gate-mark")).not.toHaveClass("needs");
+  expect(screen.queryByRole("navigation")).toBeNull();
+  expect(screen.queryByRole("banner")).toBeNull();
+});
+
+test("says that the request is being read until it is", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({ signed_in: true, via: "password" }),
+    "GET /api/oauth/consent": { hang: true },
+  });
+  window.history.replaceState(null, "", "/connect");
+  render(<App />);
+  expect(await screen.findByText("Reading the request.")).toHaveAttribute(
+    "role",
+    "status",
   );
 });
 

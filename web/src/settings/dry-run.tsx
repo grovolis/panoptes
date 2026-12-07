@@ -2,26 +2,24 @@ import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { ModelLine, type ModelStatus } from "../model-status";
-import { Panel, ErrorAlert, messageOf, useAction } from "../ui";
+import { ErrorAlert, useAction } from "../ui";
+import { Section, Waiting, useRead } from "./parts";
 
 type Answer = { dry_run: boolean };
 
 export function DryRun() {
   const [on, setOn] = useState<boolean | null>(null);
   const [status, setStatus] = useState<ModelStatus | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const { busy, error, run } = useAction();
+  const first = useRead(
+    () => api<Answer>("GET", "/api/settings/model"),
+    (body) => {
+      setOn(body.dry_run);
+    },
+  );
 
   useEffect(() => {
-    api<Answer>("GET", "/api/settings/model").then(
-      (body) => {
-        setOn(body.dry_run);
-      },
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
     // Only for the hub's sentence when there is nothing to dry run with, so
     // a failure here leaves the page as it is.
     api<{ model: ModelStatus }>("GET", "/api/settings/spend").then(
@@ -46,47 +44,42 @@ export function DryRun() {
 
   if (on === null) {
     return (
-      <Panel title="Setting">
-        <div class="body">
-          {loadError === null && (
-            <p role="status" class="muted">
-              Loading the setting.
-            </p>
-          )}
-          <ErrorAlert message={loadError} />
-        </div>
-      </Panel>
+      <Section title="Setting">
+        <Waiting
+          words="Loading the setting."
+          error={first.error}
+          onRetry={first.again}
+        />
+      </Section>
     );
   }
 
   return (
-    <div class="stack">
-      <Panel title="Setting">
-        <div class="body stack">
-          <div class="field">
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={on}
-                onChange={(event) => {
-                  // Held until the hub has answered, so that a refusal leaves
-                  // the box as the setting is.
-                  event.currentTarget.checked = on;
-                  change(!on);
-                }}
-              />
-              Dry run
-            </label>
-          </div>
+    <>
+      <Section title="Setting">
+        <div class="set-stack">
+          <label class="set-check">
+            <input
+              type="checkbox"
+              checked={on}
+              onChange={(event) => {
+                // Held until the hub has answered, so that a refusal leaves
+                // the box as the setting is.
+                event.currentTarget.checked = on;
+                change(!on);
+              }}
+            />
+            Dry run
+          </label>
           {status?.reason === "no_provider" && <ModelLine status={status} />}
           <ErrorAlert message={error} />
-          <p role="status" aria-live="polite" class="result notice ok">
+          <p role="status" aria-live="polite" class="set-said">
             {saved}
           </p>
         </div>
-      </Panel>
-      <Panel title="What it does">
-        <div class="body stack">
+      </Section>
+      <Section title="What it does">
+        <div class="set-stack">
           <p>
             Each run builds the requests it would send to the model, after
             redaction and with the privacy level applied, and writes them to the
@@ -98,9 +91,9 @@ export function DryRun() {
             included, instead of being sent to their channels.
           </p>
         </div>
-      </Panel>
-      <Panel title="What it does not do">
-        <div class="body stack">
+      </Section>
+      <Section title="What it does not do">
+        <div class="set-stack">
           <p>
             It is still a real run: it reads the logs from where the last run
             stopped and records the issues it finds. Hard rules still alert in
@@ -113,7 +106,7 @@ export function DryRun() {
             <code>panoptes run-once --dry-run</code> inside the container.
           </p>
         </div>
-      </Panel>
-    </div>
+      </Section>
+    </>
   );
 }

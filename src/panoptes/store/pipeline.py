@@ -143,6 +143,9 @@ class RunCounts:
     model_cost_micro: int = 0
     digest_items: int = 0
     alerts: int = 0
+    # Candidate lines an ignore rule took, and those of patterns that raised nothing new.
+    ignored_events: int = 0
+    known_events: int = 0
 
 
 # --- sources -----------------------------------------------------------------------------------
@@ -1051,6 +1054,8 @@ async def insert_run(conn: AsyncConnection, counts: RunCounts) -> int:
             model_cost_micro=counts.model_cost_micro,
             digest_items=counts.digest_items,
             alerts=counts.alerts,
+            ignored_events=counts.ignored_events,
+            known_events=counts.known_events,
         )
         .returning(runs.c.id)
     )

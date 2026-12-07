@@ -119,7 +119,7 @@ test("signing in with an authenticator code goes to the home page with no notice
   fill("Code from your authenticator", "123 456");
   press("Sign in");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/recovery code/)).not.toBeInTheDocument();
 });
@@ -146,10 +146,10 @@ test("after a recovery code with three or fewer left, a notice says how many rem
   ).toBeInTheDocument();
 });
 
-test("the form is a card in a centred column with one filled, full-width button", async () => {
+test("the form is a panel in a centred column with one filled, full-width button", async () => {
   await openSignIn();
   const form = screen.getByRole("form", { name: "Sign in" });
-  expect(form.closest("main")).toHaveClass("auth");
+  expect(form.closest("main")).toHaveClass("gate");
   expect(form.querySelectorAll(".btn.primary")).toHaveLength(1);
   expect(within(form).getByRole("button", { name: "Sign in" })).toHaveClass(
     "primary",
@@ -167,16 +167,16 @@ test("the page has no sidebar or navigation", async () => {
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-test("it opens with the mark, the name and the tagline, then one card holding the heading", async () => {
+test("it opens with the mark, the name and the tagline, then one panel holding the heading", async () => {
   await openSignIn();
   const column = screen.getByRole("main").firstElementChild as HTMLElement;
   const [brand, card] = Array.from(column.children);
   expect(brand?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-  expect(brand?.querySelector(".wordmark")).toHaveTextContent("Panoptes");
-  expect(brand?.querySelector(".tagline")).toHaveTextContent(
+  expect(brand?.querySelector(".gate-name")).toHaveTextContent("Panoptes");
+  expect(brand?.querySelector(".gate-tag")).toHaveTextContent(
     "Watches your hosts and tells you only what needs you.",
   );
-  expect(card).toHaveClass("surface", "auth-card");
+  expect(card).toHaveClass("gate-panel");
   expect(
     within(card as HTMLElement).getByRole("heading", {
       level: 1,
@@ -184,6 +184,15 @@ test("it opens with the mark, the name and the tagline, then one card holding th
     }),
   ).toBeInTheDocument();
   expect(document.querySelectorAll("h1")).toHaveLength(1);
+});
+
+test("the mark is the whole eye, and its disc is not amber, since nothing is known to need the owner", async () => {
+  await openSignIn();
+  const mark = document.querySelector("main svg.gate-mark");
+  expect(mark).toHaveAttribute("viewBox", "4 29 192 142");
+  expect(mark?.querySelectorAll("path")).toHaveLength(1);
+  expect(mark?.querySelector("circle.disc")).toHaveAttribute("r", "17.5");
+  expect(mark).not.toHaveClass("needs");
 });
 
 test("a refusal is a neutral notice with an icon, and uses neither amber nor red", async () => {
@@ -198,13 +207,13 @@ test("a refusal is a neutral notice with an icon, and uses neither amber nor red
   fill("Code from your authenticator", "123456");
   press("Sign in");
   const notice = await screen.findByRole("alert");
-  expect(notice).toHaveClass("auth-notice");
+  expect(notice).toHaveClass("gate-note");
   expect(notice).not.toHaveClass("error");
   expect(notice.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   expect(notice).toHaveTextContent(
     "The user name, password or code is not right.",
   );
-  // It sits in the form, above the fields, as in the mock-up.
+  // It sits in the form, above the fields.
   expect(notice.closest("form")).not.toBeNull();
 });
 
@@ -218,7 +227,7 @@ test("the footer gives the hub's version once the hub has said it", async () => 
 test("with no health report the footer is left out", async () => {
   await openSignIn({ "GET /api/health": { status: 500 } });
   expect(screen.queryByText(/^Hub\b/)).not.toBeInTheDocument();
-  expect(document.querySelector(".auth-foot")).toBeNull();
+  expect(document.querySelector(".gate-foot")).toBeNull();
 });
 
 test("a recovery code with plenty left gives no notice, and the last one says so", async () => {
@@ -231,7 +240,7 @@ test("a recovery code with plenty left gives no notice, and the last one says so
   fill("Password", "a long synthetic passphrase");
   fill("Code from your authenticator", "aaaa-bbbb-cccc");
   press("Sign in");
-  await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await screen.findByRole("heading", { level: 1, name: "Today" });
   expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
 });
 
@@ -353,11 +362,11 @@ test("the switch is sized and styled for touch and keyboard", async () => {
   const swap = screen.getByRole("button", {
     name: "Use a recovery code instead",
   });
-  expect(swap).toHaveClass("linkbtn");
+  expect(swap).toHaveClass("gate-link");
   expect(css).toMatch(
-    /@media \(pointer: coarse\) \{[^@]*\.auth-card \.linkbtn \{[^}]*min-height: 44px/,
+    /@media \(pointer: coarse\) \{[^@]*\.gate-link(,[^{]*)? \{[^}]*min-height: 44px/,
   );
-  expect(css).toMatch(/\.linkbtn:focus-visible \{[^}]*outline: 2px solid/);
+  expect(css).toMatch(/\.gate-link:focus-visible \{[^}]*outline: 2px solid/);
 });
 
 const OPTIONS = {
@@ -432,7 +441,7 @@ test("Sign in with a passkey runs the ceremony at once and signs in with its ans
   });
   press("Sign in with a passkey");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
     purpose: "sign-in",
@@ -537,7 +546,7 @@ test("Use a passkey instead sends the user name, the password and the passkey in
   press("Use a passkey instead");
   expect(screen.queryByLabelText("Code from your authenticator")).toBeNull();
   press("Sign in");
-  await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await screen.findByRole("heading", { level: 1, name: "Today" });
 
   // Options come before any request that carries the password.
   const order = fetched.calls.map((call) => `${call.method} ${call.path}`);
@@ -639,7 +648,7 @@ test("a name the proxy vouched for that is not the account's is shown as the hub
     "form",
   );
   const notice = within(form as HTMLElement).getByText(MISMATCH);
-  expect(notice.closest(".auth-notice")).not.toBeNull();
+  expect(notice.closest(".gate-note")).not.toBeNull();
   // Above the fields, which stay for the owner to use.
   const user = screen.getByLabelText("User name");
   expect(
@@ -649,5 +658,5 @@ test("a name the proxy vouched for that is not the account's is shown as the hub
 
 test("with no mismatch the page has no such notice", async () => {
   await openSignIn();
-  expect(document.querySelector(".auth-notice")).toBeNull();
+  expect(document.querySelector(".gate-note")).toBeNull();
 });

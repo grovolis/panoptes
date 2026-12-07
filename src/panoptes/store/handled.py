@@ -1,4 +1,4 @@
-"""What the hub handled in the overview's 24 hours: each alert it sent, with the issues the alert
+"""What the hub handled in Today's 24 hours: each alert it sent, with the issues the alert
 concerned and whether they have resolved since, and the windows of maintenance that explained
 what began and stopped. It reads only what the notifier and the passes stored."""
 

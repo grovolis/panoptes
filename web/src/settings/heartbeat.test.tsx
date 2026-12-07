@@ -130,7 +130,9 @@ test("the test ping's live region is there before the test and filled after it",
     "POST /api/settings/heartbeat/test": { body: { ok: true, problem: null } },
   });
   await screen.findByText("Address set");
-  const region = document.querySelector<HTMLElement>(".heartbeat-test");
+  const region = document.querySelector<HTMLElement>(
+    '.set-ping[role="status"]',
+  );
   expect(region).not.toBeNull();
   expect(region?.getAttribute("role")).toBe("status");
   expect(region?.textContent).toBe("");
@@ -138,7 +140,7 @@ test("the test ping's live region is there before the test and filled after it",
   await waitFor(() => {
     expect(region?.textContent).toBe("Answered");
   });
-  expect(document.querySelector(".heartbeat-test")).toBe(region);
+  expect(document.querySelector('.set-ping[role="status"]')).toBe(region);
 });
 
 test("a test whose result cannot be read back says so and keeps the answer", async () => {

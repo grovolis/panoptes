@@ -17,7 +17,9 @@ const DRY_RUN = { name: "Dry run", href: "/settings/dry-run" };
 // Where the owner can put right why the model is not used. The state decides
 // for a provider that failed or a dry run, which have no gate reason of their
 // own; a refused reservation is put right under the caps.
-function fix(status: ModelStatus): { name: string; href: string } | null {
+export function modelFix(
+  status: ModelStatus,
+): { name: string; href: string } | null {
   if (status.state === "failing") {
     return status.last_error?.kind === "capped" ? SPENDING : PROVIDERS;
   }
@@ -40,9 +42,9 @@ function fix(status: ModelStatus): { name: string; href: string } | null {
 export function ModelLine(props: { status: ModelStatus }) {
   const { status } = props;
   if (status.state === "on" || status.sentence === null) return null;
-  const link = fix(status);
+  const link = modelFix(status);
   return (
-    <p class="muted model-line">
+    <p class="model-line">
       {status.sentence}
       {link !== null && (
         <>

@@ -3,7 +3,7 @@
 Settling an issue, ignoring what a rule matches, a fact for the model, a mute and quiet hours could
 each keep an alert from being sent, so an assistant never makes one: it proposes one, stored as a
 suggestion of a kind of its own (`mcp_settle`, `mcp_ignore_rule`, `mcp_fact`, `mcp_snooze`,
-`mcp_quiet_hours`) for the owner to accept on the Learning page, as they accept the hub's own. Each
+`mcp_quiet_hours`) for the owner to accept on the Tuning page, as they accept the hub's own. Each
 is checked by the rules the owner's own way of making it is checked by, when proposed and again at
 Accept, which also checks that its target is still as it was proposed for.
 
@@ -65,7 +65,7 @@ _Id = Annotated[StrictInt, Field(ge=1, le=_MAX_ID)]
 MAX_TEXT_CHARS = 2_000
 _DAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 _CLOCK = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
-# Names in a card's title are cut, since a title is one line on the Learning page.
+# Names in a card's title are cut, since a title is one line on the Tuning page.
 _NAME_CHARS = 60
 _MINUTE_MS = 60_000
 

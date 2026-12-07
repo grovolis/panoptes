@@ -1,9 +1,10 @@
-"""The made-up hub that `screenshots.py` and `compare.py` photograph, and how they reach it.
+"""The made-up hub that `screenshots.py` photographs, and how it reaches it.
 
 Built in a throwaway data directory from `tests/scene.py` and served with the built web app and
 no lifespan, so that nothing is read, resolved or sent while it is photographed. The Logs page
-reads each host's made-up logs from `tests/scene_logs.py`, written when asked. `mcp_costs.py`
-asks the same hub over MCP, without the web app or Playwright.
+reads each host's made-up logs from `tests/scene_logs.py`, written when asked, and Settings'
+Status the scene's own checks in place of the doctor's. `mcp_costs.py` asks the same hub over
+MCP, without the web app or Playwright.
 """
 
 import asyncio
@@ -29,7 +30,8 @@ from panoptes.config import load_settings  # noqa: E402
 from panoptes.crypto import SecretBox, derive_key  # noqa: E402
 from panoptes.db.engine import create_engine  # noqa: E402
 from panoptes.db.migrate import upgrade_to_head  # noqa: E402
-from scene import PASSWORD, TOTP_SECRET, USERNAME, build_scene  # noqa: E402
+from scene import PASSWORD, TOTP_SECRET, USERNAME, build_scene, scene_doctor  # noqa: E402
+from scene import Day as Day  # noqa: E402  (for the scripts that import this)
 from scene import Scene as Scene  # noqa: E402  (for the scripts that import this)
 from scene_logs import scene_sources  # noqa: E402
 
@@ -64,7 +66,12 @@ async def serve(app: FastAPI, port: int) -> uvicorn.Server:
     return server
 
 
-async def hub(data: Path, *, scene: bool, web: bool = True) -> tuple[FastAPI, Scene | None]:
+async def hub(
+    data: Path, *, scene: bool, web: bool = True, day: Day = "bad"
+) -> tuple[FastAPI, Scene | None]:
+    """The hub, over the scene told as `day` has it: the evening the disk needs the owner
+    (`bad`), the same with a host out of reach (`unreachable`), or the day on which nothing
+    needs them (`quiet`)."""
     env = {
         "PANOPTES_DATA_DIR": str(data),
         "PANOPTES_DOCKER_HOST": "none",
@@ -77,7 +84,7 @@ async def hub(data: Path, *, scene: bool, web: bool = True) -> tuple[FastAPI, Sc
     upgrade_to_head(settings.database_path, key)
     engine = create_engine(settings.database_path)
     box = SecretBox(key)
-    built = await build_scene(engine, box, NOW_MS) if scene else None
+    built = await build_scene(engine, box, NOW_MS, day=day) if scene else None
     app = create_app(
         settings,
         engine,
@@ -87,6 +94,10 @@ async def hub(data: Path, *, scene: bool, web: bool = True) -> tuple[FastAPI, Sc
         # Each made-up host's logs, for the Logs page; nothing reads them but a request.
         sources={} if built is None else scene_sources(built, NOW_MS),
     )
+    if built is not None:
+        # The scene's own checks: the real ones would be of this throwaway directory, and the
+        # Status page would differ from run to run.
+        app.state.doctor = scene_doctor(built)
     return app, built
 
 

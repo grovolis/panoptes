@@ -8,8 +8,8 @@
 A self-hosted log watcher for small setups. Panoptes reads the logs and health of your Docker hosts and Home Assistant, decides with a language model what matters, and tells you only when something needs your attention.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview-light.png" alt="The overview: one thing needs you, the disk on db-1. A timeline of the last 24 hours draws each issue as a bar on its host and service from when it began, with the maintenance that explained the rest, and under it the disk's assessment beside what was handled today.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.png">
+  <img src="docs/images/today-light.png" alt="Today on the evening a database's disk fills: one thing needs you, with its assessment, the issues that began with it and its last 24 hours, and under it what Panoptes did with the day's lines and the last 24 hours host by host.">
 </picture>
 
 ## What it does
@@ -23,37 +23,59 @@ Every few minutes it reads the new log lines and the state of everything it watc
 
 A quiet day sends nothing, and the same problem is not reported twice unless it gets worse or comes back. Panoptes never writes to the systems it watches and never stores raw logs.
 
-It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what is happening on each host and since when, the issues that began together told as one story, each issue with the model's assessment and a suggestion of what to do, every host with its services, what changed there and the jobs it runs on a schedule, the logs, redacted and never stored, with what Panoptes made of each line, and the settings. An assistant or a script can ask it the same through its MCP server or `pan`, its command-line client: reading what it knows, noting what it sees and proposing changes that wait for you, never able to keep an alert from being sent.
+It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app opens on Today, which says in one sentence whether anything needs you and shows what Panoptes did with the rest. Its other pages are the issues, one row for each real problem with the model's assessment and a suggestion of what to do; the hosts, with every service, what changed there and the jobs it runs on a schedule; the logs, redacted and never stored, with what Panoptes made of each line; Tuning, where you see why it decides as it does and change it; and the settings. An assistant or a script can ask it the same through its MCP server or `pan`, its command-line client: reading what it knows, noting what it sees and proposing changes that wait for you, never able to keep an alert from being sent.
+
+On a day when nothing needs you it says so, and lists what it handled without you.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-quiet-dark.png">
+  <img src="docs/images/today-quiet-light.png" alt="Today on a quiet day: nothing needs you, and an update of Home Assistant, an alert that resolved and a recreated container were handled without you.">
+</picture>
+
+The Issues page lists one row for each problem, under tabs by what to do, shaded by how far it is above its usual rate. An issue opens beside the list with the assessment, the evidence and what can be done about it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
-  <img src="docs/images/issues-light.png" alt="The Issues page grouped by what to do, opened on the story of three issues that began together on db-1, with the disk's assessment and its lines.">
+  <img src="docs/images/issues-light.png" alt="The Issues page with the disk's issue open beside the list: the two issues that began with it, told as one story, and the model's assessment with its next step.">
 </picture>
 
-Each issue has a page of its own with the assessment, the evidence and what can be done about it, and the Issues page works on a phone as well.
+Both work on a phone, where alerts are opened.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issue-dark.png">
-  <img src="docs/images/issue-light.png" alt="An issue page: a database's disk nearly full, its assessment, and details to copy for an AI agent.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-phone-dark.png">
+  <img src="docs/images/today-phone-light.png" alt="Today on a phone." width="320">
 </picture>
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-phone-dark.png">
-  <img src="docs/images/issues-phone-light.png" alt="The Issues page on a phone." width="320">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issue-phone-dark.png">
+  <img src="docs/images/issue-phone-light.png" alt="An issue on a phone." width="320">
 </picture>
 
-The Hosts page shows each host's week of reach, its services, what changed there and the routines Panoptes has learned, such as a nightly backup, and says when one is missed or runs far longer than usual.
+The Hosts page is everything watched in one table, each row with its last 24 hours, 7 days or 30 days. A host or a service opens beside it with what changed there and the routines Panoptes has learned, such as a nightly backup, and says when one is missed or runs far longer than usual.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.png">
-  <img src="docs/images/hosts-light.png" alt="The Hosts page with db-1 chosen: its services with their lines an hour and their last seven days, what changed there this week, and its three routines, tonight's backup still running after 3 hours 37 minutes.">
+  <img src="docs/images/hosts-light.png" alt="The Hosts page with postgres on db-1 open beside the table of hosts and services: its lines and its trouble over 24 hours, its open issues and what Panoptes has been told about it.">
 </picture>
 
-The Logs page puts what became of each line at its right edge: ignored by one of your rules, seen before, new and judged harmless by the model, or part of an issue.
+The Logs page says what became of each line beside it: ignored by one of your rules, seen before, new and judged harmless by the model, or part of an issue.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/logs-dark.png">
   <img src="docs/images/logs-light.png" alt="The last hour of postgres on db-1: routine connections ignored by a rule, temporary files judged harmless, and the disk warning at 22:38 marked as part of the issue that needs you.">
+</picture>
+
+Tuning is where you see why Panoptes decides as it does: its suggestions, each with the evidence for it, the facts you gave it, your ignore rules and what they matched, the severities you pinned, the quiet hours and the routines.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tuning-dark.png">
+  <img src="docs/images/tuning-light.png" alt="The Tuning page's suggestions: an ignore rule an assistant proposed, a routine and quiet hours, each with its evidence beside it.">
+</picture>
+
+Settings opens on the hub's own health, the checks `panoptes doctor` makes, each with the page that mends it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/status-dark.png">
+  <img src="docs/images/status-light.png" alt="The first page of Settings: the hub is healthy with one warning, about its backups, and each check is a row with what was found.">
 </picture>
 
 ## How it works
@@ -67,7 +89,7 @@ The Logs page puts what became of each line at its right edge: ignored by one of
  agents ────┼─────┘                           issue memory  ←────────┘        │→ daily digest
  Home       │                                  (SQLite)                       │   (Apprise)
  Assistant  │                                      ↑                          │
-            │  web app (dashboard, issues, logs, settings) ───────────────────│
+            │  web app (today, issues, hosts, logs, tuning) ──────────────────│
             └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,7 +130,7 @@ Look in the log for the line starting `Panoptes is not set up yet`, which holds 
   <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
 </picture>
 
-For the first three days each host is learning. Panoptes records what it finds but only alerts on crashes and failed health checks while it works out what is normal for you. The Learning page shows what it has taken as normal, so you can ignore noisy patterns before learning ends.
+For the first three days each host is learning. Panoptes records what it finds but only alerts on crashes and failed health checks while it works out what is normal for you. The Tuning page's Learning tab shows what it has taken as normal, so you can ignore noisy patterns before learning ends.
 
 Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 
@@ -174,4 +196,4 @@ make image
 
 Panoptes is licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); see [LICENSE](LICENSE). If you run a modified copy as a service that others use over a network, you must offer those users the source code of your modified version.
 
-The web app bundles the Geist and Geist Mono typefaces, Copyright (c) 2023 Vercel, in collaboration with basement.studio, licensed under the SIL Open Font License, version 1.1; see [web/public/fonts/OFL.txt](web/public/fonts/OFL.txt).
+The web app bundles the Red Hat Display, Red Hat Text and Red Hat Mono typefaces, Copyright 2024 The Red Hat Project Authors, licensed under the SIL Open Font License, version 1.1; see [web/public/fonts/OFL.txt](web/public/fonts/OFL.txt).

@@ -111,7 +111,8 @@ export function overrunAfter(usualMinutes: number): number {
   return Math.max(3 * usualMinutes, usualMinutes + 30, 15) * MIN;
 }
 
-export type Mark = "ok" | "miss" | "late" | "run" | "going" | "unknown" | "";
+export type Mark =
+  "ok" | "miss" | "owed" | "late" | "run" | "going" | "unknown" | "";
 export type Day = { label: string; mark: Mark };
 
 function inDays(now: number): { start: number; end: number }[] {
@@ -141,9 +142,24 @@ function overran(routine: Routine, now: number): boolean {
 // routine of a period under a day is filled on a day it ran in at least 90 %
 // of its judged slots, hollow when it ran in none and ringed otherwise. A run
 // going now is amber only when its overrun needs the owner, since amber is
-// only that.
+// only that; and so a miss is owed, which is drawn in amber, only while the
+// routine's issue needs the owner and no run has come since.
 export function marks(routine: Routine, now: number): Day[] {
-  return inDays(now).map(({ start, end }) => {
+  const days = judgedDays(routine, now);
+  if (routine.issue?.needs_you !== true) return days;
+  for (let at = days.length - 1; at >= 0; at -= 1) {
+    const day = days[at];
+    if (day === undefined || day.mark === "" || day.mark === "unknown")
+      continue;
+    // A run ends a miss, so the issue is not about one before it.
+    if (day.mark !== "miss") break;
+    days[at] = { ...day, mark: "owed" };
+  }
+  return days;
+}
+
+function judgedDays(routine: Routine, now: number): Day[] {
+  return inDays(now).map(({ start, end }): Day => {
     const label = DAYS[new Date(start).getDay()] ?? "";
     const runs = routine.runs.filter(
       (r) => r.slot_ms >= start && r.slot_ms < end,
@@ -291,7 +307,9 @@ export function marksLabel(days: Day[]): string {
       d.mark !== "going",
   );
   const ran = due.filter((d) => d.mark === "ok" || d.mark === "late");
-  const missed = due.filter((d) => d.mark === "miss").map((d) => d.label);
+  const missed = due
+    .filter((d) => d.mark === "miss" || d.mark === "owed")
+    .map((d) => d.label);
   const going = days.some((d) => d.mark === "run" || d.mark === "going");
   let said = `Ran on ${String(ran.length)} of the last ${plural(due.length, "day")}`;
   if (missed.length > 0) said += `, missed ${list(missed)}`;

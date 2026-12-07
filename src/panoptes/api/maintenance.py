@@ -1,4 +1,4 @@
-"""The windows of maintenance the hub has seen, for the line the overview and the Issues page show
+"""The windows of maintenance the hub has seen, for the line Today and the Issues page show
 under their verdict."""
 
 from dataclasses import asdict
@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from panoptes.api.params import whole_number
 from panoptes.store.maintenance import read_windows
 
-# A week, which the overview's longest view draws.
+# A week, the longest a page may ask for.
 MAX_HOURS = 7 * 24
 DEFAULT_HOURS = 24
 HOURS = f"hours must be a whole number from 1 to {MAX_HOURS}."

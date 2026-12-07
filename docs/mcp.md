@@ -6,7 +6,7 @@ The tools are the one interface Panoptes offers programs, and they are versioned
 
 ## What an assistant can and cannot do
 
-An assistant reads what Panoptes already knows: what needs attention, the issues, stories and digests, the doctor's checks and, if you allow it, recent log lines. It reads them through a token you made, with the scopes you chose, and every result is labelled, redacted and kept small. With the `act` scope it can also leave a note on an issue, or record that it has seen one, in the issue's history, named by its token, and ask for a pass now rather than at the next one the schedule holds. With `act` and `logs` together it can ask your model for its verdict on an issue and read it as a preview, which is never saved. With `act` it can also propose settling or muting an issue, an ignore rule, a fact or quiet hours: a proposal waits on the Learning page and changes nothing until you accept it there (see [Proposals](#proposals)).
+An assistant reads what Panoptes already knows: what needs attention, the issues, stories and digests, the doctor's checks and, if you allow it, recent log lines. It reads them through a token you made, with the scopes you chose, and every result is labelled, redacted and kept small. With the `act` scope it can also leave a note on an issue, or record that it has seen one, in the issue's history, named by its token, and ask for a pass now rather than at the next one the schedule holds. With `act` and `logs` together it can ask your model for its verdict on an issue and read it as a preview, which is never saved. With `act` it can also propose settling or muting an issue, an ignore rule, a fact or quiet hours: a proposal waits on the Tuning page and changes nothing until you accept it there (see [Proposals](#proposals)).
 
 It cannot settle an issue, mute, ignore or pin anything, accept a suggestion or its own proposal, change a setting, a source, a channel or a credential, or keep an alert from being sent. Nothing it does reaches a watched system beyond what a scheduled pass already reads: Panoptes only reads, and a token changes nothing about that.
 
@@ -18,7 +18,7 @@ A token carries one or more scopes. Every token has **read**; the other two are 
 | --- | --- |
 | `read` | `overview`, `list_issues`, `get` and `doctor`, and the resources and the prompt |
 | `logs` | `read_logs`, and the stored sample lines in `get`'s answer for an issue |
-| `act` | `note_issue` and `acknowledge_issue`, which add to an issue's history and change nothing an alert depends on (see [Notes and acknowledgements](#notes-and-acknowledgements)), and `run_pass`, which asks for a pass now (see [`run_pass`](#run_pass)); with `logs` too, `assess_issue`, which previews the model's verdict on an issue at your expense (see [`assess_issue`](#assess_issue)); and `propose`, which leaves a change for you to accept or dismiss on the Learning page (see [Proposals](#proposals)) |
+| `act` | `note_issue` and `acknowledge_issue`, which add to an issue's history and change nothing an alert depends on (see [Notes and acknowledgements](#notes-and-acknowledgements)), and `run_pass`, which asks for a pass now (see [`run_pass`](#run_pass)); with `logs` too, `assess_issue`, which previews the model's verdict on an issue at your expense (see [`assess_issue`](#assess_issue)); and `propose`, which leaves a change for you to accept or dismiss on the Tuning page (see [Proposals](#proposals)) |
 
 An assistant is shown only the tools its token's scopes allow, and each call is checked again, since a program may call a tool it was never shown.
 
@@ -138,7 +138,7 @@ The public port serves, and answers everything else with 404:
 - `/connect`, the page where you sign in and allow a connector, with the scripts, styles, fonts and icons it loads, the sign-in requests it makes under `/api/auth/`, and `/api/oauth/consent`, which it reads the request from and sends your answer to;
 - the discovery documents below.
 
-None of the rest of the web app is served there: not the dashboard, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
+None of the rest of the web app is served there: not Today, the settings, setup or the rest of its interface, nor a path that steps out of the folder it names (`..`, `.` or an encoded slash). The public port answers only the host name of `PANOPTES_PUBLIC_URL`, and `localhost` for the container's own checks, and sets its cookies as for `https://`, since that is how it is published, whether or not your proxy says so. Point your proxy at the public port alone, and keep the hub's own port, 7266, off the internet as before.
 
 A credential belongs to the port it was made for, whatever name a request gives in its `Host` header: a token from the Access page is refused on the public port, and a grant a connector signed in for there is refused on the hub's own.
 
@@ -389,7 +389,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | `acknowledge_issue(id)` | `act` | Records in the issue's history that the assistant has seen it, and answers with when the issue's current episode began (see below) | 2 KiB |
 | `run_pass()` | `act` | Asks for a pass now, and answers with when it was admitted, not with what it found (see below) | 2 KiB |
 | `assess_issue(id)` | `act` and `logs` | Asks the model for its verdict on the issue, and answers with it as a preview that is never saved (see below) | 2 KiB |
-| `propose(change, reason)` | `act` | Leaves a change for you on the Learning page, and answers with the suggestion's id and kind, never with its reason (see below) | 2 KiB |
+| `propose(change, reason)` | `act` | Leaves a change for you on the Tuning page, and answers with the suggestion's id and kind, never with its reason (see below) | 2 KiB |
 
 A result over its budget is cut at whole items and says how many were left out (`omitted`); an item that is too long alone is cut and marked `truncated`. A refusal is a result of its own, within 512 bytes, with a code an assistant can act on. A token past 120 calls a minute is answered 429 before any tool runs.
 
@@ -433,7 +433,7 @@ For clients that read resources, without adding to the tool list:
 | --- | --- |
 | `panoptes://digest/latest` | The latest digest |
 | `panoptes://digest/{date}` | The digest dated `YYYY-MM-DD` in the digest's time zone |
-| `panoptes://facts` | Your facts from the Learning page |
+| `panoptes://facts` | Your facts from the Tuning page |
 | `panoptes://rules` | Your ignore rules |
 
 Each is at most 8 KiB. `panoptes://facts` and `panoptes://rules` are offered only where both the hub and the token are Standard: under Strict they are neither listed nor given, and a request for one is answered as for a resource that does not exist.
@@ -469,7 +469,7 @@ Every call is recorded, and when the record is full it is among the last calls t
 
 ### Proposals
 
-`propose` is how an assistant asks for what it may not do itself. It changes nothing: the proposal is stored as a suggestion, which the Learning page lists among the hub's own, and only your **Accept** there applies it, as your own act. No scope and no tool can accept one. `change` is one of these, by id, as the other tools give them:
+`propose` is how an assistant asks for what it may not do itself. It changes nothing: the proposal is stored as a suggestion, which the Tuning page lists among the hub's own, and only your **Accept** there applies it, as your own act. No scope and no tool can accept one. `change` is one of these, by id, as the other tools give them:
 
 | `kind` | Also takes | What accepting it does |
 | --- | --- | --- |
@@ -482,7 +482,7 @@ Every call is recorded, and when the record is full it is among the last calls t
 `reason` says why, at most 500 characters as sent.
 
 - **It is checked as yours would be, and a fact more strictly.** A fact is held to the facts list's rules, refused if it holds anything shaped like a key, and also to the rules a fact your own model proposes is held to: one that reads as an order, to ignore, mute or never alert on something, is refused, whatever the letters it is written in. A secret your hub keeps, written into a fact, is kept as `[redacted]` and the fact answered as any other, so that the answer never says which guess was one. A rule is held to the rules list's checks, its pattern refused if it cannot be read, matches every line, or holds a key or a secret your hub keeps; each pattern refused for a secret counts as one of the day's 20 proposals, so an assistant cannot guess at your secrets past that. Quiet hours and a mute are held to the same limits as those you make or accept. What fails is refused `invalid`, with the sentence the web app would show, naming the part of `change` at fault when it is the shape that is wrong; an id that names nothing is `not_found`; a change already made is `stale`. Under Strict all of this is judged on what the token sent, before its aliases are turned back into your names, so that no answer tells what an alias stands for; a fact too long once the names are back is refused when you accept it.
-- **You see what it is, who asked and why.** The card on the Learning page says what accepting it does, quotes the fact, the pattern or the issue's title, and says "Proposed by" the token's name with the assistant's reason quoted beneath, both as plain text: the reason is the assistant's own words, so read it as you would a log line. The name is kept with the card, so it still says who asked after the token has gone, as after a restore. The reason is kept redacted, as a note is, with a Strict token's own aliases of your names turned back into the names; the answer never repeats it.
+- **You see what it is, who asked and why.** The card on the Tuning page says what accepting it does, quotes the fact, the pattern or the issue's title, and says "Proposed by" the token's name with the assistant's reason quoted beneath, both as plain text: the reason is the assistant's own words, so read it as you would a log line. The name is kept with the card, so it still says who asked after the token has gone, as after a restore. The reason is kept redacted, as a note is, with a Strict token's own aliases of your names turned back into the names; the answer never repeats it.
 - **What you accept is what you read.** A proposal is never changed once it is waiting. The same proposal sent again by the same token, in the same words, is answered as the one already waiting; anything different is a proposal of its own. A proposal to mute an issue holds whatever has happened to the issue since, so one made before the issue came back mutes it when you accept it, as **Mute** would.
 - **Accept checks again.** At **Accept** the change is checked once more against the hub as it is then: an issue no longer kept, a stream gone, a fact or quiet hours like it added since, or anything that no longer passes the checks, and the proposal expires with a sentence that says why, changing nothing. A proposal to settle an issue holds only for the episode it was made in: if the issue has come back since, accepting it settles nothing. A token that has expired or been revoked has no proposal left to accept.
 - **Undo takes back what is still its own, and closes the card.** Undo after accepting a proposal reverts what it did that is still as it left it, and leaves alone whatever you or the hub changed since. A settled issue is reopened, as it was, while that resolution still holds, but not once it has come back, been reopened or been resolved again. An ignore rule is deleted, and the issues it resolved when you accepted it are reopened if that resolution still holds. A fact is removed unless you have edited it, which makes it yours. A mute is put back as it was unless it has been changed since, and is lifted instead when the mute it replaced was another proposal's that you have undone. Quiet hours are removed if they are still there. When nothing of it was left to take back, Undo says so. The card then shows as undone and is never offered again, nor is one you dismissed; ask the assistant to propose it again if you change your mind.
@@ -497,7 +497,7 @@ An assistant pays for Panoptes twice: for the bytes that cross the network, and 
 
 ### Measured on the wire
 
-Measured on 6 December 2026, on Panoptes as it stood that day, after release 0.1.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
+Measured on 7 December 2026, on Panoptes as it stood that day, after release 0.1.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
 
 Opening the conversation, and the tool list for each set of scopes:
 
@@ -508,51 +508,51 @@ Opening the conversation, and the tool list for each set of scopes:
 | `notifications/initialized`, which follows it | 54 | 0 |
 | `tools/list` for `read` | 240 | 1,996 |
 | `tools/list` for `read` and `logs` | 240 | 2,616 |
-| `tools/list` for `read` and `act` | 240 | 4,275 |
-| `tools/list` for every scope | 240 | 5,311 |
+| `tools/list` for `read` and `act` | 240 | 4,273 |
+| `tools/list` for every scope | 240 | 5,309 |
 
 A session as an assistant might hold it, asking what is wrong, then for the detail, then reading the resources and the prompt as a client that offers them would:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
 | `server/discover` | 245 | 711 |
-| `tools/list` | 240 | 5,311 |
+| `tools/list` | 240 | 5,309 |
 | `overview` | 273 | 1,190 |
-| `list_issues` | 276 | 2,947 |
+| `list_issues` | 276 | 2,953 |
 | `get` an issue, the first `overview` names | 289 | 1,342 |
 | `get` a story | 289 | 1,203 |
 | `get` the latest digest | 297 | 8,188 |
-| `read_logs` of that issue's stream | 284 | 1,481 |
+| `read_logs` of that issue's stream | 284 | 1,565 |
 | `resources/list` | 244 | 682 |
 | `resources/templates/list` | 255 | 380 |
 | `resources/read` of `panoptes://digest/latest` | 278 | 9,187 |
-| `resources/read` of `panoptes://facts` | 270 | 286 |
-| `resources/read` of `panoptes://rules` | 270 | 837 |
+| `resources/read` of `panoptes://facts` | 270 | 1,955 |
+| `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,025** | **34,693** |
+| **The session** | **4,025** | **36,886** |
 
-A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,373 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has no facts, so `panoptes://facts` is close to empty here.
+A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,461 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
 | Result | Counted | Budget | Summary alone |
 | --- | ---: | ---: | ---: |
-| The tool list for every scope, as compact JSON | 5,125 | 6,144 | |
+| The tool list for every scope, as compact JSON | 5,123 | 6,144 | |
 | `overview` | 973 | 6,144 | 69 |
-| `list_issues` | 2,730 | 8,192 | 55 |
+| `list_issues` | 2,736 | 8,192 | 55 |
 | `get` an issue | 1,125 | 8,192 | 63 |
 | `get` a story | 986 | 8,192 | 48 |
 | `get` the latest digest | 7,971 | 8,192 | 32 |
-| `read_logs` | 1,264 | 16,384 | 46 |
+| `read_logs` | 1,348 | 16,384 | 46 |
 
 The resources and the prompt are given as sent, the resource's text or the prompt's message. Their budget also counts a summary the server keeps to itself, so what it counts is a little larger:
 
 | Result | As sent | Budget |
 | --- | ---: | ---: |
 | `panoptes://digest/latest` | 7,937 | 8,192 |
-| `panoptes://facts` | 24 | 8,192 |
-| `panoptes://rules` | 501 | 8,192 |
+| `panoptes://facts` | 1,495 | 8,192 |
+| `panoptes://rules` | 885 | 8,192 |
 | `what-needs-attention` | 348 | 1,024 |
 
 A message on the wire is larger than its result: it carries the JSON-RPC envelope, and a resource's JSON travels inside a string, with its quotes escaped.
@@ -575,8 +575,8 @@ What a client sends its model depends on the client. This estimate assumes the c
 
 | What | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| The instruction and the tool list for every scope, on every turn | 5,475 | 1,400 to 2,200 |
-| The six tool results of the session, structured result and summary | 15,049 | 3,800 to 6,000 |
+| The instruction and the tool list for every scope, on every turn | 5,473 | 1,400 to 2,200 |
+| The six tool results of the session, structured result and summary | 15,139 | 3,800 to 6,100 |
 | The six summaries alone | 313 | 80 to 130 |
 
 A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is about a third of the one for every scope.

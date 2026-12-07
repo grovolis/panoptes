@@ -7,11 +7,11 @@ import {
   Button,
   ErrorAlert,
   PASSWORDS_DIFFER,
-  Panel,
   TextField,
   useAction,
 } from "../ui";
 import { FactorField, takeFactor } from "./factor";
+import { Section } from "./parts";
 import { PasskeysPanel } from "./passkeys";
 
 // The hub's own sentence, kept word for word.
@@ -63,8 +63,8 @@ function ChangePassword(props: { session: Session }) {
   }
 
   return (
-    <Panel title="Change password">
-      <form class="body stack narrow-form" onSubmit={submit}>
+    <Section title="Change password">
+      <form class="set-form" onSubmit={submit}>
         {!proxy && (
           <TextField
             label="Current password"
@@ -105,18 +105,18 @@ function ChangePassword(props: { session: Session }) {
         )}
         <ErrorAlert message={error} />
         {done && (
-          <p role="status" class="notice ok">
+          <p role="status" class="set-said">
             Your password has been changed. Every other session has been signed
             out.
           </p>
         )}
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" primary disabled={busy}>
             Change password
           </Button>
         </div>
       </form>
-    </Panel>
+    </Section>
   );
 }
 
@@ -151,9 +151,11 @@ function NewRecoveryCodes(props: { session: Session }) {
   }
 
   return (
-    <Panel title="New recovery codes">
-      <form class="body stack narrow-form" onSubmit={submit}>
-        <p class="muted">Makes ten new codes to replace the ones you have.</p>
+    <Section title="New recovery codes">
+      <form class="set-form" onSubmit={submit}>
+        <p class="set-words">
+          Makes ten new codes to replace the ones you have.
+        </p>
         {proxy ? (
           <FactorField
             inputRef={code}
@@ -175,14 +177,14 @@ function NewRecoveryCodes(props: { session: Session }) {
           />
         )}
         <ErrorAlert message={error} />
-        <div class="actions">
+        <div class="set-acts">
           <Button type="submit" disabled={busy}>
             Make new recovery codes
           </Button>
         </div>
         {codes !== null && (
           <>
-            <p class="notice">
+            <p class="set-said warn">
               These are shown only now. Your earlier codes no longer work, so
               keep these somewhere safe.
             </p>
@@ -190,7 +192,7 @@ function NewRecoveryCodes(props: { session: Session }) {
           </>
         )}
       </form>
-    </Panel>
+    </Section>
   );
 }
 
@@ -215,28 +217,28 @@ function SignOut(props: { via: Via; onLeave: () => void }) {
     });
   }
   return (
-    <Panel title="Sign out">
-      <div class="body stack">
+    <Section title="Sign out">
+      <div class="set-stack">
         {proxy ? (
           <>
-            <p class="muted">{PROXY_SIGN_OUT}</p>
-            <p class="muted">
+            <p class="set-words">{PROXY_SIGN_OUT}</p>
+            <p class="set-words">
               Signing out everywhere ends the sessions in other browsers. This
               session stays, since your proxy signed you in.
             </p>
           </>
         ) : (
-          <p class="muted">
+          <p class="set-words">
             Signing out everywhere also ends the sessions in other browsers.
           </p>
         )}
         <ErrorAlert message={error} />
         {others && (
-          <p role="status" class="notice ok">
+          <p role="status" class="set-said">
             Every other session has been signed out.
           </p>
         )}
-        <div class="actions">
+        <div class="set-acts">
           {!proxy && (
             <Button
               disabled={busy}
@@ -258,7 +260,7 @@ function SignOut(props: { via: Via; onLeave: () => void }) {
           </Button>
         </div>
       </div>
-    </Panel>
+    </Section>
   );
 }
 

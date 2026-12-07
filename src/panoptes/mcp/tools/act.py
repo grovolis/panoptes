@@ -20,7 +20,7 @@ everything a pass reads stay as they were. It needs `logs`, since the request ca
 stored log lines to the provider.
 
 A proposal (`propose`) changes nothing: it is stored as a suggestion for the owner to accept or
-dismiss on the Learning page (`mcp/proposals.py`), within caps counted on the grant's row
+dismiss on the Tuning page (`mcp/proposals.py`), within caps counted on the grant's row
 (`store/suggestions.py`'s `offer_frozen`). Its reason is the assistant's text, kept redacted and
 untrusted, and never given back.
 """
@@ -436,7 +436,7 @@ ACT_TOOLS = (
         name="propose",
         scope=frozenset({Scope.READ, Scope.ACT}),
         description=(
-            "Propose a change for the owner to accept or dismiss on the Learning page; nothing "
+            "Propose a change for the owner to accept or dismiss on the Tuning page; nothing "
             "changes until they accept it. Kinds: settle or snooze an issue, an ignore_rule, a "
             "fact, quiet_hours."
         ),

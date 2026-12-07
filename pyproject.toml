@@ -84,8 +84,8 @@ strict = true
 files = ["src", "tests", "clients/cli/src", "clients/cli/tests"]
 mypy_path = "scripts"
 
-# `scene_hub.py`'s browser helpers name Playwright's types, which only `make screenshots` and
-# `make compare` install; the tests reach the hub without it.
+# `scene_hub.py`'s browser helpers name Playwright's types, which only `make screenshots`
+# installs; the tests reach the hub without it.
 [[tool.mypy.overrides]]
 module = ["playwright.*"]
 ignore_missing_imports = true

@@ -1,43 +1,73 @@
-"""The made-up hub the documentation's screenshots are taken from tells the story of the web
-redesign's reference pages, and shows what the pictures need."""
+"""The made-up hub the documentation's screenshots are taken from tells the story of the
+reference pages of the redesign of 4 December 2026, since removed, and shows what the pictures
+need: every page of the web app has something to show, on the day the disk needs the owner, on
+the same day with a host out of reach, and on a day on which nothing needs them."""
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pyotp
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import scene_hub
 from accounts import Clock, csrf_headers
 from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
-from scene import PASSWORD, TOTP_SECRET, USERNAME, Scene, build_scene
+from scene import PASSWORD, TOTP_SECRET, USERNAME, Day, Scene, build_scene, scene_doctor
 from scene_logs import scene_sources
-from seed import MIN, H
+from seed import DAY, MIN, H
 
 NOW = 1_796_338_020_000  # Thursday 3 December 2026 at 22:47, in London and in UTC
 MIDNIGHT = NOW - 22 * H - 47 * MIN
+
+
+async def _sign_in(client: AsyncClient) -> None:
+    body = {
+        "username": USERNAME,
+        "password": PASSWORD,
+        "code": pyotp.TOTP(TOTP_SECRET).at(NOW // 1000),
+    }
+    signed = await client.post("/api/auth/sign-in", json=body, headers=await csrf_headers(client))
+    assert signed.status_code == 200, signed.text
+
+
+async def _signed_in(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, day: Day
+) -> AsyncIterator[tuple[AsyncClient, Scene]]:
+    scene = await build_scene(engine, box, NOW, day=day)
+    clock = Clock(NOW)
+    app = create_app(settings, engine, box=box, clock=clock, sources=scene_sources(scene, NOW))
+    app.state.doctor = scene_doctor(scene)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+        await _sign_in(client)
+        yield client, scene
 
 
 @pytest.fixture
 async def scene_client(
     settings: Settings, engine: AsyncEngine, box: SecretBox
 ) -> AsyncIterator[tuple[AsyncClient, Scene]]:
-    scene = await build_scene(engine, box, NOW)
-    clock = Clock(NOW)
-    app = create_app(settings, engine, box=box, clock=clock, sources=scene_sources(scene, NOW))
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
-        body = {
-            "username": USERNAME,
-            "password": PASSWORD,
-            "code": pyotp.TOTP(TOTP_SECRET).at(NOW // 1000),
-        }
-        signed = await client.post(
-            "/api/auth/sign-in", json=body, headers=await csrf_headers(client)
-        )
-        assert signed.status_code == 200, signed.text
-        yield client, scene
+    async for signed in _signed_in(settings, engine, box, "bad"):
+        yield signed
+
+
+@pytest.fixture
+async def quiet_client(
+    settings: Settings, engine: AsyncEngine, box: SecretBox
+) -> AsyncIterator[tuple[AsyncClient, Scene]]:
+    async for signed in _signed_in(settings, engine, box, "quiet"):
+        yield signed
+
+
+@pytest.fixture
+async def unreachable_client(
+    settings: Settings, engine: AsyncEngine, box: SecretBox
+) -> AsyncIterator[tuple[AsyncClient, Scene]]:
+    async for signed in _signed_in(settings, engine, box, "unreachable"):
+        yield signed
 
 
 async def test_the_overview_has_five_hosts_on_two_networks_and_one_need(
@@ -175,6 +205,28 @@ async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
     assert body["folds"] == []
 
 
+async def test_the_issues_page_has_one_problem_of_two_patterns(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    body = (
+        await client.get("/api/issues/problems", params={"tab": "ongoing", "limit": 200})
+    ).json()
+    # The 48 issues that go on are 47 problems: two on web-1's app share a topic.
+    assert body["tabs"] == {"needs": 1, "ongoing": 47, "quiet": 6, "aside": 228, "resolved": 172}
+    [shared] = [problem for problem in body["problems"] if problem["members"] > 1]
+    assert shared["lead"]["topic"] == "Requests retried after timeouts"
+    assert (shared["lead"]["source"]["name"], shared["lead"]["stream"]["name"]) == ("web-1", "app")
+    # The most seen first.
+    assert [pattern["title"] for pattern in shared["patterns"]] == [
+        "job queue: timed out after <n> s, will try again",
+        "request router: retry <n> of <n> after <n> s",
+    ]
+    assert len(shared["ids"]) == 2
+    # The scene names it, for a picture of a problem of several patterns.
+    assert shared["lead"]["id"] == scene.issues["retried"]
+
+
 async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
@@ -305,6 +357,84 @@ async def test_the_day_has_the_figures_of_the_reference(
     assert read[:4] == [1_700, 1_480, 1_350, 2_900]
     assert read[13] == 8_200
     assert pipeline["events_read"] == sum(read[1:])
+    # Today's funnel narrows at every stage: most of what was worth a look matched a rule or
+    # was known, and a few lines of each pattern that was sent are what was new.
+    worth = pipeline["candidates"]
+    fell = pipeline["ignored_events"] + pipeline["known_events"]
+    assert pipeline["ignored_events"] > pipeline["known_events"] > 0
+    assert worth - fell == 3 * pipeline["triaged"]
+    assert pipeline["events_read"] > worth > worth - fell > pipeline["triaged"]
+
+
+async def test_the_owner_last_looked_yesterday_evening(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    looked = await client.post("/api/issues/looked", headers=await csrf_headers(client))
+    # Wednesday at 22:14, so that Today lists what has changed in a day.
+    since = looked.json()["since_ms"]
+    assert since == NOW - 24 * H - 33 * MIN
+    changed = (await client.get("/api/changes", params={"since_ms": since})).json()
+    assert {change["kind"] for change in changed["changes"]} >= {
+        "issue_new",
+        "issue_stopped",
+        "issue_resolved",
+        "service_updated",
+    }
+
+
+async def test_the_six_mornings_before_today_each_have_their_digest(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    eight = MIDNIGHT + 8 * H
+    listed = (await client.get("/api/digests")).json()["digests"]
+    # Wednesday's back to last Friday's, each for the day that ended at 08:00, and each sent.
+    assert [d["period_end_ms"] for d in listed] == [eight - n * DAY for n in range(1, 7)]
+    assert all(d["period_end_ms"] - d["period_start_ms"] == DAY for d in listed)
+    assert [d["kind"] for d in listed] == ["summary", "list", *["summary"] * 4]
+    assert {d["delivered"] for d in listed} == {"sent"}
+
+    wednesday = (await client.get(f"/api/digests/{listed[0]['id']}")).json()
+    assert wednesday["newer"] is None
+    assert wednesday["older"] == {"id": listed[1]["id"], "period_end_ms": eight - 2 * DAY}
+    assert all(wednesday["summary"][part] for part in ("broke", "still_broken", "can_wait"))
+    assert wednesday["reason_sentence"] is None
+    # Every item is an issue of the story, named and placed as the hub holds it.
+    by_id = {issue_id: name for name, issue_id in scene.issues.items()}
+    assert [(by_id[i["issue_id"]], i["category"]) for i in wednesday["items"]] == [
+        ("cache", "new"),
+        ("slow", "worse"),
+        ("billing", "open"),
+        ("bt", "open"),
+    ]
+    for item in wednesday["items"]:
+        issue = (await client.get(f"/api/issues/{item['issue_id']}")).json()
+        assert (item["title"], item["source"], item["stream"]) == (
+            issue["title"],
+            issue["source"]["name"],
+            issue["stream"]["name"],
+        )
+    counted = {
+        (host, stream): found
+        for host, streams in wednesday["counts"].items()
+        for stream, found in streams.items()
+    }
+    assert counted[("build-1", "runner-1")] == {"new": 1}
+    assert counted[("db-1", "postgres")] == {"worse": 1}
+    assert (wednesday["muted"], wednesday["ignored"], wednesday["learning"]) == (0, 2, 0)
+
+    tuesday = (await client.get(f"/api/digests/{listed[1]['id']}")).json()
+    assert tuesday["summary"] is None
+    assert tuesday["reason_sentence"] == (
+        "The model provider did not answer in time, so the digest was made as a list."
+    )
+    # Monday's out-of-memory restart alerted and was fixed within the day.
+    assert [(by_id[i["issue_id"]], i["category"], i["severity"]) for i in tuesday["items"]][-1] == (
+        "oom",
+        "fixed",
+        "alert",
+    )
 
 
 async def test_sign_in_leads_with_a_passkey_at_localhost(
@@ -340,6 +470,9 @@ async def test_the_sidebar_counts_eleven_suggestions_each_of_which_can_be_accept
     listed = (await client.get("/api/suggestions")).json()
     assert listed["open_total"] == 11
     assert (await client.get("/api/attention")).json()["suggestions"] == 11
+    # Every kind, the night's and the assistant's too: each was made as the hub makes it, over
+    # history that holds what its applier asks about again.
+    assert len({suggestion["kind"] for suggestion in listed["open"]}) == 7
     for suggestion in listed["open"]:
         accepted = await client.post(
             f"/api/suggestions/{suggestion['id']}/accept",
@@ -413,17 +546,19 @@ async def test_the_logs_page_tells_what_became_of_postgress_lines(
     made = {p["text"]: p["made"] for p in hour["patterns"]}
     rules = {int(k): v["note"] for k, v in hour["rules"].items()}
     issues = {int(k): v for k, v in hour["issues"].items()}
-    connections = made["connection authorized: user=app database=prod application_name=web"]
+    connections = made["INFO: connection authorized: user=app database=prod application_name=web"]
     assert connections["kind"] == "ignored" and rules[connections["rule"]] == "Routine connections"
     disk = made["WARNING: disk usage on /var/lib/postgresql at <n>"]
     assert disk == {"kind": "issue", "issue": scene.issues["disk"]}
     assert issues[scene.issues["disk"]] == {"name": "Disk nearly full", "level": 30, "needs": True}
-    assert made["temporary file: path <str>, size <n>"] == {
+    assert made["INFO: temporary file: path <str>, size <n>"] == {
         "kind": "harmless",
         "issue": scene.issues["temporary"],
     }
-    assert made["automatic vacuum of table <str>: index scans: <n>"] == {"kind": "known"}
-    assert made["checkpoint complete: wrote <n> buffers (<n>); write=<n> ms"] == {"kind": "known"}
+    assert made["INFO: automatic vacuum of table <str>: index scans: <n>"] == {"kind": "known"}
+    assert made["INFO: checkpoint complete: wrote <n> buffers (<n>); write=<n> ms"] == {
+        "kind": "known"
+    }
     assert hour["fold"]["patterns"] == 5 and hour["fold"]["in_issue"] == 1
     # A sample of each pattern, the disk's warning at 22:38 among them.
     texts = [e["text"] for e in hour["events"]]
@@ -534,4 +669,406 @@ async def test_db_1_has_the_three_routines_of_the_hosts_reference(
     assert body["offered"] == []
     for name in ("web-1", "Home Assistant", "build-1", "files-1"):
         other = (await client.get(f"/api/sources/{scene.sources[name]}/routines")).json()
-        assert other["routines"] == [] and other["offered"] == []
+        assert other["routines"] == []
+        # Last night's step offers the registry's nightly collection on build-1, and no other.
+        assert [o["name"] for o in other["offered"]] == (["Registry"] if name == "build-1" else [])
+
+
+async def test_tuning_counts_something_under_every_tab_but_learning(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    body = (await client.get("/api/tuning", params={"day_start_ms": MIDNIGHT})).json()
+    assert body["counts"] == {
+        "suggestions": 11,
+        "facts": 6,
+        "rules": 5,
+        "severity": 5,
+        "quiet_hours": 2,
+        "routines": 3,
+        # Every host finished learning weeks ago; the tab lists the five and when each ended.
+        "learning": 0,
+    }
+    assert body["today"]["candidates"] > body["today"]["ignored"] > 0
+    learning = (await client.get("/api/learning")).json()
+    assert [(entry["name"], entry["learning"]) for entry in learning["sources"]] == [
+        (name, False) for name in ("db-1", "web-1", "Home Assistant", "build-1", "files-1")
+    ]
+
+
+async def test_the_suggestions_lead_with_one_of_each_kind_and_its_evidence(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    listed = (await client.get("/api/suggestions")).json()
+    # The assistant's from 22:07, last night's four, then the facts of the nights before.
+    kinds = [suggestion["kind"] for suggestion in listed["open"]]
+    assert kinds[:5] == ["mcp_ignore_rule", "routine", "quiet_hours", "calibration", "stale_rule"]
+    assert sorted(kinds[5:]) == [*["fact"] * 5, "upgrade"]
+    by_kind = {suggestion["kind"]: suggestion for suggestion in listed["open"][:5]}
+    assert {kind: found["id"] for kind, found in by_kind.items()} == scene.suggestions
+
+    rule = by_kind["mcp_ignore_rule"]
+    assert rule["title"] == "Ignore lines matching a pattern on redis on web-1"
+    assert rule["created_ms"] == NOW - 40 * MIN
+    assert rule["proposed_by"]["name"] == "Laptop assistant"
+    assert rule["proposed_by"]["reason"].startswith("Redis logs this at every start")
+    assert rule["proposal"] == {
+        "kind": "regex",
+        "stream_id": scene.streams["web-1/redis"],
+        "pattern": "WARNING Memory overcommit must be enabled",
+    }
+
+    night = MIDNIGHT + 3 * H + 30 * MIN
+    assert {by_kind[kind]["created_ms"] for kind in kinds[1:5]} == {night}
+    routine = by_kind["routine"]
+    assert routine["title"] == "Learn Registry as a routine, every night at 03:00"
+    assert (routine["source"]["name"], routine["stream"]["name"]) == ("build-1", "registry")
+    assert routine["evidence"] == {
+        "stream_id": scene.streams["build-1/registry"],
+        "name": "Registry",
+        "hits": 13,
+        "judged": 14,
+        "usual_minutes": 3,
+        "long_minutes": 3,
+    }
+
+    hours = by_kind["quiet_hours"]
+    assert hours["title"] == "Quiet hours for scheduler, every day 01:30–03:30"
+    assert hours["proposal"] == {"weekdays": 127, "start_minute": 90, "minutes": 120}
+    assert hours["evidence"] == {
+        "stream_id": scene.streams["web-1/scheduler"],
+        "rhythm": "daily",
+        "slot_start_minute": 120,
+        "slot_hours": 1,
+        "days": 6,
+        "outside_share": 0.0,
+    }
+
+    pin = by_kind["calibration"]
+    assert pin["title"] == "Send the log issues of runner-1 to the digest only"
+    assert pin["why"].startswith("3 alerts in 30 days; after 3 of them you muted the issue.")
+    assert pin["evidence"] == {
+        "stream_id": scene.streams["build-1/runner-1"],
+        "pin_before": None,
+        "origin_before": None,
+        "alerts": 3,
+        "muted": 3,
+        "ignored": 0,
+        "lowered": 0,
+    }
+
+    stale = by_kind["stale_rule"]
+    assert stale["title"] == "Stop ignoring lines that match deprecated.*will be removed"
+    assert stale["proposal"] == {"delete_rules": [scene.rules["From the old runner"]]}
+    assert (stale["evidence"]["days"], stale["evidence"]["matches"]) == (30, 212)
+
+    # A fact has the reasons it was drawn from, and the one after the update what changed.
+    for suggestion in listed["open"][5:]:
+        evidence = suggestion["evidence"]
+        assert evidence["event_ids"] if suggestion["kind"] == "fact" else evidence["new"] == 3
+
+
+async def test_the_owner_has_decided_five_suggested_facts_this_week(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    recent = (await client.get("/api/suggestions")).json()["recent"]
+    # Newest first: Wednesday's dismissal, then what was accepted on Tuesday, Monday and Sunday.
+    assert [(r["status"], r["proposal"]["text"]) for r in recent] == [
+        ("dismissed", "Nothing on Home Assistant depends on the Bluetooth scanner."),
+        ("accepted", "The memory limit of the app is 3 GB."),
+        ("accepted", "pgbouncer connects to Postgres again by itself after a restart."),
+        ("accepted", "WAL for db-1 is archived from files-1."),
+        ("accepted", "wal-archiver is retired and is expected to stay silent."),
+    ]
+    assert all(r["undoable"] for r in recent)
+
+
+async def test_six_facts_are_in_force_for_the_hub_a_host_and_services(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    facts = (await client.get("/api/facts")).json()["facts"]
+    assert [(f["scope"], f["host"], f["name"], f["origin"]) for f in facts] == [
+        ("hub", None, None, "owner"),
+        ("source", "db-1", "db-1", "suggestion"),
+        ("stream", "web-1", "caddy", "owner"),
+        ("stream", "db-1", "wal-archiver", "suggestion"),
+        ("stream", "db-1", "postgres", "suggestion"),
+        ("stream", "web-1", "app", "suggestion"),
+    ]
+    assert facts[0]["text"].startswith("The office and the warehouse are joined by a VPN")
+    # Each has been sent with a request since it was written.
+    assert all(f["created_ms"] < f["last_used_ms"] <= NOW for f in facts)
+
+
+async def test_the_ignore_rules_have_taken_lines_but_for_one_gone_quiet_and_one_passed_over(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    rules = {r["note"]: r for r in (await client.get("/api/ignore-rules")).json()["rules"]}
+    assert set(rules) == set(scene.rules)
+    taking = [
+        rules[note] for note in ("Routine connections", "Successful requests", "Weather polling")
+    ]
+    assert [(r["host"], r["matches"], NOW - r["last_matched_ms"]) for r in taking] == [
+        ("db-1", 41_204, 2 * MIN),
+        ("web-1", 9_870, 6 * MIN),
+        ("Home Assistant", 1_312, 3 * H),
+    ]
+    quiet = rules["From the old runner"]
+    assert (quiet["stream"], quiet["matches"]) == (None, 212)
+    assert NOW - quiet["last_matched_ms"] > 31 * DAY
+    passed = rules["TLS handshake noise"]
+    assert (passed["stream"]["name"], passed["matches"], passed["last_matched_ms"]) == (
+        "caddy",
+        0,
+        None,
+    )
+    assert passed["problem"] == "This pattern took too long on a log line and was passed over."
+    assert all(r["problem"] is None for note, r in rules.items() if note != "TLS handshake noise")
+
+
+async def test_two_streams_and_three_issues_are_pinned(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    pins = (await client.get("/api/tuning/severity")).json()
+    assert [(s["source"]["name"], s["name"], s["pin"], s["origin"]) for s in pins["streams"]] == [
+        ("Home Assistant", "recorder", "ignore", "owner"),
+        ("web-1", "mailer", "alert", "owner"),
+    ]
+    names = {issue_id: name for name, issue_id in scene.issues.items()}
+    assert [(names[i["id"]], i["pin"], i["status"]) for i in pins["issues"]] == [
+        ("billing", "digest", "open"),
+        ("gc", "ignore", "open"),
+        ("oom", "alert", "resolved"),
+    ]
+    assert pins["issues_total"] == 3
+    # Each pin is the severity its issue had, and nothing is set aside on the stream pinned to
+    # alert, so the pins move no issue to another group.
+    mailer = await client.get(
+        "/api/issues", params={"stream_id": scene.streams["web-1/mailer"], "limit": 200}
+    )
+    assert mailer.json()["issues"] == []
+
+
+async def test_quiet_hours_are_in_force_for_a_service_and_for_a_host(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    body = (await client.get("/api/quiet-hours")).json()
+    assert body["zone"] == "Europe/London"
+    told = [
+        (q["scope"], q["host"], q["name"], q["weekdays"], q["start_minute"], q["minutes"])
+        for q in body["quiet_hours"]
+    ]
+    assert told == [
+        # Every day from 02:30 to 04:30, as a suggestion's hours are; Saturdays from 23:00.
+        ("stream", "web-1", "caddy", 127, 150, 120),
+        ("source", "build-1", "build-1", 1 << 5, 23 * 60, 120),
+    ]
+    assert [q["origin"] for q in body["quiet_hours"]] == ["suggestion", "owner"]
+
+
+async def test_tunings_routines_are_db_1s_three_and_the_one_offered_on_build_1(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    body = (await client.get("/api/tuning/routines")).json()
+    assert [host["name"] for host in body["hosts"]] == ["build-1", "db-1"]
+    build, db = body["hosts"]
+    assert build["routines"] == []
+    assert [o["suggestion_id"] for o in build["offered"]] == [scene.suggestions["routine"]]
+    assert [r["name"] for r in db["routines"]] == ["Backup", "WAL archive", "Vacuum"]
+    assert all(r["runs"] for r in db["routines"])
+
+
+async def test_spending_has_the_months_days_a_cap_and_the_months_before(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = scene_client
+    spend = (await client.get("/api/settings/spend")).json()
+    # December is three days old at the scene's moment, so three days are all its chart can
+    # hold; the last is the day's own cost, as Today's funnel has it.
+    assert [day["day"] for day in spend["days"]] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+    assert spend["days"][-1]["cost_usd"] == "0.139037"
+    assert all(day["cost_known"] and day["tokens"] > 0 for day in spend["days"])
+    assert spend["spent_usd"] == "0.288964" and spend["cap_usd"] == "10.00"
+    assert spend["state"] == "ok"
+    # Every day since the hub's first has its cost: November whole, October from the 15th.
+    assert [month["month"] for month in spend["months"]] == ["2026-11", "2026-10"]
+    november, october = (float(month["cost_usd"]) for month in spend["months"])
+    assert 2.0 < november < 2.6 and 1.0 < october < 1.5
+
+
+async def test_the_status_page_has_the_scenes_own_checks(tmp_path: Path) -> None:
+    app, _ = await scene_hub.hub(tmp_path, scene=True, web=False)
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://localhost") as client:
+            await _sign_in(client)
+            body = (await client.get("/api/doctor")).json()
+            again = (await client.get("/api/doctor")).json()
+    finally:
+        await app.state.engine.dispose()
+    # Fixed, where the real checks would be of the throwaway directory the hub is built in.
+    assert body == again and body["checked_ms"] == scene_hub.NOW_MS
+    assert body["ok"] is True
+    assert [check["name"] for check in body["checks"]] == [
+        "data directory",
+        "database",
+        "secret key",
+        "sign-in",
+        "addresses",
+        "backups",
+        "source db-1",
+        "source web-1",
+        "source Home Assistant",
+        "source build-1",
+        "source files-1",
+        "model triage and digest",
+        "channel Phone",
+        "channel Morning email",
+        "heartbeat",
+        "registration",
+        "free space",
+        "database size",
+    ]
+    # Healthy but for one warning, which says how to mend it.
+    [warned] = [check for check in body["checks"] if check["status"] != "ok"]
+    assert (warned["name"], warned["status"]) == ("backups", "warn")
+    assert warned["fix"].startswith("The hub copies the database each night at 03:30")
+    assert all(c["fix"] is None for c in body["checks"] if c["status"] == "ok")
+    sources = {c["name"]: c["summary"] for c in body["checks"] if c["name"].startswith("source ")}
+    # pgadmin has gone, so db-1 lists seven of its eight.
+    assert sources["source db-1"] == "7 streams listed."
+
+
+async def test_a_services_ordinary_lines_carry_levels(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    read = {}
+    for place in ("db-1/postgres", "web-1/app", "Home Assistant/core", "db-1/pgbouncer"):
+        params = {"from_ms": NOW - H, "limit": 200}
+        body = (await client.get(f"/api/streams/{scene.streams[place]}/logs", params=params)).json()
+        read[place] = [event["level"] for event in body["events"]]
+        assert read[place], place
+    debug, info, warning = 10, 20, 30
+    # Postgres's last hour is its routine at Info and the disk's warning.
+    assert set(read["db-1/postgres"]) == {info, warning}
+    # The lines of the app's issues are as their samples have them, and carry none.
+    assert {info, warning} <= set(read["web-1/app"]) <= {info, warning, None}
+    assert set(read["Home Assistant/core"]) == {info, debug}
+    assert set(read["db-1/pgbouncer"]) == {info, debug}
+    # So the level filter has something to keep and something to drop.
+    postgres = f"/api/streams/{scene.streams['db-1/postgres']}/logs"
+    kept = (await client.get(postgres, params={"from_ms": NOW - H, "level": "info"})).json()
+    assert kept["matched"] > 1_400
+
+
+async def test_on_the_quiet_day_nothing_needs_the_owner(
+    quiet_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = quiet_client
+    assert (scene.day, scene.out_of_reach) == ("quiet", None)
+    assert "disk" not in scene.issues and "backup" not in scene.issues
+    dashboard = (await client.get("/api/dashboard", params={"day_start_ms": MIDNIGHT})).json()
+    # "Nothing needs you."
+    verdict = dashboard["verdict"]
+    assert (verdict["state"], verdict["needs"], verdict["things"]) == ("quiet", 0, 0)
+    assert dashboard["needs"] == []
+    assert {source["state"] for source in dashboard["sources"]} == {"healthy"}
+    attention = (await client.get("/api/attention")).json()
+    assert (attention["needs"], attention["things"], attention["suggestions"]) == (0, 0, 11)
+    problems = (await client.get("/api/issues/problems")).json()
+    assert problems["tabs"] == {
+        "needs": 0,
+        "ongoing": 46,
+        "quiet": 6,
+        "aside": 228,
+        "resolved": 172,
+    }
+    assert problems["problems"] == []
+    # Under "Handled without you today": the morning's alert, resolved since, and both windows.
+    handled = (await client.get("/api/handled")).json()
+    assert [[(i["id"], i["status"]) for i in alert["issues"]] for alert in handled["alerts"]] == [
+        [(scene.issues["cert"], "resolved")]
+    ]
+    assert [window["id"] for window in handled["windows"]] == [
+        scene.windows["ha-update"],
+        scene.windows["runner"],
+    ]
+    # An ordinary evening: fewer patterns sent to the model, and a smaller cost.
+    pipeline = dashboard["pipeline"]
+    assert (pipeline["alerts"], pipeline["triaged"]) == (1, 357)
+    assert pipeline["model_cost_usd"] == "0.114633"
+    # Tuesday's story is the only one, and Tuning is as on any day.
+    stories = (await client.get("/api/stories")).json()["stories"]
+    assert [story["group"] for story in stories] == ["stopped"]
+    assert (await client.get("/api/tuning")).json()["counts"]["suggestions"] == 11
+
+
+async def test_on_the_quiet_day_the_backup_ran_as_usual(
+    quiet_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = quiet_client
+    routines = (await client.get(f"/api/sources/{scene.sources['db-1']}/routines")).json()
+    backup = routines["routines"][0]
+    assert backup["name"] == "Backup" and backup["runs"][-1]["state"] == "ok"
+    hours = (await client.get(f"/api/streams/{scene.streams['db-1/backup']}/hours")).json()
+    by_hour = {(h["hour_ms"] - MIDNIGHT) // H: h["events"] for h in hours["hours"]}
+    # Forty minutes from 19:10, and nothing after.
+    assert 150 < by_hour[19] < 300 and by_hour[20] == by_hour[21] == by_hour[22] == 0
+    # No warning of the disk in Postgres's evening, and the replica behind only in the afternoon.
+    postgres = f"/api/streams/{scene.streams['db-1/postgres']}/logs"
+    evening: dict[str, str | int] = {"from_ms": MIDNIGHT + 19 * H, "level": "warning"}
+    assert (await client.get(postgres, params=evening)).json()["events"] == []
+    lag = (await client.get(f"/api/issues/{scene.issues['lag']}")).json()
+    assert lag["last_seen_ms"] == MIDNIGHT + 13 * H + 50 * MIN
+
+
+async def test_on_the_day_it_is_out_of_reach_build_1_needs_the_owner_beside_the_disk(
+    unreachable_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = unreachable_client
+    assert (scene.day, scene.out_of_reach) == ("unreachable", "build-1")
+    dashboard = (await client.get("/api/dashboard", params={"day_start_ms": MIDNIGHT})).json()
+    # "Two things need you."
+    verdict = dashboard["verdict"]
+    assert (verdict["state"], verdict["needs"], verdict["things"]) == ("attention", 2, 2)
+    assert {source["name"]: source["state"] for source in dashboard["sources"]} == {
+        "db-1": "attention",
+        "web-1": "healthy",
+        "Home Assistant": "healthy",
+        "build-1": "unreachable",
+        "files-1": "healthy",
+    }
+    assert [(need["reason"], need["source"]["name"]) for need in dashboard["needs"]] == [
+        ("unreachable", "build-1"),
+        ("urgent", "db-1"),
+    ]
+    since = MIDNIGHT + 22 * H + 26 * MIN + 12_000
+    assert dashboard["needs"][0]["since_ms"] == since
+    assert dashboard["pipeline"]["alerts"] == 3
+    # Monday's observation is open again, raised ten minutes in and alerted.
+    outage = (await client.get(f"/api/issues/{scene.issues['outage']}")).json()
+    assert (outage["status"], outage["bucket"]) == ("open", "needs")
+    assert outage["alert_sent_ms"] == since + 10 * MIN
+    reach = (await client.get("/api/sources/reach", params={"from_ms": MIDNIGHT})).json()
+    hosts = {host["source_id"]: host for host in reach["hosts"]}
+    assert hosts[scene.sources["build-1"]]["outages"] == [{"start_ms": since, "end_ms": None}]
+    # The Issues page's first tab holds both, and the doctor's one failure is the host.
+    problems = (await client.get("/api/issues/problems")).json()
+    assert problems["tabs"]["needs"] == 2
+    body = (await client.get("/api/doctor")).json()
+    assert body["ok"] is False
+    assert [(c["name"], c["status"]) for c in body["checks"] if c["status"] != "ok"] == [
+        ("backups", "warn"),
+        ("source build-1", "fail"),
+    ]
+    [failed] = [c for c in body["checks"] if c["status"] == "fail"]
+    assert failed["summary"].startswith("The agent on this host does not answer")
+    assert failed["fix"] == "Open it on the Hosts page to test it or change how it is reached."

@@ -11,7 +11,7 @@ import {
   take,
 } from "../settings/channels";
 import { KeyField, type Preset } from "../settings/model";
-import { Button, ErrorAlert, messageOf, useAction } from "../ui";
+import { Button, ErrorAlert, State, messageOf, useAction } from "../ui";
 import { StepHead } from "./step-head";
 
 export type Summary = {
@@ -56,21 +56,21 @@ export function HowToSetUp(props: {
 }) {
   const id = useId();
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="How to set up"
         lead="Set this hub up one step at a time, or bring back what another hub exported."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         {props.resumed && (
-          <p class="notice">
+          <p class="gate-warn">
             If you did not save your recovery codes, make new ones in{" "}
             <Link href="/settings/account">Account and security</Link>.
           </p>
         )}
-        <div class="setup-ways">
-          <div class="stack">
+        <div class="wiz-ways">
+          <div>
             <Button primary onClick={props.onScratch}>
               Start from scratch
             </Button>
@@ -79,7 +79,7 @@ export function HowToSetUp(props: {
               volume and the channels.
             </p>
           </div>
-          <div class="stack">
+          <div>
             <Button onClick={props.onRestore}>Restore from a file</Button>
             <p class="hint">
               Bring back the hosts, pins, rules, channels and settings from a
@@ -183,13 +183,13 @@ export function RestoreFile(props: {
 
   const ready = checked !== null && "summary" in checked;
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Restore from a file"
         lead="Choose the file another hub exported, or paste what it holds. Nothing is written until you choose Restore."
       />
-      <div class="setup-body">
+      <div class="wiz-body">
         <div class="field">
           <label for={fileId}>Choose the file</label>
           <input id={fileId} type="file" accept=".yaml,.yml" onChange={read} />
@@ -198,7 +198,7 @@ export function RestoreFile(props: {
           <label for={textId}>Or paste it here</label>
           <textarea
             id={textId}
-            class="input mono"
+            class="input wiz-yaml"
             rows={8}
             spellcheck={false}
             autocapitalize="off"
@@ -213,9 +213,11 @@ export function RestoreFile(props: {
           />
         </div>
         {checked !== null && "summary" in checked && (
-          <div role="status" class="stack">
-            <p>The file can be restored.</p>
-            <p class="restore-summary">{summaryWords(checked.summary)}</p>
+          <div role="status" class="wiz-stack">
+            <p>
+              <State kind="ok">The file can be restored.</State>
+            </p>
+            <p class="wiz-sum">{summaryWords(checked.summary)}</p>
             {checked.summary.left_out > 0 && <p class="hint">{LEFT_OUT}</p>}
             {(checked.summary.addresses ?? []).length > 0 && (
               <>
@@ -223,13 +225,10 @@ export function RestoreFile(props: {
                   The file sets these addresses. Restore it only if each is one
                   of yours, since the secrets you type next go to them.
                 </p>
-                <ul
-                  class="restore-addresses"
-                  aria-label="Addresses in the file"
-                >
+                <ul class="wiz-addresses" aria-label="Addresses in the file">
                   {(checked.summary.addresses ?? []).map((item, index) => (
                     <li key={index}>
-                      {item.what}: <span class="mono">{item.address}</span>
+                      {item.what}: <code>{item.address}</code>
                     </li>
                   ))}
                 </ul>
@@ -238,14 +237,14 @@ export function RestoreFile(props: {
           </div>
         )}
         {checked !== null && "problems" in checked && (
-          <div id={problemsId} class="stack">
+          <div id={problemsId} class="wiz-stack">
             <p role="alert" class="error">
               The file cannot be restored as it is. Nothing was written.
             </p>
-            <ul class="other-errors">
+            <ul class="wiz-problems">
               {checked.problems.map((problem, index) => (
-                <li key={index} class="field-error">
-                  <span class="mono">{problem.place}</span>: {problem.sentence}
+                <li key={index}>
+                  <code>{problem.place}</code>: {problem.sentence}
                 </li>
               ))}
             </ul>
@@ -328,10 +327,10 @@ function SecretSave(props: {
   }
 
   return (
-    <form class="stack" onSubmit={submit} noValidate>
+    <form class="wiz-stack" onSubmit={submit} noValidate>
       <SecretField label={props.label} hint={props.hint} inputRef={field} />
       <ErrorAlert message={error} />
-      <div class="actions">
+      <div class="gate-acts">
         <Button type="submit" primary disabled={busy}>
           Save
         </Button>
@@ -365,7 +364,7 @@ function NeedField(props: {
       return <ErrorAlert message={props.presetsError} />;
     }
     return (
-      <p role="status" class="muted">
+      <p role="status" class="gate-wait">
         Loading the provider.
       </p>
     );
@@ -425,22 +424,18 @@ function NeedRow(props: {
   const { need } = props;
   const nameId = useId();
   return (
-    <li class="channel need" aria-labelledby={nameId}>
-      <div class="channel-head">
-        <b id={nameId} class="channel-name">
-          {need.name}
-        </b>
-        {kindWords(need) !== need.name && (
-          <span class="tag">{kindWords(need)}</span>
-        )}
+    <li aria-labelledby={nameId}>
+      <div class="wiz-need">
+        <b id={nameId}>{need.name}</b>
+        {kindWords(need) !== need.name && <span>{kindWords(need)}</span>}
       </div>
       {need.address != null && (
         <p class="hint">
           {need.kind === "host" ? "At " : "Sent to "}
-          <span class="mono">{need.address}</span>
+          <code>{need.address}</code>
         </p>
       )}
-      <p role="status" aria-live="polite" class="result notice ok">
+      <p role="status" aria-live="polite" class="gate-result">
         {props.saved ? savedWords(need) : null}
       </p>
       {!props.saved && (
@@ -516,25 +511,25 @@ export function StillNeedsSecret(props: {
     needs?.filter((n) => n.kind !== "host" && !saved.has(needKey(n))).length ??
     0;
   return (
-    <section class="setup-step surface" aria-labelledby={id}>
+    <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="What still needs a secret"
         lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its page."
       />
-      <div class="setup-body">
-        {props.notice !== null && <p class="notice">{props.notice}</p>}
+      <div class="wiz-body">
+        {props.notice !== null && <p class="gate-warn">{props.notice}</p>}
         {needs === null && loadError === null && (
-          <p role="status" class="muted">
+          <p role="status" class="gate-wait">
             Reading what still needs a secret.
           </p>
         )}
         <ErrorAlert message={loadError} />
         {needs !== null && needs.length === 0 && (
-          <p class="muted">Nothing still needs a secret.</p>
+          <p class="gate-wait">Nothing still needs a secret.</p>
         )}
         {needs !== null && needs.length > 0 && (
-          <ul class="channels">
+          <ul class="wiz-needs">
             {needs.map((need) => (
               <NeedRow
                 key={needKey(need)}
@@ -558,7 +553,7 @@ export function StillNeedsSecret(props: {
           </Button>
         )}
         {left > 0 && (
-          <span class="left">
+          <span class="wiz-aside">
             Skip for now any you do not have to hand. Each stays off until its
             secret is typed on its page.
           </span>

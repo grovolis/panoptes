@@ -42,7 +42,7 @@ async def test_the_session_is_measured_message_by_message(tmp_path: Path) -> Non
         m.received >= size for m, (_, size, _) in zip(lists, measured.budgets[:4], strict=True)
     )
     # The figures docs/mcp.md reports; a change to them is a change to that page.
-    assert mcp_costs.total(measured.session) == {"sent": 4025, "received": 34693, "both": 38718}
+    assert mcp_costs.total(measured.session) == {"sent": 4025, "received": 36886, "both": 40911}
     report = mcp_costs.report(measured)
     total = mcp_costs.total(measured.session)
     assert f"| **Session** | **{total['sent']:,}** | **{total['received']:,}** |" in report

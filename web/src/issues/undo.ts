@@ -2,9 +2,6 @@ import { api } from "../api";
 import type { IssueRow } from "./issue";
 import type { ListAction } from "./list-actions";
 
-// What a row's own action did, and how to take it back when it can be.
-export type Done = { words: string; undo: (() => Promise<void>) | null };
-
 const MUTED: Record<number, string> = {
   60: "Muted for an hour",
   1440: "Muted for a day",
@@ -26,6 +23,8 @@ export function doneWords(action: ListAction | "copy" | "ignore"): string {
       return "Resolved";
     case "reopen":
       return "Reopened";
+    case "unmute":
+      return "Unmuted";
     case "ignore":
       return "Ignore rule added";
     case "mute":
@@ -72,6 +71,7 @@ export function undoOf(
     case "reopen":
       return () => post(before, "resolve");
     case "mute":
+    case "unmute":
       return () => remute(before, now);
     case "pin":
       return () => post(before, "pin", { pin: before.pin });

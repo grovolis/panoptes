@@ -300,8 +300,18 @@ async def test_pipeline_sums_runs_since_day_start(seed: Seed) -> None:
     day_start = seed.now_ms - 6 * H
     await seed.run(day_start - MIN, events_read=1_000, candidates=100, patterns=50)
     # Both runs saw the same pattern, and each counted it.
-    await seed.run(day_start, events_read=10, candidates=4, patterns=1, known_or_ignored=2)
-    await seed.run(day_start + H, events_read=5, candidates=1, patterns=1, new_issues=1)
+    await seed.run(
+        day_start,
+        events_read=10,
+        candidates=4,
+        patterns=1,
+        known_or_ignored=2,
+        ignored_events=2,
+        known_events=1,
+    )
+    await seed.run(
+        day_start + H, events_read=5, candidates=1, patterns=1, new_issues=1, ignored_events=1
+    )
     # A run still going has not counted anything yet.
     await seed.run(day_start + 2 * H, finished_ms=None, events_read=99, patterns=9)
     async with seed.engine.begin() as conn:
@@ -324,6 +334,9 @@ async def test_pipeline_sums_runs_since_day_start(seed: Seed) -> None:
         2,
         1,
     )
+    # The candidate lines that fell away, summed as the others are; the run before today and
+    # the one still going add nothing.
+    assert (p.ignored_events, p.known_events) == (3, 1)
     assert p.runs == 2
     assert p.patterns == d.kpis.patterns_today
 

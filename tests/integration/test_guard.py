@@ -519,7 +519,7 @@ def test_every_path_has_the_gate_intended() -> None:
         ("/mcp;x", "web"),
         ("/mcp ", "web"),
         ("/connect", "web"),
-        ("/fonts/geist.woff2", "web"),
+        ("/fonts/red-hat-text-latin.woff2", "web"),
         ("/api/auth/state", "session"),
         ("/api/oauth/consent", "session"),
         ("/.well-known/oauth-protected-resource/mcp", "open"),

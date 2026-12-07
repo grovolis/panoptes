@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 
-// When the hub last read its hosts and when it will next, as the overview
+// When the hub last read its hosts and when it will next, as Today
 // reports them, with the setting that spaces the reads.
 export type RunTiming = {
   lastMs: number | null;

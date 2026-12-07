@@ -3,7 +3,7 @@ import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 import { PasskeyError } from "./auth/webauthn";
-import { ChevronRightIcon } from "./icons";
+import { count } from "./format";
 import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
 import { useToast } from "./toast";
@@ -16,32 +16,6 @@ export function useTitle(title: string) {
   useLayoutEffect(() => {
     document.title = tabTitle(title, needs);
   }, [title, needs]);
-}
-
-// The crumbs, if any, go above the title and the meta line under it. The tab
-// names the page when its heading is a sentence that changes, as a verdict is.
-export function PageHead(props: {
-  title: string;
-  // What the heading shows in place of the title, when it is more than text,
-  // as a pattern with chips in it is; the title still names the tab.
-  heading?: ComponentChildren;
-  tab?: string;
-  children?: ComponentChildren;
-  meta?: ComponentChildren;
-  // A mark before the title, decorative and left out of its name.
-  lead?: ComponentChildren;
-}) {
-  useTitle(props.tab ?? props.title);
-  return (
-    <div class="page-head">
-      {props.children}
-      <h1>
-        {props.lead}
-        {props.heading ?? props.title}
-      </h1>
-      {props.meta !== undefined && <p class="meta">{props.meta}</p>}
-    </div>
-  );
 }
 
 export function messageOf(error: unknown): string {
@@ -296,59 +270,87 @@ export function SaveBar(props: {
   );
 }
 
-export type Mark = "down" | "worse" | "new" | "quiet" | "done";
+// What a thing asks of the owner: it needs them, it is serious or out of
+// reach, it is going on as usual, it has gone quiet, it was set aside, or it
+// is resolved or fine.
+export type Kind =
+  "needs" | "serious" | "ongoing" | "quiet" | "aside" | "resolved" | "ok";
 
-// The word carries the state; the mark's shape repeats it for the eye, so it
-// is hidden from assistive technology.
-export function State(props: { mark: Mark; children: string }) {
+// The word carries the state; the mark's shape and colour repeat it for the
+// eye, so it is hidden from assistive technology.
+export function State(props: { children: string; kind: Kind }) {
   return (
-    <span class={`state ${props.mark}`}>
-      <span class={`mark ${props.mark}`} aria-hidden="true" />
+    <span class={`state s-${props.kind}`}>
+      <i class="mark" aria-hidden="true" />
       {props.children}
     </span>
   );
 }
 
-// A fact about a row rather than a state of it, such as "Muted"; sent is for
-// what Panoptes sent out, such as "Alert sent 13:12".
-export function Fact(props: { children: string; sent?: boolean }) {
-  return (
-    <span class={props.sent === true ? "fact sent" : "fact"}>
-      {props.children}
-    </span>
-  );
-}
-
-// A link that stands on its own, not in a sentence: quiet text with a chevron,
-// where a link in a sentence keeps the blue and its underline.
-export function GoLink(props: {
-  href: string;
-  children: ComponentChildren;
-}): JSX.Element {
-  return (
-    <Link class="go" href={props.href}>
-      {props.children}
-      <ChevronRightIcon />
-    </Link>
-  );
-}
-
-// The body is the caller's: a table runs edge to edge, prose sits in a
-// <div class="body">.
-export function Panel(props: {
-  title: string;
-  aside?: ComponentChildren;
-  children: ComponentChildren;
+// A choice of a few, one of them pressed: a group of toggle buttons, named
+// for what they choose between. With `again`, pressing the pressed one is
+// passed on too, for a choice that reads again from now, as a period does.
+// Those in `off` cannot be chosen for now; the page says why beside the
+// group.
+export function Seg<T extends string>(props: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  off?: readonly T[];
+  onChange: (value: T) => void;
+  again?: boolean;
 }) {
-  const id = useId();
   return (
-    <section class="panel surface" aria-labelledby={id}>
-      <header>
-        <h2 id={id}>{props.title}</h2>
-        {props.aside !== undefined && <div class="aside">{props.aside}</div>}
-      </header>
-      {props.children}
-    </section>
+    <div class="seg" role="group" aria-label={props.label}>
+      {props.options.map(([value, words]) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={value === props.value}
+          disabled={props.off?.includes(value) === true}
+          onClick={() => {
+            // Held here as well: a click sent by a script reaches a disabled
+            // button.
+            if (props.off?.includes(value) === true) return;
+            if (value !== props.value || props.again === true)
+              props.onChange(value);
+          }}
+        >
+          {words}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export type Tab = {
+  href: string;
+  label: string;
+  count?: number;
+  // The count is of what needs the owner, and is set on the amber.
+  hot?: boolean;
+};
+
+// The parts of a page, each at its own address, so that one can be linked to
+// and the back button moves between them.
+export function Tabs(props: { label: string; tabs: Tab[]; current: string }) {
+  return (
+    <nav class="tabs" aria-label={props.label}>
+      {props.tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          aria-current={tab.href === props.current ? "page" : undefined}
+        >
+          {tab.label}
+          {tab.count !== undefined && (
+            <span class={tab.hot === true && tab.count > 0 ? "n hot" : "n"}>
+              {count(tab.count)}
+            </span>
+          )}
+        </Link>
+      ))}
+    </nav>
   );
 }
 
