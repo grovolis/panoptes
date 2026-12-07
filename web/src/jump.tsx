@@ -1,5 +1,11 @@
 import type { TargetedKeyboardEvent } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import { api } from "./api";
 import { Link, navigate } from "./router";
@@ -81,8 +87,13 @@ export function JumpBox(props: { onClose: () => void }) {
   const [at, setAt] = useState(0);
   const name = typed.trim().toLowerCase();
 
-  useEffect(() => {
+  // Before the box is painted, so that what is typed straight after the key
+  // that opened it lands in the field and not on the page behind.
+  useLayoutEffect(() => {
     field.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     api<{ sources: PickerSource[] }>(
       "GET",
@@ -128,10 +139,11 @@ export function JumpBox(props: { onClose: () => void }) {
     };
   }, [name]);
 
-  // Escape closes the box wherever the focus is, as after a press on its edge.
+  // Escape closes the box wherever the focus is, as after a press on its edge;
+  // heard from the moment the box is there, as its field is focused.
   const close = useRef(props.onClose);
   close.current = props.onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
