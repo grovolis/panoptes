@@ -534,6 +534,14 @@ test("a held block is still shapes, hidden from a screen reader, which is told o
   }
 });
 
+test("a held block without words says nothing at all", () => {
+  const { container } = render(<Held count={2} shape="line" />);
+  const held = container.querySelector(".held");
+  expect(held).toHaveAttribute("aria-hidden", "true");
+  expect(held).not.toHaveAttribute("aria-busy");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 test("held shapes do not move, and a forced palette still draws them", () => {
   const rules = style.match(/\.held[\w-]*[^{]*\{[^}]*\}/g) ?? [];
   expect(rules.length).toBeGreaterThan(0);

@@ -285,9 +285,10 @@ export type Kind =
 
 // What a block shows until its first answer lands: still shapes at about the
 // height it will have, so that nothing under it moves when the answer comes.
-// A screen reader hears the words once, and the shapes not at all.
+// A screen reader hears the words once, and the shapes not at all; a block
+// held beside another that already says it is being read is given none.
 export function Held(props: {
-  words: string;
+  words?: string;
   count: number;
   // Lines of a sentence, or the rows of a list or a table.
   shape: "line" | "row";
@@ -296,11 +297,15 @@ export function Held(props: {
   return (
     <div
       class={`held held-${props.shape}${props.class === undefined ? "" : ` ${props.class}`}`}
-      aria-busy="true"
+      {...(props.words === undefined
+        ? { "aria-hidden": "true" }
+        : { "aria-busy": "true" })}
     >
-      <span class="sr" role="status">
-        {props.words}
-      </span>
+      {props.words !== undefined && (
+        <span class="sr" role="status">
+          {props.words}
+        </span>
+      )}
       {Array.from({ length: props.count }, (_, at) => (
         <span key={at} class="held-shape" aria-hidden="true" />
       ))}

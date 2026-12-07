@@ -6,7 +6,7 @@ import { learningGroups } from "./learning";
 import { useMedia } from "../media";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
-import { Button, State, useTitle } from "../ui";
+import { Button, Held, State, useTitle } from "../ui";
 import { Changes, Handled, Known, Waiting } from "./columns";
 import { HostDay } from "./hostday";
 import {
@@ -102,6 +102,31 @@ function staleText(loaded: Loaded, error: string | null, now: number) {
     return `The last run finished at ${clock(last, now)}, more than two intervals ago.`;
   }
   return null;
+}
+
+// The page's blocks before the hub has said anything of the day, at about
+// the height they will have; the lede's held lines say it is being read.
+function ColdDay(props: { phone: boolean }) {
+  return (
+    <>
+      <Held count={3} shape="row" />
+      <Section title="The last 24 hours, host by host">
+        <Held count={4} shape="row" />
+      </Section>
+      <Section
+        title="What Panoptes did with today's lines"
+        aside={
+          <span class="sub">
+            {props.phone
+              ? "Since midnight."
+              : "Since midnight. Widths are drawn on a compressed scale."}
+          </span>
+        }
+      >
+        <Held count={1} shape="row" class="held-sieve" />
+      </Section>
+    </>
+  );
 }
 
 function recoveryNotice(left: number): string {
@@ -300,12 +325,18 @@ export function Today(props: {
           <h1 class="verdict">
             {body === undefined ? "Today" : sentence(body.verdict)}
           </h1>
-          {body !== undefined && (
+          {body !== undefined ? (
             <Lede
               body={body}
               ongoing={ongoing.body?.tabs.ongoing ?? null}
               now={now}
             />
+          ) : (
+            error === null && (
+              <div class="lede">
+                <Held words="Reading the hub." count={2} shape="line" />
+              </div>
+            )
           )}
         </div>
         <div class="tools">
@@ -315,11 +346,7 @@ export function Today(props: {
           </Link>
         </div>
       </div>
-      {loaded === null && error === null && (
-        <p role="status" class="sub">
-          Reading the hub.
-        </p>
-      )}
+
       <Notes
         loaded={loaded}
         error={error}
@@ -332,6 +359,7 @@ export function Today(props: {
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
+      {loaded === null && error === null && <ColdDay phone={phone} />}
       {body !== undefined && watching && (
         <>
           {shown.length > 0 ? (
@@ -406,6 +434,7 @@ export function Today(props: {
               pipeline={body.pipeline}
               model={body.model}
               spend={spend.body}
+              spendReading={spend.body === null && !spend.failed}
             />
           </Section>
 

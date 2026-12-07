@@ -2026,9 +2026,16 @@ svg.bars .mk-text {
 
 .today .lede {
   max-width: 76ch;
+  min-height: 44px;
   margin-top: 8px;
   color: var(--ink-2);
   font-size: 15px;
+}
+
+/* Held, the lede's two lines stand where its words will. */
+.today .lede .held {
+  padding-top: 4px;
+  gap: 10px;
 }
 
 .today .tools {
@@ -2365,6 +2372,12 @@ svg.bars .mk-text {
   font-size: 13px;
 }
 
+.today .sieve .cost .held-month {
+  width: 240px;
+  height: 12px;
+  align-self: center;
+}
+
 .today .sieve .cost b {
   color: var(--ink);
   font-weight: 650;
@@ -2431,6 +2444,21 @@ svg.bars .mk-text {
   left: 0;
   border-radius: 1px 1px 0 0;
   background: var(--d4);
+}
+
+/* While the hosts' day is read, a strip and the lines' bars are held at
+   their height rather than drawn empty, which would read as a quiet day. */
+.today .day .held-strip {
+  height: 20px;
+}
+
+.today .day .held-vol {
+  height: 44px;
+}
+
+.today .held-sieve .held-shape {
+  height: 216px;
+  border-radius: 12px;
 }
 
 .today .day .network {

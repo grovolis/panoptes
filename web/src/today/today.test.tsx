@@ -440,7 +440,15 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub.");
+  // Said once, for a screen reader; the eye sees the page's shapes held.
+  expect(within(page()).getByRole("status")).toHaveTextContent(
+    "Reading the hub.",
+  );
+  expect(within(page()).getByRole("status")).toHaveClass("sr");
+  expect(page().querySelector(".head .lede .held")).not.toBeNull();
+  expect(
+    page().querySelectorAll(".held:not(.head .held)").length,
+  ).toBeGreaterThan(1);
   expect(screen.queryByText(/Nothing needs you\./)).toBeNull();
   expect(document.title).toBe("Today · Panoptes");
   // Nothing is read beside a dashboard that has not answered.
@@ -478,6 +486,40 @@ test("a refresh that fails keeps the last answer and says it is out of date", as
   );
   expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("what is read beside the verdict holds its place with still shapes until it lands", async () => {
+  const hang = { hang: true };
+  open(dashboard(), {
+    "GET /api/handled": hang,
+    "GET /api/sources/lanes": hang,
+    "GET /api/issues/trouble": hang,
+    "GET /api/timeline": hang,
+    "GET /api/changes": hang,
+    [ONGOING]: hang,
+  });
+  await screen.findByText("Nothing needs you.");
+  for (const name of [
+    /^Handled/,
+    /^Changed in the last 24 hours/,
+    "Carrying on as usual",
+  ]) {
+    const block = region(name);
+    expect(block.querySelector(".held"), String(name)).not.toBeNull();
+    expect(within(block).getByRole("status")).toHaveClass("sr");
+  }
+  // The strips are held, not drawn empty, which would read as a quiet day.
+  const day = page().querySelector<HTMLElement>(".day");
+  expect(day?.querySelector(".cellstrip")).toBeNull();
+  expect(day?.querySelectorAll(".held-strip")).toHaveLength(1);
+  expect(day).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByText("Reading what was handled.")).toHaveClass("sr");
+});
+
+test("the month's spend holds its place in the day's cost until it is read", async () => {
+  open(dashboard(), { "GET /api/settings/spend": { hang: true } });
+  await screen.findByText("Nothing needs you.");
+  expect(page().querySelector(".sieve .cost .held-month")).not.toBeNull();
 });
 
 test("each verdict state shows its sentence as the heading, with Today as the tab's name", async () => {
