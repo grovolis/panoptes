@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, onSignedOut } from "./api";
 import { Connect } from "./auth/connect";
 import { SignIn } from "./auth/sign-in";
-import { Dashboard } from "./dashboard/dashboard";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
@@ -30,6 +29,7 @@ import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
 import { Bare, type Section, Shell } from "./shell";
@@ -134,10 +134,11 @@ function pageFor(
     return {
       current: "today",
       body: (
-        <Dashboard
+        <Today
           recoveryCodesLeft={recoveryCodesLeft}
           onNeeds={onNeeds}
           onRun={onRun}
+          onSuggestions={onSuggestions}
         />
       ),
     };

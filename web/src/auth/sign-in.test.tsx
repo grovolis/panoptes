@@ -119,7 +119,7 @@ test("signing in with an authenticator code goes to the home page with no notice
   fill("Code from your authenticator", "123 456");
   press("Sign in");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/recovery code/)).not.toBeInTheDocument();
 });
@@ -231,7 +231,7 @@ test("a recovery code with plenty left gives no notice, and the last one says so
   fill("Password", "a long synthetic passphrase");
   fill("Code from your authenticator", "aaaa-bbbb-cccc");
   press("Sign in");
-  await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await screen.findByRole("heading", { level: 1, name: "Today" });
   expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
 });
 
@@ -432,7 +432,7 @@ test("Sign in with a passkey runs the ceremony at once and signs in with its ans
   });
   press("Sign in with a passkey");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+    await screen.findByRole("heading", { level: 1, name: "Today" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
     purpose: "sign-in",
@@ -537,7 +537,7 @@ test("Use a passkey instead sends the user name, the password and the passkey in
   press("Use a passkey instead");
   expect(screen.queryByLabelText("Code from your authenticator")).toBeNull();
   press("Sign in");
-  await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await screen.findByRole("heading", { level: 1, name: "Today" });
 
   // Options come before any request that carries the password.
   const order = fetched.calls.map((call) => `${call.method} ${call.path}`);
