@@ -8,7 +8,6 @@ import {
 import { expect, test } from "vitest";
 
 import { App, attentionWait } from "./app";
-import { OLD_FRAME, oldClassesIn } from "./old-classes";
 import {
   authState,
   deletedClassesIn,
@@ -57,7 +56,6 @@ test("the unavailable screen stands alone: the mark and the name, then one panel
   expect(screen.queryByRole("navigation")).toBeNull();
   expect(screen.queryByRole("banner")).toBeNull();
   expect(deletedClassesIn()).toEqual([]);
-  expect(oldClassesIn()).toEqual([]);
 });
 
 test("the mark's disc is amber on the unavailable screen, where the hub needs its owner", async () => {
@@ -91,7 +89,7 @@ test("while the hub is asked who is signed in, the screen says so under the mark
   expect(said).toHaveAttribute("role", "status");
   expect(said.closest("main")).toHaveClass("gate");
   expect(document.querySelector("svg.gate-mark")).not.toHaveClass("needs");
-  expect(oldClassesIn()).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("says so when the hub is up but cannot read its database", async () => {
@@ -274,7 +272,6 @@ test("unknown paths show No such page inside the shell", async () => {
     "/",
   );
   expect(deletedClassesIn()).toEqual([]);
-  expect(oldClassesIn(screen.getByRole("main"))).toEqual([]);
   const side = screen.getByRole("banner");
   expect(within(side).getByRole("link", { name: "Today" })).toBeVisible();
   expect(
@@ -591,5 +588,5 @@ test("before setup is finished the account page stands alone, with the way back 
     "/",
   );
   expect(screen.queryByRole("navigation")).toBeNull();
-  expect(oldClassesIn(document, OLD_FRAME)).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
 });

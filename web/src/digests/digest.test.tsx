@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { clock, dateOf } from "../format";
-import { oldClassesIn } from "../old-classes";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 const DAY = 86_400_000;
@@ -228,7 +227,6 @@ test("each item leads with its state as a mark and a word", async () => {
   expect(stateIn("Still open")).toHaveTextContent("Still open");
   expect(stateIn("Fixed")).toHaveClass("s-resolved");
   expect(deletedClassesIn()).toEqual([]);
-  expect(oldClassesIn()).toEqual([]);
 });
 
 test("each category says how many it lists, outside its name", async () => {
@@ -382,7 +380,7 @@ test("an unknown digest shows No such digest", async () => {
     screen.getByRole("link", { name: "Go to the digests" }),
   ).toHaveAttribute("href", "/digests");
   expect(document.title).toBe("No such digest · Panoptes");
-  expect(oldClassesIn()).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("says that the digest is being read until it is", async () => {

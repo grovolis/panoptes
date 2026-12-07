@@ -339,6 +339,72 @@ export const DELETED_CLASSES = [
   "panel-note",
   "filter-actions",
   "form-note",
+  // The pages before the redesign of December 2026 and the frame of the
+  // screens outside them, whose rules its sweep removed.
+  ...`
+    act activity agent-details all aside assess assess-now assess-stale
+    assignment auth auth-brand auth-card auth-col auth-foot auth-mark
+    auth-notice badges band bar bare-bar bare-bar-in bare-label baseline
+    bulk-actions channel channel-head channel-meta channel-name channels
+    chart check chosen-acts chosen-empty chosen-lines chosen-pill
+    chosen-say chosen-top chosen-trail chosen-type client-id code
+    code-body code-h confirm confirm-row connect connect-facts crumbs d
+    decided deliveries digest-items digest-summary digest-what digests dim
+    drawing empty ended fact facts figures fill fingerprint go h
+    has-errors heartbeat-last heartbeat-test here history host hosts-page
+    hp-acts hp-add hp-adding hp-aside hp-boxes hp-changes hp-chip hp-chips
+    hp-conn hp-day hp-days hp-dir hp-dots hp-empty hp-err hp-facts hp-gap
+    hp-gone hp-group hp-h hp-h-top hp-head hp-host hp-kind hp-last hp-mnt
+    hp-note hp-notes hp-num hp-plain hp-reach hp-roster hp-routine
+    hp-routine-edit hp-routine-name hp-routines hp-sec hp-split hp-st
+    hp-state hp-sum hp-svc hp-table hp-tablewrap hp-tail hp-top hp-track
+    hp-two hp-week hub-down il-acts il-aside il-ask il-axis il-chev
+    il-chip il-chips il-code il-controls il-counts il-detail il-earlier
+    il-empty il-failed il-foot il-grid3 il-group il-group-head il-head
+    il-inside il-keys il-keys-toggle il-lab il-lanes-more il-ledger
+    il-link il-loading il-member il-members il-meta il-mnt il-more
+    il-more-acts il-n il-narrow il-none il-now il-on il-part il-pin
+    il-pulse il-review il-say il-search il-span il-t il-tail il-tick
+    il-track il-trail il-type il-unit il-units il-why il-words intro issue
+    issue-actions issue-cols issue-head issue-list issue-main issue-page
+    issue-sample issue-side it-bulk it-close it-dir it-drawer it-empty
+    it-grp it-issue it-num it-open it-row it-state it-table it-week
+    it-wrap key-field kind l1 l2 l3 l4 lead learned learning left lg-acts
+    lg-cap lg-check lg-chip lg-chips lg-cols lg-controls lg-failed lg-foot
+    lg-head lg-lines lg-ln lg-lv lg-made lg-mono lg-more lg-note lg-now
+    lg-pat lg-pat-text lg-pats lg-pats-box lg-plv lg-prow lg-scope
+    lg-search lg-seen lg-share lg-status lg-sum lg-tick lg-ticks lg-tok
+    lg-tools lg-txt lg-vol lg-vol-top lg-well linkbtn live ln logs-page
+    lopen-actions lopen-btn lrow-under lv-error lv-info lv-warning m
+    maint-after maint-line matches menu meta-item meter meter-label mnt
+    name narrow narrow-form neutral new no noise-head noise-table notice
+    num occ-axis offer offers other-errors ov-below ov-context ov-controls
+    ov-day ov-figs ov-handled ov-offnet ov-panel ov-waits page-head pair
+    pair-found panel panel-foot pill pin price price-fields problem
+    progress progress-label provenance pulse qr reason-field rec redacted
+    related related-more related-offer restore-summary result review
+    review-action review-aside review-bars review-body review-btn
+    review-card review-crumb review-day review-done review-effect
+    review-else review-evidence review-foot review-head review-hint
+    review-intro review-lines review-mark review-open review-position
+    review-prose review-side review-side-row review-title review-top
+    review-type review-well review-where rows rule rule-problem rules
+    rules-page run-errors runs s s1 s2 s3 said sample scopes secret
+    secret-row section-head sent sentence settings-index settings-layout
+    settings-main settings-nav setup setup-body setup-group setup-main
+    setup-step setup-ways severity silent snippet stack stack-sm stale
+    steps strict-limits strip strong suggested suggestion surface t
+    t-error t-info t-mnt t-obs t-warning tag tagline tl-axis tl-bar
+    tl-burst tl-col tl-cross tl-edge tl-grid tl-host tl-key tl-lab tl-mnt
+    tl-more tl-names tl-net tl-note tl-now tl-pin tl-plot tl-readout
+    tl-row tl-rows tl-sent tl-svc tl-tail tl-tick tl-track tl-vol
+    token-once two type-critical type-error type-glyph type-observation
+    type-warning verdict-head verdict-notes watch watch-head wh-cell
+    wh-cells wh-grp wh-head wh-items wh-key wh-lab wh-lead wh-n wh-row
+    wh-tail wh-today what when why wide-narrow wk wordmark worse z
+  `
+    .trim()
+    .split(/\s+/),
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

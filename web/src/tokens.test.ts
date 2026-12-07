@@ -58,9 +58,9 @@ const OTHER = {
   veil: ["rgba(10, 14, 22, 0.35)", "rgba(0, 0, 0, 0.55)"],
 };
 
-// The names of the design of 4 December, which the pages not yet rebuilt are
-// written in. Each stands on the new tokens until the sweep removes it.
-const ALIASES = [
+// The names and scales of the design of 4 December, which stood on these
+// tokens as aliases while the pages were rebuilt. None is defined or used.
+const GONE = [
   "page",
   "surface",
   "raised",
@@ -83,10 +83,6 @@ const ALIASES = [
   "sh-1",
   "sh-2",
   "sh-pop",
-];
-
-// The scales of that design, kept beside the aliases for the same pages.
-const OLD_SCALES = [
   ...["13", "14", "16", "20", "28", "44"].map((n) => `t-${n}`),
   ...["window", "card", "control", "tag"].map((n) => `r-${n}`),
   ...["1", "2", "3", "4", "5", "6", "7"].map((n) => `s${n}`),
@@ -132,27 +128,21 @@ function properties(body: string): Map<string, string> {
 }
 
 const DARK = /@media \(prefers-color-scheme: dark\)\s*\{/;
-const ALIASES_OPEN = "/* Temporary aliases, removed in the sweep.";
-const ALIASES_CLOSE = "/* End of the temporary aliases. */";
-const FRESH_OPEN = "/* The fresh design.";
 
-// The stylesheet in its three parts: the tokens, the one block of aliases,
-// and everything after it; the last is again the pages not yet rebuilt and,
-// from its own line down, the fresh design.
-const tokensPart = css.slice(0, css.indexOf(ALIASES_OPEN));
-const aliasPart = css.slice(
-  css.indexOf(ALIASES_OPEN),
-  css.indexOf(ALIASES_CLOSE),
-);
-const afterAliases = css.slice(css.indexOf(ALIASES_CLOSE));
-const fresh = css.slice(css.indexOf(FRESH_OPEN));
-const notRebuilt = css.slice(
-  css.indexOf(ALIASES_CLOSE),
-  css.indexOf(FRESH_OPEN),
-);
+// The stylesheet without its two blocks of tokens: every rule of the app.
+function withoutTokens(text: string): string {
+  let rest = text;
+  for (const opening of [/^:root\s*\{/m, DARK]) {
+    const body = block(rest, opening);
+    rest = rest.replace(body, "");
+  }
+  return rest;
+}
 
-const lightBody = block(tokensPart, /^:root\s*\{/m);
-const darkBody = block(block(tokensPart, DARK), /:root\s*\{/);
+const sheet = withoutTokens(css);
+
+const lightBody = block(css, /^:root\s*\{/m);
+const darkBody = block(block(css, DARK), /:root\s*\{/);
 const light = colours(lightBody);
 const dark = colours(darkBody);
 
@@ -260,73 +250,30 @@ test("the theme follows the system and nothing else", () => {
   expect(html).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
 });
 
-describe("the temporary aliases", () => {
-  const body = block(aliasPart, /^:root\s*\{/m);
-  const darkAliases = block(block(aliasPart, DARK), /:root\s*\{/);
-  const found = properties(body);
-
-  test("are one marked block that defines the old names and scales, and no other", () => {
-    expect(css.split(ALIASES_OPEN)).toHaveLength(2);
-    expect(css.split(ALIASES_CLOSE)).toHaveLength(2);
-    expect(css.indexOf(ALIASES_OPEN)).toBeLessThan(css.indexOf(ALIASES_CLOSE));
-    expect([...found.keys()].sort()).toEqual(
-      [...ALIASES, ...OLD_SCALES].sort(),
-    );
-  });
-
-  test("define no name of the design, and are defined nowhere else", () => {
-    const names = [...ALIASES, ...OLD_SCALES];
-    for (const name of names) {
+describe("the names of the design before this one", () => {
+  test("are neither defined nor used", () => {
+    for (const name of GONE) {
       expect(Object.keys(TOKENS), name).not.toContain(name);
-      expect(Object.keys(OTHER), name).not.toContain(name);
-    }
-    for (const part of [tokensPart, afterAliases]) {
-      for (const name of properties(part).keys()) {
-        expect(names, name).not.toContain(name);
-      }
+      expect(css, name).not.toMatch(new RegExp(`--${name}(?![\\w-])`));
     }
   });
 
-  test("stand on the new tokens, with no colour of their own", () => {
-    const token = `var\\(--(${[...Object.keys(TOKENS), ...Object.keys(OTHER)].join("|")})\\)`;
-    const allowed = new RegExp(
-      `^(${token}|color-mix\\(in srgb, ${token} \\d+%, ${token}\\))$`,
-    );
-    for (const name of ALIASES) {
-      if (name === "cell") continue;
-      expect(found.get(name), name).toMatch(allowed);
-    }
-  });
-
-  // The old cells take their colour as an rgb triple, which no var() of a hex
-  // colour can give: the triple is the ink's, in each theme.
-  test("give the cells the ink as an rgb triple, in both themes", () => {
-    const triple = (hex: string) =>
-      [1, 3, 5]
-        .map((i) => String(parseInt(hex.slice(i, i + 2), 16)))
-        .join(", ");
-    expect(found.get("cell")).toBe(triple(TOKENS.ink[0] ?? ""));
-    expect([...properties(darkAliases).entries()]).toEqual([
-      ["cell", triple(TOKENS.ink[1] ?? "")],
-    ]);
-  });
-
-  test("are used by nothing in the fresh design", () => {
-    expect(css.split(FRESH_OPEN)).toHaveLength(2);
-    for (const name of [...ALIASES, ...OLD_SCALES]) {
-      expect(fresh, name).not.toMatch(new RegExp(`--${name}(?![\\w-])`));
+  test("leave no property but the tokens, and no use of one that is not defined", () => {
+    expect([...properties(sheet).keys()]).toEqual([]);
+    const defined = [...properties(lightBody).keys()];
+    for (const [, name] of sheet.matchAll(/var\(--([\w-]+)/g)) {
+      expect(defined, name).toContain(name);
     }
   });
 });
 
-test("the fresh design writes no colour of its own", () => {
-  const plain = fresh.replace(/\/\*[\s\S]*?\*\//g, "");
+test("the stylesheet writes no colour of its own", () => {
+  const plain = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
   expect(plain).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   expect(plain).not.toMatch(/\b(rgba?|hsla?)\(/);
 });
 
-// The sizes the design sets type in. The pages not yet rebuilt keep the scale
-// of 4 December until the sweep.
+// The sizes the design sets type in.
 const SIZES = [
   "11",
   "12",
@@ -343,45 +290,26 @@ const SIZES = [
   "27",
   "34",
 ];
-const OLD_SIZES = ["13", "14", "16", "20", "28", "44"];
 
 test("every font size is on the scale", () => {
-  // The number inside a setup step's 22 px circle is a mark, not text.
-  const allowed = [".steps .n"];
-  for (const [part, scale] of [
-    [notRebuilt, OLD_SIZES],
-    [fresh, SIZES],
-  ] as const) {
-    const found = rules(part);
-    expect(found.length).toBeGreaterThan(0);
-    for (const rule of found) {
-      // A relative size would slip past the scale, so it is refused outright.
-      expect(rule.body, rule.selectors.join(", ")).not.toMatch(
-        /font(-size)?:\s*[^;]*?\d(em|rem)\b/,
-      );
-      const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
-      if (size === undefined) continue;
-      if (rule.selectors.every((s) => allowed.includes(s))) continue;
-      expect(scale, rule.selectors.join(", ")).toContain(size);
-    }
+  const found = rules(sheet);
+  expect(found.length).toBeGreaterThan(0);
+  for (const rule of found) {
+    // A relative size would slip past the scale, so it is refused outright.
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /font(-size)?:\s*[^;]*?\d(em|rem)\b/,
+    );
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
+    if (size === undefined) continue;
+    expect(SIZES, rule.selectors.join(", ")).toContain(size);
   }
 });
 
 test("text is never smaller than the design allows", () => {
-  // The number inside a setup step's 22 px circle is a mark, not text.
-  for (const rule of rules(notRebuilt)) {
-    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
-    if (size === null || Number(size[1]) >= 13) continue;
-    for (const selector of rule.selectors) {
-      expect([".steps .n"], `${selector} at ${size[1] ?? ""} px`).toContain(
-        selector,
-      );
-    }
-  }
-  // In the fresh design small text is 12 px, and only a chart's ticks, a
-  // key's name and the labels of the phone's bar go down to 11.
+  // Small text is 12 px, and only a chart's ticks, a key's name and the
+  // labels of the phone's bar go down to 11.
   const small = ["svg.bars text", ".key", ".tabbar a"];
-  for (const rule of rules(fresh)) {
+  for (const rule of rules(sheet)) {
     const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
     if (size === null || Number(size[1]) >= 12) continue;
     expect(Number(size[1])).toBe(11);
@@ -393,8 +321,8 @@ test("text is never smaller than the design allows", () => {
 
 // The font shorthand sets the variants back to normal, the tabular figures of
 // :root among them.
-test("the fresh design sets its type longhand, so that figures stay tabular", () => {
-  for (const rule of rules(fresh)) {
+test("type is set longhand, so that figures stay tabular", () => {
+  for (const rule of rules(sheet)) {
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }
   expect(lightBody).toMatch(
@@ -410,7 +338,7 @@ test("a shadow is a depth token or a ring", () => {
   const colour =
     "(var\\(--[\\w-]+\\)|color-mix\\(in srgb, var\\(--[\\w-]+\\) \\d+%, transparent\\))";
   const allowed = new RegExp(
-    `^(var\\(--(sh-1|sh-2|sh-pop|shadow|shadow-low)\\)|inset 0 0 0 [\\d.]+px [^,]+|0 0 0 [\\d.]+px ${colour}(, var\\(--shadow-low\\))?)$`,
+    `^(var\\(--(shadow|shadow-low)\\)|inset 0 0 0 [\\d.]+px [^,]+|0 0 0 [\\d.]+px ${colour}(, var\\(--shadow-low\\))?)$`,
   );
   for (const rule of rules(css)) {
     const shadow = /box-shadow:\s*([^;]+);/
@@ -425,7 +353,7 @@ test("a shadow is a depth token or a ring", () => {
 // Hairlines and space before boxes: the radii are the design's few, no wash
 // is a gradient (a hatch is drawn with a repeating one), and no box has a bar
 // down one side.
-describe("the fresh design's shapes", () => {
+describe("the shapes", () => {
   test("take their radius from the design's few", () => {
     const radii = [
       "0",
@@ -440,7 +368,7 @@ describe("the fresh design's shapes", () => {
       "50%",
     ];
     let seen = 0;
-    for (const rule of rules(fresh)) {
+    for (const rule of rules(sheet)) {
       const radius = /border-radius:\s*([^;]+);/.exec(rule.body)?.[1];
       if (radius === undefined) continue;
       seen += 1;
@@ -452,12 +380,15 @@ describe("the fresh design's shapes", () => {
   });
 
   test("have no gradient but a hatch", () => {
-    const plain = fresh.replace(/repeating-linear-gradient/g, "hatch");
+    const plain = sheet.replace(/repeating-linear-gradient/g, "hatch");
     expect(plain).not.toMatch(/gradient/);
   });
 
   test("have no bar down one side of a box", () => {
-    for (const rule of rules(fresh)) {
+    // A select's chevron is two borders of a small square, turned.
+    const chevrons = [".select-box::after", ".pick-box::after"];
+    for (const rule of rules(sheet)) {
+      if (rule.selectors.every((s) => chevrons.includes(s))) continue;
       const side = /border-(left|right)(-width)?:\s*(\d+(?:\.\d+)?)px/.exec(
         rule.body,
       );
@@ -465,48 +396,6 @@ describe("the fresh design's shapes", () => {
       expect(Number(side[3]), rule.selectors.join(", ")).toBeLessThanOrEqual(1);
     }
   });
-});
-
-// The review's small buttons are 32 px for a fine pointer; a finger gets 44.
-test("the review's small buttons are touch-sized on a touch screen", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const starts = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
-    (m) => m.index,
-  );
-  const coarse = starts
-    .map((at) => text.slice(at, text.indexOf("\n}", at)))
-    .join("\n");
-  expect(coarse).toMatch(/\.lopen-btn\s*\{[^}]*min-height:\s*44px;/);
-  expect(coarse).toMatch(
-    /\.lrow-under > a\s*\{[^}]*display:\s*block;[^}]*min-height:\s*44px;/,
-  );
-});
-
-// Below 860 px the Issues page's rows drop their words at the end and keep
-// to the window, as its reference does.
-test("on a phone the issues' rows drop their tail and wrap their track's words", () => {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const narrow = [...text.matchAll(/@media \(max-width: 860px\) \{/g)]
-    .map((m) => block(text.slice(m.index), /@media \(max-width: 860px\) \{/))
-    .join("\n");
-  expect(narrow).toMatch(
-    /\.il-grid3 > \.il-tail(,[^{]*)?\s*\{[^}]*display:\s*none;/,
-  );
-  expect(narrow).toMatch(/\.il-earlier\s*\{[^}]*white-space:\s*normal;/);
-  expect(narrow).toMatch(/\.il-keys\s*\{[^}]*display:\s*none;/);
-});
-
-// Inside an opened row the small buttons are 32 px, edged in the second line
-// colour, 13 px at 550, and lie flat.
-test("the opened row's small buttons follow the board", () => {
-  const [base] = rules(css).filter((r) => r.selectors.includes(".lopen-btn"));
-  expect(base).toBeDefined();
-  const body = base?.body ?? "";
-  expect(body).toMatch(/min-height:\s*32px;/);
-  expect(body).toMatch(/border:\s*1px solid var\(--line2\);/);
-  expect(body).toMatch(/font-size:\s*var\(--t-13\);/);
-  expect(body).toMatch(/font-weight:\s*550;/);
-  expect(body).not.toMatch(/box-shadow/);
 });
 
 test("no rule is left for a class the redesign deleted", () => {
@@ -559,7 +448,7 @@ test("no width is asked of a typeface that has none", () => {
   expect(css).not.toMatch(/font-stretch/);
 });
 
-test("no triangle is drawn with borders but the worse mark", () => {
+test("no triangle is drawn with borders", () => {
   for (const rule of rules(css)) {
     // Two opposite sides left transparent: an underline has only one.
     const clear = (side: string) =>
@@ -568,7 +457,7 @@ test("no triangle is drawn with borders but the worse mark", () => {
       );
     const triangle =
       (clear("top") && clear("bottom")) || (clear("left") && clear("right"));
-    if (triangle) expect(rule.selectors).toEqual([".mark.worse"]);
+    expect(triangle, rule.selectors.join(", ")).toBe(false);
   }
 });
 
@@ -577,13 +466,7 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     /\s+/g,
     " ",
   );
-  for (const selector of [
-    '.seg button[aria-pressed="true"]',
-    '.hp-h[aria-pressed="true"]',
-    '.hp-chip[aria-pressed="true"]',
-    '.lg-chip[aria-pressed="true"]',
-    '.lg-cols button[aria-pressed="true"]',
-  ]) {
+  for (const selector of ['.seg button[aria-pressed="true"]']) {
     const rule = new RegExp(
       `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
     ).exec(forced);
@@ -613,25 +496,15 @@ function forcedRules(): { selectors: string[]; body: string }[] {
   return found;
 }
 
-function forcedAdjust(selector: string): string | null {
-  let value: string | null = null;
-  for (const rule of forcedRules()) {
-    if (!rule.selectors.includes(selector)) continue;
-    const said = /forced-color-adjust: (\w+)/.exec(rule.body)?.[1];
-    if (said !== undefined) value = said;
-  }
-  return value;
-}
-
 test("marks drawn in colour alone keep it under a forced palette", () => {
-  for (const selector of [".pulse", ".tl-bar", ".hp-gap", ".hp-mnt"]) {
-    expect(forcedAdjust(selector), selector).toBe("none");
-  }
-  const plain = css.replace(/\s+/g, " ");
-  expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
-  // The fresh design's charts say it where they are drawn.
-  for (const selector of [".cellstrip > *", "svg.bars", ".bullet"]) {
-    const [rule] = rules(fresh).filter((r) => r.selectors.includes(selector));
+  // Each says it where it is drawn.
+  for (const selector of [
+    ".state > .mark",
+    ".cellstrip > *",
+    "svg.bars",
+    ".bullet",
+  ]) {
+    const [rule] = rules(sheet).filter((r) => r.selectors.includes(selector));
     expect(rule?.body, selector).toMatch(/forced-color-adjust:\s*none;/);
   }
 });
@@ -778,12 +651,12 @@ describe("the select", () => {
     expect(base).toBeDefined();
     const body = base?.body ?? "";
     expect(body).toMatch(/appearance:\s*none;/);
-    expect(body).toMatch(/border:\s*1px solid var\(--edge\);/);
-    expect(body).toMatch(/border-radius:\s*var\(--r-control\);/);
-    expect(body).toMatch(/background:\s*var\(--surface\);/);
-    expect(body).toMatch(/box-shadow:\s*var\(--sh-1\);/);
+    expect(body).toMatch(/border:\s*1px solid var\(--ink-3\);/);
+    expect(body).toMatch(/border-radius:\s*7px;/);
+    expect(body).toMatch(/background:\s*var\(--bg-raise\);/);
+    expect(body).toMatch(/box-shadow:\s*var\(--shadow-low\);/);
     // Room at the right for the chevron.
-    expect(body).toMatch(/padding:\s*0 (var\(--s7\)|3\dpx) 0 var\(--s3\);/);
+    expect(body).toMatch(/padding:\s*0 3\dpx 0 12px;/);
   });
 
   test("has the text field's focus ring and disabled look", () => {
@@ -830,8 +703,8 @@ describe("the select", () => {
     const supports = block(css, /@supports \(appearance: base-select\)\s*\{/);
     expect(supports).toMatch(/\.select,[^{]*\{[^}]*appearance:\s*base-select;/);
     expect(supports).toMatch(/::picker\(select\)/);
-    expect(supports).toMatch(/var\(--sh-pop\)/);
-    expect(supports).toMatch(/var\(--raised\)/);
+    expect(supports).toMatch(/var\(--shadow\)/);
+    expect(supports).toMatch(/var\(--bg-raise\)/);
     expect(supports).toMatch(/::picker-icon[^{]*\{[^}]*display:\s*none;/);
   });
 });
@@ -847,27 +720,6 @@ describe("the sentence's select", () => {
     expect(pick?.body).toMatch(/border:\s*0;/);
     // Room for the chevron after the value and none before it, as the board draws a pick.
     expect(pick?.body).toMatch(/padding:\s*0 16px 0 0;/);
-  });
-});
-
-describe("the logs", () => {
-  test("wrap a long line within its own column, never past it", () => {
-    const text = rulesFor(/^\.lg-txt$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(text).toMatch(/white-space:\s*pre-wrap;/);
-    expect(text).toMatch(/overflow-wrap:\s*anywhere;/);
-    const line = rulesFor(/^\.lg-ln$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(line).toMatch(/minmax\(0, 1fr\)/);
-  });
-
-  test("set Info's level in the second ink, since its grey is a mark's", () => {
-    const info = rulesFor(/^\.lg-lv\.lv-info$/)
-      .map((r) => r.body)
-      .join(" ");
-    expect(info).toMatch(/color:\s*var\(--ink2\);/);
   });
 });
 

@@ -10,7 +10,6 @@ import { expect, test } from "vitest";
 import { App } from "../app";
 import { dateOf } from "../format";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
-import { oldClassesIn } from "../old-classes";
 
 const DAY = 86_400_000;
 const END = new Date(2026, 10, 12, 8, 0).getTime();
@@ -72,7 +71,6 @@ test("digests list shows kinds as words", async () => {
   expect(within(table).getByText("Sent")).toHaveClass("state", "s-ok");
   expect(within(table).getByText("Not sent")).toHaveClass("state", "s-aside");
   expect(deletedClassesIn()).toEqual([]);
-  expect(oldClassesIn()).toEqual([]);
   expect(
     screen.getByRole("link", { name: "Today", current: "page" }),
   ).toBeInTheDocument();
@@ -140,7 +138,7 @@ test("says when no digest has been made", async () => {
     await screen.findByText("No digest has been made yet."),
   ).toBeInTheDocument();
   expect(screen.queryByRole("table")).toBeNull();
-  expect(oldClassesIn()).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("says that the digests are being read until they are", async () => {

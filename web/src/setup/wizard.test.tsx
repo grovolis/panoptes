@@ -8,8 +8,6 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import css from "../style.css?raw";
-import { OLD_FRAME, oldClassesIn } from "../old-classes";
 import {
   authState,
   deletedClassesIn,
@@ -930,10 +928,6 @@ test("Continue waits while a key is on its way to the hub", async () => {
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
 });
 
-test("a step's empty sentences sit on the column's edge", () => {
-  expect(css).toMatch(/\n\.wiz-body \.empty \{\s*padding-inline: 0;\s*\}/);
-});
-
 test("none and continue runs both jobs without a model", async () => {
   const fetched = await reachModel({
     "GET /api/settings/model": {
@@ -1483,9 +1477,6 @@ function expectRuledStep(name: string) {
   ).toEqual(["DIV", "DIV", "FOOTER"].slice(0, step?.children.length));
   expect(step?.firstElementChild).toHaveClass("wiz-head");
   expect(deletedClassesIn(), name).toEqual([]);
-  // The settings' own pieces inside a step keep their classes until their
-  // step rebuilds them; what lays the wizard out is all new.
-  expect(oldClassesIn(document, OLD_FRAME), name).toEqual([]);
 }
 
 test("the steps stand in a column of their own beside the step, as the app's pages do", async () => {
@@ -1602,7 +1593,7 @@ test("the account step opens like sign-in: the brand head, one panel and no side
   );
   expect(card).toHaveClass("gate-panel");
   expect(card).toContainElement(heading);
-  expect(oldClassesIn()).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
   expect(
     within(card as HTMLElement).getByText(
       "Step 1 of 8. This is the only account, and the hub's settings are reached through it.",

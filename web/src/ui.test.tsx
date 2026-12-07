@@ -336,7 +336,7 @@ test("the segmented choice is a 44 px target on a touch screen and keeps its sta
     /@media \(pointer: coarse\) \{[^@]*\.seg button \{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\],[^{]*\{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
+    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
   expect(css).toMatch(
     /\.seg button\[aria-pressed="true"\] \{ background: var\(--bg-raise\);/,

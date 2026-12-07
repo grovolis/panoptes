@@ -3,8 +3,14 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { OLD_FRAME, oldClassesIn } from "../old-classes";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  deletedClassesIn,
+  fill,
+  healthy,
+  press,
+  stubApi,
+} from "../test-helpers";
 import { away } from "./connect";
 
 const CLIENT_ID = "https://claude.ai/oauth/claude-code-client-metadata";
@@ -70,7 +76,7 @@ test("the client's name is shown as its own words, beside its id, kind and callb
   // Each is one long word, set in the mono face and let wrap.
   expect(screen.getByText(CLIENT_ID)).toHaveClass("gate-word");
   expect(screen.getByText(CALLBACK)).toHaveClass("gate-word");
-  expect(oldClassesIn(document, OLD_FRAME)).toEqual([]);
+  expect(deletedClassesIn()).toEqual([]);
   expect(screen.getByText(/published details/)).toBeInTheDocument();
   // Only the page's own reads: no sidebar, no dashboard.
   expect(api.to("GET /api/attention")).toHaveLength(0);

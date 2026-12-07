@@ -3,7 +3,6 @@ import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { oldClassesIn } from "../old-classes";
 import {
   authState,
   deletedClassesIn,
@@ -159,7 +158,6 @@ test("the form is a panel in a centred column with one filled, full-width button
     "block",
   );
   expect(deletedClassesIn()).toEqual([]);
-  expect(oldClassesIn()).toEqual([]);
 });
 
 test("the page has no sidebar or navigation", async () => {
