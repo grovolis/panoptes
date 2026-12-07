@@ -1858,10 +1858,166 @@ test("an open pane reads its own parts again with the page", async () => {
   expect(pane().querySelectorAll(".hs-routines li")).toHaveLength(2);
 });
 
-test("the page keeps to the window: a phone's matrix is a name and a state, and the pane's lists wrap", () => {
+function phone() {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 820px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+}
+
+// What a phone's row says under its name, in the order it is read.
+function under(name: string): string | undefined {
+  return row(name).querySelector(".hs-line")?.textContent ?? undefined;
+}
+
+test("on a phone a row is its name, a real state under it and its strip, read once and in order", async () => {
+  phone();
+  await openAt("/hosts");
+  await settled();
+  // The columns a phone leaves out go with their headings, and the two left
+  // are still named for a screen reader.
+  expect(
+    within(matrix())
+      .getAllByRole("columnheader")
+      .map((c) => c.textContent),
+  ).toEqual([
+    "Host and service",
+    expect.stringMatching(/^Trouble over the last 24 hours/),
+  ]);
+  expect(matrix().querySelector("thead")).toHaveClass("hs-srhead");
+  for (const tr of matrix().querySelectorAll("tbody tr")) {
+    const spans = [...tr.children].reduce(
+      (n, cell) => n + ((cell as HTMLTableCellElement).colSpan || 1),
+      0,
+    );
+    expect(spans).toBe(2);
+  }
+  expect(matrix().querySelector(".hs-num, .hs-more, .hs-sort")).toBeNull();
+
+  // The state sits under the name, in the same cell, and the strip after it.
+  const postgres = row("postgres");
+  const [first, last] = [...postgres.querySelectorAll("td")];
+  expect(first?.querySelector(".hs-name")).toHaveTextContent("postgres");
+  expect(within(first as HTMLElement).getByText("Needs you")).toHaveClass(
+    "state",
+    "s-needs",
+  );
+  expect(last).toHaveClass("hs-strip");
+  expect(strip(postgres)).toHaveAccessibleName(
+    "postgres: Trouble in 3 of the last 24 hours, needs you.",
+  );
+  // The count of open issues keeps its place and its link.
+  const issues = within(postgres).getByRole("link", {
+    name: "12 open issues of postgres",
+  });
+  expect(issues).toHaveAttribute("href", "/issues?stream=1");
+  expect(issues).toHaveTextContent("12 open");
+  expect(under("postgres")).toBe("Needs you12 open");
+  expect(under("db-1")).toBe("Needs you13 open");
+  expect(under("web-1")).toBe("Quiet, 3 can wait");
+  expect(under("wal-archiver")).toBe("Silent for 6 days1 open");
+  expect(under("exporter")).toBe("New since Monday");
+  expect(under("runner")).toBe("Updated today");
+  // A service that only logs says nothing, and keeps its strip.
+  expect(under("worker")).toBeUndefined();
+  expect(row("worker")).not.toHaveTextContent("Logging");
+  expect(strip(row("worker"))).toBeInTheDocument();
+  // Lines an hour are left to a wider window and the pane.
+  expect(postgres).not.toHaveTextContent("1,480");
+});
+
+test("on a phone the strips are pictures, a row its one target, with the marks and words of each cell", async () => {
+  phone();
+  await openAt("/hosts");
+  await settled();
+  const cells = strip(row("postgres"));
+  // A cell a few pixels wide is no target for a finger: the row opens the
+  // pane, which has the period at length.
+  expect(cells).toHaveAttribute("role", "img");
+  expect(cells.querySelector("a")).toBeNull();
+  const last = [...cells.children].at(-1);
+  expect(last).toHaveClass("a3");
+  expect(last).toHaveAttribute("data-tip");
+  // An outage and a maintenance window still mark the host's strip.
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  await vi.waitFor(() => {
+    expect(strip(row("web-1")).querySelector(".down")).not.toBeNull();
+  });
+  expect(strip(row("web-1")).querySelector(".maint")).not.toBeNull();
+});
+
+test("on a phone the networks, the folds and the week's gone still work, and a row still opens", async () => {
+  phone();
+  await openAt("/hosts");
+  await settled();
+  const network =
+    matrix().querySelector<HTMLTableCellElement>(".hs-network th");
+  expect(network).toHaveTextContent("Office");
+  expect(network?.colSpan).toBe(2);
+  const went = screen.getByRole("button", { name: "1 gone this week" });
+  expect(went.closest("td")?.colSpan).toBe(2);
+  fireEvent.click(went);
+  const gone = row("pgadmin");
+  expect(under("pgadmin")).toBe("Gone since Tuesday1 open");
+  expect(gone.querySelector(".cellstrip")).toBeNull();
+  expect(gone.querySelectorAll("td")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "The services of db-1" }));
+  expect(names()).not.toContain("postgres");
+  fireEvent.click(screen.getByRole("button", { name: "The services of db-1" }));
+  fireEvent.click(row("exporter"));
+  await vi.waitFor(() => {
+    expect(window.location.pathname).toBe("/hosts/1/services/2");
+  });
+});
+
+test("on a phone the services are sorted from a list, since the headings that sort them are gone", async () => {
+  phone();
+  await openAt("/hosts");
+  await settled();
+  const own = () => names().slice(1, names().indexOf("web-1"));
+  const sort = screen.getByRole("combobox", { name: "Sort the services" });
+  expect(sort).toHaveValue("look");
+  expect(
+    [...sort.querySelectorAll("option")].map((o) => o.textContent),
+  ).toEqual([
+    "What needs you first",
+    "Name, A to Z",
+    "Name, Z to A",
+    "Most open issues",
+    "Most lines an hour",
+  ]);
+  fireEvent.change(sort, { target: { value: "name" } });
+  expect(own()).toEqual(["exporter", "postgres", "runner", "wal-archiver"]);
+  fireEvent.change(sort, { target: { value: "name-down" } });
+  expect(own()[0]).toBe("wal-archiver");
+  fireEvent.change(sort, { target: { value: "issues" } });
+  expect(own().slice(0, 2)).toEqual(["postgres", "wal-archiver"]);
+  fireEvent.change(sort, { target: { value: "rate" } });
+  expect(own().slice(0, 2)).toEqual(["postgres", "exporter"]);
+});
+
+test("in a wider window the services are sorted by their headings, with no list for it", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(
+    screen.queryByRole("combobox", { name: "Sort the services" }),
+  ).toBeNull();
+  expect(matrix().querySelector("thead")).not.toHaveClass("hs-srhead");
+});
+
+test("the page keeps to the window: a phone's row keeps a strip of 120 px, and the pane's lists wrap", () => {
   const plain = css.replace(/\s+/g, " ");
-  const phone = /@media \(max-width: 820px\) \{ \.hs-head \{[^@]*/.exec(plain);
-  expect(phone?.[0]).toMatch(/\.hs-wide, \.hs-more \{ display: none; \}/);
+  // The strip's column, with the cell's padding either side of it.
+  expect(plain).toMatch(/\.hs-matrix\.hs-phone \.hs-strip \{ width: 136px; \}/);
+  // A phone's headings are there for a screen reader alone.
+  expect(plain).toMatch(
+    /\.hs-matrix \.hs-srhead th \{ height: 0; padding: 0; border: 0; \}/,
+  );
   // The columns are of fixed widths, so a long name ends in an ellipsis.
   expect(plain).toMatch(/\.hs-matrix \{[^}]*table-layout: fixed;/);
   // With nothing chosen the list is a plain page's column, centred.
@@ -1874,5 +2030,8 @@ test("the page keeps to the window: a phone's matrix is a name and a state, and 
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(
     /@media \(pointer: coarse\) \{ \.hs-sort, \.hs-wentfold, \.hs-routine \{ min-height: 44px; \}/,
+  );
+  expect(plain).toMatch(
+    /\.hs-open \{ display: inline-block; padding: 12px 0; margin: -12px 0; \}/,
   );
 });

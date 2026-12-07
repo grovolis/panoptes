@@ -4,6 +4,7 @@ import { count, midnight, plural } from "../format";
 import { modalOpen, typing, useKeysSetting } from "../issues/keys";
 import { byNetwork } from "../networks";
 import { useBeside } from "../beside";
+import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Link, navigate, useQuery } from "../router";
 import { Button, ErrorAlert, Held, Seg, State, useTitle } from "../ui";
@@ -32,7 +33,7 @@ import {
 } from "./cells";
 import { knownNetworks } from "./frame";
 import type { HostContext } from "./host-pane";
-import { type Drawn, type HostRow, Matrix } from "./matrix";
+import { type Drawn, type HostRow, Matrix, SortBy } from "./matrix";
 import {
   type Counts,
   firstRead,
@@ -69,6 +70,8 @@ import type {
 import { watchedName, watchLead, watchList } from "./watch";
 
 const H = 3_600_000;
+// The window below which the matrix is a phone's list, as in the stylesheet.
+const PHONE = "(max-width: 820px)";
 // The hub's furthest reach for the trouble read, and for a host's hours.
 const MOST_TROUBLE_HOURS = 721;
 const MOST_VOLUME_HOURS = 169;
@@ -476,6 +479,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const [adding, setAdding] = useState(false);
   const [only, setOnly] = useState<"all" | "look">("all");
   const [sort, setSort] = useState<Sort>({ key: "look", dir: 1 });
+  const phone = useMedia(PHONE);
   // The hosts whose fold the owner has changed from how it starts.
   const [turned, setTurned] = useState<ReadonlySet<number>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
@@ -994,6 +998,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
                   onChange={setOnly}
                 />
               )}
+              {services > 0 && phone && <SortBy sort={sort} onSort={setSort} />}
               {!volumeKept && (
                 <p class="hs-note">
                   Lines are kept by the hour for 7 days, so 30 days show trouble
@@ -1026,6 +1031,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               </p>
             )}
             <Matrix
+              narrow={phone}
               groups={rows}
               named={named}
               axis={axisOf(period, spans)}

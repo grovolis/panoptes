@@ -1,15 +1,20 @@
-import { Fragment, type TargetedMouseEvent } from "preact";
+import {
+  type ComponentChildren,
+  Fragment,
+  type TargetedMouseEvent,
+} from "preact";
 import { useState } from "preact/hooks";
 
 import { Strip, type StripCell } from "../charts";
 import { count, plural } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { Link } from "../router";
-import { State } from "../ui";
+import { Select, State } from "../ui";
 import type { AxisLabel } from "./cells";
 import { kindLine } from "./frame";
 import {
   type HostState,
+  saysNothing,
   type Service,
   serviceShown,
   type Sort,
@@ -36,6 +41,9 @@ export type Drawn = { cells: StripCell[]; label: string };
 type Chosen = { host: number; stream: number | null } | null;
 
 type Shared = {
+  // A phone's window: a row is its name, what it says under that, and its
+  // strip.
+  narrow: boolean;
   chosen: Chosen;
   needs: ReadonlySet<number>;
   // What is drawn in a row's strip; null while it cannot be.
@@ -94,15 +102,70 @@ function rowClick(href: string, onChoose: (href: string) => void) {
   };
 }
 
-function Issues(props: { n: number; href: string; of: string }) {
+// Under its column's heading the figure alone; on a phone, where the heading
+// is out of sight, the figure says what it counts.
+function Issues(props: {
+  n: number;
+  href: string;
+  of: string;
+  narrow: boolean;
+}) {
   if (props.n <= 0) return null;
   return (
     <Link
+      class={props.narrow ? "hs-open" : undefined}
       href={props.href}
       aria-label={`${plural(props.n, "open issue")} ${props.of}`}
     >
-      {count(props.n)}
+      {props.narrow ? `${count(props.n)} open` : count(props.n)}
     </Link>
+  );
+}
+
+// A cell a few pixels wide is no target for a finger, so on a phone the strip
+// is a picture and its row the one target, opening the pane where the period
+// is drawn at length.
+function still(cells: StripCell[]): StripCell[] {
+  return cells.map((cell) => {
+    const { href, ...rest } = cell;
+    return href === undefined ? cell : rest;
+  });
+}
+
+// A phone's row: the name, under it what the row says in the same cell, and
+// the strip, so that a screen reader reads a row once and in order.
+function NarrowRow(props: {
+  look: string;
+  href: string;
+  onChoose: (href: string) => void;
+  first: ComponentChildren;
+  said: ComponentChildren;
+  strip: ComponentChildren;
+}) {
+  return (
+    <tr
+      class={props.look}
+      data-row={props.href}
+      onClick={rowClick(props.href, props.onChoose)}
+    >
+      <td>
+        <div class="hs-first">{props.first}</div>
+        {props.said}
+      </td>
+      <td class="hs-strip">{props.strip}</td>
+    </tr>
+  );
+}
+
+// What a phone's row says under its name: a state worth reading and the
+// count of open issues, or nothing when there is neither.
+function Said(props: { state: ComponentChildren; issues: ComponentChildren }) {
+  if (props.state === null && props.issues === null) return null;
+  return (
+    <div class="hs-line">
+      {props.state}
+      {props.issues}
+    </div>
   );
 }
 
@@ -120,6 +183,48 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
   );
   const drawn = props.draw(host.source, stream);
   const what = stream.version ?? stream.image;
+  const issues =
+    stream.open_issues > 0 ? (
+      <Issues
+        n={stream.open_issues}
+        href={props.issuesHref(host.source.id, stream.id)}
+        of={`of ${stream.name}`}
+        narrow={props.narrow}
+      />
+    ) : null;
+  if (props.narrow) {
+    return (
+      <NarrowRow
+        look={chosen ? "hs-svc hs-sel" : "hs-svc"}
+        href={href}
+        onChoose={props.onChoose}
+        first={
+          <RowLink href={href} current={chosen} onChoose={props.onChoose}>
+            {stream.name}
+          </RowLink>
+        }
+        said={
+          <Said
+            state={
+              shown.kind === null ? (
+                saysNothing(shown, stream.state) ? null : (
+                  <span class="hs-tag">{shown.word}</span>
+                )
+              ) : (
+                <State kind={shown.kind}>{shown.word}</State>
+              )
+            }
+            issues={issues}
+          />
+        }
+        strip={
+          drawn !== null && (
+            <Strip thin cells={still(drawn.cells)} label={drawn.label} />
+          )
+        }
+      />
+    );
+  }
   return (
     <tr
       class={chosen ? "hs-svc hs-sel" : "hs-svc"}
@@ -148,13 +253,7 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
       <td class="hs-num hs-wide">
         {host.state.kind === "serious" ? "" : count(stream.events_per_hour)}
       </td>
-      <td class="hs-num hs-wide">
-        <Issues
-          n={stream.open_issues}
-          href={props.issuesHref(host.source.id, stream.id)}
-          of={`of ${stream.name}`}
-        />
-      </td>
+      <td class="hs-num hs-wide">{issues}</td>
       <td class="hs-strip hs-wide">
         {drawn !== null && (
           <Strip thin oneStop cells={drawn.cells} label={drawn.label} />
@@ -174,6 +273,32 @@ function GoneRow(props: Shared & { host: HostRow; service: Service }) {
   const chosen =
     props.chosen?.host === host.source.id && props.chosen.stream === stream.id;
   const what = stream.version ?? stream.image;
+  const issues =
+    stream.open_issues > 0 ? (
+      <Issues
+        n={stream.open_issues}
+        href={props.issuesHref(host.source.id, stream.id)}
+        of={`of ${stream.name}`}
+        narrow={props.narrow}
+      />
+    ) : null;
+  const state = <State kind="aside">{service.state.word}</State>;
+  if (props.narrow) {
+    return (
+      <NarrowRow
+        look={chosen ? "hs-svc hs-gone hs-sel" : "hs-svc hs-gone"}
+        href={href}
+        onChoose={props.onChoose}
+        first={
+          <RowLink href={href} current={chosen} onChoose={props.onChoose}>
+            {stream.name}
+          </RowLink>
+        }
+        said={<Said state={state} issues={issues} />}
+        strip={null}
+      />
+    );
+  }
   return (
     <tr
       class={chosen ? "hs-svc hs-gone hs-sel" : "hs-svc hs-gone"}
@@ -192,17 +317,9 @@ function GoneRow(props: Shared & { host: HostRow; service: Service }) {
           )}
         </div>
       </td>
-      <td>
-        <State kind="aside">{service.state.word}</State>
-      </td>
+      <td>{state}</td>
       <td class="hs-num hs-wide" />
-      <td class="hs-num hs-wide">
-        <Issues
-          n={stream.open_issues}
-          href={props.issuesHref(host.source.id, stream.id)}
-          of={`of ${stream.name}`}
-        />
-      </td>
+      <td class="hs-num hs-wide">{issues}</td>
       <td class="hs-strip hs-wide" />
     </tr>
   );
@@ -236,8 +353,8 @@ function Went(props: Shared & { host: HostRow }) {
             {`${count(host.went.length)} gone this week`}
           </button>
         </td>
-        {/* Over the columns a phone leaves out, as in a network's row. */}
-        <td colSpan={3} class="hs-wide" />
+        {/* Over the columns a phone has not, as in a network's row. */}
+        {!props.narrow && <td colSpan={3} class="hs-wide" />}
       </tr>
       {open &&
         host.went.map((service) => (
@@ -259,63 +376,91 @@ function HostRows(props: Shared & { host: HostRow }) {
   const chosen =
     props.chosen?.host === source.id && props.chosen.stream === null;
   const drawn = props.draw(source, null);
+  const fold =
+    host.total > 0 || host.went.length > 0 ? (
+      <button
+        type="button"
+        class="hs-fold"
+        aria-expanded={host.folded ? "false" : "true"}
+        aria-label={`The services of ${source.name}`}
+        onClick={() => {
+          props.onFold(source.id);
+        }}
+      >
+        <ChevronRightIcon />
+      </button>
+    ) : (
+      <span class="hs-fold" />
+    );
+  const name = (
+    <RowLink href={href} current={chosen} onChoose={props.onChoose}>
+      {source.name}
+    </RowLink>
+  );
+  const state = <State kind={host.state.kind}>{host.state.word}</State>;
+  const n = view?.open_issues ?? 0;
+  const issues =
+    n > 0 ? (
+      <Issues
+        n={n}
+        href={props.issuesHref(source.id)}
+        of={`on ${source.name}`}
+        narrow={props.narrow}
+      />
+    ) : null;
   return (
     <>
-      <tr
-        class={chosen ? "hs-host hs-sel" : "hs-host"}
-        data-row={href}
-        onClick={rowClick(href, props.onChoose)}
-      >
-        <td>
-          <div class="hs-first">
-            {host.total > 0 || host.went.length > 0 ? (
-              <button
-                type="button"
-                class="hs-fold"
-                aria-expanded={host.folded ? "false" : "true"}
-                aria-label={`The services of ${source.name}`}
-                onClick={() => {
-                  props.onFold(source.id);
-                }}
-              >
-                <ChevronRightIcon />
-              </button>
-            ) : (
-              <span class="hs-fold" />
-            )}
-            <RowLink href={href} current={chosen} onChoose={props.onChoose}>
-              {source.name}
-            </RowLink>
-            <span class="hs-more">
-              <span class="hs-kind">
-                {view === undefined
-                  ? kindLine(source.kind)
-                  : `${kindLine(source.kind)}, ${plural(host.total, "service")}`}
+      {props.narrow ? (
+        <NarrowRow
+          look={chosen ? "hs-host hs-sel" : "hs-host"}
+          href={href}
+          onChoose={props.onChoose}
+          first={
+            <>
+              {fold}
+              {name}
+            </>
+          }
+          said={<Said state={state} issues={issues} />}
+          strip={
+            drawn !== null && (
+              <Strip cells={still(drawn.cells)} label={drawn.label} />
+            )
+          }
+        />
+      ) : (
+        <tr
+          class={chosen ? "hs-host hs-sel" : "hs-host"}
+          data-row={href}
+          onClick={rowClick(href, props.onChoose)}
+        >
+          <td>
+            <div class="hs-first">
+              {fold}
+              {name}
+              <span class="hs-more">
+                <span class="hs-kind">
+                  {view === undefined
+                    ? kindLine(source.kind)
+                    : `${kindLine(source.kind)}, ${plural(host.total, "service")}`}
+                </span>
               </span>
-            </span>
-          </div>
-        </td>
-        <td>
-          <State kind={host.state.kind}>{host.state.word}</State>
-        </td>
-        <td class="hs-num hs-wide">
-          {view === undefined
-            ? ""
-            : count(host.state.kind === "serious" ? 0 : view.events_per_hour)}
-        </td>
-        <td class="hs-num hs-wide">
-          <Issues
-            n={view?.open_issues ?? 0}
-            href={props.issuesHref(source.id)}
-            of={`on ${source.name}`}
-          />
-        </td>
-        <td class="hs-strip hs-wide">
-          {drawn !== null && (
-            <Strip oneStop cells={drawn.cells} label={drawn.label} />
-          )}
-        </td>
-      </tr>
+            </div>
+          </td>
+          <td>{state}</td>
+          <td class="hs-num hs-wide">
+            {view === undefined
+              ? ""
+              : count(host.state.kind === "serious" ? 0 : view.events_per_hour)}
+          </td>
+          <td class="hs-num hs-wide">{issues}</td>
+          <td class="hs-strip hs-wide">
+            {drawn !== null && (
+              <Strip oneStop cells={drawn.cells} label={drawn.label} />
+            )}
+          </td>
+        </tr>
+      )}
       {!host.folded &&
         host.services.map((service) => (
           <ServiceRow
@@ -354,6 +499,24 @@ export function Matrix(
   },
 ) {
   const { sort } = props;
+  if (props.narrow) {
+    return (
+      <table class="hs-matrix hs-phone">
+        {/* Named for a screen reader; to the eye a phone's row says itself. */}
+        <thead class="hs-srhead">
+          <tr>
+            <th scope="col">
+              <span class="sr">Host and service</span>
+            </th>
+            <th scope="col" class="hs-strip">
+              <span class="sr">{props.shows}</span>
+            </th>
+          </tr>
+        </thead>
+        <Body {...props} />
+      </table>
+    );
+  }
   return (
     <table class="hs-matrix">
       <thead>
@@ -399,25 +562,75 @@ export function Matrix(
           </th>
         </tr>
       </thead>
-      <tbody>
-        {props.groups.map((group) => (
-          <Fragment key={group.network ?? ""}>
-            {props.named && (
-              <tr class="hs-network">
-                <th colSpan={2} scope="rowgroup">
-                  {group.network ?? "No network"}
-                </th>
-                {/* Over the columns a phone leaves out, so that the row never
-                    spans more columns than are shown. */}
-                <td colSpan={3} class="hs-wide" />
-              </tr>
-            )}
-            {group.hosts.map((host) => (
-              <HostRows {...props} key={host.source.id} host={host} />
-            ))}
-          </Fragment>
-        ))}
-      </tbody>
+      <Body {...props} />
     </table>
+  );
+}
+
+function Body(
+  props: Shared & {
+    groups: { network: string | null; hosts: HostRow[] }[];
+    named: boolean;
+  },
+) {
+  return (
+    <tbody>
+      {props.groups.map((group) => (
+        <Fragment key={group.network ?? ""}>
+          {props.named && (
+            <tr class="hs-network">
+              <th colSpan={2} scope="rowgroup">
+                {group.network ?? "No network"}
+              </th>
+              {/* Over the columns a phone has not, so that the row never
+                  spans more columns than the table has. */}
+              {!props.narrow && <td colSpan={3} class="hs-wide" />}
+            </tr>
+          )}
+          {group.hosts.map((host) => (
+            <HostRows {...props} key={host.source.id} host={host} />
+          ))}
+        </Fragment>
+      ))}
+    </tbody>
+  );
+}
+
+// The orders a phone offers, where the headings that sort are out of sight:
+// each column's own first way, and names both ways.
+const ORDERS: [string, string, Sort][] = [
+  ["look", "What needs you first", { key: "look", dir: 1 }],
+  ["name", "Name, A to Z", { key: "name", dir: 1 }],
+  ["name-down", "Name, Z to A", { key: "name", dir: -1 }],
+  ["issues", "Most open issues", { key: "issues", dir: -1 }],
+  ["rate", "Most lines an hour", { key: "rate", dir: -1 }],
+];
+
+// An order chosen in a wider window that the list lacks shows as the nearest
+// it has, never as one it is not.
+function orderOf(sort: Sort): string {
+  const same = ORDERS.find(
+    ([, , o]) => o.key === sort.key && o.dir === sort.dir,
+  );
+  const near = ORDERS.find(([, , o]) => o.key === sort.key);
+  return (same ?? near ?? ORDERS[0])?.[0] ?? "look";
+}
+
+export function SortBy(props: { sort: Sort; onSort: (sort: Sort) => void }) {
+  return (
+    <Select
+      aria-label="Sort the services"
+      value={orderOf(props.sort)}
+      onChange={(event) => {
+        const chosen = ORDERS.find(([v]) => v === event.currentTarget.value);
+        if (chosen !== undefined) props.onSort(chosen[2]);
+      }}
+    >
+      {ORDERS.map(([value, words]) => (
+        <option key={value} value={value}>
+          {words}
+        </option>
+      ))}
+    </Select>
   );
 }

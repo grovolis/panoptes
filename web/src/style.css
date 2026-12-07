@@ -4871,8 +4871,43 @@ button.iss-chip[aria-disabled="true"] {
   margin: 0 auto;
 }
 
-/* A phone: the matrix keeps a row's name and its state, and the strips are
-   in the pane a row opens. */
+/* A phone: the matrix is a name with what it says under it, and the strip
+   at the right; the headings, there for a screen reader, keep the columns'
+   widths and take no room. */
+.hs-matrix .hs-srhead th {
+  height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hs-matrix.hs-phone .hs-strip {
+  width: 136px;
+}
+
+/* Under the name and set in to it: past the fold on a host's row, as far as
+   the name on a service's. */
+.hs-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding-left: 28px;
+  line-height: 20px;
+}
+
+.hs-open {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.hs-matrix.hs-phone tr:has(.hs-line) > td:first-child .hs-first {
+  margin-bottom: 2px;
+}
+
 @media (max-width: 820px) {
   .hs-head {
     flex-direction: column;
@@ -4885,12 +4920,7 @@ button.iss-chip[aria-disabled="true"] {
     max-width: none;
   }
 
-  .hs-wide,
-  .hs-more {
-    display: none;
-  }
-
-  .hs-svc .hs-first {
+  .hs-svc :is(.hs-first, .hs-line) {
     padding-left: 20px;
   }
 
@@ -4924,6 +4954,14 @@ button.iss-chip[aria-disabled="true"] {
     width: 44px;
     height: 44px;
     margin: 0 -13px;
+  }
+
+  /* Under a name that is itself a 44 px target, the count reaches as far
+     without making the row taller. */
+  .hs-open {
+    display: inline-block;
+    padding: 12px 0;
+    margin: -12px 0;
   }
 
   .hs-num a,
