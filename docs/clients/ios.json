@@ -6,5 +6,5 @@
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none",
-  "scope": "read logs act"
+  "scope": "read logs act owner"
 }

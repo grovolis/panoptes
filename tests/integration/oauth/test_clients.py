@@ -196,7 +196,7 @@ def test_the_ios_apps_published_document_is_the_one_the_hub_knows() -> None:
     assert document["token_endpoint_auth_method"] == "none"  # noqa: S105  (a method's name)
     assert document["grant_types"] == ["authorization_code", "refresh_token"]
     assert document["response_types"] == ["code"]
-    assert document["scope"] == "read logs act"
+    assert document["scope"] == "read logs act owner"
 
 
 @pytest.mark.parametrize(

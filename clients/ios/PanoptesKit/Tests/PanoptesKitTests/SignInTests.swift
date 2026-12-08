@@ -71,7 +71,7 @@ struct SignInAttemptTests {
             "response_type": "code",
             "client_id": "https://grovolis.github.io/panoptes/clients/ios.json",
             "redirect_uri": "io.github.grovolis.panoptes:/oauth",
-            "scope": "read logs act",
+            "scope": "read logs act owner",
             "state": "the-state",
             // As Python's hashlib computes it for the same verifier.
             "code_challenge": "3G0KDLcKf3Jh-QJ31nMtIbGMli70p3dz9vFlUmcYzlg",

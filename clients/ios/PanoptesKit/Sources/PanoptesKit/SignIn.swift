@@ -11,7 +11,7 @@ public enum OAuth {
     public static let callbackScheme = "io.github.grovolis.panoptes"
     public static let redirectURI = "io.github.grovolis.panoptes:/oauth"
     /// Every scope, so that the owner decides on the consent page; logs and act start unticked.
-    public static let scopes = "read logs act"
+    public static let scopes = "read logs act owner"
 }
 
 /// Where the hub signs the app in, once its documents have been checked against its address.
