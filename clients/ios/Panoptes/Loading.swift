@@ -8,6 +8,16 @@ enum Loaded<Value> {
     case failed(String)
 }
 
+/// Reads the screen's data again, as after the owner acts on it.
+struct ReloadAction: Sendable {
+    let run: @Sendable @MainActor () async -> Void
+    @MainActor func callAsFunction() async { await run() }
+}
+
+extension EnvironmentValues {
+    @Entry var reload = ReloadAction { }
+}
+
 /// Reads the hub when the screen appears and when it is pulled down, and signs the app out when
 /// the hub has ended the grant.
 struct LoadingView<Value: Sendable, Content: View>: View {
@@ -23,6 +33,7 @@ struct LoadingView<Value: Sendable, Content: View>: View {
                 ProgressView()
             case .ready(let value):
                 content(value)
+                    .environment(\.reload, ReloadAction { await load() })
             case .failed(let sentence):
                 ContentUnavailableView {
                     Label("Could not read the hub", systemImage: "exclamationmark.triangle")
