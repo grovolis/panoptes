@@ -56,6 +56,7 @@ ASKED: dict[str, tuple[str, dict[str, Any]]] = {
     "suggestions": _tool("tuning", part="suggestions"),
     "quiet_hours": _tool("tuning", part="quiet_hours"),
     "places": _tool("tuning", part="places"),
+    "routines": _tool("routines", host=1),
     "issue_acted": _tool("act_on_issue", id=1, action="mute", minutes=60),
     "refused_invalid": _tool("act_on_issue", id=1, action="mute"),
     "tuned": _tool("suggestion", action="dismiss", id=16, revision=0),

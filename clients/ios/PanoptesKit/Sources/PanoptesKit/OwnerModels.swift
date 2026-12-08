@@ -248,3 +248,45 @@ public struct PlaceStream: Decodable, Sendable, Identifiable, Hashable {
 public struct PlaceName: Decodable, Sendable, Hashable {
     public let name: String
 }
+
+public enum RunState: String, Codable, Sendable { case ok, late, missed, unknown, running }
+public enum MissIs: String, Codable, Sendable { case digest, alert }
+
+/// A host's routines: the jobs it logs on a schedule, each with how it has run lately.
+public struct Routines: Decodable, Sendable {
+    public let hostId: Int
+    public let routines: [RoutineLine]
+    public let omitted: Int?
+}
+
+public struct RoutineLine: Decodable, Sendable, Identifiable {
+    public let id: Int
+    public let streamId: Int
+    public let periodMinutes: Int
+    /// Monday is bit 0.
+    public let weekdays: Int
+    public let phaseMinute: Int
+    public let toleranceMinutes: Int
+    public let frame: String
+    public let usualMinutes: Int
+    public let longMinutes: Int
+    public let onMiss: MissIs
+    public let lastRun: RoutineRun?
+    /// The newest last.
+    public let runs: [RoutineRun]
+    public let issueId: Int?
+    public let needsYou: Bool?
+    public let untrusted: RoutineText
+}
+
+public struct RoutineRun: Decodable, Sendable {
+    public let slotMs: Int
+    public let startMs: Int?
+    public let endMs: Int?
+    public let state: RunState
+}
+
+public struct RoutineText: Decodable, Sendable {
+    public let name: String
+    public let stream: String
+}

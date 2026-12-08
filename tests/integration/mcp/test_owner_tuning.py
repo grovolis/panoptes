@@ -97,7 +97,16 @@ async def count(engine: AsyncEngine, table: sa.Table) -> int:
         return int(await conn.scalar(sa.select(sa.func.count()).select_from(table)) or 0)
 
 
-TOOLS = ("ignore_rule", "fact", "suggestion", "quiet_hours", "pin_stream", "routine", "tuning")
+TOOLS = (
+    "ignore_rule",
+    "fact",
+    "suggestion",
+    "quiet_hours",
+    "pin_stream",
+    "routine",
+    "tuning",
+    "routines",
+)
 
 
 async def test_only_an_owner_grant_is_shown_them(
@@ -308,3 +317,29 @@ async def test_the_places_a_rule_or_a_fact_can_be_for(
     assert host["id"] == nas and host["untrusted"] == {"name": "nas"}
     # A stream that has gone is no place for a new rule.
     assert host["streams"] == [{"id": app, "untrusted": {"name": "app"}}]
+
+
+async def test_a_hosts_routines_with_their_last_run_and_recent_runs(
+    mcp_app: FastAPI, engine: AsyncEngine, seed: Seed, owner: str
+) -> None:
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "backup")
+    made = await routine(seed, source, stream, "Nightly backup")
+    await seed.insert(
+        schema.routine_runs,
+        routine_id=made,
+        slot_ms=seed.now_ms - DAY,
+        start_ms=seed.now_ms - DAY + 60_000,
+        end_ms=seed.now_ms - DAY + 300_000,
+        state="ok",
+    )
+    listed = await done(mcp_app, owner, "routines", host=source)
+    assert listed["host_id"] == source
+    (line,) = listed["routines"]
+    assert line["id"] == made and line["stream_id"] == stream
+    assert (line["period_minutes"], line["weekdays"], line["on_miss"]) == (1440, 127, "digest")
+    assert line["last_run"]["state"] == "ok"
+    assert [run["state"] for run in line["runs"]] == ["ok"]
+    assert line["untrusted"] == {"name": "Nightly backup", "stream": "backup"}
+    missing = await refused(mcp_app, owner, "routines", host=999)
+    assert missing["code"] == "not_found"

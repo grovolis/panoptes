@@ -28,6 +28,10 @@ from panoptes.mcp.models import (
     QuietText,
     Refusal,
     Result,
+    RoutineLine,
+    RoutineRun,
+    Routines,
+    RoutineText,
     Severity,
     StreamNamed,
     SuggestionLine,
@@ -438,6 +442,65 @@ async def tuning(call: ToolCall) -> Result:
     return await _quiet_hours(call)
 
 
+class RoutinesArguments(_Arguments):
+    host: Id
+
+
+# A routine that runs every few minutes would otherwise fill the answer with its week.
+MOST_RUNS = 24
+_WEEK_MS = 7 * 86_400_000
+_RUN_STATES = {"ok", "late", "missed", "unknown", "running"}
+_FRAMES = {"local", "utc", "either"}
+NO_SUCH_HOST = "There is no such host."
+
+
+def _run(run: routine_store.Run | None) -> RoutineRun | None:
+    if run is None or run.state not in _RUN_STATES:
+        return None
+    return RoutineRun(
+        slot_ms=run.slot_ms, start_ms=run.start_ms, end_ms=run.end_ms, state=cast(Any, run.state)
+    )
+
+
+async def routines(call: ToolCall) -> Result:
+    args = cast(RoutinesArguments, call.arguments)
+    async with call.state.engine.connect() as conn:
+        if not await conn.scalar(select(sources.c.id).where(sources.c.id == args.host)):
+            return _missing(NO_SUCH_HOST)
+        kept = await routine_store.for_source(conn, args.host)
+        ids = [r.id for r in kept]
+        runs = await routine_store.runs_since(conn, ids, call.now_ms - _WEEK_MS)
+        last = await routine_store.last_runs(conn, ids)
+        names = await routine_store.stream_names(conn, [r.stream_id for r in kept])
+        issues_of = await routine_store.open_issues(conn, ids, call.now_ms)
+    lines = []
+    for r in kept:
+        if r.schedule.frame not in _FRAMES or r.on_miss not in routine_store.ON_MISS:
+            continue
+        shown = [run for run in map(_run, runs.get(r.id, [])) if run is not None]
+        issue = issues_of.get(r.id)
+        lines.append(
+            RoutineLine(
+                id=r.id,
+                stream_id=r.stream_id,
+                period_minutes=r.schedule.period_minutes,
+                weekdays=r.schedule.weekdays,
+                phase_minute=r.schedule.phase_minute,
+                tolerance_minutes=r.schedule.tolerance_minutes,
+                frame=cast(Any, r.schedule.frame),
+                usual_minutes=r.usual_minutes,
+                long_minutes=r.long_minutes,
+                on_miss=cast(Any, r.on_miss),
+                last_run=_run(last.get(r.id)),
+                runs=shown[-MOST_RUNS:],
+                issue_id=None if issue is None else issue["id"],
+                needs_you=bool(issue and issue["needs_you"]),
+                untrusted=RoutineText(name=r.name, stream=names.get(r.stream_id, "")),
+            )
+        )
+    return Routines(host_id=args.host, routines=lines)
+
+
 _ID = {"type": "integer", "minimum": 1}
 
 
@@ -611,5 +674,17 @@ OWNER_TOOLS = (
         budget=RESOURCE_BYTES,
         handler=tuning,
         arguments=TuningArguments,
+    ),
+    ToolSpec(
+        name="routines",
+        scope=_OWNER,
+        description="Read a host's routines, with each one's schedule, last run and recent runs.",
+        input_schema=_schema({"host": _ID}, required=("host",)),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+        results=(Routines,),
+        budget=RESOURCE_BYTES,
+        handler=routines,
+        arguments=RoutinesArguments,
+        target=lambda args: f"host:{args.host}",
     ),
 )

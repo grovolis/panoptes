@@ -156,6 +156,22 @@ public actor Hub {
         try await call("tuning", ["part": .string("places")])
     }
 
+    public func routines(host: Int) async throws(HubError) -> Routines {
+        try await call("routines", ["host": .int(host)])
+    }
+
+    public func renameRoutine(_ id: Int, to name: String) async throws(HubError) -> Tuned {
+        try await call("routine", ["action": .string("rename"), "id": .int(id), "name": .string(name)])
+    }
+
+    public func setOnMiss(_ id: Int, _ miss: MissIs) async throws(HubError) -> Tuned {
+        try await call("routine", ["action": .string("on_miss"), "id": .int(id), "on_miss": .string(miss.rawValue)])
+    }
+
+    public func forgetRoutine(_ id: Int) async throws(HubError) -> Tuned {
+        try await call("routine", ["action": .string("forget"), "id": .int(id)])
+    }
+
     public func quietHours() async throws(HubError) -> QuietHoursList {
         try await call("tuning", ["part": .string("quiet_hours")])
     }

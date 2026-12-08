@@ -16,6 +16,8 @@ private func owned(_ request: URLRequest) -> FakeHub.Answer {
         default: return (200, fixture("get_issue"))
         }
     case ("tools/call", "read_logs"): return (200, fixture("read_logs"))
+    case ("tools/call", "routines"): return (200, fixture("routines"))
+    case ("tools/call", "routine"): return (200, fixture("tuned"))
     case ("tools/call", "tuning"):
         return (200, fixture(arguments["part"] as? String ?? "suggestions"))
     case ("tools/call", "act_on_issue"):
@@ -70,6 +72,16 @@ struct OwnerTests {
         #expect(hours.zone == "Europe/London" && hours.hours.count == 2)
         let places = try await shared.places()
         #expect(places.hosts.count == 5 && places.hosts.allSatisfy { !$0.streams.isEmpty })
+    }
+
+    @Test func aHostsRoutinesAreReadAndChanged() async throws {
+        let fake = FakeHub(owned)
+        let shared = hub(fake)
+        let found = try await shared.routines(host: 1)
+        #expect(found.hostId == 1 && found.routines.map(\.untrusted.name) == ["Backup", "WAL archive", "Vacuum"])
+        #expect(found.routines.first?.lastRun?.state == .running)
+        _ = try await shared.setOnMiss(3, .alert)
+        #expect(try arguments(fake.requests.last!) as NSDictionary == ["action": "on_miss", "id": 3, "on_miss": "alert"])
     }
 
     @Test func aMuteSaysForHowLongOrSendsNullForUntilUnmuted() async throws {

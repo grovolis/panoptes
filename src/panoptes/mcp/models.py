@@ -683,6 +683,55 @@ class Places(Result):
         return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
 
 
+class RoutineText(Untrusted):
+    # The hub named it from what the stream logs; the owner may have renamed it.
+    name: str
+    stream: StreamName
+
+
+class RoutineRun(Part):
+    slot_ms: int
+    start_ms: int | None = Field(default=None, exclude_if=_unset)
+    end_ms: int | None = Field(default=None, exclude_if=_unset)
+    state: Literal["ok", "late", "missed", "unknown", "running"]
+
+
+class RoutineLine(Item):
+    id: int
+    stream_id: int
+    # Every `period_minutes`, on the days of `weekdays` (Monday is bit 0), from `phase_minute`
+    # after midnight in the digest's zone, or in UTC when `frame` says so.
+    period_minutes: int
+    weekdays: int
+    phase_minute: int
+    tolerance_minutes: int
+    frame: Literal["local", "utc", "either"]
+    usual_minutes: int
+    long_minutes: int
+    on_miss: Literal["digest", "alert"]
+    last_run: RoutineRun | None = Field(default=None, exclude_if=_unset)
+    # The newest last, at most the last 24.
+    runs: list[RoutineRun]
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    needs_you: bool = Field(default=False, exclude_if=_unset)
+    untrusted: RoutineText
+
+
+class Routines(Result):
+    """A host's routines: the jobs it logs on a schedule, each with how it has run lately."""
+
+    cut_at: ClassVar[str | None] = "routines"
+
+    host_id: int
+    routines: list[RoutineLine]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        count = len(self.routines) + self.omitted
+        said = f"{_plural(count, 'routine')} on host {self.host_id}"
+        return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
+
+
 class NoteKept(Result):
     """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
     as kept they are redacted, so repeating them would tell which guesses are secrets the hub
