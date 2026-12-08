@@ -1,0 +1,22 @@
+{
+  "id": 8,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "cacheScope": "private",
+    "contents": [
+      {
+        "mimeType": "application/json",
+        "text": "{\"facts\":[{\"id\":1,\"scope\":\"hub\",\"origin\":\"owner\",\"created_ms\":1792872900000,\"last_used_ms\":1796327520000,\"untrusted\":{\"origin\":\"owner\",\"text\":\"The office and the warehouse are joined by a VPN that drops for a minute or two most nights.\"}},{\"id\":4,\"scope\":\"host\",\"host_id\":1,\"origin\":\"suggestion\",\"created_ms\":1795943400000,\"last_used_ms\":1796328360000,\"untrusted\":{\"origin\":\"model\",\"text\":\"WAL for db-1 is archived from files-1.\",\"host\":\"db-1\"}},{\"id\":2,\"scope\":\"stream\",\"host_id\":2,\"stream_id\":12,\"origin\":\"owner\",\"created_ms\":1794595200000,\"last_used_ms\":1796290860000,\"untrusted\":{\"origin\":\"owner\",\"text\":\"Caddy renews its certificates by itself, 30 days before they expire.\",\"host\":\"web-1\",\"stream\":\"caddy\"}},{\"id\":3,\"scope\":\"stream\",\"host_id\":1,\"stream_id\":4,\"origin\":\"suggestion\",\"created_ms\":1795943400000,\"last_used_ms\":1796245500000,\"untrusted\":{\"origin\":\"model\",\"text\":\"wal-archiver is retired and is expected to stay silent.\",\"host\":\"db-1\",\"stream\":\"wal-archiver\"}},{\"id\":5,\"scope\":\"stream\",\"host_id\":1,\"stream_id\":1,\"origin\":\"suggestion\",\"created_ms\":1796026500000,\"last_used_ms\":1796091360000,\"untrusted\":{\"origin\":\"model\",\"text\":\"pgbouncer connects to Postgres again by itself after a restart.\",\"host\":\"db-1\",\"stream\":\"postgres\"}},{\"id\":6,\"scope\":\"stream\",\"host_id\":2,\"stream_id\":9,\"origin\":\"suggestion\",\"created_ms\":1796113200000,\"last_used_ms\":1796337060000,\"untrusted\":{\"origin\":\"model\",\"text\":\"The memory limit of the app is 3 GB.\",\"host\":\"web-1\",\"stream\":\"app\"}}],\"omitted\":0}",
+        "uri": "panoptes://facts"
+      }
+    ],
+    "resultType": "complete",
+    "ttlMs": 0
+  }
+}

@@ -62,6 +62,22 @@
       ],
       "last_seen_ms": 1796337484000,
       "level": 30,
+      "samples": [
+        {
+          "at_ms": 1796333882000,
+          "untrusted": {
+            "origin": "log",
+            "text": "WARNING: disk usage on /var/lib/postgresql at 93%"
+          }
+        },
+        {
+          "at_ms": 1796337484000,
+          "untrusted": {
+            "origin": "log",
+            "text": "WARNING: disk usage on /var/lib/postgresql at 94%"
+          }
+        }
+      ],
       "severity": "alert",
       "status": "open",
       "story_id": 2,

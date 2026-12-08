@@ -19,7 +19,9 @@ import httpx2
 
 from mcp_costs import token_for
 from panoptes.auth.grants import Scope
-from scene_hub import ROOT, hub
+from panoptes.oauth.clients import IOS_CLIENT
+from panoptes.store.grants import create_oauth_grant
+from scene_hub import NOW_MS, ROOT, hub
 
 FIXTURES = ROOT / "clients" / "ios" / "PanoptesKit" / "Tests" / "PanoptesKitTests" / "Fixtures"
 VERSION = "2026-07-28"
@@ -28,15 +30,38 @@ META = {
     "io.modelcontextprotocol/clientInfo": {"name": "panoptes-ios", "version": "0.1.0"},
     "io.modelcontextprotocol/clientCapabilities": {},
 }
-# Each answer by the file it is kept in: what the app asks, as it asks it.
+
+
+def _tool(name: str, **arguments: Any) -> tuple[str, dict[str, Any]]:
+    return "tools/call", {"name": name, "arguments": arguments}
+
+
+def _resource(uri: str) -> tuple[str, dict[str, Any]]:
+    return "resources/read", {"uri": uri}
+
+
+# Each answer by the file it is kept in: what the app asks, as it asks it, with the app's own
+# grant, which holds every scope, `owner` among them. The reads come first and the acts last, in
+# this order, so that each act finds the scene as the one before it left it.
 ASKED: dict[str, tuple[str, dict[str, Any]]] = {
     "discover": ("server/discover", {}),
-    "overview": ("tools/call", {"name": "overview", "arguments": {}}),
-    "list_issues": ("tools/call", {"name": "list_issues", "arguments": {}}),
-    "get_issue": ("tools/call", {"name": "get", "arguments": {"kind": "issue", "id": 1}}),
+    "overview": _tool("overview"),
+    "list_issues": _tool("list_issues"),
+    "get_issue": _tool("get", kind="issue", id=1),
+    "get_story": _tool("get", kind="story", id=2),
+    "get_digest": _tool("get", kind="digest", id="latest"),
+    "read_logs": _tool("read_logs", stream=1, limit=5),
+    "facts": _resource("panoptes://facts"),
+    "rules": _resource("panoptes://rules"),
+    "suggestions": _tool("tuning", part="suggestions"),
+    "quiet_hours": _tool("tuning", part="quiet_hours"),
+    "issue_acted": _tool("act_on_issue", id=1, action="mute", minutes=60),
+    "refused_invalid": _tool("act_on_issue", id=1, action="mute"),
+    "tuned": _tool("suggestion", action="dismiss", id=16, revision=0),
     # Asked with a token that has only `read`, so that the hub refuses it.
-    "refused_scope": ("tools/call", {"name": "read_logs", "arguments": {"stream": 1}}),
+    "refused_scope": _tool("read_logs", stream=1),
 }
+READ_ONLY = {"refused_scope"}
 
 
 async def answers() -> dict[str, str]:
@@ -44,7 +69,19 @@ async def answers() -> dict[str, str]:
         app, _ = await hub(Path(data), scene=True, web=False)
         try:
             async with app.state.mcp.lifespan():
-                token = await token_for(app, [Scope.READ])
+                reader = await token_for(app, [Scope.READ])
+                async with app.state.engine.begin() as conn:
+                    owner = (
+                        await create_oauth_grant(
+                            conn,
+                            client_id=IOS_CLIENT,
+                            name="Panoptes for iOS",
+                            scopes=frozenset(Scope),
+                            privacy="standard",
+                            audience="lan",
+                            now_ms=NOW_MS,
+                        )
+                    ).access_token
                 transport = httpx2.ASGITransport(app=app)
                 async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
                     found: dict[str, str] = {}
@@ -56,13 +93,15 @@ async def answers() -> dict[str, str]:
                             "params": params | {"_meta": META},
                         }
                         headers = {
-                            "Authorization": f"Bearer {token}",
+                            "Authorization": f"Bearer {reader if name in READ_ONLY else owner}",
                             "Accept": "application/json, text/event-stream",
                             "MCP-Protocol-Version": VERSION,
                             "MCP-Method": method,
                         }
                         if method == "tools/call":
                             headers["MCP-Name"] = params["name"]
+                        elif method == "resources/read":
+                            headers["MCP-Name"] = params["uri"]
                         response = await http.post("/mcp", json=body, headers=headers)
                         response.raise_for_status()
                         found[name] = json.dumps(response.json(), indent=2, sort_keys=True) + "\n"

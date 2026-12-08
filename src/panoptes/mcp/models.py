@@ -649,7 +649,7 @@ class QuietHoursList(Result):
 
     def summary(self) -> str:
         count = len(self.hours) + self.omitted
-        said = f"{_plural(count, 'stretch')} of quiet hours, in {self.zone}"
+        said = f"{_plural(count, 'quiet period')}, in {self.zone}"
         return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
 
 

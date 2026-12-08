@@ -9,15 +9,53 @@ public struct HubIdentity: Sendable, Equatable {
 public enum Argument: Sendable, Encodable, Equatable {
     case int(Int)
     case string(String)
+    /// Sent as JSON's null: "until unmuted", "no pin". Never the same as leaving one out.
+    case null
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
         case .int(let value): try container.encode(value)
         case .string(let value): try container.encode(value)
+        case .null: try container.encodeNil()
         }
     }
 }
+
+/// What the owner does to an issue, as the web app's buttons do.
+public enum IssueAct: Sendable, Equatable {
+    case resolve(reason: String? = nil)
+    case reopen
+    /// For `minutes`, or until unmuted when nil.
+    case mute(minutes: Int?, reason: String? = nil)
+    case unmute
+    /// The pin, or none when nil.
+    case pin(Severity?)
+    case ignore(reason: String? = nil)
+    /// A reason for the latest resolve, mute or ignore, given after it.
+    case reason(String)
+
+    var arguments: [String: Argument] {
+        func reasoned(_ name: String, _ reason: String?) -> [String: Argument] {
+            var given: [String: Argument] = ["action": .string(name)]
+            if let reason { given["reason"] = .string(reason) }
+            return given
+        }
+        switch self {
+        case .resolve(let reason): return reasoned("resolve", reason)
+        case .reopen: return ["action": .string("reopen")]
+        case .mute(let minutes, let reason):
+            return reasoned("mute", reason).merging(["minutes": minutes.map(Argument.int) ?? .null]) { $1 }
+        case .unmute: return ["action": .string("unmute")]
+        case .pin(let pin): return ["action": .string("pin"), "pin": pin.map { .string($0.rawValue) } ?? .null]
+        case .ignore(let reason): return reasoned("ignore", reason)
+        case .reason(let text): return ["action": .string("reason"), "reason": .string(text)]
+        }
+    }
+}
+
+/// What the owner decides of a suggestion.
+public enum Decision: String, Sendable { case accept, dismiss, undo }
 
 /// The app's side of the hub's MCP server, at `/mcp`, in the stateless protocol of 2026-07-28: each
 /// request stands alone and names the protocol, the client and the method itself. Only Panoptes
@@ -86,6 +124,81 @@ public actor Hub {
         try await call("get", ["kind": .string("issue"), "id": .int(id)])
     }
 
+    // MARK: - The pages' reads
+
+    public func story(_ id: Int) async throws(HubError) -> StoryDetail {
+        try await call("get", ["kind": .string("story"), "id": .int(id)])
+    }
+
+    /// The newest digest, or the one dated `day` (`YYYY-MM-DD`).
+    public func digest(_ day: String = "latest") async throws(HubError) -> DigestDetail {
+        try await call("get", ["kind": .string("digest"), "id": .string(day)])
+    }
+
+    public func logs(stream: Int, limit: Int = 50) async throws(HubError) -> Logs {
+        try await call("read_logs", ["stream": .int(stream), "limit": .int(limit)])
+    }
+
+    public func facts() async throws(HubError) -> Facts { try await resource("panoptes://facts") }
+
+    public func rules() async throws(HubError) -> Rules { try await resource("panoptes://rules") }
+
+    public func suggestions() async throws(HubError) -> Suggestions {
+        try await call("tuning", ["part": .string("suggestions")])
+    }
+
+    public func quietHours() async throws(HubError) -> QuietHoursList {
+        try await call("tuning", ["part": .string("quiet_hours")])
+    }
+
+    // MARK: - The owner's acts
+
+    public func act(on issue: Int, _ act: IssueAct) async throws(HubError) -> IssueActed {
+        try await call("act_on_issue", act.arguments.merging(["id": .int(issue)]) { $1 })
+    }
+
+    public func decide(suggestion id: Int, at revision: Int, _ decision: Decision) async throws(HubError) -> Tuned {
+        try await call(
+            "suggestion", ["action": .string(decision.rawValue), "id": .int(id), "revision": .int(revision)])
+    }
+
+    /// Ignores lines matching `pattern` on a stream, or the whole stream when `pattern` is nil.
+    public func addRule(stream: Int, pattern: String?, note: String?) async throws(HubError) -> Tuned {
+        var given: [String: Argument] = ["action": .string("add"), "stream_id": .int(stream)]
+        given["kind"] = .string(pattern == nil ? "stream" : "regex")
+        if let pattern { given["value"] = .string(pattern) }
+        if let note { given["note"] = .string(note) }
+        return try await call("ignore_rule", given)
+    }
+
+    public func removeRule(_ id: Int) async throws(HubError) -> Tuned {
+        try await call("ignore_rule", ["action": .string("remove"), "id": .int(id)])
+    }
+
+    /// A fact for the hub, or for a host or a stream by its id.
+    public func addFact(_ text: String, host: Int? = nil, stream: Int? = nil) async throws(HubError) -> Tuned {
+        var given: [String: Argument] = ["action": .string("add"), "text": .string(text)]
+        if let host { given["source_id"] = .int(host) }
+        if let stream { given["stream_id"] = .int(stream) }
+        return try await call("fact", given)
+    }
+
+    public func changeFact(_ id: Int, to text: String) async throws(HubError) -> Tuned {
+        try await call("fact", ["action": .string("change"), "id": .int(id), "text": .string(text)])
+    }
+
+    public func removeFact(_ id: Int) async throws(HubError) -> Tuned {
+        try await call("fact", ["action": .string("remove"), "id": .int(id)])
+    }
+
+    public func removeQuietHours(_ id: Int) async throws(HubError) -> Tuned {
+        try await call("quiet_hours", ["action": .string("remove"), "id": .int(id)])
+    }
+
+    public func pinStream(_ id: Int, _ pin: Severity?) async throws(HubError) -> Tuned {
+        try await call("pin_stream", ["id": .int(id), "pin": pin.map { .string($0.rawValue) } ?? .null])
+    }
+
     /// Ends the grant at the hub, and this `Hub` with it. The app forgets the credentials whether or
     /// not the hub answered.
     public func signOut() async -> Bool {
@@ -114,6 +227,18 @@ public actor Hub {
         } catch {
             throw .unreadable
         }
+    }
+
+    /// A resource, whose one content is the result's JSON, as a tool's structured result is.
+    func resource<R: Decodable & Sendable>(_ uri: String) async throws(HubError) -> R {
+        let data = try await post("resources/read", ["uri": .tool(uri)], name: uri)
+        guard let read = try? decoder.decode(Envelope<Read>.self, from: data), let result = read.result else {
+            throw Self.rpcError(data)
+        }
+        guard let first = result.contents.first, let body = first.text.data(using: .utf8),
+            let decoded = try? decoder.decode(R.self, from: body)
+        else { throw .unreadable }
+        return decoded
     }
 
     // MARK: - The wire
@@ -264,6 +389,14 @@ private struct Envelope<R: Decodable>: Decodable {
 
 private struct RPCError: Decodable {
     let code: Int
+}
+
+private struct Read: Decodable {
+    let contents: [Content]
+
+    struct Content: Decodable {
+        let text: String
+    }
 }
 
 private struct Head: Decodable {

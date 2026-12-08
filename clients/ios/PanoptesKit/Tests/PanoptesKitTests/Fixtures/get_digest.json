@@ -1,0 +1,86 @@
+{
+  "id": 6,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "Digest 6 (summary, sent): 4 items.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "created_ms": 1796198420000,
+      "delivered": "sent",
+      "digest_kind": "summary",
+      "id": 6,
+      "items": [
+        {
+          "category": "new",
+          "count": 14,
+          "issue_id": 13,
+          "severity": "digest",
+          "untrusted": {
+            "host": "build-1",
+            "stream": "runner-1",
+            "summary": "The build cache passed 90 % on Tuesday morning and was pruned by its own schedule on Wednesday at 11:00.",
+            "title": "Build cache nearly full"
+          }
+        },
+        {
+          "category": "worse",
+          "count": 31,
+          "issue_id": 6,
+          "severity": "digest",
+          "untrusted": {
+            "host": "db-1",
+            "stream": "postgres",
+            "summary": "Slow queries have appeared on five of the last seven days, and for longer each time: half an hour on Saturday, three hours today.",
+            "title": "Queries slower than 2 seconds"
+          }
+        },
+        {
+          "category": "open",
+          "count": 96,
+          "issue_id": 4,
+          "severity": "digest",
+          "untrusted": {
+            "host": "web-1",
+            "stream": "app",
+            "summary": "The app times out reaching the billing API about every 15 minutes.",
+            "title": "Upstream timeouts to the billing API"
+          }
+        },
+        {
+          "category": "open",
+          "count": 2412,
+          "issue_id": 5,
+          "severity": "digest",
+          "untrusted": {
+            "host": "Home Assistant",
+            "stream": "bluetooth proxy",
+            "summary": "A Bluetooth proxy keeps failing its transactions, about a hundred times a day, with no change in weeks.",
+            "title": "Bluetooth proxy transaction failures"
+          }
+        }
+      ],
+      "kind": "digest",
+      "omitted": 0,
+      "period_end_ms": 1796198400000,
+      "period_start_ms": 1796112000000,
+      "untrusted": {
+        "broke": "The build cache on build-1 passed 90 % on Tuesday morning. Its own schedule prunes it, as it did the last three times.",
+        "can_wait": "The Bluetooth proxy in Home Assistant keeps failing its transactions, as it has for weeks.",
+        "origin": "model",
+        "still_broken": "Slow queries came back on db-1 for over two hours on Tuesday afternoon, longer than on Monday. The app on web-1 still times out reaching the billing API about every quarter of an hour."
+      }
+    }
+  }
+}

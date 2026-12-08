@@ -1,0 +1,26 @@
+{
+  "id": 14,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "Done: dismiss on suggestion 16.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "action": "dismiss",
+      "id": 16,
+      "revision": 1,
+      "what": "suggestion"
+    }
+  }
+}

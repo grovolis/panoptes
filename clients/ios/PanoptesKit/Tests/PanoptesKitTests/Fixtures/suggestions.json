@@ -1,0 +1,263 @@
+{
+  "id": 10,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "11 suggestions open.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "omitted": 0,
+      "open_total": 11,
+      "suggestions": [
+        {
+          "by_assistant": true,
+          "created_ms": 1796335620000,
+          "id": 16,
+          "kind": "mcp_ignore_rule",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 14,
+          "untrusted": {
+            "proposer": "Laptop assistant",
+            "reason": "Redis logs this at every start and nothing has followed from it in 19 days.",
+            "stream": "redis",
+            "title": "Ignore lines matching a pattern on redis on web-1",
+            "why": "Accepting adds this ignore rule, as the rules list does, and resolves the open issues it matches; nothing it matches is alerted on while the rule is kept."
+          }
+        },
+        {
+          "created_ms": 1796268600000,
+          "host_id": 4,
+          "id": 15,
+          "kind": "routine",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 22,
+          "untrusted": {
+            "host": "build-1",
+            "stream": "registry",
+            "title": "Learn Registry as a routine, every night at 03:00",
+            "why": "It began within 5 minutes of 03:00 on 13 of the 14 days it could be judged in, and logged little at other times. A run usually takes 3 minutes."
+          }
+        },
+        {
+          "created_ms": 1796268600000,
+          "host_id": 2,
+          "id": 14,
+          "kind": "quiet_hours",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 13,
+          "untrusted": {
+            "host": "web-1",
+            "stream": "scheduler",
+            "title": "Quiet hours for scheduler, every day 01:30\u201303:30",
+            "why": "Problems in bursts between 02:00 and 03:00 on 6 of the last 7 days, and little at other times."
+          }
+        },
+        {
+          "created_ms": 1796268600000,
+          "host_id": 4,
+          "id": 13,
+          "kind": "calibration",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 21,
+          "untrusted": {
+            "host": "build-1",
+            "stream": "runner-1",
+            "title": "Send the log issues of runner-1 to the digest only",
+            "why": "3 alerts in 30 days; after 3 of them you muted the issue."
+          }
+        },
+        {
+          "created_ms": 1796268600000,
+          "id": 12,
+          "kind": "stale_rule",
+          "revision": 0,
+          "status": "open",
+          "untrusted": {
+            "title": "Stop ignoring lines that match deprecated.*will be removed",
+            "why": "No log line has needed this ignore rule in 30 days."
+          }
+        },
+        {
+          "created_ms": 1796182200000,
+          "host_id": 3,
+          "id": 8,
+          "kind": "fact",
+          "revision": 0,
+          "status": "open",
+          "untrusted": {
+            "host": "Home Assistant",
+            "title": "Remember a fact about Home Assistant",
+            "why": "Suggested by the model from 1 reason you gave on Home Assistant when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796095800000,
+          "host_id": 2,
+          "id": 7,
+          "kind": "fact",
+          "revision": 0,
+          "status": "open",
+          "untrusted": {
+            "host": "web-1",
+            "title": "Remember a fact about web-1",
+            "why": "Suggested by the model from 1 reason you gave on web-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796095800000,
+          "host_id": 2,
+          "id": 6,
+          "kind": "fact",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 9,
+          "untrusted": {
+            "host": "web-1",
+            "stream": "app",
+            "title": "Remember a fact about app",
+            "why": "Suggested by the model from 1 reason you gave on web-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796009400000,
+          "host_id": 1,
+          "id": 10,
+          "kind": "upgrade",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 1,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "postgres",
+            "title": "Remember a fact about postgres",
+            "why": "Suggested by the model after postgres on db-1 was upgraded, from 3 new log patterns in the day after."
+          }
+        },
+        {
+          "created_ms": 1796009400000,
+          "host_id": 5,
+          "id": 4,
+          "kind": "fact",
+          "revision": 0,
+          "status": "open",
+          "stream_id": 27,
+          "untrusted": {
+            "host": "files-1",
+            "stream": "preview",
+            "title": "Remember a fact about preview",
+            "why": "Suggested by the model from 1 reason you gave on files-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1795923000000,
+          "host_id": 4,
+          "id": 3,
+          "kind": "fact",
+          "revision": 0,
+          "status": "open",
+          "untrusted": {
+            "host": "build-1",
+            "title": "Remember a fact about build-1",
+            "why": "Suggested by the model from 1 reason you gave on build-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796182200000,
+          "decided_ms": 1796198700000,
+          "host_id": 3,
+          "id": 9,
+          "kind": "fact",
+          "revision": 1,
+          "status": "dismissed",
+          "undoable": true,
+          "untrusted": {
+            "host": "Home Assistant",
+            "title": "Remember a fact about Home Assistant",
+            "why": "Suggested by the model from 1 reason you gave on Home Assistant when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796095800000,
+          "decided_ms": 1796113200000,
+          "host_id": 2,
+          "id": 5,
+          "kind": "fact",
+          "revision": 1,
+          "status": "accepted",
+          "stream_id": 9,
+          "undoable": true,
+          "untrusted": {
+            "host": "web-1",
+            "stream": "app",
+            "title": "Remember a fact about app",
+            "why": "Suggested by the model from 1 reason you gave on web-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1796009400000,
+          "decided_ms": 1796026500000,
+          "host_id": 1,
+          "id": 11,
+          "kind": "upgrade",
+          "revision": 1,
+          "status": "accepted",
+          "stream_id": 1,
+          "undoable": true,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "postgres",
+            "title": "Remember a fact about postgres",
+            "why": "Suggested by the model after postgres on db-1 was upgraded, from 3 new log patterns in the day after."
+          }
+        },
+        {
+          "created_ms": 1795923000000,
+          "decided_ms": 1795943400000,
+          "host_id": 1,
+          "id": 2,
+          "kind": "fact",
+          "revision": 1,
+          "status": "accepted",
+          "undoable": true,
+          "untrusted": {
+            "host": "db-1",
+            "title": "Remember a fact about db-1",
+            "why": "Suggested by the model from 1 reason you gave on db-1 when you resolved, muted or ignored an issue."
+          }
+        },
+        {
+          "created_ms": 1795923000000,
+          "decided_ms": 1795943400000,
+          "host_id": 1,
+          "id": 1,
+          "kind": "fact",
+          "revision": 1,
+          "status": "accepted",
+          "stream_id": 4,
+          "undoable": true,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "wal-archiver",
+            "title": "Remember a fact about wal-archiver",
+            "why": "Suggested by the model from 1 reason you gave on db-1 when you resolved, muted or ignored an issue."
+          }
+        }
+      ]
+    }
+  }
+}
