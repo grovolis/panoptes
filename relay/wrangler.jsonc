@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "panoptes-push",
+  "main": "src/index.ts",
+  // The newest date the pinned workerd knows; advance it with Wrangler.
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "APNS_TOPIC": "io.github.grovolis.panoptes",
+  },
+  // Set with `wrangler secret put`; deploy refuses while one is missing.
+  "secrets": {
+    "required": ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID"],
+  },
+  // Counted per Cloudflare location and only roughly: enough to stop a loop
+  // or a flood, not a quota.
+  "ratelimits": [
+    {
+      // Per device token: an alert storm is folded by the hub, so more than
+      // this in a minute is a fault.
+      "name": "TOKEN_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 10, "period": 60 },
+    },
+    {
+      // Per calling address: one hub with a few devices stays well below it.
+      "name": "CALLER_LIMIT",
+      "namespace_id": "1002",
+      "simple": { "limit": 120, "period": 60 },
+    },
+  ],
+  // Logs carry only the outcome and APNs' reason, never a token or a blob.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true },
+  },
+}
