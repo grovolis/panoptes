@@ -197,6 +197,8 @@ Panoptes knows two kinds of client, and a third while you let clients register t
   | Codex | `https://chatgpt.com/oauth/codex/client.json` | `http://127.0.0.1:PORT/callback` or `http://localhost:PORT/callback` |
   | pan | `https://grovolis.github.io/panoptes/clients/pan.json` | `http://127.0.0.1:PORT/callback` |
 
+  Panoptes for iOS, the phone app, is known the same way, by `https://grovolis.github.io/panoptes/clients/ios.json`, and is sent back only to `io.github.grovolis.panoptes:/oauth`, an address of the app's own that iPhone hands to the sign-in the app opened and to nothing else.
+
   Codex presents its shared document only to a server that says it names itself in each answer to a sign-in (RFC 9207), as Panoptes does, and otherwise one for each server, at an address Panoptes cannot know beforehand. A Codex that presents the second kind is refused; give it a token from the Access page instead, as in [Connecting an assistant](#connecting-an-assistant), read from the environment variable its `bearer_token_env_var` setting names.
 
 - **Connector clients, which you make.** A cloud assistant, such as claude.ai or Claude Desktop, signs in from the internet and is sent back to its own fixed address, so you make a connector client for it in Settings, Access, under **Connectors**, and paste its client ID into the connector.
