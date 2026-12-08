@@ -89,6 +89,22 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The iOS app: its package's tests, which need no simulator, and a build of the app for the
+  # simulator, unsigned, since a pull request has no signing identity. On the runner's own Xcode.
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+        working-directory: clients/ios/PanoptesKit
+      - run: >-
+          xcodebuild build -project Panoptes.xcodeproj -scheme Panoptes
+          -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+        working-directory: clients/ios
+
   # Runs the Makefile target, so that the actionlint image is pinned in one place, where Renovate
   # updates it, and CI lints exactly as a contributor does.
   workflows:
