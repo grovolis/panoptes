@@ -37,6 +37,7 @@ from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.buckets import source_wide
+from panoptes.store.first_look import due_first_looks, mark_first_look, read_first_look
 from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
 from panoptes.store.notify import (
     NotificationSettings,
@@ -335,7 +336,9 @@ async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally
         await _dequeue(conn, dropped)
     dropped_count = settle_dropped + len(dropped)
     if not places:
-        return AlertTally(messages=settled, dropped=dropped_count)
+        # Last, so that what a first read found and the queue alerts on is told once, by its alert.
+        looked = await _first_looks(conn, now_ms, settings, channels)
+        return AlertTally(messages=settled + looked, dropped=dropped_count)
     cool_down = 0
     # The cool-down is settled place by place before any merging, so that a topic never carries a
     # host into a message that does not name it.
@@ -391,6 +394,7 @@ async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally
     held_places = [place for group in held for place in group.places]
     for place in held_places:
         await _hold(conn, place.ids(), now_ms)
+    messages += await _first_looks(conn, now_ms, settings, channels)
     return AlertTally(messages, cool_down, len(held_places), dropped_count)
 
 
@@ -431,6 +435,36 @@ async def _settle(
         await mark_settled(conn, window_id, now_ms, notification_id)
         made += 1
     return made, dropped_count
+
+
+async def _first_looks(
+    conn: AsyncConnection, now_ms: int, settings: NotificationSettings, channels: Sequence[int]
+) -> int:
+    """Each host's first look that is due, while the hour has room; one left over waits for a
+    pass with room. The messages made."""
+    # Imported here because the message is built from this module's pieces.
+    from panoptes.notify.first_look import first_look_message
+
+    made = 0
+    for source_id in await due_first_looks(conn, now_ms):
+        if settings.alerts_per_hour - await _sent_in_hour(conn, now_ms) <= 0:
+            break
+        look = await read_first_look(conn, source_id)
+        if look is None:
+            continue
+        await create_notification(
+            conn,
+            "alert",
+            first_look_message(look, settings.base_url),
+            now_ms=now_ms,
+            channels=channels,
+            source_id=source_id,
+            stream_id=None,
+            issues=dict.fromkeys((issue.id for issue in look.needs), "sent"),
+        )
+        await mark_first_look(conn, source_id, now_ms)
+        made += 1
+    return made
 
 
 def digest_zone_or_utc(settings: NotificationSettings) -> tzinfo:
