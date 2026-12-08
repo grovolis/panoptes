@@ -30,9 +30,12 @@ from panoptes.config import load_settings  # noqa: E402
 from panoptes.crypto import SecretBox, derive_key  # noqa: E402
 from panoptes.db.engine import create_engine  # noqa: E402
 from panoptes.db.migrate import upgrade_to_head  # noqa: E402
-from scene import PASSWORD, TOTP_SECRET, USERNAME, build_scene, scene_doctor  # noqa: E402
+from scene import PASSWORD as PASSWORD  # noqa: E402  (for the scripts that import this)
+from scene import TOTP_SECRET as TOTP_SECRET  # noqa: E402  (for the scripts that import this)
+from scene import USERNAME as USERNAME  # noqa: E402  (for the scripts that import this)
 from scene import Day as Day  # noqa: E402  (for the scripts that import this)
 from scene import Scene as Scene  # noqa: E402  (for the scripts that import this)
+from scene import build_scene, scene_doctor  # noqa: E402
 from scene_logs import scene_sources  # noqa: E402
 
 SECRET_KEY = "a made-up secret key for the screenshots"  # noqa: S105  (made up)
@@ -67,16 +70,18 @@ async def serve(app: FastAPI, port: int) -> uvicorn.Server:
 
 
 async def hub(
-    data: Path, *, scene: bool, web: bool = True, day: Day = "bad"
+    data: Path, *, scene: bool, web: bool = True, day: Day = "bad", lan_url: str | None = None
 ) -> tuple[FastAPI, Scene | None]:
     """The hub, over the scene told as `day` has it: the evening the disk needs the owner
     (`bad`), the same with a host out of reach (`unreachable`), or the day on which nothing
-    needs them (`quiet`)."""
+    needs them (`quiet`). With `lan_url` it offers OAuth at that address."""
     env = {
         "PANOPTES_DATA_DIR": str(data),
         "PANOPTES_DOCKER_HOST": "none",
         "PANOPTES_SECRET_KEY": SECRET_KEY,
     }
+    if lan_url:
+        env["PANOPTES_LAN_URL"] = lan_url
     if web:
         env["PANOPTES_WEB_DIR"] = str(ROOT / "web" / "dist")
     settings = load_settings(env)
