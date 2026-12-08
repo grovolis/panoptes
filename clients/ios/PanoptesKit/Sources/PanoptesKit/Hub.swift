@@ -112,12 +112,17 @@ public actor Hub {
         return HubIdentity(version: server.version)
     }
 
-    public func overview() async throws(HubError) -> Overview {
-        try await call("overview", [:])
+    /// The hub's overview, or one host's.
+    public func overview(host: Int? = nil) async throws(HubError) -> Overview {
+        try await call("overview", host.map { ["host": .int($0)] } ?? [:])
     }
 
-    public func issues(cursor: String? = nil) async throws(HubError) -> IssueList {
-        try await call("list_issues", cursor.map { ["cursor": .string($0)] } ?? [:])
+    /// Open issues, newest first, or one host's; the next page after `cursor`.
+    public func issues(host: Int? = nil, cursor: String? = nil) async throws(HubError) -> IssueList {
+        var given: [String: Argument] = [:]
+        if let host { given["host"] = .int(host) }
+        if let cursor { given["cursor"] = .string(cursor) }
+        return try await call("list_issues", given)
     }
 
     public func issue(_ id: Int) async throws(HubError) -> IssueDetail {

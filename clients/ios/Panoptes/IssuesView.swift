@@ -6,7 +6,7 @@ struct IssuesView: View {
 
     var body: some View {
         LoadingView(read: { () async throws(HubError) in try await hub.issues() }) { first in
-            IssuePages(hub: hub, first: first)
+            IssuePages(hub: hub, host: nil, first: first)
         }
         .navigationTitle("Issues")
         .navigationDestination(for: Int.self) { IssueView(hub: hub, id: $0) }
@@ -14,8 +14,9 @@ struct IssuesView: View {
 }
 
 /// The first page, and each next one the hub's cursor leads to as the list is scrolled.
-private struct IssuePages: View {
+struct IssuePages: View {
     let hub: Hub
+    let host: Int?
     let first: IssueList
     @State private var more: [IssueLine] = []
     @State private var cursor: String?
@@ -39,7 +40,7 @@ private struct IssuePages: View {
     }
 
     private func next(_ after: String) async {
-        guard let page = try? await hub.issues(cursor: after) else { return }
+        guard let page = try? await hub.issues(host: host, cursor: after) else { return }
         more += page.issues
         cursor = page.cursor
         started = true

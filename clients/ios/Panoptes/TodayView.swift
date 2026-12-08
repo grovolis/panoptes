@@ -26,15 +26,22 @@ struct TodayView: View {
                         }
                     }
                 }
+                Section {
+                    NavigationLink("The latest digest") { DigestView(hub: hub) }
+                }
                 Section("Hosts") {
                     ForEach(overview.hosts) { host in
-                        HStack {
-                            Circle().fill(host.state.colour).frame(width: 8, height: 8)
-                            Text(verbatim: host.untrusted.name)
-                            Spacer()
-                            Text(host.state.words).foregroundStyle(.secondary)
+                        NavigationLink {
+                            HostView(hub: hub, host: host)
+                        } label: {
+                            HStack {
+                                Circle().fill(host.state.colour).frame(width: 8, height: 8)
+                                Text(verbatim: host.untrusted.name)
+                                Spacer()
+                                Text(host.state.words).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
