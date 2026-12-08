@@ -149,9 +149,10 @@ def tools() -> tuple[ToolSpec, ...]:
     # Imported only here, since each tool's module builds its specs from this one.
     from panoptes.mcp.tools.act import ACT_TOOLS
     from panoptes.mcp.tools.logs import LOG_TOOLS
+    from panoptes.mcp.tools.owner import OWNER_TOOLS
     from panoptes.mcp.tools.read import READ_TOOLS
 
-    return (*READ_TOOLS, *LOG_TOOLS, *ACT_TOOLS)
+    return (*READ_TOOLS, *LOG_TOOLS, *ACT_TOOLS, *OWNER_TOOLS)
 
 
 def resources() -> tuple[ResourceSpec, ...]:

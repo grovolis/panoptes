@@ -228,6 +228,10 @@ def test_every_error_has_a_sentence() -> None:
         "unreadable": (
             "The channel's address cannot be opened with this hub's secret key. Enter it again."
         ),
+        "gone": "The phone is no longer registered for notifications. Pair it again from the app.",
+        "no_relay": (
+            "This hub has no push relay set, so it cannot reach a phone (PANOPTES_PUSH_RELAY)."
+        ),
     }
 
 

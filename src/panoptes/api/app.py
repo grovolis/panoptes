@@ -110,6 +110,7 @@ def hub_notifier(
     digest_state: DigestState | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     learn: Callable[[int], object] | None = None,
+    push_relay: str | None = None,
 ) -> Notifier:
     """The hub's notification loop: the digest, then notices, so that what they make on a tick
     goes out on it, then the deliveries that are due, then the nightly copy of the database."""
@@ -143,7 +144,12 @@ def hub_notifier(
 
     async def deliver(now_ms: int) -> None:
         await deliver_due(
-            engine, box, now_ms, clock=clock, on_failed=report_failures(engine, clock)
+            engine,
+            box,
+            now_ms,
+            clock=clock,
+            on_failed=report_failures(engine, clock),
+            relay=push_relay,
         )
 
     notifier = Notifier(
@@ -206,6 +212,7 @@ def create_app(
                 database_path=started.state.database_path,
                 digest_state=digest_state,
                 learn=learner.start,
+                push_relay=settings.push_relay,
             )
             started.state.notifier = notifier
             # A pass is no sign of life while the hub could not tell the owner anything.
@@ -271,6 +278,7 @@ def create_app(
     # The address each listener is reached at, when set: what a request's Origin is held to there,
     # and the audience and issuer OAuth names (`oauth/metadata.py`).
     app.state.origins = {"lan": settings.lan_url, "public": settings.public_url}
+    app.state.push_relay = settings.push_relay
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()

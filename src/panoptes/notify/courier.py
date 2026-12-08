@@ -17,24 +17,31 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.display import shown
+from panoptes.notify import push
 from panoptes.notify.message import Message, Section, render
 from panoptes.notify.send import SENTENCES, SendResult, send
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import (
+    IPHONE,
     Claimed,
     NotificationKind,
     channel_url,
     claim_due,
     claim_notification,
     create_notification,
+    first_issue,
+    get_channel,
     mark_logged,
     record_attempt,
+    remove_channel,
 )
 
 logger = logging.getLogger(__name__)
 
 # The one sender; a test swaps it for a fake.
 SEND: Callable[[str, Message], Awaitable[SendResult]] = send
+# A paired phone's, through the relay.
+PUSH = push.send
 MAX_IN_FLIGHT = 4
 # Batches start only this long after the first, so that the last ends well inside the claims,
 # which all run from the time the call was given.
@@ -78,6 +85,7 @@ async def deliver_due(
     on_failed: OnFailed | None = None,
     created_from_ms: int | None = None,
     clock: Clock | None = None,
+    relay: str | None = None,
 ) -> int:
     """Send what is due, at most four at once, and say how many deliveries were dealt with.
 
@@ -89,7 +97,8 @@ async def deliver_due(
 
     What was due is judged at `now_ms`; claims, attempts and sent times are stamped from `clock`
     (the wall clock by default) when each happens, since `now_ms` may be stale by the time a
-    batch is claimed or a send ends.
+    batch is claimed or a send ends. `relay` is where a paired phone's deliveries go
+    (`PANOPTES_PUSH_RELAY`); without one they fail, saying so.
     """
     clock = clock or wall_clock_ms
     if dry_run is None:
@@ -108,7 +117,10 @@ async def deliver_due(
         if not batch:
             break
         await asyncio.gather(
-            *(_deliver(engine, box, clock, item, dry_run, report, on_failed) for item in batch)
+            *(
+                _deliver(engine, box, clock, item, dry_run, report, on_failed, relay)
+                for item in batch
+            )
         )
         handled += len(batch)
     return handled
@@ -122,6 +134,7 @@ async def _deliver(
     dry_run: bool,
     report: Report | None,
     on_failed: OnFailed | None,
+    relay: str | None = None,
 ) -> tuple[str, str | None]:
     """How the delivery ended or stands: `logged`, `sent`, `retry`, `failed`, or `lost` when its
     claim was taken back meanwhile, with the sentence for a failure."""
@@ -137,7 +150,9 @@ async def _deliver(
     elif item.message is None:
         result = SendResult(False, "failed")
     else:
-        result = await _send_to(engine, box, item.channel_id, item.message)
+        result = await _send_to(
+            engine, box, item.channel_id, item.message, relay=relay, item=item, now_ms=clock()
+        )
     async with engine.begin() as conn:
         settled = await record_attempt(
             conn, item.delivery_id, clock(), result, claimed_until_ms=item.claimed_until_ms
@@ -162,16 +177,35 @@ async def _deliver(
 
 
 async def _send_to(
-    engine: AsyncEngine, box: SecretBox, channel_id: int, message: Message
+    engine: AsyncEngine,
+    box: SecretBox,
+    channel_id: int,
+    message: Message,
+    *,
+    relay: str | None = None,
+    item: Claimed | None = None,
+    now_ms: int = 0,
 ) -> SendResult:
     try:
         async with engine.connect() as conn:
             url = await channel_url(conn, box, channel_id)
+            found = await get_channel(conn, channel_id)
+            issue = None if item is None else await first_issue(conn, item.notification_id)
     except SecretUnreadable:
         return SendResult(False, "unreadable")
     if url is None:
         # As reset-2fa leaves a channel, having deleted what the new key could not open.
         return SendResult(False, "unreadable")
+    if found is not None and found.kind == IPHONE:
+        phone = push.Device.read(url)
+        if phone is None:
+            return SendResult(False, "unreadable")
+        sent = await PUSH(relay, phone, message, issue=issue, at_ms=now_ms)
+        if sent.error == "gone":
+            # Apple no longer knows the phone: it is unpaired, for the app to pair again.
+            async with engine.begin() as conn:
+                await remove_channel(conn, channel_id)
+        return sent
     return await SEND(url, message)
 
 
@@ -199,6 +233,7 @@ async def send_test(
     now_ms: int,
     *,
     clock: Clock | None = None,
+    relay: str | None = None,
 ) -> TestOutcome | None:
     """Send the test message to the channel once, now; None when there is no such channel.
 
@@ -221,7 +256,7 @@ async def send_test(
         return None
     dry_run = await _dry_run_setting(engine)
     status, sentence = await _deliver(
-        engine, box, clock or wall_clock_ms, item, dry_run, None, None
+        engine, box, clock or wall_clock_ms, item, dry_run, None, None, relay
     )
     if status == "logged":
         return TestOutcome("logged")

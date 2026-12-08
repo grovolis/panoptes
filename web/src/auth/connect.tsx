@@ -6,7 +6,7 @@ import type { Via } from "../settings/account";
 import { useConfirmation } from "../settings/factor";
 import { Button, SelectField, useAction } from "../ui";
 
-type Scope = "read" | "logs" | "act";
+type Scope = "read" | "logs" | "act" | "owner";
 type Privacy = "standard" | "strict";
 
 type Asked = {
@@ -48,6 +48,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
   );
   const [logs, setLogs] = useState(false);
   const [act, setAct] = useState(false);
+  const [owner, setOwner] = useState(false);
   const [privacy, setPrivacy] = useState<Privacy>("standard");
   const confirmation = useConfirmation(props.session);
   const { busy, error, run } = useAction();
@@ -81,7 +82,11 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
         body = {
           id: asked.id,
           allow: true,
-          scopes: [...(logs ? ["logs"] : []), ...(act ? ["act"] : [])],
+          scopes: [
+            ...(logs ? ["logs"] : []),
+            ...(act ? ["act"] : []),
+            ...(owner ? ["owner"] : []),
+          ],
           privacy,
           ...confirmed,
         };
@@ -135,6 +140,15 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           A program calling itself <strong>{asked.client.name}</strong> asks to
           reach this hub. It chose that name itself, so check the details below.
         </p>
+        {asked.scopes.includes("owner") && (
+          // A scheme like the app's callback is not exclusive: a program on
+          // this device could register it and ask under the app's client ID.
+          <p class="gate-warn" role="note">
+            Tick Owner only if you started this sign-in from the Panoptes app on
+            your phone, just now. Another program could call itself the Panoptes
+            app.
+          </p>
+        )}
         {asked.client.kind === "registered" && (
           // Any program that reached the hub while registration was on could
           // be behind this, whatever name it chose.
@@ -209,19 +223,42 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
               </p>
             </>
           )}
+          {offered.has("owner") && (
+            <>
+              <label class="gate-check">
+                <input
+                  type="checkbox"
+                  checked={owner}
+                  aria-describedby={`${hint}-owner`}
+                  onChange={(event) => {
+                    setOwner(event.currentTarget.checked);
+                  }}
+                />
+                Owner
+              </label>
+              <p id={`${hint}-owner`} class="hint">
+                What you do in the web app: settle, mute and ignore issues, and
+                decide what Tuning holds. Not settings, sources, notification
+                channels or sign-in. The hub gives this only to the Panoptes
+                app.
+              </p>
+            </>
+          )}
         </fieldset>
-        <SelectField
-          label="Privacy"
-          value={privacy}
-          options={[
-            ["standard", "Standard"],
-            ["strict", "Strict"],
-          ]}
-          onChange={(value) => {
-            setPrivacy(value === "strict" ? "strict" : "standard");
-          }}
-          hint={`The stricter of this and the hub's own level applies. The hub's is ${asked.privacy === "strict" ? "Strict" : "Standard"}.`}
-        />
+        {!owner && (
+          <SelectField
+            label="Privacy"
+            value={privacy}
+            options={[
+              ["standard", "Standard"],
+              ["strict", "Strict"],
+            ]}
+            onChange={(value) => {
+              setPrivacy(value === "strict" ? "strict" : "standard");
+            }}
+            hint={`The stricter of this and the hub's own level applies. The hub's is ${asked.privacy === "strict" ? "Strict" : "Standard"}.`}
+          />
+        )}
         {confirmation.fields("Allow")}
         <GateNote message={error} />
         <div class="gate-acts">

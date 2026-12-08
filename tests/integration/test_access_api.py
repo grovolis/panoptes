@@ -557,3 +557,13 @@ async def test_a_proxy_session_adds_a_connector_with_a_code_never_a_password(
     r = await post(through_proxy, "/api/access/clients", body | {"code": account.code()})
     assert r.status_code == 200, r.text
     assert r.json()["client"]["client_id"].startswith("connector-")
+
+
+async def test_no_token_made_here_holds_the_owner_scope(
+    owner_hub: AsyncClient, account: Owner
+) -> None:
+    # Only the owner's own app holds it, through OAuth, never a token pasted into a program.
+    r = await post(
+        owner_hub, "/api/access/tokens", new_token(password=account.password, scopes=["owner"])
+    )
+    assert r.status_code == 422

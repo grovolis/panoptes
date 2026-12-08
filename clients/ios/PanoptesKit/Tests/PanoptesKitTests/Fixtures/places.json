@@ -1,0 +1,221 @@
+{
+  "id": 12,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "5 hosts.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "hosts": [
+        {
+          "id": 3,
+          "streams": [
+            {
+              "id": 16,
+              "untrusted": {
+                "name": "bluetooth proxy"
+              }
+            },
+            {
+              "id": 15,
+              "untrusted": {
+                "name": "core"
+              }
+            },
+            {
+              "id": 19,
+              "untrusted": {
+                "name": "recorder"
+              }
+            },
+            {
+              "id": 17,
+              "untrusted": {
+                "name": "supervisor"
+              }
+            },
+            {
+              "id": 18,
+              "untrusted": {
+                "name": "zigbee"
+              }
+            }
+          ],
+          "untrusted": {
+            "name": "Home Assistant"
+          }
+        },
+        {
+          "id": 4,
+          "streams": [
+            {
+              "id": 23,
+              "untrusted": {
+                "name": "cache"
+              }
+            },
+            {
+              "id": 22,
+              "untrusted": {
+                "name": "registry"
+              }
+            },
+            {
+              "id": 21,
+              "untrusted": {
+                "name": "runner-1"
+              }
+            },
+            {
+              "id": 20,
+              "untrusted": {
+                "name": "runner-2"
+              }
+            }
+          ],
+          "untrusted": {
+            "name": "build-1"
+          }
+        },
+        {
+          "id": 1,
+          "streams": [
+            {
+              "id": 2,
+              "untrusted": {
+                "name": "backup"
+              }
+            },
+            {
+              "id": 5,
+              "untrusted": {
+                "name": "exporter"
+              }
+            },
+            {
+              "id": 7,
+              "untrusted": {
+                "name": "pgbouncer"
+              }
+            },
+            {
+              "id": 1,
+              "untrusted": {
+                "name": "postgres"
+              }
+            },
+            {
+              "id": 3,
+              "untrusted": {
+                "name": "replica"
+              }
+            },
+            {
+              "id": 8,
+              "untrusted": {
+                "name": "vacuum"
+              }
+            },
+            {
+              "id": 4,
+              "untrusted": {
+                "name": "wal-archiver"
+              }
+            }
+          ],
+          "untrusted": {
+            "name": "db-1"
+          }
+        },
+        {
+          "id": 5,
+          "streams": [
+            {
+              "id": 24,
+              "untrusted": {
+                "name": "nextcloud"
+              }
+            },
+            {
+              "id": 25,
+              "untrusted": {
+                "name": "postgres"
+              }
+            },
+            {
+              "id": 27,
+              "untrusted": {
+                "name": "preview"
+              }
+            },
+            {
+              "id": 26,
+              "untrusted": {
+                "name": "redis"
+              }
+            }
+          ],
+          "untrusted": {
+            "name": "files-1"
+          }
+        },
+        {
+          "id": 2,
+          "streams": [
+            {
+              "id": 9,
+              "untrusted": {
+                "name": "app"
+              }
+            },
+            {
+              "id": 12,
+              "untrusted": {
+                "name": "caddy"
+              }
+            },
+            {
+              "id": 11,
+              "untrusted": {
+                "name": "mailer"
+              }
+            },
+            {
+              "id": 14,
+              "untrusted": {
+                "name": "redis"
+              }
+            },
+            {
+              "id": 13,
+              "untrusted": {
+                "name": "scheduler"
+              }
+            },
+            {
+              "id": 10,
+              "untrusted": {
+                "name": "worker"
+              }
+            }
+          ],
+          "untrusted": {
+            "name": "web-1"
+          }
+        }
+      ],
+      "omitted": 0
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": 9,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "cacheScope": "private",
+    "contents": [
+      {
+        "mimeType": "application/json",
+        "text": "{\"rules\":[{\"id\":1,\"kind\":\"regex\",\"stream_id\":1,\"created_ms\":1793786400000,\"untrusted\":{\"value\":\"^INFO: connection authorized:\",\"note\":\"Routine connections\",\"stream\":\"postgres\"}},{\"id\":2,\"kind\":\"regex\",\"stream_id\":9,\"created_ms\":1793786400000,\"untrusted\":{\"value\":\"^\\\\[info\\\\] GET /api/\\\\S+ 200 \",\"note\":\"Successful requests\",\"stream\":\"app\"}},{\"id\":3,\"kind\":\"regex\",\"stream_id\":15,\"created_ms\":1793786400000,\"untrusted\":{\"value\":\"Finished fetching weather data\",\"note\":\"Weather polling\",\"stream\":\"core\"}},{\"id\":4,\"kind\":\"regex\",\"created_ms\":1792407600000,\"untrusted\":{\"value\":\"deprecated.*will be removed\",\"note\":\"From the old runner\"}},{\"id\":5,\"kind\":\"regex\",\"stream_id\":12,\"created_ms\":1796032800000,\"untrusted\":{\"value\":\"(\\\\S+ ?)+handshake error$\",\"note\":\"TLS handshake noise\",\"stream\":\"caddy\",\"problem\":\"This pattern took too long on a log line and was passed over.\"}}],\"omitted\":0}",
+        "uri": "panoptes://rules"
+      }
+    ],
+    "resultType": "complete",
+    "ttlMs": 0
+  }
+}

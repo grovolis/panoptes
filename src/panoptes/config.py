@@ -155,6 +155,11 @@ def _check_lan_url(value: object) -> object:
     return _origin(value, http_on_loopback=True) if isinstance(value, str) else value
 
 
+def _check_push_relay(value: object) -> object:
+    # An origin, https only: the relay is reached over the internet.
+    return _origin(value, http_on_loopback=False) if isinstance(value, str) else value
+
+
 # Plain-language rules for the message shown when a value is rejected. Pydantic's own wording
 # names types and parsing internals, which means nothing to someone editing a compose file.
 _RULES = {
@@ -166,7 +171,11 @@ _RULES = {
 }
 
 # Addresses can carry a user name and password, so a refused one is never repeated.
-_UNREPEATED = {"public_url": _ORIGIN_RULE, "lan_url": _LAN_ORIGIN_RULE}
+_UNREPEATED = {
+    "public_url": _ORIGIN_RULE,
+    "lan_url": _LAN_ORIGIN_RULE,
+    "push_relay": _ORIGIN_RULE,
+}
 
 
 class Settings(BaseSettings):
@@ -207,6 +216,10 @@ class Settings(BaseSettings):
     # set.
     public_url: Annotated[str | None, BeforeValidator(_check_public_url)] = None
     lan_url: Annotated[str | None, BeforeValidator(_check_lan_url)] = None
+    # Where alerts for a phone the owner's app paired go (`notify/push.py`): the project's relay,
+    # which sees only the phone's token and a sealed blob. Unset, a phone can pair but hears
+    # nothing, and Settings, Diagnostics says so.
+    push_relay: Annotated[str | None, BeforeValidator(_check_push_relay)] = None
 
     @property
     def database_path(self) -> Path:

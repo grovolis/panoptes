@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Panoptes asks for Face ID to open, when you lock it in Settings.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- A hub on this device's loopback interface, as the Simulator reaches one on its Mac.
+		     HubAddress refuses plain http anywhere else. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

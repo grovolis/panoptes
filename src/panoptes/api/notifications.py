@@ -36,6 +36,7 @@ from panoptes.notify.addresses import (
 from panoptes.notify.courier import send_test
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import (
+    IPHONE,
     KIND,
     KINDS,
     NAME,
@@ -63,6 +64,7 @@ from panoptes.store.settings import InvalidSettings
 NO_SUCH_CHANNEL = "No such channel."
 # A restored channel comes with no address.
 TYPE_ADDRESS = "Type its address to turn it on."
+PHONE_ADDRESS = "A phone's address comes from the Panoptes app. Pair it again there."
 NEEDED = "Needed for this kind of channel."
 NOT_USED = "Not used for this kind of channel."
 AN_OBJECT = "Must be an object."
@@ -281,6 +283,9 @@ async def set_address(channel_id: str, request: Request) -> Response:
         found = await get_channel(conn, found_id)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    if found.kind == IPHONE:
+        # Its address is the phone's token and key, which only the app can give.
+        raise HTTPException(status_code=409, detail=PHONE_ADDRESS)
     problems: dict[str, str] = {}
     if any(name not in ADDRESS_FIELD.values() for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
@@ -311,7 +316,9 @@ async def delete_channel(channel_id: str, request: Request) -> Response:
 async def test_channel(channel_id: str, request: Request) -> JSONResponse:
     found_id = _channel_id(channel_id)
     state = request.app.state
-    outcome = await send_test(state.engine, state.box, found_id, state.clock(), clock=state.clock)
+    outcome = await send_test(
+        state.engine, state.box, found_id, state.clock(), clock=state.clock, relay=state.push_relay
+    )
     if outcome is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
     return JSONResponse({"outcome": outcome.outcome, "sentence": outcome.sentence})

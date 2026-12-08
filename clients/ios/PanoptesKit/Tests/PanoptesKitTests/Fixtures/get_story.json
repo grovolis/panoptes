@@ -1,0 +1,78 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "Story 2, going on: 3 issues that began together.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "began_ms": 1796325000000,
+      "group": "needs",
+      "id": 2,
+      "kind": "story",
+      "members": [
+        {
+          "group": "needs",
+          "host_id": 1,
+          "issue_id": 1,
+          "joined_by": "together",
+          "last_seen_ms": 1796337484000,
+          "onset_ms": 1796325000000,
+          "stream_id": 1,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "postgres",
+            "title": "Disk nearly full"
+          }
+        },
+        {
+          "group": "live",
+          "host_id": 1,
+          "issue_id": 2,
+          "joined_by": "together",
+          "last_seen_ms": 1796338020000,
+          "onset_ms": 1796325000000,
+          "stream_id": 2,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "backup",
+            "title": "Backup running far longer than usual"
+          }
+        },
+        {
+          "group": "wait",
+          "host_id": 1,
+          "issue_id": 3,
+          "joined_by": "late",
+          "last_seen_ms": 1796330400000,
+          "onset_ms": 1796328300000,
+          "stream_id": 3,
+          "untrusted": {
+            "host": "db-1",
+            "stream": "replica",
+            "title": "Replication lag over 30 seconds"
+          }
+        }
+      ],
+      "omitted": 0,
+      "untrusted": {
+        "cause": "The backup is writing a second full copy, which is what is filling the disk.",
+        "hosts": [
+          "db-1"
+        ],
+        "title": "Tonight's backup is filling the disk on db-1"
+      }
+    }
+  }
+}

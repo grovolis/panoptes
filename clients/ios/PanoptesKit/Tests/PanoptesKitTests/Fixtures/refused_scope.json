@@ -1,0 +1,24 @@
+{
+  "id": 17,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "This grant does not allow read_logs. The owner can make one that does.",
+        "type": "text"
+      }
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "code": "scope",
+      "detail": "This grant does not allow read_logs. The owner can make one that does."
+    }
+  }
+}
