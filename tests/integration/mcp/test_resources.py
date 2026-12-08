@@ -602,7 +602,8 @@ async def test_the_tool_list_on_the_wire_stays_under_six_kib(
             await client.list_tools()
     (listed,) = [got for sent, got in seen if json.loads(sent).get("method") == "tools/list"]
     result = json.loads(listed)["result"]
-    assert len(result["tools"]) == len(registry.tools())
+    # Every tool an assistant may hold; the owner's are listed only to the owner's own app.
+    assert len(result["tools"]) == len([t for t in registry.tools() if Scope.OWNER not in t.scope])
     compact = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
     assert len(compact) <= 6 * 1024
 

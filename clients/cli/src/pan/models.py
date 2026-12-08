@@ -538,6 +538,25 @@ class Logs(Result):
 # --- the acts ----------------------------------------------------------------------------------
 
 
+IssueAction = Literal["resolve", "reopen", "mute", "unmute", "pin", "ignore", "reason"]
+
+
+class IssueActed(Result):
+    """That the owner's own app did to an issue what the web app's button does. `again` says that
+    a resolve or a reopen found the issue so already; `rule_id` is the ignore rule an ignore
+    added, none when it was there already."""
+
+    issue_id: int
+    action: IssueAction
+    again: bool = Field(default=False, exclude_if=_unset)
+    rule_id: int | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if self.again:
+            return f"Issue {self.issue_id} was already so; nothing changed."
+        return f"Done: {self.action} on issue {self.issue_id}."
+
+
 class NoteKept(Result):
     """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
     as kept they are redacted, so repeating them would tell which guesses are secrets the hub

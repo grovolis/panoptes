@@ -26,6 +26,7 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from oauth_flow import CONSENT_COOKIE, LAN, PUBLIC, Asking, single
 from panoptes.api.app import create_app
 from panoptes.api.public_app import create_public_app
+from panoptes.auth.grants import Scope
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.mcp import registry
@@ -158,7 +159,8 @@ async def every_tool(app: FastAPI, base: str, token: str, journey: Journey, ids:
         "assess_issue": {"id": ids.issue},
         "propose": {"change": {"kind": "settle", "issue_id": ids.issue}, "reason": "fixed"},
     }
-    assert set(calls) == {spec.name for spec in registry.tools()}
+    # Every tool a connector may hold; the owner's go only to the owner's own app.
+    assert set(calls) == {spec.name for spec in registry.tools() if Scope.OWNER not in spec.scope}
     refusing = {"read_logs", "run_pass", "assess_issue"}
     async with http, client:
         listed = {tool.name for tool in (await client.list_tools()).tools}

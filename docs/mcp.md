@@ -414,6 +414,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | `run_pass()` | `act` | Asks for a pass now, and answers with when it was admitted, not with what it found (see below) | 2 KiB |
 | `assess_issue(id)` | `act` and `logs` | Asks the model for its verdict on the issue, and answers with it as a preview that is never saved (see below) | 2 KiB |
 | `propose(change, reason)` | `act` | Leaves a change for you on the Tuning page, and answers with the suggestion's id and kind, never with its reason (see below) | 2 KiB |
+| `act_on_issue(id, action, minutes?, pin?, reason?)` | `owner` | Resolves, reopens, mutes, unmutes, pins, ignores or gives a reason for an issue as the web app's buttons do, with their checks and their sentences when one refuses; answers with what was done, and whether the issue was so already, never with the issue (`get` reads it again) | 2 KiB |
 
 A result over its budget is cut at whole items and says how many were left out (`omitted`); an item that is too long alone is cut and marked `truncated`. A refusal is a result of its own, within 512 bytes, with a code an assistant can act on. A token past 120 calls a minute is answered 429 before any tool runs.
 
