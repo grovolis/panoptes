@@ -557,7 +557,9 @@ class IssueActed(Result):
         return f"Done: {self.action} on issue {self.issue_id}."
 
 
-TunedWhat = Literal["ignore_rule", "fact", "suggestion", "quiet_hours", "stream", "routine"]
+TunedWhat = Literal[
+    "ignore_rule", "fact", "suggestion", "quiet_hours", "stream", "routine", "device"
+]
 TunedAction = Literal[
     "add", "change", "remove", "accept", "dismiss", "undo", "pin", "rename", "on_miss", "forget"
 ]

@@ -183,6 +183,15 @@ What crosses: redacted log text, titles, the notes about your setup, topics, fac
 
 What the provider does with what it receives, beyond what [docs/privacy.md](privacy.md) says reaches it, is out of scope. A local provider keeps it all on your network.
 
+### The push relay and Apple, for a paired phone
+
+What crosses: from the hub to the project's relay (`PANOPTES_PUSH_RELAY`), and from it to Apple, the phone's APNs token and a blob sealed for the phone, with the time it was sent; nothing else.
+
+- **Sealed for the phone alone.** The phone makes a P-256 key pair and gives the hub only the public key when the Panoptes app pairs it (`device`, under `owner`). Each notification is sealed with an ephemeral key's agreement with it, HKDF-SHA256 and AES-256-GCM (`notify/push.py`); the relay and Apple see a token and an opaque blob, and a seal made for one phone opens on no other (`tests/unit/notify/test_push_seal.py`).
+- **The relay keeps nothing.** It checks the body's shape, signs a request with the project's APNs key, and logs no token or blob; its rate limits count hashes, never tokens (`relay/`).
+- **A phone goes with the app's grant.** It is a channel of kind `iphone` bound to the grant (`channels.grant_id`): revoking the grant removes it in the same transaction, a phone Apple no longer knows is removed at the next send, Settings can switch it or remove it but never give it an address, and an exported file never holds one (`tests/integration/test_push.py`).
+- **What the relay and Apple learn** is that a phone with this token is paired with some hub, and when it is told something. Who runs the relay could stop or delay notifications, never read them.
+
 ### Notification services and the outside monitor
 
 What crosses: alerts, digests and notices, with titles, summaries and the names of sources and streams; a plain `GET` to the monitor.

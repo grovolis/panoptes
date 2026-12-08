@@ -422,6 +422,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | `pin_stream(id, pin)` | `owner` | Pins every issue of a stream that has no pin of its own, or takes the stream's pin off | 2 KiB |
 | `routine(action, id, name?, on_miss?)` | `owner` | Renames a routine, says whether a missed run is an alert or for the digest, or forgets it | 2 KiB |
 | `routines(host)` | `owner` | A host's routines, each with its schedule, what a miss is, its last run, its runs of the last week (the newest 24) and its open issue | 8 KiB |
+| `device(action, token?, key?, environment?, name?)` | `owner` | Pairs the phone the app runs on for alerts, by its APNs token, its P-256 public key, Apple's environment and its name, as a channel of kind `iphone` that Settings, Notifications lists and the app's grant holds; or unpairs it. Each alert reaches it sealed for its key through the push relay, which sees only the token and a blob | 2 KiB |
 | `tuning(part)` | `owner` | What Tuning lists: the suggestions to decide, open first, with their revisions; the quiet hours and the zone they are read in; or the hosts the hub reads with the streams each still has, where a fact or a rule can be kept | 8 KiB |
 
 A result over its budget is cut at whole items and says how many were left out (`omitted`); an item that is too long alone is cut and marked `truncated`. A refusal is a result of its own, within 512 bytes, with a code an assistant can act on. A token past 120 calls a minute is answered 429 before any tool runs.

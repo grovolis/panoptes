@@ -42,12 +42,13 @@ from panoptes.model.spend import Gate, digest_gate, triage_gate
 from panoptes.model.status import GATE_SENTENCES, NO_MODEL
 from panoptes.notify.addresses import check_url
 from panoptes.notify.heartbeat import SENTENCES as HEARTBEAT_SENTENCES
+from panoptes.notify.push import Device
 from panoptes.sources import local
 from panoptes.sources.base import Source, SourceUnreachable
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import read_state
-from panoptes.store.notify import channel_url, list_channels
+from panoptes.store.notify import IPHONE, channel_url, list_channels
 from panoptes.store.oauth_clients import list_registered, registration_open
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
@@ -414,7 +415,7 @@ async def _watched(
         gates = (await triage_gate(conn, box, now_ms), await digest_gate(conn, box, now_ms))
     checks += await _models(gates)
     async with engine.connect() as conn:
-        checks += await _channels(conn, box)
+        checks += await _channels(conn, box, settings.push_relay)
         checks.append(await _heartbeat(conn, now_ms))
         checks.append(await _registration(conn))
     return checks
@@ -557,7 +558,7 @@ def _model_failure(name: str, error: ProviderError) -> Check:
     )
 
 
-async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
+async def _channels(conn: AsyncConnection, box: SecretBox, relay: str | None = None) -> list[Check]:
     checks = []
     for channel in await list_channels(conn):
         if not channel.enabled:
@@ -578,6 +579,9 @@ async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
         if url is None:
             checks.append(Check(name, "fail", "No address is stored for it.", _CHANNEL_FIX))
             continue
+        if channel.kind == IPHONE:
+            checks.append(_phone(name, url, relay))
+            continue
         # Apprise only reads the address here; nothing is sent.
         problem = await asyncio.to_thread(check_url, url)
         if problem is not None:
@@ -585,6 +589,21 @@ async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
         else:
             checks.append(Check(name, "ok", "Its address can be used. Nothing was sent."))
     return checks
+
+
+_PHONE_FIX = "Turn notifications off and on again in the Panoptes app's settings."
+_RELAY_FIX = (
+    "Set PANOPTES_PUSH_RELAY to the push relay's address and restart the hub, or remove the "
+    "phone in Settings, Notifications."
+)
+
+
+def _phone(name: str, stored: str, relay: str | None) -> Check:
+    if Device.read(stored) is None:
+        return Check(name, "fail", "What pairing stored for the phone cannot be read.", _PHONE_FIX)
+    if relay is None:
+        return Check(name, "warn", "No push relay is set, so the phone hears nothing.", _RELAY_FIX)
+    return Check(name, "ok", "Paired; alerts go to it through the push relay. Nothing was sent.")
 
 
 async def _heartbeat(conn: AsyncConnection, now_ms: int) -> Check:

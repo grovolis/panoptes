@@ -43,7 +43,7 @@ from panoptes.store import quiet_hours as quiet
 from panoptes.store import routines as routine_store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.model import get_model_settings
-from panoptes.store.notify import get_notification_settings, list_channels
+from panoptes.store.notify import IPHONE, get_notification_settings, list_channels
 from panoptes.store.pipeline import AGENT_KIND, HA_KIND, LOCAL_KIND
 from panoptes.store.routines import ON_MISS
 from panoptes.store.secrets import has_secret
@@ -133,6 +133,8 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
             bool(restore_enabled.get(c.id, c.enabled)),
         )
         for c in await list_channels(conn)
+        # A phone is paired by the app's grant, which no file can bring back.
+        if c.kind != IPHONE
     )
     document = Document(
         pipeline={

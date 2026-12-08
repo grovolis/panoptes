@@ -42,7 +42,9 @@ from panoptes.mcp.models import (
 from panoptes.mcp.present import ACT_BYTES, RESOURCE_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.mcp.tools.read import Id
+from panoptes.notify import push
 from panoptes.store import actions, facts, quiet_hours
+from panoptes.store import notify as notify_store
 from panoptes.store import routines as routine_store
 from panoptes.store import suggestions as suggestion_store
 from panoptes.store.notify import get_notification_settings
@@ -501,6 +503,49 @@ async def routines(call: ToolCall) -> Result:
     return Routines(host_id=args.host, routines=lines)
 
 
+class DeviceArguments(_Arguments):
+    action: Literal["pair", "unpair"]
+    token: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64,200}$")] | None = None
+    key: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{80,100}$")] | None = None
+    environment: Literal["sandbox", "production"] | None = None
+    name: Annotated[StrictStr, Field(max_length=200)] | None = None
+
+
+SAY_PHONE = "Give the phone's token, key, environment and name."
+NO_PHONE = "This app has no phone paired."
+BAD_KEY = "The phone's key is not a P-256 public key."
+
+
+async def device(call: ToolCall) -> Result:
+    args = cast(DeviceArguments, call.arguments)
+    grant_id = call.grant.id
+    if args.action == "unpair":
+        async with call.state.engine.begin() as conn:
+            if not await notify_store.unpair_phone(conn, grant_id):
+                return _missing(NO_PHONE)
+        return Tuned(what="device", id=grant_id, action="remove")
+    if args.token is None or args.key is None or args.environment is None or args.name is None:
+        return _invalid(SAY_PHONE)
+    if problem := notify_store.channel_problems({"name": args.name}).get("name"):
+        return _invalid(problem)
+    try:
+        raw = push.unb64(args.key)
+        push.public_key(raw)
+    except ValueError:
+        return _invalid(BAD_KEY)
+    address = push.Device(token=args.token, key=raw, environment=args.environment).stored()
+    async with call.state.engine.begin() as conn:
+        channel_id = await notify_store.pair_phone(
+            conn,
+            call.state.box,
+            grant_id=grant_id,
+            name=args.name.strip(),
+            address=address,
+            now_ms=call.now_ms,
+        )
+    return Tuned(what="device", id=channel_id, action="add")
+
+
 _ID = {"type": "integer", "minimum": 1}
 
 
@@ -686,5 +731,27 @@ OWNER_TOOLS = (
         handler=routines,
         arguments=RoutinesArguments,
         target=lambda args: f"host:{args.host}",
+    ),
+    ToolSpec(
+        name="device",
+        scope=_OWNER,
+        description=(
+            "Pair this phone for alerts, by its APNs `token`, its P-256 public `key` "
+            "(base64url), its `environment` and `name`; or unpair it."
+        ),
+        input_schema=_schema(
+            {
+                "action": {"enum": ["pair", "unpair"]},
+                "token": {"type": "string"},
+                "key": {"type": "string"},
+                "environment": {"enum": ["sandbox", "production"]},
+                "name": {"type": "string"},
+            }
+        ),
+        annotations=_ACTS,
+        results=(Tuned,),
+        budget=ACT_BYTES,
+        handler=device,
+        arguments=DeviceArguments,
     ),
 )

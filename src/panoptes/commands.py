@@ -244,6 +244,7 @@ async def _one_pass(
             report=report.notification if report is not None else None,
             created_from_ms=started_ms if report is not None else None,
             on_failed=report_failures(engine, lambda: time.time_ns() // 1_000_000),
+            relay=settings.push_relay,
         )
         return summary
     finally:

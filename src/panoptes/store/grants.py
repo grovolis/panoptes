@@ -26,6 +26,7 @@ from panoptes.auth.grants import (
 )
 from panoptes.auth.sessions import TOUCH_EVERY_MS, token_hash
 from panoptes.db.schema import (
+    channels,
     grant_tokens,
     grants,
     mcp_audit,
@@ -429,6 +430,13 @@ async def _end(
             .where(suggestions.c.grant_id.in_(ended), suggestions.c.status == "open")
             .values(status="expired", decided_ms=now_ms, revision=suggestions.c.revision + 1)
         )
+        # A phone the owner's app paired stops hearing from the hub with the app's grant.
+        # Imported here, since the notifications' store reaches far beyond grants.
+        from panoptes.store.notify import remove_channel
+
+        phones = await conn.execute(select(channels.c.id).where(channels.c.grant_id.in_(ended)))
+        for (channel_id,) in phones.all():
+            await remove_channel(conn, channel_id)
         # One that ends nothing leaves the epoch alone: there is nothing a copy could bring back.
         await rotation.rotate(conn)
     return list(ended)
