@@ -25,7 +25,8 @@ export type Source = {
   token_set: boolean | null;
   state: string;
   error: string | null;
-  learning_until_ms: number;
+  // When Panoptes first read the host, null until it has.
+  first_read_ms: number | null;
   // A Docker host only: where its agent is and who it is, never its token.
   host?: HostDetails | null;
 };

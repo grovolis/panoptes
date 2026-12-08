@@ -28,7 +28,8 @@ export type IssueRow = {
   stream_pin: Pin | null;
   stream_pin_origin: PinOrigin | null;
   flapping: boolean;
-  during_learning: boolean;
+  // There before Panoptes watched: found by its host's first read.
+  baseline: boolean;
   alert_sent_ms: number | null;
   // Written by a model, so shown only as text.
   summary: string | null;
@@ -94,7 +95,8 @@ export type IssueDetail = IssueRow & {
   first_logged_ms: number | null;
   last_logged_ms: number | null;
   assessment: Assessment | null;
-  source_learning_until_ms: number;
+  // When Panoptes first read the issue's host, null until it has.
+  source_first_read_ms: number | null;
   model?: ModelStatus;
   agent_details?: string | null;
   // The other issues on the hub with its topic, not resolved.

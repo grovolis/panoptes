@@ -53,7 +53,7 @@ function row(overrides: Body = {}): Body {
     stream_pin: null,
     stream_pin_origin: null,
     flapping: false,
-    during_learning: false,
+    baseline: false,
     alert_sent_ms: null,
     summary: null,
     fold: null,
@@ -117,7 +117,7 @@ function detail(overrides: Body = {}): Body {
     first_logged_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
     last_logged_ms: NEWEST + 1_000,
     assessment: null,
-    source_learning_until_ms: 0,
+    source_first_read_ms: null,
     agent_details: null,
     related_issues: [],
     ...overrides,
@@ -277,7 +277,7 @@ test("what else is true of the issue is a row of facts", async () => {
       muted_until_ms: new Date(2026, 11, 3, 18, 0).getTime(),
       pin: "digest",
       flapping: true,
-      during_learning: true,
+      baseline: true,
       alert_sent_ms: new Date(2026, 11, 3, 13, 12).getTime(),
     }),
   );
@@ -292,7 +292,7 @@ test("what else is true of the issue is a row of facts", async () => {
     "Pinned to Digest only",
     "Keeps coming back",
     "Alert sent 13:12",
-    "Seen while learning",
+    "There when Panoptes started",
   ]);
 });
 
@@ -673,17 +673,16 @@ test("an issue not assessed yet says so and leads to the model's settings", asyn
   ).toBeInTheDocument();
 });
 
-test("an unassessed issue of a host still learning says why and what comes next", async () => {
-  const until = Date.now() + 3 * H;
-  open(detail({ severity: null, source_learning_until_ms: until }));
+test("an unassessed issue its host's first read found says it is told in the first look", async () => {
+  open(detail({ severity: null, baseline: true }));
   await shown();
   const assessment = part("Assessment");
   expect(assessment).toHaveTextContent(
-    `Not assessed yet. nas is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. What learning does`,
+    "Not assessed yet. It was there when Panoptes started watching, so it is told in the first look and never alerts unless it gets worse or comes back. It is assessed when a run uses the model. See Model providers.",
   );
   expect(
-    within(assessment).getByRole("link", { name: "What learning does" }),
-  ).toHaveAttribute("href", "/tuning/learning");
+    within(assessment).getByRole("link", { name: "Model providers" }),
+  ).toHaveAttribute("href", "/settings/model");
 });
 
 test("Assess now asks the hub, says it is assessing and shows what comes back", async () => {

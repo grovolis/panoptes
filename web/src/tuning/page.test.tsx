@@ -51,7 +51,6 @@ const COUNTS = summary({
   severity: 3,
   quiet_hours: 1,
   routines: 4,
-  learning: 0,
 });
 
 test("the heading's sentence gives the alerts of 30 days and what the owner did with them", async () => {
@@ -107,10 +106,7 @@ test("without the figures the heading still says what the page is", async () => 
 });
 
 test("the tabs are seven, each at its own address with its count", async () => {
-  openAt("/tuning/learning", {
-    "GET /api/tuning": COUNTS,
-    "GET /api/learning": { hang: true },
-  });
+  openAt("/tuning/learning", { "GET /api/tuning": COUNTS });
   const tabs = await screen.findByRole("navigation", { name: "Tuning" });
   await within(tabs).findByRole("link", { name: /^Facts\s*5$/ });
   expect(
@@ -128,7 +124,8 @@ test("the tabs are seven, each at its own address with its count", async () => {
     ["Severity", "3", "/tuning/severity"],
     ["Quiet hours", "1", "/tuning/quiet-hours"],
     ["Routines", "4", "/tuning/routines"],
-    ["Learning", "0", "/tuning/learning"],
+    // Learning explains and counts nothing.
+    ["Learning", undefined, "/tuning/learning"],
   ]);
   // No count is set on the amber: a suggestion is an offer, not a need.
   expect(tabs.querySelector(".n.hot")).toBeNull();

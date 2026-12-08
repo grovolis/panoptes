@@ -141,8 +141,8 @@ function Trouble(props: { context: HostContext }) {
   );
 }
 
-function learning(until: number, now: number): string {
-  return until > now ? `Until ${clock(until, now)}` : "Finished";
+function firstRead(at: number | null, now: number): string {
+  return at === null ? "Still to come" : longDate(at, now);
 }
 
 function Facts(props: { source: Source; context: HostContext }) {
@@ -174,8 +174,8 @@ function Facts(props: { source: Source; context: HostContext }) {
             ? "Not known"
             : longDate(view.created_ms, now)}
         </dd>
-        <dt>Learning</dt>
-        <dd>{learning(props.source.learning_until_ms, now)}</dd>
+        <dt>First read</dt>
+        <dd>{firstRead(props.source.first_read_ms, now)}</dd>
       </dl>
     </section>
   );

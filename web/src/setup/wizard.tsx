@@ -741,6 +741,19 @@ function ModelProvider(props: { onContinue: () => void }) {
   );
 }
 
+// What the first read costs, said before it is made: what it finds goes to
+// the model at once, within the month's cap when there is one.
+export function firstReadSpend(cap: string | null): string {
+  const within =
+    cap === null
+      ? "No monthly cap on spending is set; you can set one in Settings, Spending."
+      : "It is held to the monthly cap on spending of $" + cap + ".";
+  return (
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. " +
+    within
+  );
+}
+
 function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { volume, privacy, preview } = v;
@@ -786,6 +799,9 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
               <p role="status" aria-live="polite" class="gate-result">
                 {v.chosen}
               </p>
+              {v.cap !== undefined && (
+                <p class="gate-note">{firstReadSpend(v.cap)}</p>
+              )}
             </section>
             <section class="wiz-group" aria-labelledby={privacyId}>
               <h3 id={privacyId}>Privacy</h3>
@@ -843,7 +859,7 @@ function NotificationChannels(props: { onDone: () => void }) {
       <StepHead
         id={id}
         title="Add a notification channel"
-        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days."
+        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. The first message for each host is its first look: what was already wrong when Panoptes started watching it."
       />
       <div class="wiz-body">
         {channels.loading && (

@@ -9,7 +9,8 @@ export type PickerSource = {
   name: string;
   kind: string;
   enabled: boolean;
-  learning_until_ms: number;
+  // When Panoptes first read the host, null until it has.
+  first_read_ms: number | null;
   streams: { id: number; name: string; gone: boolean }[];
 };
 

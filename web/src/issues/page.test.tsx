@@ -75,7 +75,7 @@ function row(overrides: Body = {}): Body {
     stream_pin: null,
     stream_pin_origin: null,
     flapping: false,
-    during_learning: false,
+    baseline: false,
     alert_sent_ms: null,
     summary: null,
     fold: null,
@@ -274,7 +274,7 @@ function detail(issue: Body, extra: Body = {}): Reply {
       first_logged_ms: null,
       last_logged_ms: null,
       assessment: null,
-      source_learning_until_ms: 0,
+      source_first_read_ms: null,
       agent_details: null,
       related_issues: [],
       ...extra,
@@ -1468,25 +1468,21 @@ test("the issues of one window of maintenance say which, and those of a host or 
   expect(screen.queryByRole("link", { name: /Review them/ })).toBeNull();
 });
 
-test("hosts that are still learning are said to be, and those out of reach lead to Hosts", async () => {
+test("hosts out of reach and streams not read lead to Hosts", async () => {
   open("/issues", {
     "GET /api/sources/streams": pickerSources([
       {
         id: 1,
         name: "nas",
         kind: "docker_local",
-        learning_until_ms: Date.now() + H,
+        first_read_ms: null,
         streams: [],
       },
     ]),
     "GET /api/issues": issuesOf({ ...TOTALS, down: 1, unread: 2 }),
   });
   await listed();
-  expect(
-    await screen.findByText(/Issues from hosts that are still learning/),
-  ).toHaveTextContent(
-    "Issues from hosts that are still learning are listed here but not yet assessed or alerted on, so Today shows fewer. What learning does",
-  );
+  expect(screen.queryByText(/still learning/)).toBeNull();
   expect(
     await screen.findByRole("link", { name: "1 host cannot be reached" }),
   ).toHaveAttribute("href", "/hosts");

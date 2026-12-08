@@ -38,7 +38,8 @@ export type SourceView = {
   events_per_hour: number;
   last_read_ms: number | null;
   open_issues: number;
-  learning_until_ms: number;
+  // When Panoptes first read the host, null until it has.
+  first_read_ms: number | null;
   created_ms?: number;
   // Docker's and the kernel's, as the host last said them.
   versions?: Record<string, string>;

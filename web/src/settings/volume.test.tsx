@@ -176,7 +176,7 @@ test("shows the preview for each preset", async () => {
   ).toBeInTheDocument();
   expect(
     screen.getByText(
-      "An estimate from what the last 24 hours recorded. Estimates leave out the one-off triage of what learning found.",
+      "An estimate from what the last 24 hours recorded. Estimates leave out the one-off triage of what a host's first read found.",
     ),
   ).toBeInTheDocument();
 });

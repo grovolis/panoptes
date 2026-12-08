@@ -1,4 +1,4 @@
-import { clock, count, midnight, plural, times } from "../format";
+import { count, midnight, plural, times } from "../format";
 import type { Kind } from "../ui";
 import type { HostReach, StreamView } from "./views";
 
@@ -252,16 +252,14 @@ export function reachOf(host: HostReach | undefined, now: number): Reach {
 export type HostState = { kind: Kind; word: string };
 
 // What a host asks of the owner, most pressing first: out of reach, then
-// something of its own that needs them, then why it is not read, that it is
-// learning, and otherwise that it is quiet, with what can wait.
+// something of its own that needs them, then why it is not read, and otherwise
+// that it is quiet, with what can wait.
 export function hostState(
   source: {
     enabled: boolean;
     state: string;
-    learning_until_ms: number;
   },
   found: { waiting: boolean; needs: boolean; canWait: number },
-  now: number,
 ): HostState {
   if (found.waiting) return { kind: "quiet", word: "Waiting for pairing" };
   if (!source.enabled || source.state === "off") {
@@ -277,12 +275,6 @@ export function hostState(
     return { kind: "quiet", word: "Not read yet" };
   }
   if (source.state !== "healthy") return { kind: "quiet", word: source.state };
-  if (source.learning_until_ms > now) {
-    return {
-      kind: "quiet",
-      word: `Learning until ${clock(source.learning_until_ms, now)}`,
-    };
-  }
   return {
     kind: "quiet",
     word:

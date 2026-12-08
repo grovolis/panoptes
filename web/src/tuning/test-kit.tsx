@@ -26,7 +26,6 @@ export function summary(
         severity: 0,
         quiet_hours: 0,
         routines: 0,
-        learning: 0,
         ...counts,
       },
       today,

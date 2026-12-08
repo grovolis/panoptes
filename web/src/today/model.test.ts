@@ -43,7 +43,6 @@ function verdict(overrides: Partial<Verdict> = {}): Verdict {
     sources: 1,
     last_run_ms: NOW,
     next_run_ms: NOW + 300_000,
-    learning: [],
     ...overrides,
   };
 }
@@ -132,9 +131,6 @@ test("the verdict counts things in words up to nine, then in figures", () => {
   );
   // A hub from before it counted things gives its needs.
   expect(sentence(verdict({ needs: 3 }))).toBe("Three things need you.");
-  expect(sentence(verdict({ state: "learning" }))).toBe(
-    "Learning what normal looks like.",
-  );
   expect(sentence(verdict({ state: "reading" }))).toBe("Reading your hosts.");
   expect(sentence(verdict({ state: "empty" }))).toBe(
     "Not watching anything yet.",

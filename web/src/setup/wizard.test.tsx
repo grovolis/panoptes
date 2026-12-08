@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { firstReadSpend } from "./wizard";
 import css from "../style.css?raw";
 import {
   authState,
@@ -670,7 +671,7 @@ function homeAssistant(overrides: Record<string, unknown> = {}) {
     token_set: true,
     state: "not_read",
     error: null,
-    learning_until_ms: 0,
+    first_read_ms: 0,
     ...overrides,
   };
 }
@@ -1195,6 +1196,12 @@ test("chooses volume and privacy and goes on to notifications", async () => {
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/Last 24 hours/)).toBeNull();
+  // Before the first read is made, what it costs: no cap is set here.
+  expect(
+    screen.getByText(/^When Panoptes first reads your hosts/),
+  ).toHaveTextContent(
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. No monthly cap on spending is set; you can set one in Settings, Spending.",
+  );
   fireEvent.click(frugal);
   expect(await screen.findByText("Frugal is set.")).toBeInTheDocument();
   expect(fetched.to("PUT /api/settings/volume")[0]?.body).toEqual({
@@ -1215,7 +1222,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   expect(
     screen.getByText(/Panoptes sends alerts, the daily digest/),
   ).toHaveTextContent(
-    "Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
+    "The first message for each host is its first look: what was already wrong when Panoptes started watching it.",
   );
   press("Finish setup");
   expect(
@@ -1323,7 +1330,7 @@ test("the notifications step says what it sends and takes all three kinds by def
   await reachNotifications();
   expect(
     screen.getByText(
-      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
+      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. The first message for each host is its first look: what was already wrong when Panoptes started watching it.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("Step 8 of 8: Notifications")).toBeInTheDocument();
@@ -1692,4 +1699,10 @@ test("a Docker host that answers is fine, in green", async () => {
   render(<App />);
   await chooseScratch();
   expect(await screen.findByText("Reachable")).toHaveClass("state", "s-ok");
+});
+
+test("the first read's cost names the monthly cap when there is one", () => {
+  expect(firstReadSpend("25.00")).toBe(
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. It is held to the monthly cap on spending of $25.00.",
+  );
 });

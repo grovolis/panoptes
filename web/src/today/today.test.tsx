@@ -28,7 +28,6 @@ import { firstHour } from "./model";
 const MIN = 60_000;
 const H = 60 * MIN;
 // Two days ahead, so that the time is always shown with its day.
-const LEARNS_UNTIL = Date.now() + 2 * 24 * H;
 // Ten seconds before an hour turns, so that the reads of a test that runs
 // for minutes cross into the next clock hour, as they do on a real hub.
 const BEFORE_THE_HOUR = Date.UTC(2026, 11, 3, 15, 59, 50);
@@ -67,7 +66,7 @@ function source(overrides: Body = {}): Body {
     events_per_hour: 312,
     last_read_ms: Date.now() - 2 * MIN,
     open_issues: 0,
-    learning_until_ms: Date.now() - 86_400_000,
+    first_read_ms: Date.now() - 86_400_000,
     streams: [stream()],
     ...overrides,
   };
@@ -116,7 +115,6 @@ function dashboard(
       sources: 1,
       last_run_ms: now - 30_000,
       next_run_ms: now + 270_000,
-      learning: [],
       ...overrides.verdict,
     },
     needs: overrides.needs ?? [],
@@ -536,14 +534,6 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
       "Two things need you.",
     ],
     [
-      {
-        state: "learning",
-        learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
-      },
-      [],
-      "Learning what normal looks like.",
-    ],
-    [
       { state: "reading", last_run_ms: null, next_run_ms: null },
       [],
       "Reading your hosts.",
@@ -572,11 +562,6 @@ test("each verdict state shows its sentence as the heading, with Today as the ta
       );
     });
     const main = page();
-    if (verdict.state === "learning") {
-      expect(within(main).getByText(/^Learning until/)).toHaveTextContent(
-        `Learning until ${clock(LEARNS_UNTIL)} (nas).`,
-      );
-    }
     if (verdict.state === "empty") {
       expect(within(main).getByRole("link", { name: "Hosts" })).toHaveAttribute(
         "href",
@@ -610,14 +595,6 @@ test("the hosts' 24 hours come before what was done with the day's lines, whatev
       { state: "attention", needs: 1, things: 1 },
       [need()],
       "One thing needs you.",
-    ],
-    [
-      {
-        state: "learning",
-        learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
-      },
-      [],
-      "Learning what normal looks like.",
     ],
     [
       { state: "reading", last_run_ms: null, next_run_ms: null },
@@ -967,36 +944,6 @@ test("a failing heartbeat is said on Today, with a link to its page", async () =
     "href",
     "/settings/heartbeat",
   );
-});
-
-const LEARNING_NOTE =
-  "Problems their logs show are recorded on the Issues page, but kept off this page and not sent to the model or alerted on until then. Health checks and crashes still show here.";
-
-test("the learning note shows while something needs attention", async () => {
-  const other = LEARNS_UNTIL + 12 * H;
-  open(
-    attention([need()], {
-      learning: [
-        { source_id: 1, name: "nas", until_ms: LEARNS_UNTIL },
-        { source_id: 2, name: "pi", until_ms: other },
-      ],
-    }),
-  );
-  await screen.findByRole("heading", {
-    level: 1,
-    name: "One thing needs you.",
-  });
-  const note = screen.getByText(/^Learning until/);
-  expect(note).toHaveTextContent(
-    `Learning until ${clock(LEARNS_UNTIL)} (nas) and ${clock(other)} (pi). ${LEARNING_NOTE}`,
-  );
-  expect(
-    within(note).getByRole("link", { name: "What learning does" }),
-  ).toHaveAttribute("href", "/tuning/learning");
-  anew();
-  open(dashboard());
-  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
-  expect(screen.queryByText(/^Learning until/)).toBeNull();
 });
 
 test("asks for today from the page's midnight, and beside it for the 24 hours and what changed since the last look", async () => {
@@ -1763,13 +1710,10 @@ test("the 24 hours are drawn host by host under their networks, each with its ce
   expect(deletedClassesIn()).toEqual([]);
 });
 
-test("a learning host and one not read yet say so at the end of their rows, and trouble that cannot be read says that", async () => {
+test("a quiet host and one not read yet say so at the end of their rows, and trouble that cannot be read says that", async () => {
   open(
     dashboard({
-      sources: [
-        source({ learning_until_ms: LEARNS_UNTIL }),
-        source({ id: 2, name: "pi", state: "not_read" }),
-      ],
+      sources: [source(), source({ id: 2, name: "pi", state: "not_read" })],
     }),
     {
       "GET /api/issues/trouble": { status: 500 },
@@ -1780,7 +1724,7 @@ test("a learning host and one not read yet say so at the end of their rows, and 
   const hosts = region("The last 24 hours, host by host");
   expect(
     [...hosts.querySelectorAll(".tail .state")].map((el) => el.textContent),
-  ).toEqual([`Learning until ${clock(LEARNS_UNTIL)}`, "Not read yet"]);
+  ).toEqual(["Quiet", "Not read yet"]);
   expect(
     await within(hosts).findByText(/The hosts' trouble could not be read/),
   ).toBeVisible();

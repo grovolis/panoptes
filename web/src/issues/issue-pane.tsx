@@ -283,7 +283,7 @@ function Facts(props: { issue: IssueDetail }) {
     issue.alert_sent_ms !== null
       ? `Alert sent ${clock(issue.alert_sent_ms)}`
       : null,
-    issue.during_learning ? "Seen while learning" : null,
+    issue.baseline ? "There when Panoptes started" : null,
   ].filter((fact): fact is string => fact !== null);
   if (facts.length === 0) return null;
   return (
@@ -474,7 +474,6 @@ function AssessmentPart(props: {
 }) {
   const { issue } = props;
   const verdict = issue.assessment;
-  const until = issue.source_learning_until_ms;
   const line = (
     <AssessLine
       issue={issue}
@@ -488,17 +487,12 @@ function AssessmentPart(props: {
   if (verdict === null) {
     return (
       <Section title="Assessment">
-        {until > Date.now() ? (
-          <p>
-            {`Not assessed yet. ${issue.source.name} is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. `}
-            <Link href="/tuning/learning">What learning does</Link>
-          </p>
-        ) : (
-          <p>
-            Not assessed yet. It is assessed when a run uses the model. See{" "}
-            <Link href="/settings/model">Model providers</Link>.
-          </p>
-        )}
+        <p>
+          {issue.baseline
+            ? "Not assessed yet. It was there when Panoptes started watching, so it is told in the first look and never alerts unless it gets worse or comes back. It is assessed when a run uses the model. See "
+            : "Not assessed yet. It is assessed when a run uses the model. See "}
+          <Link href="/settings/model">Model providers</Link>.
+        </p>
         {line}
       </Section>
     );

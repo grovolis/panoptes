@@ -474,7 +474,7 @@ type Listed = {
   name: string;
   kind: string;
   enabled?: boolean;
-  learning_until_ms?: number;
+  first_read_ms?: number | null;
   streams: { id: number; name: string; state?: string; gone?: boolean }[];
 };
 
@@ -493,7 +493,7 @@ export function pickerSources(
       events_per_hour: 0,
       last_read_ms: null,
       open_issues: 0,
-      learning_until_ms: 0,
+      first_read_ms: 0,
       streams: [
         {
           id: 11,
@@ -526,7 +526,7 @@ export function pickerSources(
         name: s.name,
         kind: s.kind,
         enabled: s.enabled ?? true,
-        learning_until_ms: s.learning_until_ms ?? 0,
+        first_read_ms: s.first_read_ms ?? 0,
         streams: s.streams.map((t) => ({
           id: t.id,
           name: t.name,
