@@ -134,17 +134,40 @@ async def test_a_host_with_nothing_wrong_is_told_it_looked_healthy(engine: Async
     assert section.text.endswith("the host looked healthy.")
 
 
+async def told_in_alert(seed: Seed, issue: int, *, delivered: bool = True) -> None:
+    told = await seed.insert(
+        schema.notifications, kind="alert", created_ms=T - 5 * MIN, title="t", message={}
+    )
+    await seed.put(schema.notification_issues, notification_id=told, issue_id=issue, role="sent")
+    if delivered:
+        await seed.insert(schema.deliveries, notification_id=told, status="sent")
+
+
 async def test_what_was_alerted_already_is_not_told_again(engine: AsyncEngine) -> None:
     seed = Seed(engine, T)
     source = await first_read(seed)
     looped = await baseline(seed, source, "Worker obs restart loop", "alert", hard_rule=True)
-    told = await seed.insert(
-        schema.notifications, kind="alert", created_ms=T - 5 * MIN, title="t", message={}
-    )
-    await seed.put(schema.notification_issues, notification_id=told, issue_id=looped, role="sent")
+    await told_in_alert(seed, looped)
     await plan(engine, T)
     [made] = await looks(engine)
-    assert Message.from_json(made.message).items == ()
+    message = Message.from_json(made.message)
+    assert message.items == ()
+    # Nor does it say the host looked healthy.
+    assert [s.text for s in message.sections] == [
+        "Nothing more that was already there needs you now.",
+        "1 was sent in an alert already, and not told again here.",
+    ]
+
+
+async def test_an_alert_that_went_to_no_channel_told_nothing(engine: AsyncEngine) -> None:
+    seed = Seed(engine, T)
+    source = await first_read(seed)
+    looped = await baseline(seed, source, "Worker obs restart loop", "alert", hard_rule=True)
+    await told_in_alert(seed, looped, delivered=False)
+    await plan(engine, T)
+    [made] = await looks(engine)
+    [(_, items)] = Message.from_json(made.message).items
+    assert [item.title for item in items] == ["Worker obs restart loop"]
 
 
 async def test_a_host_not_yet_read_or_turned_off_or_told_already_gets_none(

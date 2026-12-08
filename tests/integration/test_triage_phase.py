@@ -1796,6 +1796,23 @@ async def test_a_retried_alert_is_queued(world: World) -> None:
     assert len(await alert_rows(world)) == 1
 
 
+async def test_a_retried_baseline_issue_is_told_in_the_first_look_not_alerted(
+    world: World,
+) -> None:
+    await world.configure()
+    await world.unread()
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.baseline and issue.verdict["by"] == "fallback"
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    await world.run(T0 + 5 * MIN)
+    after = await world.issue(issue.key)
+    assert (after.verdict["by"], after.severity) == ("model", "alert")
+    assert await alert_rows(world) == [] and await world.rows(schema.alert_queue) == []
+
+
 async def test_retries_take_room_before_topic_rechecks(world: World) -> None:
     failed = await failed_issue(world)
     await world.setting("pipeline.triage_max_groups", 1)

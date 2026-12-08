@@ -58,8 +58,10 @@ class StoredSource:
     name: str
     # Null until the source's first read has ended: what is found meanwhile is its baseline.
     first_read_ms: int | None
-    # When a pass first reached the source, as the pass began; null before one has.
+    # When a pass first reached the source, and first read its checks, as the pass began; null
+    # before one has.
     first_reached_ms: int | None = None
+    first_checked_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +157,13 @@ class RunCounts:
 
 async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[StoredSource]:
     rows = await conn.execute(
-        select(sources.c.id, sources.c.name, sources.c.first_read_ms, sources.c.first_reached_ms)
+        select(
+            sources.c.id,
+            sources.c.name,
+            sources.c.first_read_ms,
+            sources.c.first_reached_ms,
+            sources.c.first_checked_ms,
+        )
         .where(sources.c.id.in_(list(ids)), sources.c.enabled)
         .order_by(sources.c.id)
     )
@@ -219,10 +227,20 @@ async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> 
             last_error=None,
             unreachable_since_ms=None,
             last_ok_ms=now_ms,
-            first_reached_ms=func.coalesce(sources.c.first_reached_ms, now_ms),
         )
     )
     await close_outage(conn, source_id, now_ms)
+
+
+async def mark_reached(
+    conn: AsyncConnection, source_id: int, now_ms: int, *, checked: bool
+) -> None:
+    """A pass reached the source, and read its checks when `checked`. Only a pass counts towards
+    the first read: an agent's hello at pairing reaches it without reading anything."""
+    values: dict[str, Any] = {"first_reached_ms": func.coalesce(sources.c.first_reached_ms, now_ms)}
+    if checked:
+        values["first_checked_ms"] = func.coalesce(sources.c.first_checked_ms, now_ms)
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
 
 
 # --- streams -----------------------------------------------------------------------------------

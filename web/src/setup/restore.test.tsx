@@ -515,5 +515,5 @@ test("start from scratch goes on to the Docker host", async () => {
   expect(
     await screen.findByRole("heading", { name: "Confirm the Docker host" }),
   ).toBeInTheDocument();
-  expect(screen.getByText("Step 4 of 8: Docker host")).toBeInTheDocument();
+  expect(screen.getByText("Step 4 of 9: Docker host")).toBeInTheDocument();
 });

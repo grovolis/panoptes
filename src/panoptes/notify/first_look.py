@@ -35,7 +35,7 @@ def first_look_message(look: FirstLook, base_url: str | None) -> Message:
     title = f"What Panoptes found when it started watching {look.name}"
     link = None if base_url is None else f"{base_url}/hosts/{look.source_id}"
     needing = len(look.needs) + look.more
-    if needing == 0 and not (look.digest or look.ignore or look.judging):
+    if needing == 0 and not (look.digest or look.ignore or look.judging or look.alerted):
         healthy = "Nothing was wrong when Panoptes started watching: the host looked healthy."
         return Message(title, (Section(None, healthy, False),), link, footer=FOOTER)
     if needing:
@@ -44,9 +44,20 @@ def first_look_message(look: FirstLook, base_url: str | None) -> Message:
             if needing == 1
             else f"{needing} problems were already there and need you."
         )
+    elif look.alerted:
+        lead = "Nothing more that was already there needs you now."
     else:
         lead = "Nothing that was already there needs you now."
     sections = [Section(None, lead, False)]
+    if look.alerted:
+        sections.append(
+            Section(
+                None,
+                f"{look.alerted} {'was' if look.alerted == 1 else 'were'} sent in an alert "
+                "already, and not told again here.",
+                False,
+            )
+        )
     rest = _rest(look)
     if rest is not None:
         sections.append(Section(None, rest, False))

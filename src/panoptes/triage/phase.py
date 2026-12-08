@@ -455,6 +455,9 @@ def _add_room(plan: _Plan, issues: Sequence[PendingIssue], marked: set[int], lim
             continue
         plan.chosen.append(issue)
         marked.add(issue.id)
+        # One sent again is still of the baseline, or its verdict would alert by itself.
+        if _of_baseline(issue):
+            plan.baseline.add(issue.id)
         room -= 1
 
 

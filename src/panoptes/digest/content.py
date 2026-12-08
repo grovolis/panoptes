@@ -130,10 +130,12 @@ class DigestInput:
 
 
 def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | None:
-    """The issue's category in the period and whether it is of the baseline, or None when it
-    has nothing to report there."""
+    """The issue's category in the period and whether it is told as already there when Panoptes
+    started watching, or None when it has nothing to report there. Only the digest of the period
+    the host's first read ended in tells it so, and never of a change after that read."""
     baseline = bool(row.baseline)
     first_read_ms = row.first_read_ms
+    there = baseline and (first_read_ms is None or first_read_ms >= start_ms)
 
     def news(at_ms: int | None) -> bool:
         return (
@@ -145,13 +147,14 @@ def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | N
     if row.status == _RESOLVED:
         resolved = row.resolved_ms
         if resolved is not None and start_ms <= resolved < end_ms:
-            return "fixed", baseline
+            return "fixed", there
         return None
+    # News of a baseline issue is a change after its host's first read.
     if news(row.episode_started_ms):
-        return "new", baseline
+        return "new", False
     if news(row.escalated_ms):
-        return "worse", baseline
-    return "open", baseline
+        return "worse", False
+    return "open", there
 
 
 async def _windows(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[DigestWindow]:

@@ -136,7 +136,8 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     web = await seed.stream(source, "web")
     db = await seed.stream(source, "db")
     watched = await seed.source("pi")
-    learnt = await seed.source("nuc")
+    # Its first read ended within the period, so this is its first digest.
+    learnt = await seed.source("nuc", first_read_ms=T - 2 * H, first_look_ms=T - 2 * H)
     new = await seed.issue(
         source, web, "new", status="open", severity="digest", episode_started_ms=T - H
     )
@@ -262,7 +263,26 @@ async def test_a_baseline_issue_that_gets_worse_after_the_first_read_is_worse(
     )
     async with engine.connect() as conn:
         [item] = (await digest_input(conn, START, T)).items
-    assert (item.issue_id, item.category, item.already_there) == (issue, "worse", True)
+    # A change after the first read: news, not something already there.
+    assert (item.issue_id, item.category, item.already_there) == (issue, "worse", False)
+
+
+async def test_a_later_digest_no_longer_calls_a_baseline_issue_already_there(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("pi", first_read_ms=T - 2 * DAY, first_look_ms=T - 2 * DAY)
+    issue = await seed.issue(
+        source,
+        None,
+        "still there",
+        status="open",
+        baseline=True,
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+    )
+    async with engine.connect() as conn:
+        [item] = (await digest_input(conn, START, T)).items
+    assert (item.issue_id, item.category, item.already_there) == (issue, "open", False)
 
 
 async def test_not_due_and_never_twice(engine: AsyncEngine, box: SecretBox) -> None:

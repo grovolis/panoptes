@@ -1587,7 +1587,15 @@ def test_migration_0032_ends_the_learning_period_and_marks_each_host_s_first_rea
                 (3, "unread", now_ms - 60_000, now_ms + 3 * day, None),
                 # Waiting for pairing, whose learning was never begun: never read either.
                 (4, "pending", now_ms - 9 * day, now_ms - 9 * day, None),
+                # Paired, so its agent's hello reached it, but no pass has read it yet.
+                (5, "paired", now_ms - 60_000, now_ms + 3 * day, now_ms),
             ],
+        )
+        conn.execute(
+            "INSERT INTO streams (source_id, key, name, container_id, image, image_id,"
+            " created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms,"
+            " last_listed_ms) VALUES (1, 'k', 'web', 'c', 'i', 'i', 1, 'json-file', 'running',"
+            " 0, '[]', 1, 1)"
         )
         conn.execute(
             "INSERT INTO issues (source_id, kind, key, title, status, during_learning,"
@@ -1601,14 +1609,16 @@ def test_migration_0032_ends_the_learning_period_and_marks_each_host_s_first_rea
         names = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
         assert "learning_until_ms" not in names
         rows = conn.execute(
-            "SELECT id, first_read_ms, first_look_ms, first_reached_ms FROM sources ORDER BY id"
+            "SELECT id, first_read_ms, first_look_ms, first_reached_ms, first_checked_ms"
+            " FROM sources ORDER BY id"
         ).fetchall()
-        learned, learning, unread, pending = rows
+        learned, learning, unread, pending, paired = rows
         assert learned[1] == now_ms - 6 * day and now_ms <= learned[2] <= after_ms
-        assert learned[3] == now_ms
+        assert learned[3:] == (now_ms, now_ms)
         assert now_ms <= learning[1] <= after_ms and learning[2] is None
-        assert unread[1:] == (None, None, None)
-        assert pending[1:] == (None, None, None)
+        assert unread[1:] == (None, None, None, None)
+        assert pending[1:] == (None, None, None, None)
+        assert paired[1:] == (None, None, None, None)
         assert conn.execute("SELECT baseline FROM issues").fetchall() == [(1,)]
         issue_names = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
         assert "during_learning" not in issue_names

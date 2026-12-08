@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
     alert_queue,
+    deliveries,
     issues,
     notification_issues,
     notifications,
@@ -54,31 +55,41 @@ class FirstLook:
     judging: int
     # The issues named in `needs` and those past `MAX_NEEDS`, all of which the message covers.
     more: int = 0
+    # How many of the baseline an alert has told or is about to, which the message does not
+    # repeat but which stop it saying that the host looked healthy.
+    alerted: int = 0
 
 
 def _told() -> Any:
-    """Whether the issue has been sent in an alert already, or waits in the queue for one."""
-    n, ni = notifications.c, notification_issues.c
+    """Whether the issue has been sent in an alert already, or waits in the queue for one. An
+    alert made while no channel took alerts went nowhere, and told the owner nothing."""
+    n, ni, d = notifications.c, notification_issues.c, deliveries.c
     sent = exists().where(
         ni.issue_id == issues.c.id,
         ni.role == "sent",
         ni.notification_id == n.id,
         n.kind == "alert",
+        exists().where(d.notification_id == n.id),
     )
     return or_(sent, exists().where(alert_queue.c.issue_id == issues.c.id))
 
 
-def _baseline(source_id: int, now_ms: int) -> tuple[Any, ...]:
-    """The baseline issues still open that the first look tells: a muted one is the owner's
-    already, and is told of no more than its alert would be."""
+def _open_baseline(source_id: int, now_ms: int) -> tuple[Any, ...]:
+    """The baseline issues still open and not muted: a muted one is the owner's already, and is
+    told of no more than its alert would be."""
     i = issues.c
     return (
         i.source_id == source_id,
         i.baseline,
         i.status != _RESOLVED,
         or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
-        ~_told(),
     )
+
+
+def _baseline(source_id: int, now_ms: int) -> tuple[Any, ...]:
+    """The baseline issues the first look tells: those still open and not muted that no alert
+    has told."""
+    return (*_open_baseline(source_id, now_ms), ~_told())
 
 
 async def due_first_looks(conn: AsyncConnection, now_ms: int) -> list[int]:
@@ -149,6 +160,9 @@ async def read_first_look(conn: AsyncConnection, source_id: int, now_ms: int) ->
         )
         for row in rows
     )
+    alerted = await conn.scalar(
+        select(func.count()).select_from(issues).where(*_open_baseline(source_id, now_ms), _told())
+    )
     return FirstLook(
         source_id=source_id,
         name=name,
@@ -157,6 +171,7 @@ async def read_first_look(conn: AsyncConnection, source_id: int, now_ms: int) ->
         ignore=int(counts.get("ignore", 0)),
         judging=int(counts.get("", 0)),
         more=max(0, total_needs - len(needs)),
+        alerted=int(alerted or 0),
     )
 
 

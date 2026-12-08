@@ -684,6 +684,7 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
         sentence = await _failure(run, source, exc, where)
         tally.errors.append(f"{source.name}: {sentence}")
         await _guarded(run, source, tally, where, _source_unreachable(run, source, sentence, tally))
+        await _end_first_read(run, source, tally, where, checked=False)
         return
     found: list[Observation] | None
     try:
@@ -692,6 +693,7 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
         tally.errors.append(f"{source.name}: {exc}")
         unreachable = _source_unreachable(run, source, str(exc), tally)
         await _guarded(run, source, tally, where, unreachable)
+        await _end_first_read(run, source, tally, where, checked=False)
         return
     except ChecksUnreadable as exc:
         tally.errors.append(f"{source.name}: {exc}")
@@ -720,23 +722,31 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
             # Every stream left would wait out its own time-out and fail the same way.
             unreachable = _source_unreachable(run, source, lost, tally)
             await _guarded(run, source, tally, where, unreachable)
+            await _end_first_read(run, source, tally, where, checked=False)
             return
     await _guarded(run, source, tally, where, _record_maintenance(run, source, src, running))
-    if _first_read_ends(run, source, checked=found is not None):
+    await _end_first_read(run, source, tally, where, checked=found is not None)
+
+
+async def _end_first_read(
+    run: _Run, source: StoredSource, tally: _Tally, where: str, *, checked: bool
+) -> None:
+    if _first_read_ends(run, source, checked=checked):
         await _guarded(run, source, tally, where, _first_read(run, source))
 
 
 def _first_read_ends(run: _Run, source: StoredSource, *, checked: bool) -> bool:
-    """Whether this pass ends the source's first read. It lasts from the pass that first reached
-    the source to the end of a later one that read its checks, so that a finding confirmed only on
-    a second look, as an offline device is, and a stream that failed on the first, are part of
-    it; and to the end of the first pass an hour after the source was first reached however its
-    checks read, so that a source whose checks never read is not left unjudged."""
+    """Whether this pass ends the source's first read. It lasts until the end of a pass that read
+    the source's checks after an earlier pass had read them, so that a finding confirmed only on
+    a second look, as an offline device is, and a stream that failed on the first pass, are part
+    of it; and at most until the end of the first pass an hour after the source was first
+    reached, reached or not, so that a source whose checks never read, or that was lost, is not
+    left unjudged, nor a problem that begins long after counted as already there."""
     if source.first_read_ms is not None or source.first_reached_ms is None:
         return False
-    if run.now_ms <= source.first_reached_ms:
-        return False
-    return checked or run.now_ms - source.first_reached_ms >= _FIRST_READ_LIMIT_MS
+    if run.now_ms - source.first_reached_ms >= _FIRST_READ_LIMIT_MS:
+        return True
+    return checked and source.first_checked_ms is not None and run.now_ms > source.first_checked_ms
 
 
 async def _first_read(run: _Run, source: StoredSource) -> None:
@@ -798,6 +808,7 @@ async def _source_reachable(
     counted = _Tally()
     async with run.engine.begin() as conn:
         await store.mark_reachable(conn, source.id, run.now_ms)
+        await store.mark_reached(conn, source.id, run.now_ms, checked=found is not None)
         if found is None:
             for issue in await store.unresolved_issues(conn, source.id, None, "observation"):
                 if issue.key == _UNREACHABLE_KEY:

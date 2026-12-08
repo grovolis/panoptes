@@ -1377,7 +1377,10 @@ async def unread(env: Env) -> None:
     async with env.engine.begin() as conn:
         await conn.execute(
             sa.update(schema.sources).values(
-                first_read_ms=None, first_look_ms=None, first_reached_ms=None
+                first_read_ms=None,
+                first_look_ms=None,
+                first_reached_ms=None,
+                first_checked_ms=None,
             )
         )
 
@@ -1421,6 +1424,59 @@ async def test_a_first_read_waits_for_checks_that_can_be_read(
     await env.run(T0 + 10 * MIN)
     [source] = await env.rows(schema.sources)
     assert source.first_read_ms == T0 + 10 * MIN
+
+
+async def test_a_first_read_needs_two_passes_that_read_the_checks(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As Home Assistant's checks are while it starts: an offline device found on the first pass
+    that reads them is confirmed on the next, so both are part of the first read."""
+    await unread(env)
+    env.fake.add("app")
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(DockerSource, "health", unreadable)
+        await env.run(T0)
+    await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert (source.first_checked_ms, source.first_read_ms) == (T0 + 5 * MIN, None)
+    await env.run(T0 + 10 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 10 * MIN
+
+
+async def test_a_first_read_ends_an_hour_on_even_while_the_source_is_lost(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def lost(self: Any) -> list[Any]:
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(DockerSource, "list_streams", lost)
+    await env.run(T0 + 30 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 65 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 65 * MIN
+
+
+async def test_an_agent_s_hello_does_not_begin_the_first_read(env: Env) -> None:
+    await unread(env)
+    async with env.engine.begin() as conn:
+        await store.mark_reachable(conn, env.source_id, T0)
+    [source] = await env.rows(schema.sources)
+    assert (source.last_ok_ms, source.first_reached_ms, source.first_checked_ms) == (
+        T0,
+        None,
+        None,
+    )
 
 
 async def test_a_first_read_ends_an_hour_after_the_source_was_first_reached(
