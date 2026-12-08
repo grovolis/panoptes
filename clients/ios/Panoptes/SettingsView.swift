@@ -6,6 +6,7 @@ struct SettingsView: View {
     let hub: Hub
     @State private var origin = ""
     @State private var version: String?
+    @AppStorage(Lock.key) private var locking = false
 
     var body: some View {
         Form {
@@ -16,6 +17,14 @@ struct SettingsView: View {
                     Text("Address")
                 }
                 LabeledContent("Version", value: version ?? "…")
+            }
+            Section {
+                Toggle("Lock with Face ID", isOn: Binding(get: { locking }, set: { want in
+                    // Turned on only once the owner has shown they can unlock it.
+                    Task { locking = want ? await Lock.unlock("Lock Panoptes with Face ID") : false }
+                }))
+            } footer: {
+                Text("Asks for Face ID, or your passcode, when Panoptes opens and when you come back to it.")
             }
             Section {
                 LabeledContent("App version", value: AppModel.version)
