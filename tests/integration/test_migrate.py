@@ -1585,6 +1585,8 @@ def test_migration_0032_ends_the_learning_period_and_marks_each_host_s_first_rea
                 (2, "learning", now_ms - day, now_ms + 2 * day, now_ms),
                 # Still learning and never read: its first read is still to come.
                 (3, "unread", now_ms - 60_000, now_ms + 3 * day, None),
+                # Waiting for pairing, whose learning was never begun: never read either.
+                (4, "pending", now_ms - 9 * day, now_ms - 9 * day, None),
             ],
         )
         conn.execute(
@@ -1599,12 +1601,14 @@ def test_migration_0032_ends_the_learning_period_and_marks_each_host_s_first_rea
         names = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
         assert "learning_until_ms" not in names
         rows = conn.execute(
-            "SELECT id, first_read_ms, first_look_ms FROM sources ORDER BY id"
+            "SELECT id, first_read_ms, first_look_ms, first_reached_ms FROM sources ORDER BY id"
         ).fetchall()
-        learned, learning, unread = rows
+        learned, learning, unread, pending = rows
         assert learned[1] == now_ms - 6 * day and now_ms <= learned[2] <= after_ms
+        assert learned[3] == now_ms
         assert now_ms <= learning[1] <= after_ms and learning[2] is None
-        assert unread[1:] == (None, None)
+        assert unread[1:] == (None, None, None)
+        assert pending[1:] == (None, None, None)
         assert conn.execute("SELECT baseline FROM issues").fetchall() == [(1,)]
         issue_names = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
         assert "during_learning" not in issue_names

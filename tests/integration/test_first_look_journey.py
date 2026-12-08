@@ -17,6 +17,7 @@ from panoptes.notify.message import Message
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
+from panoptes.store.notify import Assignment, add_channel
 
 MIN = 60_000
 H = 60 * MIN
@@ -60,6 +61,16 @@ async def test_a_new_hub_tells_what_was_already_wrong_once_then_alerts_on_what_b
         stamp(web, clock.now_ms - minutes * MIN, "INFO web served a request")
     async with engine.begin() as conn:
         source_id = await store.ensure_local_source(conn, None, clock.now_ms)
+        # A first look waits for a channel that takes alerts.
+        await add_channel(
+            conn,
+            BOX,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(True, False, False),
+            url="json://hooks.example.test/alerts",
+            now_ms=clock.now_ms,
+        )
     assert (await sign_in(client, account)).status_code == 200
 
     # 1. The first read: what it finds is the baseline, and nothing is alerted. No model is set
@@ -69,12 +80,16 @@ async def test_a_new_hub_tells_what_was_already_wrong_once_then_alerts_on_what_b
     issues = (await client.get("/api/issues", params={"status": "all"})).json()["issues"]
     [disk] = issues
     detail = (await client.get(f"/api/issues/{disk['id']}")).json()
-    assert detail["baseline"] is True and detail["source_first_read_ms"] == clock.now_ms
+    assert detail["baseline"] is True and detail["source_first_read_ms"] is None
     assert await alerts(engine) == []
+
+    # 2. The next pass ends the first read; an hour on, the first look is made with what is
+    #    still being judged, and only once.
+    clock.advance(5 * MIN)
+    await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
     activity = [a["text"] for a in (await client.get("/api/dashboard")).json()["activity"]]
     assert "Panoptes started watching docker · local" in activity
-
-    # 2. An hour on, the first look is made with what is still being judged, and only once.
+    assert await alerts(engine) == []
     for _ in range(2):
         clock.advance(60 * MIN)
         stamp(db, clock.now_ms - MIN, "ERROR disk almost full on /var/lib/db")

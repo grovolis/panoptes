@@ -100,6 +100,8 @@ logger = logging.getLogger(__name__)
 _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
+# The longest a source's first read lasts after a pass first reached it.
+_FIRST_READ_LIMIT_MS = _HOUR_MS
 _STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
 _TITLE_CHARS = 300
 # What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
@@ -720,13 +722,26 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
             await _guarded(run, source, tally, where, unreachable)
             return
     await _guarded(run, source, tally, where, _record_maintenance(run, source, src, running))
-    if source.first_read_ms is None:
+    if _first_read_ends(run, source, checked=found is not None):
         await _guarded(run, source, tally, where, _first_read(run, source))
 
 
+def _first_read_ends(run: _Run, source: StoredSource, *, checked: bool) -> bool:
+    """Whether this pass ends the source's first read. It lasts from the pass that first reached
+    the source to the end of a later one that read its checks, so that a finding confirmed only on
+    a second look, as an offline device is, and a stream that failed on the first, are part of
+    it; and to the end of the first pass an hour after the source was first reached however its
+    checks read, so that a source whose checks never read is not left unjudged."""
+    if source.first_read_ms is not None or source.first_reached_ms is None:
+        return False
+    if run.now_ms <= source.first_reached_ms:
+        return False
+    return checked or run.now_ms - source.first_reached_ms >= _FIRST_READ_LIMIT_MS
+
+
 async def _first_read(run: _Run, source: StoredSource) -> None:
-    """The source has been listed and every stream read: what this pass found of it had been
-    there before Panoptes watched, and what the next pass finds has not."""
+    """What the source's first read found had been there before Panoptes watched, and what the
+    next pass finds has not."""
     async with run.engine.begin() as conn:
         await store.mark_first_read(conn, source.id, run.now_ms)
 
@@ -1507,10 +1522,8 @@ async def _observe_issue(
             title=group.title[:_TITLE_CHARS],
             level=group.level,
             hard_rule=hard_rule,
-            # There before Panoptes watched: found by the source's first read, or begun by then,
-            # as a finding confirmed on the next pass or a stream first read after the source.
-            baseline=source.first_read_ms is None
-            or (observed.onset_ms or observed.first_seen_ms) <= source.first_read_ms,
+            # Found while the source's first read lasts: there before Panoptes watched.
+            baseline=source.first_read_ms is None,
         )
     else:
         issue_id = stored.id

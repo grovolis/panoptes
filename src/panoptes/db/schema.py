@@ -81,6 +81,9 @@ sources = Table(
     Column("first_read_ms", BigInteger),
     # When the one message telling the owner of that baseline was made, null until then.
     Column("first_look_ms", BigInteger),
+    # When a pass first reached the source, null until one has: a first read lasts from then
+    # until the end of a later pass that read the source's checks, or for an hour at most.
+    Column("first_reached_ms", BigInteger),
     Column("last_ok_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),

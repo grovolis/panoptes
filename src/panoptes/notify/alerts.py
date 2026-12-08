@@ -440,16 +440,21 @@ async def _settle(
 async def _first_looks(
     conn: AsyncConnection, now_ms: int, settings: NotificationSettings, channels: Sequence[int]
 ) -> int:
-    """Each host's first look that is due, while the hour has room; one left over waits for a
-    pass with room. The messages made."""
+    """Each host's first look that is due, while the hour has room and a channel takes alerts;
+    one left over waits for a pass with room, and every one for a channel, so that a first look
+    made while the owner is still setting the hub up is not spent on nobody. It names no issue as
+    alerted, so that it holds back no alert by the cool-down and counts as no delivered alert for
+    learning. The messages made."""
     # Imported here because the message is built from this module's pieces.
     from panoptes.notify.first_look import first_look_message
 
+    if not channels:
+        return 0
     made = 0
     for source_id in await due_first_looks(conn, now_ms):
         if settings.alerts_per_hour - await _sent_in_hour(conn, now_ms) <= 0:
             break
-        look = await read_first_look(conn, source_id)
+        look = await read_first_look(conn, source_id, now_ms)
         if look is None:
             continue
         await create_notification(
@@ -460,7 +465,6 @@ async def _first_looks(
             channels=channels,
             source_id=source_id,
             stream_id=None,
-            issues=dict.fromkeys((issue.id for issue in look.needs), "sent"),
         )
         await mark_first_look(conn, source_id, now_ms)
         made += 1

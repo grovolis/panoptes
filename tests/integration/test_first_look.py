@@ -3,14 +3,16 @@ what was already wrong when Panoptes started watching it."""
 
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.notify.alerts import AlertTally, plan_alerts
 from panoptes.notify.message import Message
 from panoptes.store.first_look import WAIT_MS
-from panoptes.store.notify import set_notification_settings
+from panoptes.store.notify import Assignment, add_channel, set_notification_settings
 from seed import MIN, Seed
 
 T = 1_800_000_000_000
@@ -41,6 +43,22 @@ async def first_read(seed: Seed, read_ms: int = T - 10 * MIN, **values: Any) -> 
     return await seed.source("nas", first_read_ms=read_ms, first_look_ms=None, **values)
 
 
+@pytest.fixture(autouse=True)
+async def phone(engine: AsyncEngine, box: SecretBox) -> int:
+    """A channel that takes alerts, without which a first look waits."""
+    async with engine.begin() as conn:
+        added = await add_channel(
+            conn,
+            box,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(True, False, False),
+            url="json://hooks.example.test/alerts",
+            now_ms=T,
+        )
+    return added.id
+
+
 async def baseline(seed: Seed, source: int, title: str, severity: str | None, **values: Any) -> int:
     stream = await seed.stream(source, title.split()[0].lower())
     judged = {} if severity is None else {"severity": severity, "verdict": verdict(severity)}
@@ -67,8 +85,10 @@ async def test_once_its_baseline_is_judged_the_host_s_first_look_is_made_once(
     assert message.sections[0].text == "1 problem was already there and needs you."
     [(_, items)] = message.items
     assert [(item.title, item.where) for item in items] == [("Disk full.", "disk")]
-    covered = await rows(engine, schema.notification_issues)
-    assert [(r.issue_id, r.role) for r in covered] == [(disk, "sent")]
+    assert items[0].link is None or items[0].link.endswith(f"/issues/{disk}")
+    # It names no issue as alerted, so that it holds back no alert by the cool-down and counts
+    # as no delivered alert for learning.
+    assert await rows(engine, schema.notification_issues) == []
     [row] = await rows(engine, schema.sources)
     assert row.first_look_ms == T
     # Made once, whatever is found later.
@@ -90,11 +110,19 @@ async def test_it_waits_for_its_verdicts_for_up_to_an_hour(engine: AsyncEngine) 
     assert "1 is still being judged, and will be in the digest." in texts
 
 
-async def test_a_muted_baseline_issue_does_not_hold_it_back(engine: AsyncEngine) -> None:
+async def test_a_muted_baseline_issue_neither_holds_it_back_nor_is_told(
+    engine: AsyncEngine,
+) -> None:
     seed = Seed(engine, T)
     source = await first_read(seed)
     await baseline(seed, source, "Disk ERROR no space left", None, muted_until_ms=T + MIN)
+    await baseline(seed, source, "Web ERROR bad gateway", "alert", muted_until_ms=T + MIN)
     assert (await plan(engine, T)).messages == 1
+    [made] = await looks(engine)
+    message = Message.from_json(made.message)
+    assert message.items == ()
+    [section] = message.sections
+    assert section.text.endswith("the host looked healthy.")
 
 
 async def test_a_host_with_nothing_wrong_is_told_it_looked_healthy(engine: AsyncEngine) -> None:
@@ -139,7 +167,26 @@ async def test_the_hourly_cap_holds_it_back_and_it_counts_against_the_hour(
         schema.notifications, kind="alert", created_ms=T - 30 * MIN, title="t", message={}
     )
     await first_read(seed)
+    await seed.source("pi", first_read_ms=T - 10 * MIN, first_look_ms=None)
+    assert (await plan(engine, T)).messages == 0
+    assert [row.first_look_ms for row in await rows(engine, schema.sources)] == [None, None]
+    # One slot frees: one host's first look takes it, and the other's waits for the next.
+    assert (await plan(engine, T + 31 * MIN)).messages == 1
+    assert len(await looks(engine)) == 1
+
+
+async def test_it_waits_for_a_channel_that_takes_alerts(engine: AsyncEngine, phone: int) -> None:
+    seed = Seed(engine, T)
+    await first_read(seed)
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.channels).where(schema.channels.c.id == phone).values(enabled=False)
+        )
     assert (await plan(engine, T)).messages == 0
     [row] = await rows(engine, schema.sources)
     assert row.first_look_ms is None
-    assert (await plan(engine, T + 31 * MIN)).messages == 1
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.channels).where(schema.channels.c.id == phone).values(enabled=True)
+        )
+    assert (await plan(engine, T + MIN)).messages == 1

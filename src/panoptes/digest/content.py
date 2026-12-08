@@ -135,16 +135,11 @@ def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | N
     baseline = bool(row.baseline)
     first_read_ms = row.first_read_ms
 
-    def news(at_ms: int | None, *, first_episode: bool = False) -> bool:
-        # A baseline issue's first episode began before Panoptes watched, even when it was
-        # recorded only on a later pass.
+    def news(at_ms: int | None) -> bool:
         return (
             at_ms is not None
             and start_ms <= at_ms < end_ms
-            and (
-                not baseline
-                or (first_read_ms is not None and at_ms > first_read_ms and not first_episode)
-            )
+            and (not baseline or (first_read_ms is not None and at_ms > first_read_ms))
         )
 
     if row.status == _RESOLVED:
@@ -152,7 +147,7 @@ def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | N
         if resolved is not None and start_ms <= resolved < end_ms:
             return "fixed", baseline
         return None
-    if news(row.episode_started_ms, first_episode=row.episode_started_ms == row.first_seen_ms):
+    if news(row.episode_started_ms):
         return "new", baseline
     if news(row.escalated_ms):
         return "worse", baseline
@@ -282,7 +277,6 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             i.verdict,
             i.flapping,
             i.baseline,
-            i.first_seen_ms,
             i.episode_started_ms,
             i.escalated_ms,
             i.resolved_ms,

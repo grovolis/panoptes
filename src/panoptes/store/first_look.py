@@ -68,9 +68,17 @@ def _told() -> Any:
     return or_(sent, exists().where(alert_queue.c.issue_id == issues.c.id))
 
 
-def _baseline(source_id: int) -> tuple[Any, ...]:
+def _baseline(source_id: int, now_ms: int) -> tuple[Any, ...]:
+    """The baseline issues still open that the first look tells: a muted one is the owner's
+    already, and is told of no more than its alert would be."""
     i = issues.c
-    return (i.source_id == source_id, i.baseline, i.status != _RESOLVED, ~_told())
+    return (
+        i.source_id == source_id,
+        i.baseline,
+        i.status != _RESOLVED,
+        or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
+        ~_told(),
+    )
 
 
 async def due_first_looks(conn: AsyncConnection, now_ms: int) -> list[int]:
@@ -97,13 +105,13 @@ async def due_first_looks(conn: AsyncConnection, now_ms: int) -> list[int]:
     return [int(source_id) for source_id in rows.scalars()]
 
 
-async def read_first_look(conn: AsyncConnection, source_id: int) -> FirstLook | None:
+async def read_first_look(conn: AsyncConnection, source_id: int, now_ms: int) -> FirstLook | None:
     """What the host's first look tells, or None when there is no such host."""
     name = await conn.scalar(select(sources.c.name).where(sources.c.id == source_id))
     if name is None:
         return None
     i = issues.c
-    of_baseline = _baseline(source_id)
+    of_baseline = _baseline(source_id, now_ms)
     counts = dict(
         (
             await conn.execute(

@@ -495,14 +495,7 @@ def _of_baseline(issue: PendingIssue) -> bool:
         return False
     if issue.source_first_read_ms is None:
         return True
-    if issue.status is Status.WORSE:
-        since = issue.escalated_ms
-    elif issue.episode_started_ms == issue.first_seen_ms:
-        # Its first episode, which the flag says began before Panoptes watched, even when it was
-        # recorded only on a later pass.
-        return True
-    else:
-        since = issue.episode_started_ms
+    since = issue.escalated_ms if issue.status is Status.WORSE else issue.episode_started_ms
     return since is not None and since <= issue.source_first_read_ms
 
 

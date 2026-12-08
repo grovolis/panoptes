@@ -1406,6 +1406,12 @@ async def learned_issue_changed(world: World, **changes: Any) -> Any:
     [issue] = await world.issues()
     assert issue.baseline
     async with world.engine.begin() as conn:
+        # As a later pass ends the first read.
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == world.source_id)
+            .values(first_read_ms=T0)
+        )
         await conn.execute(
             sa.update(schema.issues).where(schema.issues.c.id == issue.id).values(**changes)
         )
@@ -1511,6 +1517,12 @@ async def test_a_return_after_the_first_read_left_untriaged_still_alerts(world: 
     await world.run(T0)
     [issue] = await world.issues()
     async with world.engine.begin() as conn:
+        # As a later pass ends the first read.
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == world.source_id)
+            .values(first_read_ms=T0 + MIN)
+        )
         assert await actions.resolve(conn, issue.id, T0 + 2 * MIN)
     world.log(app, [err("app cannot reach its database")], at_ms=T0 + 3 * MIN)
     # A hard rule takes the pass's one group, so the return waits as untriaged.

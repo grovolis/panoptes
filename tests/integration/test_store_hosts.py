@@ -71,6 +71,7 @@ async def test_pinning_again_keeps_the_first_read_streams_and_issues(engine: Asy
         await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW)
     seed = Seed(engine, NOW)
     await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
+    await seed.update(schema.sources, source_id, first_read_ms=NOW + 5, first_look_ms=NOW + 6)
     async with engine.begin() as conn:
         assert await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10)
     async with engine.connect() as conn:
@@ -79,7 +80,8 @@ async def test_pinning_again_keeps_the_first_read_streams_and_issues(engine: Asy
         assert len((await conn.execute(sa.select(schema.streams))).all()) == 1
         assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
     assert host is not None and (host.address, host.cert) == ("192.0.2.21", CERT_B)
-    assert (await _row(engine, source_id)).first_read_ms is None
+    row = await _row(engine, source_id)
+    assert (row.first_read_ms, row.first_look_ms) == (NOW + 5, NOW + 6)
 
 
 async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -> None:

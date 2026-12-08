@@ -417,9 +417,13 @@ async def test_what_a_new_source_s_first_read_finds_is_its_baseline(world: World
     )
     assert row.first_read_ms is None
     world.container("app", "ERROR upstream timed out after 30s")
-    first = await world.run()
-    assert (await world.source_row(world.ha_id)).first_read_ms == first.started_ms
+    await world.run()
+    # The first read lasts until the end of a later pass that reads the checks.
+    assert (await world.source_row(world.ha_id)).first_read_ms is None
     assert {issue.baseline for issue in await world.issues(world.ha_id)} == {True}
+    world.ha.now += timedelta(minutes=5)
+    second = await world.run()
+    assert (await world.source_row(world.ha_id)).first_read_ms == second.started_ms
     assert {issue.baseline for issue in await world.issues(world.docker_id)} == {False}
 
 
@@ -752,12 +756,15 @@ async def test_a_first_read_s_findings_never_alert_and_later_ones_are_new(
     fake = world.ha
     healthy(fake)
     fake.states = [state("light.example_lamp", "unavailable")]
-    first = await world.run()
-    # Reported once found on two passes running, as having begun when first found.
+    await world.run()
+    # Reported only once found on two passes running, which the first read lasts for.
     assert await observations(world) == {}
+    assert (await world.source_row(world.ha_id)).first_read_ms is None
+    fake.now += timedelta(minutes=5)
     await world.run()
     [learnt] = (await observations(world)).values()
-    assert learnt.baseline and learnt.onset_ms == first.started_ms
+    assert learnt.baseline
+    assert (await world.source_row(world.ha_id)).first_read_ms is not None
     assert await world.rows(schema.alert_queue) == []
 
     fake.now += timedelta(minutes=5)

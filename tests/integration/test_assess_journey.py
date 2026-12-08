@@ -81,7 +81,8 @@ async def test_the_owner_assesses_an_issue_found_before_a_model_was_set_up(
     [log] = [i for i in listed if i["title"] == CRASH]
     detail = (await client.get(f"/api/issues/{log['id']}")).json()
     assert detail["assessment"] is None
-    assert detail["baseline"] and detail["source_first_read_ms"] == clock.now_ms
+    # Its host's first read lasts until a later pass.
+    assert detail["baseline"] and detail["source_first_read_ms"] is None
 
     # 3. Assess now: the model suggests fixing the cause.
     provider.script(

@@ -56,8 +56,10 @@ _cap_reported = False
 class StoredSource:
     id: int
     name: str
-    # Null until a pass has read the source: what its first read finds is its baseline.
+    # Null until the source's first read has ended: what is found meanwhile is its baseline.
     first_read_ms: int | None
+    # When a pass first reached the source, as the pass began; null before one has.
+    first_reached_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -153,7 +155,7 @@ class RunCounts:
 
 async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[StoredSource]:
     rows = await conn.execute(
-        select(sources.c.id, sources.c.name, sources.c.first_read_ms)
+        select(sources.c.id, sources.c.name, sources.c.first_read_ms, sources.c.first_reached_ms)
         .where(sources.c.id.in_(list(ids)), sources.c.enabled)
         .order_by(sources.c.id)
     )
@@ -161,7 +163,7 @@ async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[S
 
 
 async def mark_first_read(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
-    """The source has been read for the first time; later reads leave the moment as it is."""
+    """The source's first read has ended; later passes leave the moment as it is."""
     await conn.execute(
         update(sources)
         .where(sources.c.id == source_id, sources.c.first_read_ms.is_(None))
@@ -213,7 +215,12 @@ async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> 
     await conn.execute(
         update(sources)
         .where(sources.c.id == source_id)
-        .values(last_error=None, unreachable_since_ms=None, last_ok_ms=now_ms)
+        .values(
+            last_error=None,
+            unreachable_since_ms=None,
+            last_ok_ms=now_ms,
+            first_reached_ms=func.coalesce(sources.c.first_reached_ms, now_ms),
+        )
     )
     await close_outage(conn, source_id, now_ms)
 

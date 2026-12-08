@@ -35,7 +35,7 @@ from panoptes.pipeline.runner import (
     run_once,
 )
 from panoptes.sources.agent_client import connect_agent
-from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
+from panoptes.sources.base import ChecksUnreadable, LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
@@ -1373,17 +1373,73 @@ async def test_a_gone_stream_listed_again_is_back_though_its_read_fails(env: Env
     assert (await FORGETTING(env.engine, later)).proposed == []
 
 
-async def test_issues_found_by_the_first_read_are_marked_baseline(env: Env) -> None:
+async def unread(env: Env) -> None:
     async with env.engine.begin() as conn:
-        await conn.execute(sa.update(schema.sources).values(first_read_ms=None))
+        await conn.execute(
+            sa.update(schema.sources).values(
+                first_read_ms=None, first_look_ms=None, first_reached_ms=None
+            )
+        )
+
+
+async def test_a_first_read_lasts_two_passes_and_what_it_finds_is_baseline(env: Env) -> None:
+    await unread(env)
     app = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
     [source] = await env.rows(schema.sources)
-    assert source.first_read_ms == T0
+    # Reached, and still being read for the first time.
+    assert (source.first_reached_ms, source.first_read_ms) == (T0, None)
+    env.fake.log(app, [err("cache cold")], at_ms=T0 + MIN)
+    await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 5 * MIN
     env.fake.log(app, [err("job 5 failed"), err("disk almost full")], at_ms=T0 + 15 * MIN)
     await env.run(T0 + 20 * MIN)
     marked = {i.title: i.baseline for i in await env.issues()}
-    assert marked == {"ERROR job <n> failed": True, "ERROR disk almost full": False}
+    assert marked == {
+        "ERROR job <n> failed": True,
+        "ERROR cache cold": True,
+        "ERROR disk almost full": False,
+    }
+
+
+async def test_a_first_read_waits_for_checks_that_can_be_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(DockerSource, "health", unreadable)
+        await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 10 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 10 * MIN
+
+
+async def test_a_first_read_ends_an_hour_after_the_source_was_first_reached(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    monkeypatch.setattr(DockerSource, "health", unreadable)
+    await env.run(T0 + 30 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 60 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 60 * MIN
 
 
 async def test_steady_stream_gone_quiet_is_observed_silent(env: Env) -> None:
