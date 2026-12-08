@@ -114,6 +114,8 @@ async def create_token_grant(
     now_ms: int,
 ) -> tuple[Grant, str]:
     """A grant for an owner-made token, and the token, which is returned here and never again."""
+    if Scope.OWNER in scopes:
+        raise ValueError("A token the owner makes never holds the owner scope.")
     token = new_owner_token()
     row = (
         await conn.execute(

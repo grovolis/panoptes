@@ -27,7 +27,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from panoptes.auth.grants import Privacy
+from panoptes.auth.grants import Privacy, Scope
 from panoptes.mcp import models
 from panoptes.mcp.aliases import Aliases, Names
 from panoptes.mcp.models import (
@@ -116,6 +116,14 @@ def effective_privacy(hub: Privacy, grant: Privacy) -> Privacy:
     return "standard" if (hub, grant) == ("standard", "standard") else "strict"
 
 
+def privacy_of(hub: Privacy, grant: Grant) -> Privacy:
+    """The level a grant's results are presented under. The owner's own app sees what the web
+    app shows: Strict keeps the owner's names from assistants, not from the owner."""
+    if Scope.OWNER in grant.scopes:
+        return "standard"
+    return effective_privacy(hub, grant.privacy)
+
+
 @dataclass(frozen=True)
 class Presentation:
     """What a result is presented under: whose it is, the hub's privacy level, the hub's redactor
@@ -133,7 +141,7 @@ class Presentation:
 
     @property
     def privacy(self) -> Privacy:
-        return effective_privacy(self.hub_privacy, self.grant.privacy)
+        return privacy_of(self.hub_privacy, self.grant)
 
     def clean(self, text: str) -> str:
         """Outside text as a program may see it."""

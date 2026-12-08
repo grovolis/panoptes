@@ -12,13 +12,15 @@ It cannot settle an issue, mute, ignore or pin anything, accept a suggestion or 
 
 ### Scopes
 
-A token carries one or more scopes. Every token has **read**; the other two are off unless you tick them.
+A token carries one or more scopes. Every token has **read**; **logs** and **act** are off unless you tick them. A fourth, **owner**, is held only by the Panoptes app on your phone (see [The Panoptes app](#the-panoptes-app)).
 
 | Scope | What it allows |
 | --- | --- |
 | `read` | `overview`, `list_issues`, `get` and `doctor`, and the resources and the prompt |
 | `logs` | `read_logs`, and the stored sample lines in `get`'s answer for an issue |
 | `act` | `note_issue` and `acknowledge_issue`, which add to an issue's history and change nothing an alert depends on (see [Notes and acknowledgements](#notes-and-acknowledgements)), and `run_pass`, which asks for a pass now (see [`run_pass`](#run_pass)); with `logs` too, `assess_issue`, which previews the model's verdict on an issue at your expense (see [`assess_issue`](#assess_issue)); and `propose`, which leaves a change for you to accept or dismiss on the Tuning page (see [Proposals](#proposals)) |
+
+| `owner` | Only for the Panoptes app: what you do in the web app, except change settings, sources, notification channels or sign-in. No token made in Settings, Access and no other client is ever given it, and a grant holding it is never presented under Strict |
 
 An assistant is shown only the tools its token's scopes allow, and each call is checked again, since a program may call a tool it was never shown.
 
@@ -176,7 +178,7 @@ An OAuth client first reads two documents from the address it was given: the res
 
 | Path | What it says |
 | --- | --- |
-| `/.well-known/oauth-protected-resource/mcp`, and the same at `/.well-known/oauth-protected-resource` | The resource, the address followed by `/mcp`, the hub as the server that grants access to it, and the scopes `read`, `logs` and `act` |
+| `/.well-known/oauth-protected-resource/mcp`, and the same at `/.well-known/oauth-protected-resource` | The resource, the address followed by `/mcp`, the hub as the server that grants access to it, and the scopes `read`, `logs`, `act` and `owner` |
 | `/.well-known/oauth-authorization-server` | The hub, at that address, as an authorisation server: the code flow with PKCE (`S256`) alone, for public clients without a secret, refresh tokens, clients known by the address of their metadata document, a registration endpoint only while you let clients register themselves, and the hub's own address sent back with every answer to a sign-in ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) |
 
 Both are the same for everyone, carry nothing about your hub beyond where to sign in, and are sent with `Cache-Control: no-store`, so that a client reads the registration endpoint's coming and going as it happens. A 401 from `/mcp` on a port with its address set names the resource's document in its `WWW-Authenticate` header, which is how a client that has no token yet finds it. `/mcp` answers only POST, so a client starts from the 401 to its first POST, as MCP's clients do.
@@ -243,7 +245,7 @@ Where both addresses are set, sign a program in at the address of the side it ru
 1. The client sends your browser to `/oauth/authorize` with its client ID, where to send you back, the scopes it asks for and a PKCE challenge. Panoptes looks the client and that address up first: an unknown client, or an address it may not use, gets a page saying so and nothing else, and is not sent back to. The resource it may name ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) must be this port's address followed by `/mcp`; a client that names none is taken to mean that one. Scopes are separated by single spaces, as OAuth writes them.
 2. Panoptes keeps the request for ten minutes, at most 20 at once, the oldest giving way, and sends your browser to `/connect`. The request's handle is in a cookie only that browser holds, never in an address, so a link to the page grants nothing. The cookie is always marked Secure, which browsers accept on `https://` and, except Safari, on `http://localhost`: with a `PANOPTES_LAN_URL` of `http://localhost`, sign a client in from another browser, or serve the hub's own port over `https://`.
 3. Sign in if you are not signed in, with your password and a code from your authenticator, or a recovery code. On the public port that is the only way: a passkey belongs to the host name it was made at (see [docs/sign-in.md](sign-in.md#where-passkeys-work)), so one made at the hub's own address is not offered at `PANOPTES_PUBLIC_URL`'s, and a session your proxy opened counts for nothing there.
-4. The page shows the name the client gives itself, as its own words, since any client may call itself anything; its client ID and how Panoptes knows it; the exact address you will be sent back to; each scope it asked for, with **Logs** and **Act** unticked; and the privacy level, the hub's by default. Only what it asked for can be allowed, and **Read** always is. Your answer is for that request alone: if another reaches the same browser meanwhile, the page says so and asks you to reload it.
+4. The page shows the name the client gives itself, as its own words, since any client may call itself anything; its client ID and how Panoptes knows it; the exact address you will be sent back to; each scope it asked for, with **Logs** and **Act** unticked, except for the Panoptes app, whose **Owner**, offered to no other client, starts ticked with the rest, and which is offered no privacy level while **Owner** is ticked; and the privacy level, the hub's by default. Only what it asked for can be allowed, and **Read** always is. Your answer is for that request alone: if another reaches the same browser meanwhile, the page says so and asks you to reload it.
 5. **Allow** asks for your password, or on a session your proxy opened on the hub's own port a code or a passkey. **Deny** sends you back with `access_denied`. Either way the request is used up.
 6. The client exchanges the code it is sent back with at `/oauth/token`, with the PKCE verifier only it holds. A code works once, within a minute, and only with the client, the address, the resource and the verifier it was made for. A code made on one port works only there, even where both ports are published under one name. A code presented again with its client, address and verifier, even by its own client retrying an answer it lost, is refused, and the grant made with it ends: the client signs in again from the start. Without them it is refused as any unknown code is, so that whoever only saw a used code cannot end your grant.
 
@@ -375,6 +377,26 @@ and with a profile other than the first, `claude mcp add panoptes --env PAN_PROF
 ```
 
 Give the full path of `pan`, such as the one `which pan` prints, to a client that does not start programs with your shell's `PATH`. Everything above about scopes, Strict and text from your logs applies to `pan mcp` as it does to a client that reaches `/mcp` itself.
+
+## The Panoptes app
+
+The Panoptes app for iPhone, not yet released, is a client of this same server. It signs in
+through OAuth as any client does (see [Signing in through OAuth](#signing-in-through-oauth)),
+through the sign-in sheet iPhone opens on your hub's own pages, and keeps what it is given in
+the phone's keychain, on that phone only.
+
+It alone may ask for the `owner` scope, by which it does what you do in the web app. Panoptes
+refuses `owner` to any other client at `/oauth/authorize`, again when it makes the code, and to
+any token made in Settings, Access. What `owner` may never do is change settings, sources,
+notification channels or sign-in: those stay in the web app. A grant holding `owner` sees what
+the web app shows, whatever the hub's privacy level: Strict keeps your names and addresses from
+assistants, and on your own phone it would only hide them from you. Text from your logs is still
+redacted as it is for any token, and the app shows it as text.
+
+The app is reviewed by Apple before each release, so one build cannot follow every release of
+the hub as `pan` does. It talks to a hub of its own minor version or the one before, and a hub
+keeps the tools and results of a minor version for one further minor version, so that an app
+waiting for review keeps working with the hub you upgrade meanwhile.
 
 ## What the tools answer
 

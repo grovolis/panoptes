@@ -80,6 +80,13 @@ def _document(client_id: str, name: str, hosts: tuple[str, ...]) -> tuple[str, C
 # publisher holds, since one App Store build cannot claim an https callback on every hub's domain.
 # The system hands it only to the sign-in session the app opened; it is compared whole.
 IOS_CALLBACK = "io.github.grovolis.panoptes:/oauth"
+IOS_CLIENT = "https://grovolis.github.io/panoptes/clients/ios.json"
+
+
+def owner_allowed(client_id: str) -> bool:
+    """Whether a client may hold the `owner` scope: only the owner's own app, known by its
+    published document, whose callback no other program can be sent to."""
+    return client_id == IOS_CLIENT
 
 
 def _app(client_id: str, name: str, callback: str) -> tuple[str, Client]:
@@ -104,11 +111,7 @@ KNOWN_DOCUMENT_CLIENTS: Mapping[str, Client] = MappingProxyType(
             _document(
                 "https://grovolis.github.io/panoptes/clients/pan.json", "pan", ("127.0.0.1",)
             ),
-            _app(
-                "https://grovolis.github.io/panoptes/clients/ios.json",
-                "Panoptes for iOS",
-                IOS_CALLBACK,
-            ),
+            _app(IOS_CLIENT, "Panoptes for iOS", IOS_CALLBACK),
         )
     )
 )

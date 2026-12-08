@@ -6,7 +6,7 @@ import type { Via } from "../settings/account";
 import { useConfirmation } from "../settings/factor";
 import { Button, SelectField, useAction } from "../ui";
 
-type Scope = "read" | "logs" | "act";
+type Scope = "read" | "logs" | "act" | "owner";
 type Privacy = "standard" | "strict";
 
 type Asked = {
@@ -48,6 +48,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
   );
   const [logs, setLogs] = useState(false);
   const [act, setAct] = useState(false);
+  const [owner, setOwner] = useState(false);
   const [privacy, setPrivacy] = useState<Privacy>("standard");
   const confirmation = useConfirmation(props.session);
   const { busy, error, run } = useAction();
@@ -59,6 +60,12 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
       (found) => {
         setAsked(found);
         setPrivacy(found.privacy);
+        // Only the owner's own app is ever offered Owner, so what it asks for starts ticked.
+        if (found.scopes.includes("owner")) {
+          setLogs(found.scopes.includes("logs"));
+          setAct(found.scopes.includes("act"));
+          setOwner(true);
+        }
       },
       (refused: unknown) => {
         setAsked(
@@ -81,7 +88,11 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
         body = {
           id: asked.id,
           allow: true,
-          scopes: [...(logs ? ["logs"] : []), ...(act ? ["act"] : [])],
+          scopes: [
+            ...(logs ? ["logs"] : []),
+            ...(act ? ["act"] : []),
+            ...(owner ? ["owner"] : []),
+          ],
           privacy,
           ...confirmed,
         };
@@ -209,19 +220,42 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
               </p>
             </>
           )}
+          {offered.has("owner") && (
+            <>
+              <label class="gate-check">
+                <input
+                  type="checkbox"
+                  checked={owner}
+                  aria-describedby={`${hint}-owner`}
+                  onChange={(event) => {
+                    setOwner(event.currentTarget.checked);
+                  }}
+                />
+                Owner
+              </label>
+              <p id={`${hint}-owner`} class="hint">
+                What you do in the web app: settle, mute and ignore issues, and
+                decide what Tuning holds. Not settings, sources, notification
+                channels or sign-in. The hub gives this only to the Panoptes
+                app.
+              </p>
+            </>
+          )}
         </fieldset>
-        <SelectField
-          label="Privacy"
-          value={privacy}
-          options={[
-            ["standard", "Standard"],
-            ["strict", "Strict"],
-          ]}
-          onChange={(value) => {
-            setPrivacy(value === "strict" ? "strict" : "standard");
-          }}
-          hint={`The stricter of this and the hub's own level applies. The hub's is ${asked.privacy === "strict" ? "Strict" : "Standard"}.`}
-        />
+        {!owner && (
+          <SelectField
+            label="Privacy"
+            value={privacy}
+            options={[
+              ["standard", "Standard"],
+              ["strict", "Strict"],
+            ]}
+            onChange={(value) => {
+              setPrivacy(value === "strict" ? "strict" : "standard");
+            }}
+            hint={`The stricter of this and the hub's own level applies. The hub's is ${asked.privacy === "strict" ? "Strict" : "Standard"}.`}
+          />
+        )}
         {confirmation.fields("Allow")}
         <GateNote message={error} />
         <div class="gate-acts">

@@ -60,8 +60,8 @@ from panoptes.mcp.models import ErrorCode, Refusal, Result
 from panoptes.mcp.present import (
     ERROR_BYTES,
     Presentation,
-    effective_privacy,
     present,
+    privacy_of,
     strip_controls,
 )
 from panoptes.mcp.registry import Handler, PromptSpec, ResourceSpec, ToolCall, ToolSpec
@@ -436,7 +436,7 @@ def tool_listing(tools: Sequence[ToolSpec], scopes: Collection[str]) -> list[Too
 async def _privacy(state: State, grant: Grant) -> Privacy:
     async with state.engine.connect() as conn:
         hub = (await get_model_settings(conn)).privacy
-    return effective_privacy(hub, grant.privacy)
+    return privacy_of(hub, grant)
 
 
 async def presentation(

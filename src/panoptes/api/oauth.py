@@ -22,6 +22,7 @@ from panoptes.oauth.clients import (
     Client,
     Refused,
     admit_client,
+    owner_allowed,
     resolve_client,
 )
 from panoptes.oauth.consent import CONSENT_COOKIE, LIFETIME_MS, Asking, Consents, new_request_id
@@ -162,7 +163,7 @@ async def authorize(request: Request) -> Response:
     if resource != resource_of(origin):
         return back("invalid_target")
     scopes = _scopes(params.get("scope", ""))
-    if scopes is None:
+    if scopes is None or (Scope.OWNER in scopes and not owner_allowed(admitted.client_id)):
         return back("invalid_scope")
     listener: Audience = request.scope[LISTENER_KEY]
     consents: Consents = state.consents
