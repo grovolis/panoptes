@@ -152,6 +152,10 @@ public actor Hub {
         try await call("tuning", ["part": .string("suggestions")])
     }
 
+    public func places() async throws(HubError) -> Places {
+        try await call("tuning", ["part": .string("places")])
+    }
+
     public func quietHours() async throws(HubError) -> QuietHoursList {
         try await call("tuning", ["part": .string("quiet_hours")])
     }

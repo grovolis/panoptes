@@ -291,3 +291,20 @@ async def test_quiet_hours_with_the_zone_they_are_read_in(
     assert line["id"] == hours and line["scope"] == "host" and line["host_id"] == nas
     assert (line["weekdays"], line["start_minute"], line["minutes"]) == (31, 60, 120)
     assert line["untrusted"] == {"host": "nas"}
+
+
+async def test_the_places_a_rule_or_a_fact_can_be_for(
+    mcp_app: FastAPI, engine: AsyncEngine, seed: Seed, owner: str
+) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    gone = await seed.stream(nas, "old")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams).where(schema.streams.c.id == gone).values(gone=True)
+        )
+    listed = await done(mcp_app, owner, "tuning", part="places")
+    (host,) = listed["hosts"]
+    assert host["id"] == nas and host["untrusted"] == {"name": "nas"}
+    # A stream that has gone is no place for a new rule.
+    assert host["streams"] == [{"id": app, "untrusted": {"name": "app"}}]

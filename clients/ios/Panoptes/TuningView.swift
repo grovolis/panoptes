@@ -48,48 +48,81 @@ private struct SuggestionRows: View {
     let hub: Hub
     let found: Suggestions
     @State private var attempt = Attempt()
+    @State private var said: String?
 
     var body: some View {
+        let open = found.suggestions.filter { $0.status == .open }
+        let decided = found.suggestions.filter { $0.status != .open }
         List {
-            if found.suggestions.isEmpty {
-                ContentUnavailableView("Nothing to decide", systemImage: "checkmark.circle")
+            if let said {
+                Section { Label(said, systemImage: "checkmark.circle") }
             }
-            ForEach(found.suggestions) { suggestion in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: suggestion.untrusted.title).font(.headline)
-                    Text(verbatim: suggestion.untrusted.why).font(.subheadline).foregroundStyle(.secondary)
-                    if suggestion.byAssistant == true, let proposer = suggestion.untrusted.proposer {
-                        // An assistant's own words, which it chose: shown as what it said.
-                        Text("Proposed by \(Text(verbatim: proposer))").font(.caption)
-                        if let reason = suggestion.untrusted.reason {
-                            Text(verbatim: "“\(reason)”").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack {
-                        switch suggestion.status {
-                        case .open:
-                            Button("Accept") { decide(suggestion, .accept) }.buttonStyle(.borderedProminent)
-                            Button("Dismiss") { decide(suggestion, .dismiss) }.buttonStyle(.bordered)
-                        case .accepted, .dismissed:
-                            Text(suggestion.status == .accepted ? "Accepted" : "Dismissed").foregroundStyle(.secondary)
-                            if suggestion.undoable == true {
-                                Button("Undo") { decide(suggestion, .undo) }.buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                    .disabled(attempt.busy)
+            Section("To decide") {
+                if open.isEmpty {
+                    Text("Nothing to decide.").foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
+                ForEach(open) { row($0) }
+            }
+            if !decided.isEmpty {
+                Section {
+                    ForEach(decided) { row($0) }
+                } header: {
+                    Text("Decided lately")
+                } footer: {
+                    Text("Undo puts back what accepting changed, and offers the suggestion again.")
+                }
             }
         }
         .refusals(attempt)
     }
 
+    private func row(_ suggestion: SuggestionLine) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: suggestion.untrusted.title).font(.headline)
+            Text(verbatim: suggestion.untrusted.why).font(.subheadline).foregroundStyle(.secondary)
+            if suggestion.byAssistant == true, let proposer = suggestion.untrusted.proposer {
+                // An assistant's own words, which it chose: shown as what it said.
+                Text("Proposed by \(Text(verbatim: proposer))").font(.caption)
+                if let reason = suggestion.untrusted.reason {
+                    Text(verbatim: "“\(reason)”").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                switch suggestion.status {
+                case .open:
+                    Button("Accept") { decide(suggestion, .accept) }.buttonStyle(.borderedProminent)
+                    Button("Dismiss") { decide(suggestion, .dismiss) }.buttonStyle(.bordered)
+                case .accepted, .dismissed:
+                    Text(suggestion.status == .accepted ? "Accepted" : "Dismissed").foregroundStyle(.secondary)
+                    if let decided = suggestion.decidedMs { Text(decided.ago).foregroundStyle(.secondary) }
+                    Spacer()
+                    if suggestion.undoable == true {
+                        Button("Undo") { decide(suggestion, .undo) }.buttonStyle(.bordered)
+                    }
+                }
+            }
+            .font(.subheadline)
+            .disabled(attempt.busy)
+        }
+        .padding(.vertical, 4)
+    }
+
     private func decide(_ suggestion: SuggestionLine, _ decision: Decision) {
         Task {
             await attempt.run(model, then: reload) { () async throws(HubError) in
-                _ = try await hub.decide(suggestion: suggestion.id, at: suggestion.revision, decision)
+                let tuned = try await hub.decide(suggestion: suggestion.id, at: suggestion.revision, decision)
+                said = tuned.said ?? decision.doneWords
             }
+        }
+    }
+}
+
+extension Decision {
+    var doneWords: String {
+        switch self {
+        case .accept: "Accepted. It is under Decided lately, where you can undo it."
+        case .dismiss: "Dismissed. It is under Decided lately, where you can undo it."
+        case .undo: "Undone, and offered again."
         }
     }
 }
@@ -143,10 +176,8 @@ private struct FactRows: View {
                 }
             }
         }
-        .alert("A fact about the whole hub", isPresented: $adding) {
-            TextField("At most 300 characters", text: $text)
-            Button("Add") { save(nil) }
-            Button("Cancel", role: .cancel) {}
+        .sheet(isPresented: $adding) {
+            NewFactForm(hub: hub) { await reload() }
         }
         .alert("Change the fact", isPresented: .constant(editing != nil), presenting: editing) { fact in
             TextField("At most 300 characters", text: $text)
@@ -161,7 +192,7 @@ private struct FactRows: View {
         editing = nil
         Task {
             await attempt.run(model, then: reload) { () async throws(HubError) in
-                if let fact { _ = try await hub.changeFact(fact.id, to: words) } else { _ = try await hub.addFact(words) }
+                if let fact { _ = try await hub.changeFact(fact.id, to: words) }
             }
         }
     }
@@ -202,15 +233,17 @@ private struct RuleRows: View {
     let hub: Hub
     let found: Rules
     @State private var attempt = Attempt()
+    @State private var adding = false
 
     var body: some View {
         List {
             if found.rules.isEmpty {
                 ContentUnavailableView(
                     "No ignore rules", systemImage: "eye.slash",
-                    description: Text("Ignore a log pattern from an issue's menu."))
+                    description: Text("Add one here, or ignore a log pattern from an issue's menu."))
             }
             ForEach(found.rules) { rule in
+                // An owner's rule by pattern or stream; the others were made from an issue.
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: rule.untrusted.value).font(.footnote.monospaced())
                     if let note = rule.untrusted.note { Text(verbatim: note) }
@@ -231,6 +264,14 @@ private struct RuleRows: View {
                     }
                 }
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Add a rule", systemImage: "plus") { adding = true }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            NewRuleForm(hub: hub) { await reload() }
         }
         .refusals(attempt)
     }

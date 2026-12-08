@@ -15,16 +15,21 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy import select
 
 from panoptes.auth.grants import Scope
-from panoptes.db.schema import issues
+from panoptes.db.schema import issues, sources, streams
 from panoptes.mcp.models import (
     IssueActed,
     IssueAction,
+    Named,
+    PlaceHost,
+    Places,
+    PlaceStream,
     QuietHoursList,
     QuietLine,
     QuietText,
     Refusal,
     Result,
     Severity,
+    StreamNamed,
     SuggestionLine,
     Suggestions,
     SuggestionText,
@@ -324,7 +329,7 @@ async def routine(call: ToolCall) -> Result:
 
 
 class TuningArguments(_Arguments):
-    part: Literal["suggestions", "quiet_hours"]
+    part: Literal["suggestions", "quiet_hours", "places"]
 
 
 # A decided suggestion is shown as the web shows it: accepted or dismissed. The rest never are.
@@ -395,10 +400,41 @@ async def _quiet_hours(call: ToolCall) -> Result:
     return QuietHoursList(zone=zone_name(settings, call.now_ms), hours=lines)
 
 
+async def _places(call: ToolCall) -> Result:
+    async with call.state.engine.connect() as conn:
+        hosts = (
+            await conn.execute(
+                select(sources.c.id, sources.c.name)
+                .where(sources.c.enabled)
+                .order_by(sources.c.name, sources.c.id)
+            )
+        ).all()
+        kept = (
+            await conn.execute(
+                select(streams.c.id, streams.c.source_id, streams.c.name)
+                .where(~streams.c.gone)
+                .order_by(streams.c.name, streams.c.id)
+            )
+        ).all()
+    by_host: dict[int, list[PlaceStream]] = {}
+    for stream in kept:
+        by_host.setdefault(stream.source_id, []).append(
+            PlaceStream(id=stream.id, untrusted=StreamNamed(name=stream.name))
+        )
+    return Places(
+        hosts=[
+            PlaceHost(id=host.id, streams=by_host.get(host.id, []), untrusted=Named(name=host.name))
+            for host in hosts
+        ]
+    )
+
+
 async def tuning(call: ToolCall) -> Result:
     args = cast(TuningArguments, call.arguments)
     if args.part == "suggestions":
         return await _suggestions(call)
+    if args.part == "places":
+        return await _places(call)
     return await _quiet_hours(call)
 
 
@@ -563,12 +599,15 @@ OWNER_TOOLS = (
     ToolSpec(
         name="tuning",
         scope=_OWNER,
-        description="Read what Tuning lists: the `suggestions` to decide, or the `quiet_hours`.",
+        description=(
+            "Read what Tuning lists: the `suggestions` to decide, the `quiet_hours`, or the "
+            "`places` (hosts and their streams) a fact or a rule can be for."
+        ),
         input_schema=_schema(
-            {"part": {"enum": ["suggestions", "quiet_hours"]}}, required=("part",)
+            {"part": {"enum": ["suggestions", "quiet_hours", "places"]}}, required=("part",)
         ),
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
-        results=(Suggestions, QuietHoursList),
+        results=(Suggestions, QuietHoursList, Places),
         budget=RESOURCE_BYTES,
         handler=tuning,
         arguments=TuningArguments,

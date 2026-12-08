@@ -17,7 +17,7 @@ private func owned(_ request: URLRequest) -> FakeHub.Answer {
         }
     case ("tools/call", "read_logs"): return (200, fixture("read_logs"))
     case ("tools/call", "tuning"):
-        return (200, fixture(arguments["part"] as? String == "quiet_hours" ? "quiet_hours" : "suggestions"))
+        return (200, fixture(arguments["part"] as? String ?? "suggestions"))
     case ("tools/call", "act_on_issue"):
         return (200, fixture(arguments["minutes"] == nil ? "refused_invalid" : "issue_acted"))
     case ("tools/call", "suggestion"), ("tools/call", "ignore_rule"), ("tools/call", "fact"):
@@ -68,6 +68,8 @@ struct OwnerTests {
         #expect(suggestions.suggestions.first?.byAssistant == true)
         let hours = try await shared.quietHours()
         #expect(hours.zone == "Europe/London" && hours.hours.count == 2)
+        let places = try await shared.places()
+        #expect(places.hosts.count == 5 && places.hosts.allSatisfy { !$0.streams.isEmpty })
     }
 
     @Test func aMuteSaysForHowLongOrSendsNullForUntilUnmuted() async throws {

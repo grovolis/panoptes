@@ -227,3 +227,24 @@ public struct Tuned: Decodable, Sendable {
     /// The hub's own sentence, when a decision has more to say.
     public let said: String?
 }
+
+/// The hosts the hub reads, each with the streams it still has: where a fact or a rule can be kept.
+public struct Places: Decodable, Sendable {
+    public let hosts: [PlaceHost]
+    public let omitted: Int?
+}
+
+public struct PlaceHost: Decodable, Sendable, Identifiable, Hashable {
+    public let id: Int
+    public let streams: [PlaceStream]
+    public let untrusted: PlaceName
+}
+
+public struct PlaceStream: Decodable, Sendable, Identifiable, Hashable {
+    public let id: Int
+    public let untrusted: PlaceName
+}
+
+public struct PlaceName: Decodable, Sendable, Hashable {
+    public let name: String
+}

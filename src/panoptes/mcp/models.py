@@ -653,6 +653,36 @@ class QuietHoursList(Result):
         return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
 
 
+class StreamNamed(Untrusted):
+    name: StreamName
+
+
+class PlaceStream(Part):
+    id: int
+    untrusted: StreamNamed
+
+
+class PlaceHost(Item):
+    id: int
+    streams: list[PlaceStream]
+    untrusted: Named
+
+
+class Places(Result):
+    """The hosts the hub reads, each with the streams it still has: where a fact or an ignore rule
+    can be kept."""
+
+    cut_at: ClassVar[str | None] = "hosts"
+
+    hosts: list[PlaceHost]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        count = len(self.hosts) + self.omitted
+        said = _plural(count, "host")
+        return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
+
+
 class NoteKept(Result):
     """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
     as kept they are redacted, so repeating them would tell which guesses are secrets the hub
