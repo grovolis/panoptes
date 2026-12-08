@@ -218,7 +218,7 @@ class Settings(BaseSettings):
     lan_url: Annotated[str | None, BeforeValidator(_check_lan_url)] = None
     # Where alerts for a phone the owner's app paired go (`notify/push.py`): the project's relay,
     # which sees only the phone's token and a sealed blob. Unset, a phone can pair but hears
-    # nothing, and Settings, Status says so.
+    # nothing, and Settings, Diagnostics says so.
     push_relay: Annotated[str | None, BeforeValidator(_check_push_relay)] = None
 
     @property

@@ -8,6 +8,18 @@ the hub's own pages with OAuth.
   their renewal, the MCP client (`Hub.swift`) and the result models (`Models.swift`).
 - `Panoptes/` is the app's screens, and `Panoptes.xcodeproj` the project, whose folder is
   synchronised, so adding a file there needs no change to the project.
+- `LICENSE.md` is the app's licence: the repository's AGPL-3.0-only, with a permission to convey
+  it through an app store.
+
+## Notifications
+
+Turning notifications on in Settings asks the owner, then Apple, for them, and pairs the phone
+with the hub through the `device` tool: Apple's token for the phone and the public half of a
+P-256 key made on it, which never leaves the keychain. The hub seals each alert for that key and
+hands it to the push relay (`relay/`), which passes it to Apple; tapping it opens the issue.
+A build without the push entitlement, as one signed with a free Personal Team, cannot register,
+and says so. The notification extension that shows the sealed words in place of the generic
+ones, and the entitlements, come with the Apple Developer account.
 
 ## Building and testing
 
