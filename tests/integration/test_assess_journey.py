@@ -45,7 +45,7 @@ def provider(fake_anthropic: FakeAnthropic, monkeypatch: pytest.MonkeyPatch) -> 
     return fake_anthropic
 
 
-async def test_the_owner_assesses_an_issue_found_while_learning(
+async def test_the_owner_assesses_an_issue_found_before_a_model_was_set_up(
     account: Owner,
     client: AsyncClient,
     engine: AsyncEngine,
@@ -57,6 +57,18 @@ async def test_the_owner_assesses_an_issue_found_while_learning(
     caplog.set_level(logging.DEBUG)
     assert (await sign_in(client, account)).status_code == 200
     headers = await csrf_headers(client)
+
+    # 1. A crashing container, read before any model is set up.
+    fake, source = docker
+    crasher = fake.add(FakeContainer(id="02" * 32, name="crasher"))
+    for _ in range(3):
+        clock.advance(1_000)
+        crasher.lines.append((clock.now_ms * 1_000_000, False, CRASH.encode()))
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, None, clock.now_ms)
+    summary = await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
+    assert summary.errors == ()
+    assert provider.requests == []
     for method, path, body in (
         ("PATCH", "/api/settings/model", {"triage": {"preset": "anthropic"}}),
         ("PUT", "/api/settings/model/keys/anthropic", {"key": KEY}),
@@ -64,24 +76,12 @@ async def test_the_owner_assesses_an_issue_found_while_learning(
         r = await client.request(method, path, json=body, headers=headers)
         assert r.status_code == 200, r.text
 
-    # 1. A crashing container on a source that is still learning.
-    fake, source = docker
-    crasher = fake.add(FakeContainer(id="02" * 32, name="crasher"))
-    for _ in range(3):
-        clock.advance(1_000)
-        crasher.lines.append((clock.now_ms * 1_000_000, False, CRASH.encode()))
-    async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms + 2 * H)
-    summary = await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
-    assert summary.errors == ()
-    assert provider.requests == []
-
-    # 2. Its page has no assessment and says the source is learning.
+    # 2. Its page has no assessment, and says it was there when Panoptes started watching.
     listed = (await client.get("/api/issues")).json()["issues"]
     [log] = [i for i in listed if i["title"] == CRASH]
     detail = (await client.get(f"/api/issues/{log['id']}")).json()
     assert detail["assessment"] is None
-    assert detail["source_learning_until_ms"] > clock.now_ms
+    assert detail["baseline"] and detail["source_first_read_ms"] == clock.now_ms
 
     # 3. Assess now: the model suggests fixing the cause.
     provider.script(

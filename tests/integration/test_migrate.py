@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -825,7 +825,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -843,7 +843,7 @@ def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
     )
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(
-            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            "INSERT INTO sources (kind, name, config, created_ms, first_read_ms)"
             " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
         )
         conn.execute(hours, ("suggestion",))
@@ -881,7 +881,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -925,7 +925,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -993,7 +993,7 @@ def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_thei
     upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(
-            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            "INSERT INTO sources (kind, name, config, created_ms, first_read_ms)"
             " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
         )
         for key in ("a", "b"):
@@ -1050,7 +1050,7 @@ def test_upgrading_to_0019_keeps_every_issue_its_children_and_its_ids(tmp_path: 
     with closing(sqlite3.connect(db)) as conn, conn:
         after = conn.execute(
             "SELECT id, source_id, stream_id, kind, key, title, level, hard_rule, status, flapping,"
-            " during_learning, first_seen_ms, last_seen_ms, count, baseline_per_hour,"
+            " baseline, first_seen_ms, last_seen_ms, count, baseline_per_hour,"
             " episode_started_ms, resolved_ms, escalated_ms, clear_runs, returns, muted_until_ms,"
             " pin, severity, verdict, triaged_ms, topic FROM issues ORDER BY id"
         ).fetchall()
@@ -1140,7 +1140,7 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert "outages" not in tables
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
@@ -1221,7 +1221,7 @@ def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
             "SELECT key FROM settings WHERE key = 'stories:first_pass'"
         ).fetchall()
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
@@ -1323,7 +1323,7 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
         pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
         assert "routines" not in pending
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_removes_them(
@@ -1397,7 +1397,7 @@ def test_migration_0028_adds_grants_their_tokens_and_the_audit_and_downgrading_r
         assert "grant_id" not in kept
         assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("fact",)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_proposals(
@@ -1444,7 +1444,7 @@ def test_migration_0029_adds_proposal_submissions_and_downgrading_expires_open_p
             ("fact", "open", None),
         ]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_grants(
@@ -1533,7 +1533,7 @@ def test_migration_0030_adds_oauth_clients_and_codes_and_downgrading_ends_their_
             " ORDER BY id"
         ).fetchall() == [("through-client", "expired", 1, 1), ("by-token", "open", 0, 0)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
 
 
 def test_migration_0031_adds_the_funnel_counts_to_runs_and_downgrading_removes_them(
@@ -1564,4 +1564,56 @@ def test_migration_0031_adds_the_funnel_counts_to_runs_and_downgrading_removes_t
         assert not {"ignored_events", "known_events"} & names
         assert conn.execute("SELECT events_read, candidates FROM runs").fetchall() == [(30, 12)]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0031"
+    assert current_revision(db) == "0032"
+
+
+def test_migration_0032_ends_the_learning_period_and_marks_each_host_s_first_read(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0031")
+    now_ms = int(time.time() * 1000)
+    day = 86_400_000
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO sources (id, kind, name, config, created_ms, learning_until_ms,"
+            " last_ok_ms) VALUES (?, 'docker_agent', ?, '{}', ?, ?, ?)",
+            [
+                # Learned long ago: its first read is when learning ended, and it is owed nothing.
+                (1, "learned", now_ms - 9 * day, now_ms - 6 * day, now_ms),
+                # Still learning and read: what it found is its baseline, owed a first look.
+                (2, "learning", now_ms - day, now_ms + 2 * day, now_ms),
+                # Still learning and never read: its first read is still to come.
+                (3, "unread", now_ms - 60_000, now_ms + 3 * day, None),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO issues (source_id, kind, key, title, status, during_learning,"
+            " first_seen_ms, last_seen_ms, count, episode_started_ms, returns)"
+            " VALUES (2, 'log', 'k', 'T', 'new', 1, 1, 1, 1, 1, '[]')"
+        )
+        conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
+    upgrade_to_head(db, KEY)
+    after_ms = int(time.time() * 1000)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        names = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
+        assert "learning_until_ms" not in names
+        rows = conn.execute(
+            "SELECT id, first_read_ms, first_look_ms FROM sources ORDER BY id"
+        ).fetchall()
+        learned, learning, unread = rows
+        assert learned[1] == now_ms - 6 * day and now_ms <= learned[2] <= after_ms
+        assert now_ms <= learning[1] <= after_ms and learning[2] is None
+        assert unread[1:] == (None, None)
+        assert conn.execute("SELECT baseline FROM issues").fetchall() == [(1,)]
+        issue_names = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+        assert "during_learning" not in issue_names
+        assert conn.execute("SELECT key FROM settings WHERE key LIKE '%learning%'").fetchall() == []
+    command.downgrade(_config(db, KEY), "0031")
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT id, learning_until_ms FROM sources ORDER BY id").fetchall()[
+            0
+        ] == (1, now_ms - 6 * day)
+        assert conn.execute("SELECT during_learning FROM issues").fetchall() == [(1,)]
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0032"

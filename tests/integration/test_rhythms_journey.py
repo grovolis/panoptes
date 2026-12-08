@@ -69,7 +69,8 @@ async def test_a_nightly_burst_from_history_to_quiet_hours_and_back(
                         name="local",
                         config={},
                         created_ms=TODAY - 40 * DAY,
-                        learning_until_ms=TODAY - 30 * DAY,
+                        first_read_ms=TODAY - 30 * DAY,
+                        first_look_ms=TODAY - 30 * DAY,
                     )
                     .returning(schema.sources.c.id)
                 )

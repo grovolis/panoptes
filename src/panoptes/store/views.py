@@ -146,13 +146,6 @@ class Ref:
 
 
 @dataclass(frozen=True)
-class LearningSource:
-    source_id: int
-    name: str
-    until_ms: int
-
-
-@dataclass(frozen=True)
 class Verdict:
     state: str
     needs: int
@@ -160,7 +153,6 @@ class Verdict:
     sources: int
     last_run_ms: int | None
     next_run_ms: int | None
-    learning: list[LearningSource]
     # The needs as the owner is told them: those of one story, or of one problem, counted once.
     things: int = 0
 
@@ -254,7 +246,7 @@ class SourceView:
     events_per_hour: int
     last_read_ms: int | None
     open_issues: int
-    learning_until_ms: int
+    first_read_ms: int | None
     created_ms: int
     # Docker's and the kernel's, as the host last said them; empty until read.
     versions: dict[str, str]
@@ -302,7 +294,7 @@ class IssueRow:
     muted: bool
     pin: str | None
     flapping: bool
-    during_learning: bool
+    baseline: bool
     severity: str | None
     stream_pin: str | None
     stream_pin_origin: str | None
@@ -425,7 +417,8 @@ class IssueDetail:
     last_logged_ms: int | None
     # Exactly as stored; only the detail reads it, and the API shapes it.
     verdict: Any
-    source_learning_until_ms: int
+    # When the issue's source was first read, null until it has been.
+    source_first_read_ms: int | None
     source_kind: str
     network: str | None
     image: str | None
@@ -697,7 +690,7 @@ class _Source:
     kind: str
     enabled: bool
     created_ms: int
-    learning_until_ms: int
+    first_read_ms: int | None
     last_ok_ms: int | None
     unreachable_since_ms: int | None
     last_error: str | None
@@ -713,7 +706,7 @@ async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Sour
         c.kind,
         c.enabled,
         c.created_ms,
-        c.learning_until_ms,
+        c.first_read_ms,
         c.last_ok_ms,
         c.unreachable_since_ms,
         c.last_error,
@@ -966,7 +959,7 @@ async def _source_views(
             events_per_hour=sum(v.events_per_hour for v in by_source.get(s.id, [])),
             last_read_ms=s.last_ok_ms,
             open_issues=open_sources.get(s.id, 0),
-            learning_until_ms=s.learning_until_ms,
+            first_read_ms=s.first_read_ms,
             created_ms=s.created_ms,
             versions=_versions(s.facts),
             streams=by_source.get(s.id, []),
@@ -985,7 +978,7 @@ class SourceState:
     # As the dashboard reports it.
     state: str
     error: str | None
-    learning_until_ms: int
+    first_read_ms: int | None
 
 
 async def source_states(
@@ -1004,7 +997,7 @@ async def source_states(
             enabled=s.enabled,
             state=_source_state(s, needs, unread),
             error=s.last_error,
-            learning_until_ms=s.learning_until_ms,
+            first_read_ms=s.first_read_ms,
         )
         for s in found
     ]
@@ -1028,7 +1021,7 @@ class PickedSource:
     name: str
     kind: str
     enabled: bool
-    learning_until_ms: int
+    first_read_ms: int | None
     streams: list[PickedStream]
 
 
@@ -1058,7 +1051,7 @@ async def picker_sources(
             )
         )
     return [
-        PickedSource(s.id, s.name, s.kind, s.enabled, s.learning_until_ms, by_source[s.id])
+        PickedSource(s.id, s.name, s.kind, s.enabled, s.first_read_ms, by_source[s.id])
         for s in await _sources(conn)
     ]
 
@@ -1289,9 +1282,9 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
             items.append(
                 Activity(source.unreachable_since_ms, "source", f"{label} could not be read", None)
             )
-        if source.created_ms < source.learning_until_ms <= now_ms:
+        if source.first_read_ms is not None:
             items.append(
-                Activity(source.learning_until_ms, "source", f"{label} finished learning", None)
+                Activity(source.first_read_ms, "source", f"Panoptes started watching {label}", None)
             )
     items.sort(key=lambda a: a.at_ms, reverse=True)
     return items[:MAX_ACTIVITY]
@@ -1480,8 +1473,6 @@ def _verdict_state(
         return "reading"
     if needs:
         return "attention"
-    if any(s.learning_until_ms > now_ms for s in enabled):
-        return "learning"
     return "quiet"
 
 
@@ -1705,11 +1696,6 @@ async def read_dashboard(
     last_run = await _last_run(conn)
     views = await _source_views(conn, found, counts, unread, now_ms)
     kpis = await _kpis(conn, day_start_ms, await _open_issues(conn))
-    learning = [
-        LearningSource(s.id, s.name, s.learning_until_ms)
-        for s in found
-        if s.enabled and s.learning_until_ms > now_ms
-    ]
     verdict = Verdict(
         state=_verdict_state(found, last_run, total, now_ms),
         needs=total,
@@ -1717,7 +1703,6 @@ async def read_dashboard(
         sources=sum(1 for s in found if s.enabled),
         last_run_ms=None if last_run is None else last_run[1],
         next_run_ms=_next_run(last_run, interval_seconds, next_pass_ms),
-        learning=learning,
         things=await _things(conn, all_needs, now_ms),
     )
     return Dashboard(
@@ -2000,7 +1985,7 @@ def _row_query(now_ms: int | None = None) -> Any:
             c.muted_until_ms,
             c.pin,
             c.flapping,
-            c.during_learning,
+            c.baseline,
             c.severity,
             streams.c.pin.label("stream_pin"),
             streams.c.pin_origin.label("stream_pin_origin"),
@@ -2047,7 +2032,7 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         muted=is_muted(until, now_ms),
         pin=row.pin,
         flapping=row.flapping,
-        during_learning=row.during_learning,
+        baseline=row.baseline,
         severity=row.severity,
         stream_pin=row.stream_pin,
         stream_pin_origin=row.stream_pin_origin,
@@ -2852,7 +2837,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         _row_query(now_ms)
         .add_columns(
             issues.c.verdict,
-            sources.c.learning_until_ms,
+            sources.c.first_read_ms,
             sources.c.kind.label("source_kind"),
             sources.c.network,
             streams.c.image,
@@ -2945,108 +2930,11 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         first_logged_ms=logged[0],
         last_logged_ms=logged[1],
         verdict=row.verdict,
-        source_learning_until_ms=row.learning_until_ms,
+        source_first_read_ms=row.first_read_ms,
         source_kind=row.source_kind,
         network=row.network,
         image=row.image,
         related=related,
-    )
-
-
-# --- the learning review -----------------------------------------------------------------------
-
-MAX_LEARNED = 50
-
-
-@dataclass(frozen=True)
-class LearningEntry:
-    id: int
-    name: str
-    learning: bool
-    until_ms: int
-    started_ms: int
-
-
-@dataclass(frozen=True)
-class LearnedPattern:
-    issue_id: int
-    title: str
-    count: int
-    level: int | None
-    first_seen_ms: int
-    last_seen_ms: int
-    source: Ref
-    stream: Ref | None
-
-
-@dataclass(frozen=True)
-class LearningReview:
-    sources: list[LearningEntry]
-    patterns: list[LearnedPattern]
-    # Every pattern learned and not yet resolved, of which `patterns` shows the most frequent.
-    total: int
-
-
-def _learning_entry(s: _Source, now_ms: int) -> LearningEntry:
-    return LearningEntry(
-        s.id, s.name, s.learning_until_ms > now_ms, s.learning_until_ms, s.created_ms
-    )
-
-
-async def source_learning(
-    conn: AsyncConnection, source_id: int, *, now_ms: int
-) -> LearningEntry | None:
-    found = await _sources(conn, source_id)
-    return _learning_entry(found[0], now_ms) if found else None
-
-
-def learned_filter() -> tuple[Any, ...]:
-    """The issues a source learned and that are not yet resolved. Only log issues: an
-    observation is a fact, not a baseline."""
-    c = issues.c
-    return (c.kind == "log", c.during_learning, c.status != _RESOLVED)
-
-
-async def read_learning(conn: AsyncConnection, *, now_ms: int) -> LearningReview:
-    c = issues.c
-    learned = learned_filter()
-    rows = await conn.execute(
-        select(
-            c.id,
-            c.title,
-            c.count.label("occurrences"),
-            c.level,
-            c.first_seen_ms,
-            c.last_seen_ms,
-            c.source_id,
-            sources.c.name.label("source_name"),
-            c.stream_id,
-            streams.c.name.label("stream_name"),
-        )
-        .join(sources, sources.c.id == c.source_id)
-        .outerjoin(streams, streams.c.id == c.stream_id)
-        .where(*learned)
-        .order_by(c.count.desc(), c.last_seen_ms.desc(), c.id.desc())
-        .limit(MAX_LEARNED)
-    )
-    found = [
-        LearnedPattern(
-            issue_id=row.id,
-            title=row.title,
-            count=row.occurrences,
-            level=row.level,
-            first_seen_ms=row.first_seen_ms,
-            last_seen_ms=row.last_seen_ms,
-            source=Ref(row.source_id, row.source_name),
-            stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
-        )
-        for row in rows
-    ]
-    total = (await conn.execute(select(func.count()).where(*learned))).scalar_one()
-    return LearningReview(
-        sources=[_learning_entry(s, now_ms) for s in await _sources(conn)],
-        patterns=found,
-        total=int(total),
     )
 
 

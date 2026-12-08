@@ -720,6 +720,15 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
             await _guarded(run, source, tally, where, unreachable)
             return
     await _guarded(run, source, tally, where, _record_maintenance(run, source, src, running))
+    if source.first_read_ms is None:
+        await _guarded(run, source, tally, where, _first_read(run, source))
+
+
+async def _first_read(run: _Run, source: StoredSource) -> None:
+    """The source has been listed and every stream read: what this pass found of it had been
+    there before Panoptes watched, and what the next pass finds has not."""
+    async with run.engine.begin() as conn:
+        await store.mark_first_read(conn, source.id, run.now_ms)
 
 
 async def _record_maintenance(
@@ -882,11 +891,9 @@ async def _known(
     """The fingerprints a first sighting is told from, or None when there are no first sightings
     to look for on this stream in this pass."""
     settings = run.settings
-    # A stream read for the first time, or a source still learning, would make every pattern a
-    # first sighting.
-    if not settings.triage_first_sightings or stored is None:
-        return None
-    if source.learning_until_ms > run.now_ms:
+    # A stream read for the first time, or any stream of a source on its first read, would make
+    # every pattern a first sighting.
+    if not settings.triage_first_sightings or stored is None or source.first_read_ms is None:
         return None
     known = await store.known_fingerprints(conn, stored.id)
     # Past the cap on patterns, a pattern the index never held cannot be told from one it had no
@@ -1500,7 +1507,10 @@ async def _observe_issue(
             title=group.title[:_TITLE_CHARS],
             level=group.level,
             hard_rule=hard_rule,
-            during_learning=source.learning_until_ms > run.now_ms,
+            # There before Panoptes watched: found by the source's first read, or begun by then,
+            # as a finding confirmed on the next pass or a stream first read after the source.
+            baseline=source.first_read_ms is None
+            or (observed.onset_ms or observed.first_seen_ms) <= source.first_read_ms,
         )
     else:
         issue_id = stored.id

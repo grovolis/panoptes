@@ -65,7 +65,7 @@ AN_ADDRESS = "json://someone:hunter2hunter2@hooks.example.test/path"
 def sample() -> Document:
     model = ModelSettings().model_dump(mode="json")
     return Document(
-        pipeline={"interval_seconds": 300, "learning_days": 3, "ha_expected_offline_label": "away"},
+        pipeline={"interval_seconds": 300, "ha_expected_offline_label": "away"},
         model=model,
         notifications=NotificationSettings(alerts_per_hour=6).model_dump(),
         hosts=(
@@ -474,8 +474,8 @@ def test_every_problem_is_collected_before_raising() -> None:
             "settings.model.triage.preset",
         ),
         (
-            lambda d: d["settings"]["pipeline"].update(learning_days="three"),
-            "settings.pipeline.learning_days",
+            lambda d: d["settings"]["pipeline"].update(interval_seconds="five"),
+            "settings.pipeline.interval_seconds",
         ),
         (lambda d: d["settings"]["pipeline"].update(no_such_thing=1), "settings.pipeline"),
         (lambda d: d["settings"].update(model=[]), "settings.model"),
@@ -835,3 +835,11 @@ def test_a_routines_clock_goes_into_the_file_and_comes_back_from_it() -> None:
             schedule.learned_offset_minutes,
         )
         assert restore_held(entry)["frame"] == schedule.frame
+
+
+def test_a_file_from_before_the_first_look_still_reads_and_its_learning_days_are_dropped() -> None:
+    data = copy.deepcopy(mapping())
+    settings = data["settings"]
+    assert isinstance(settings, dict)
+    settings["pipeline"]["learning_days"] = 3
+    assert read_document(dump(data)).pipeline == sample().pipeline

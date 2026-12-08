@@ -39,7 +39,6 @@ from panoptes.store import quiet_hours
 from panoptes.store import routines as routine_store
 from panoptes.store.reach import close_outage, open_outage
 from panoptes.store.secrets import delete_secret, put_secret
-from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.request import Sample
 
 # Bounds on what one query hands back, far above what a small setup holds.
@@ -57,7 +56,8 @@ _cap_reported = False
 class StoredSource:
     id: int
     name: str
-    learning_until_ms: int
+    # Null until a pass has read the source: what its first read finds is its baseline.
+    first_read_ms: int | None
 
 
 @dataclass(frozen=True)
@@ -153,11 +153,20 @@ class RunCounts:
 
 async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[StoredSource]:
     rows = await conn.execute(
-        select(sources.c.id, sources.c.name, sources.c.learning_until_ms)
+        select(sources.c.id, sources.c.name, sources.c.first_read_ms)
         .where(sources.c.id.in_(list(ids)), sources.c.enabled)
         .order_by(sources.c.id)
     )
     return [StoredSource(*row) for row in rows]
+
+
+async def mark_first_read(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
+    """The source has been read for the first time; later reads leave the moment as it is."""
+    await conn.execute(
+        update(sources)
+        .where(sources.c.id == source_id, sources.c.first_read_ms.is_(None))
+        .values(first_read_ms=now_ms)
+    )
 
 
 async def mark_unreachable(
@@ -906,7 +915,7 @@ async def create_issue(
     title: str,
     level: int | None,
     hard_rule: bool,
-    during_learning: bool,
+    baseline: bool,
 ) -> int:
     result = await conn.execute(
         insert(issues)
@@ -918,7 +927,7 @@ async def create_issue(
             title=title,
             level=level,
             hard_rule=hard_rule,
-            during_learning=during_learning,
+            baseline=baseline,
             **_state_values(state),
         )
         .returning(issues.c.id)
@@ -1259,9 +1268,7 @@ async def _restart_rule_counts(
     await conn.execute(update(facts).where(fact_scope).values(counted_from_ms=now_ms))
 
 
-async def ensure_local_source(
-    conn: AsyncConnection, name: str | None, now_ms: int, learning_until_ms: int
-) -> int:
+async def ensure_local_source(conn: AsyncConnection, name: str | None, now_ms: int) -> int:
     """The id of the local Docker source, created if there is none. `name` is the Docker host's
     own name, or None to leave an existing name as it is (and call a new source `local`)."""
     kind = LOCAL_KIND
@@ -1271,12 +1278,9 @@ async def ensure_local_source(
         literal(name or "local"),
         literal("{}"),
         literal(now_ms),
-        literal(learning_until_ms),
     ).where(~select(sources.c.id).where(sources.c.kind == kind).exists())
     await conn.execute(
-        insert(sources).from_select(
-            ["kind", "name", "config", "created_ms", "learning_until_ms"], values
-        )
+        insert(sources).from_select(["kind", "name", "config", "created_ms"], values)
     )
     source_id = int(
         (
@@ -1302,7 +1306,6 @@ async def set_source_network(conn: AsyncConnection, source_id: int, network: str
 
 HA_KIND = "home_assistant"
 HA_TOKEN_PREFIX = "ha_token."  # noqa: S105  (a name, not a secret)
-_DAY_MS = 24 * 60 * 60 * 1000
 
 
 class SourceKept(ValueError):
@@ -1363,23 +1366,19 @@ async def _insert_home_assistant(
     sole: bool,
     network: str | None = None,
 ) -> int | None:
-    learning_days = (await get_pipeline_settings(conn)).learning_days
     values = select(
         literal(HA_KIND),
         literal(name),
         literal(json.dumps({"url": url})),
         literal(network),
         literal(now_ms),
-        literal(now_ms + learning_days * _DAY_MS),
     )
     if sole:
         # One statement, so that two requests at once cannot both find there is none.
         values = values.where(~select(sources.c.id).where(sources.c.kind == HA_KIND).exists())
     result = await conn.execute(
         insert(sources)
-        .from_select(
-            ["kind", "name", "config", "network", "created_ms", "learning_until_ms"], values
-        )
+        .from_select(["kind", "name", "config", "network", "created_ms"], values)
         .returning(sources.c.id)
     )
     found = result.scalar()
@@ -1423,7 +1422,6 @@ async def add_restored_source(
     config: dict[str, object],
     restore_enabled: bool,
     now_ms: int,
-    learning_until_ms: int,
 ) -> int:
     """Add a source from a restored file, turned off until its secret is typed again, keeping
     whether the file had it on. A host gets a new token, since the file holds none."""
@@ -1446,7 +1444,6 @@ async def add_restored_source(
                 enabled=False,
                 restore_enabled=restore_enabled,
                 created_ms=now_ms,
-                learning_until_ms=learning_until_ms,
             )
             .returning(sources.c.id)
         )
@@ -1554,7 +1551,7 @@ async def add_pending_host(
     restore_enabled: bool | None = None,
 ) -> tuple[int, str]:
     """Add a host waiting for pairing, turned off, with a new token sealed in the same
-    transaction. Its learning starts when it is first pinned, so it is not learning now."""
+    transaction. It is first read once it is paired and turned on."""
     result = await conn.execute(
         insert(sources)
         .values(
@@ -1565,7 +1562,6 @@ async def add_pending_host(
             enabled=False,
             restore_enabled=restore_enabled,
             created_ms=now_ms,
-            learning_until_ms=now_ms,
         )
         .returning(sources.c.id)
     )
@@ -1581,12 +1577,11 @@ async def pin_host(
     address: str,
     cert_pem: str,
     now_ms: int,
-    learning_until_ms: int,
 ) -> bool:
     """Pin the agent's certificate at its address; False when there is no such host. The first
-    pin turns the host on, or for a restored one leaves it as the file had it, and starts its
-    learning; pinning again after a changed certificate keeps the host's history and leaves it on
-    or off as the owner had it."""
+    pin turns the host on, or for a restored one leaves it as the file had it, and the next pass
+    gives it its first read; pinning again after a changed certificate keeps the host's history
+    and leaves it on or off as the owner had it."""
     row = (
         await conn.execute(
             select(sources.c.name, sources.c.config, sources.c.enabled).where(
@@ -1603,7 +1598,6 @@ async def pin_host(
         values |= {
             "enabled": func.coalesce(sources.c.restore_enabled, True),
             "restore_enabled": None,
-            "learning_until_ms": learning_until_ms,
         }
     await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
     return True

@@ -442,7 +442,7 @@ async def test_the_timeline_over_a_week_draws_what_was_alerted_in_it(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     now = seed.now_ms
-    host = await seed.source(learning_until_ms=now - 10 * DAY)
+    host = await seed.source(first_read_ms=now - 10 * DAY, first_look_ms=now - 10 * DAY)
     app = await seed.stream(host, "app")
     oom = await seed.issue(
         host,

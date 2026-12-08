@@ -34,7 +34,7 @@ def item(issue_id: int = 1, **changes: Any) -> DigestItem:
         "count": 12,
         "summary": "The web server cannot reach its database.",
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     return DigestItem(**(fields | changes))
 
@@ -47,7 +47,6 @@ def digest(*items: DigestItem, **changes: Any) -> DigestInput:
         "counts": {"nas": {"web": {"new": len(items)}}},
         "muted": 1,
         "ignored": 2,
-        "learning": 3,
     }
     return DigestInput(**(fields | changes))
 
@@ -98,7 +97,7 @@ def test_the_request_carries_the_settings_and_the_items() -> None:
         "stream": "web",
         "count": 12,
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     assert data["items"][1]["severity"] is None
     assert data["counts"] == {"nas": {"web": {"new": 2}}}

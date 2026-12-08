@@ -516,7 +516,7 @@ async def env_with_fake_docker(
     fake.add(FakeContainer(id="ab" * 32, name="app"))
     fake.add(FakeContainer(id="cd" * 32, name="db"))
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        source_id = await store.ensure_local_source(conn, None, clock.now_ms)
 
     async def run() -> None:
         await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
@@ -621,7 +621,7 @@ async def test_docker_step_follows_the_setting_not_a_row_from_an_earlier_start(
 ) -> None:
     # PANOPTES_DOCKER_HOST=none now, though an earlier start left the local source's row.
     async with engine.begin() as conn:
-        await store.ensure_local_source(conn, "dockerhost", 0, 0)
+        await store.ensure_local_source(conn, "dockerhost", 0)
     app = create_app(settings, engine, box=BOX, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await sign_in(client, account)).status_code == 200
@@ -643,7 +643,7 @@ async def test_docker_step_reads_the_first_local_source(
     client_signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", 0, 0)
+        source_id = await store.ensure_local_source(conn, "dockerhost", 0)
         await conn.execute(
             update(sources).where(sources.c.id == source_id).values(last_ok_ms=clock.now_ms)
         )

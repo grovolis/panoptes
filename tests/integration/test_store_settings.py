@@ -54,7 +54,6 @@ def test_defaults_are_the_documented_ones() -> None:
         "escalation_multiple": 5.0,
         "escalation_min_count": 10,
         "resolve_after_hours": 24,
-        "learning_days": 3,
         "unhealthy_after_minutes": 5,
         "restart_loop_count": 3,
         "restart_loop_minutes": 10,
@@ -99,11 +98,11 @@ async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
 
 async def test_set_setting_replaces_an_existing_value(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
-        await set_setting(c, "pipeline.learning_days", 5)
-        await set_setting(c, "pipeline.learning_days", 1)
-        assert (await get_pipeline_settings(c)).learning_days == 1
+        await set_setting(c, "pipeline.silence_after_hours", 5)
+        await set_setting(c, "pipeline.silence_after_hours", 1)
+        assert (await get_pipeline_settings(c)).silence_after_hours == 1
         rows = (await c.execute(sa.select(schema.settings.c.key).where(OURS))).scalars().all()
-    assert rows == ["pipeline.learning_days"]
+    assert rows == ["pipeline.silence_after_hours"]
 
 
 @pytest.mark.parametrize("level", list(Level))
@@ -189,10 +188,10 @@ async def test_unknown_or_ill_typed_setting_is_ignored_not_fatal(
     engine: AsyncEngine, key: str, value: object
 ) -> None:
     async with engine.begin() as c:
-        await set_setting(c, "pipeline.learning_days", 9)
+        await set_setting(c, "pipeline.silence_after_hours", 9)
         await set_setting(c, key, value)
         result = await get_pipeline_settings(c)
-    assert result == dataclasses.replace(PipelineSettings(), learning_days=9)
+    assert result == dataclasses.replace(PipelineSettings(), silence_after_hours=9)
 
 
 async def test_a_value_that_is_not_json_is_ignored_not_fatal(
@@ -203,11 +202,11 @@ async def test_a_value_that_is_not_json_is_ignored_not_fatal(
             sa.text("INSERT INTO settings (key, value) VALUES (:key, :value)"),
             [
                 {"key": "pipeline.interval_seconds", "value": "{not json"},
-                {"key": "pipeline.learning_days", "value": 4},
+                {"key": "pipeline.silence_after_hours", "value": 4},
             ],
         )
         result = await get_pipeline_settings(c)
-    assert result == PipelineSettings(learning_days=4)
+    assert result == PipelineSettings(silence_after_hours=4)
     assert "pipeline.interval_seconds" in caplog.text
 
 
@@ -218,13 +217,13 @@ async def test_each_bad_key_is_warned_about_once_and_its_value_is_not_echoed(
     async with engine.begin() as c:
         await set_setting(c, "pipeline.interval_seconds", marker)
         await set_setting(c, "pipeline.surprise", marker)
-        await set_setting(c, "pipeline.learning_days", -1)
+        await set_setting(c, "pipeline.silence_after_hours", -1)
         with caplog.at_level(logging.WARNING, logger=store.__name__):
             for _ in range(3):
                 await get_pipeline_settings(c)
     warned = [record.getMessage() for record in caplog.records]
     assert len(warned) == 3
-    for key in ("pipeline.interval_seconds", "pipeline.surprise", "pipeline.learning_days"):
+    for key in ("pipeline.interval_seconds", "pipeline.surprise", "pipeline.silence_after_hours"):
         assert sum(key in message for message in warned) == 1
     assert marker not in caplog.text
     assert all(record.levelno == logging.WARNING for record in caplog.records)
@@ -313,7 +312,7 @@ async def test_an_absurd_duration_is_ignored(engine: AsyncEngine, name: str) -> 
 
 
 def test_a_whole_number_too_large_for_a_float_is_out_of_range_not_an_error() -> None:
-    for name in ("escalation_multiple", "learning_days"):
+    for name in ("escalation_multiple", "silence_after_hours"):
         with pytest.raises(ValueError):
             store._validated(name, 10**400)
 
@@ -495,7 +494,7 @@ async def test_every_bad_field_is_named_at_once(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
         with pytest.raises(InvalidSettings) as refused:
             await set_pipeline_settings(
-                c, {"interval_seconds": 1, "min_level": 1, "lease.run": 1, "learning_days": 3}
+                c, {"interval_seconds": 1, "min_level": 1, "lease.run": 1, "silence_after_hours": 3}
             )
     assert set(refused.value.fields) == {"interval_seconds", "min_level", "lease.run"}
 
@@ -510,7 +509,7 @@ async def test_the_refusal_does_not_echo_the_value(engine: AsyncEngine) -> None:
 async def test_lease_rows_are_untouched_by_settings_writes(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
         await set_setting(c, LEASE_KEY, {"holder": "h"})
-        await set_pipeline_settings(c, {"learning_days": 2})
+        await set_pipeline_settings(c, {"silence_after_hours": 2})
         with pytest.raises(InvalidSettings):
             await set_pipeline_settings(c, {LEASE_KEY: {}})
         stored = (

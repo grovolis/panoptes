@@ -39,7 +39,6 @@ class PipelineSettings:
     escalation_multiple: float = 5.0
     escalation_min_count: int = 10
     resolve_after_hours: int = 24
-    learning_days: int = 3
     unhealthy_after_minutes: int = 5
     restart_loop_count: int = 3
     restart_loop_minutes: int = 10
@@ -85,7 +84,6 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "escalation_multiple": (1, 1_000),
     "escalation_min_count": (1, 1_000_000),
     "resolve_after_hours": (1, 8_760),
-    "learning_days": (1, 365),
     "unhealthy_after_minutes": (1, 10_080),
     "restart_loop_count": (1, 1_000),
     "restart_loop_minutes": (1, 10_080),

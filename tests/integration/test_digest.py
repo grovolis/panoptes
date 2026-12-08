@@ -33,7 +33,7 @@ from panoptes.digest.make import (
     make_digest,
 )
 from panoptes.model.anthropic_api import AnthropicProvider
-from panoptes.model.base import Provider
+from panoptes.model.base import THINKING_TOKENS, Provider
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.email_html import DARK
 from panoptes.notify.message import Item, LaneRow, Message, Section, render
@@ -135,8 +135,8 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     source = await seed.source("nas")
     web = await seed.stream(source, "web")
     db = await seed.stream(source, "db")
-    learning = await seed.source("pi", learning_until_ms=T + DAY)
-    learnt = await seed.source("nuc", learning_until_ms=T - 2 * DAY)
+    watched = await seed.source("pi")
+    learnt = await seed.source("nuc")
     new = await seed.issue(
         source, web, "new", status="open", severity="digest", episode_started_ms=T - H
     )
@@ -184,14 +184,12 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
         None,
         "baseline",
         status="open",
-        during_learning=True,
+        baseline=True,
         first_seen_ms=T - 3 * DAY,
         episode_started_ms=T - 3 * DAY,
     )
-    # A source still learning: its log issues are counted and not listed, its observations are.
-    await seed.issue(learning, None, "learning", status="open", episode_started_ms=T - H)
     restarts = await seed.observation(
-        learning, None, "restart_loop", status="open", episode_started_ms=T - H
+        watched, None, "restart_loop", status="open", episode_started_ms=T - H
     )
     async with engine.begin() as conn:
         await conn.execute(
@@ -214,12 +212,12 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     }
     # The ones that alert first.
     assert found.items[0].issue_id == worse
-    assert by_id[baseline].known_since_learning and not by_id[still].known_since_learning
+    assert by_id[baseline].already_there and not by_id[still].already_there
     assert by_id[new].count == 4 and by_id[new].stream == "web"
     assert by_id[restarts].kind == "observation" and by_id[new].kind == "log"
     assert by_id[restarts].to_json()["kind"] == "observation"
     assert by_id[fixed].stream is None and by_id[fixed].source == "nas"
-    assert (found.muted, found.ignored, found.learning) == (1, 1, 1)
+    assert (found.muted, found.ignored) == (1, 1)
     assert found.counts == {
         "nas": {"web": {"new": 1, "open": 1}, "db": {"worse": 1}, "": {"fixed": 1}},
         "nuc": {"": {"open": 1}},
@@ -227,43 +225,44 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     }
 
 
-async def test_the_first_digest_after_learning_lists_the_baseline_as_open(
+async def test_the_first_digest_after_the_first_read_lists_its_baseline_as_already_there(
     engine: AsyncEngine, seed: Seed
 ) -> None:
-    source = await seed.source("pi", learning_until_ms=T - H)
+    # Read for the first time an hour ago: what that read found began within the period, but
+    # before Panoptes watched, so it is not news.
+    source = await seed.source("pi", first_read_ms=T - H, first_look_ms=T - H)
     issue = await seed.issue(
         source,
         None,
-        "learned",
+        "there before",
         status="open",
-        during_learning=True,
-        first_seen_ms=T - 2 * DAY,
-        episode_started_ms=T - 2 * DAY,
+        baseline=True,
+        first_seen_ms=T - H,
+        episode_started_ms=T - 2 * H,
     )
     async with engine.connect() as conn:
         found = await digest_input(conn, START, T)
     [item] = found.items
-    assert (item.issue_id, item.category, item.known_since_learning) == (issue, "open", True)
-    assert found.learning == 0
+    assert (item.issue_id, item.category, item.already_there) == (issue, "open", True)
 
 
-async def test_a_baseline_issue_that_gets_worse_after_learning_is_worse(
+async def test_a_baseline_issue_that_gets_worse_after_the_first_read_is_worse(
     engine: AsyncEngine, seed: Seed
 ) -> None:
-    source = await seed.source("pi", learning_until_ms=T - 2 * DAY)
+    source = await seed.source("pi", first_read_ms=T - 2 * DAY, first_look_ms=T - 2 * DAY)
     issue = await seed.issue(
         source,
         None,
         "worse",
         status="worse",
-        during_learning=True,
+        baseline=True,
         first_seen_ms=T - 3 * DAY,
         episode_started_ms=T - 3 * DAY,
         escalated_ms=T - H,
     )
     async with engine.connect() as conn:
         [item] = (await digest_input(conn, START, T)).items
-    assert (item.issue_id, item.category, item.known_since_learning) == (issue, "worse", True)
+    assert (item.issue_id, item.category, item.already_there) == (issue, "worse", True)
 
 
 async def test_not_due_and_never_twice(engine: AsyncEngine, box: SecretBox) -> None:
@@ -290,7 +289,11 @@ async def test_digest_with_model(
     assert sent.headers["x-api-key"] == KEY
     body = sent.json
     assert body["model"] == "claude-sonnet-5-5"
-    assert (body["max_tokens"], body["output_config"]["effort"]) == (2_048, "medium")
+    # The owner's limit is the answer's, with room for thinking on top.
+    assert (body["max_tokens"], body["output_config"]["effort"]) == (
+        2_048 + THINKING_TOKENS,
+        "medium",
+    )
     assert "tools" not in body
     data = json.loads(model.data_of(body))
     assert data["items"][0]["title"] == "Database connection refused"
@@ -482,44 +485,6 @@ async def test_muted_and_ignored_alone_are_an_all_clear(
     assert made is not None and made.kind == "all_clear"
     [notification] = await rows(engine, schema.notifications)
     assert text_of(notification) == ("All clear for 15 January 2027", "Not listed: 1 muted.")
-
-
-async def test_a_source_still_learning_asks_the_model_nothing(
-    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
-) -> None:
-    await configure(engine, box)
-    await notifications(engine)
-    await channel(engine, box)
-    source = await seed.source("pi", learning_until_ms=T + DAY)
-    for n in range(3):
-        await seed.issue(source, None, f"learned pattern {n}", status="untriaged")
-    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
-    assert made is not None and made.kind == "all_clear"
-    assert model.requests == []
-    [digest] = await rows(engine, schema.digests)
-    assert digest.items == [] and digest.counts["learning"] == 3
-    [notification] = await rows(engine, schema.notifications)
-    assert text_of(notification)[1] == "Not listed: 3 found while learning."
-
-
-async def test_a_source_still_learning_is_left_out_of_the_request(
-    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
-) -> None:
-    await configure(engine, box)
-    await notifications(engine)
-    await channel(engine, box)
-    await one_issue(seed)
-    learning = await seed.source("pi", learning_until_ms=T + DAY)
-    await seed.issue(learning, None, "learned pattern", status="untriaged")
-    model.script(RawText(json.dumps(SUMMARY)))
-    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
-    assert made is not None and made.kind == "summary"
-    [sent] = model.requests
-    data = json.loads(model.data_of(sent.json))
-    assert [item["title"] for item in data["items"]] == ["Database connection refused"]
-    assert "learned pattern" not in json.dumps(sent.json) and "pi" not in data["counts"]
-    [notification] = await rows(engine, schema.notifications)
-    assert "Not listed: 1 found while learning." in text_of(notification)[1]
 
 
 async def test_all_clear_off_sends_nothing(engine: AsyncEngine, box: SecretBox) -> None:
@@ -740,7 +705,7 @@ async def test_effort_and_tokens_reach_anthropic(
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     [sent] = model.requests
     assert sent.json["output_config"]["effort"] == "high"
-    assert sent.json["max_tokens"] == 4_096
+    assert sent.json["max_tokens"] == 4_096 + THINKING_TOKENS
     triage = build_request(
         StreamRef("nas", "web", None),
         [TriageGroup(1, "log", "x", "error", 1, 0, 0, None, "new", [], [])],
@@ -1040,7 +1005,6 @@ async def test_a_three_day_period_names_itself_and_caps_the_strips(
             counts={},
             muted=0,
             ignored=0,
-            learning=0,
         )
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     message = await message_of(engine)
@@ -1082,7 +1046,7 @@ def digest_item(issue_id: int, category: Any, **values: Any) -> DigestItem:
         "count": 1,
         "summary": "",
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     return DigestItem(issue_id=issue_id, category=category, **(fields | values))
 
@@ -1121,8 +1085,7 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
         ),
         {"nas": {"web": {"new": 2, "worse": 1, "open": 4, "fixed": 2}}},
         muted=1,
-        ignored=0,
-        learning=2,
+        ignored=2,
     )
     glance = DigestGlance(
         needs=(
@@ -1159,7 +1122,7 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
         Section(None, "And 5 more that need you.", False),
         Section(None, "Also: Disk filling, Backup fails, Cron ran late, and 2 more.", True),
         Section(None, "Cleared: 2.", False),
-        Section(None, "Not listed: 1 muted and 2 found while learning.", False),
+        Section(None, "Not listed: 1 muted and 2 ignored.", False),
         Section(
             None, "No model provider is set up for the digest, so it was made as a list.", False
         ),
@@ -1174,7 +1137,7 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
 
 
 def test_one_need_is_singular_and_the_sources_left_out_are_counted_by_the_layout() -> None:
-    content = DigestInput(START, T, (digest_item(1, "new"),), {}, 0, 0, 0)
+    content = DigestInput(START, T, (digest_item(1, "new"),), {}, 0, 0)
     lanes = (LaneRow("nas", ("0",) * 24),)
     glance = DigestGlance((need("new", "ERROR one", 1),), 1, lanes, 1, 24, frozenset({1}))
     m = digest_message("list", "15 January 2027", content, glance, None, None, None)
@@ -1200,7 +1163,7 @@ def test_one_need_is_singular_and_the_sources_left_out_are_counted_by_the_layout
     ],
 )
 def test_the_period_is_named_in_minutes_hours_or_days(minutes: int, words: str) -> None:
-    content = DigestInput(T - minutes * MIN, T, (), {}, 0, 0, 0)
+    content = DigestInput(T - minutes * MIN, T, (), {}, 0, 0)
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert m.kicker == f"15 January 2027 · {words}"
 
@@ -1216,7 +1179,7 @@ def test_the_period_is_named_in_minutes_hours_or_days(minutes: int, words: str) 
 def test_a_short_strip_leaves_out_the_middle_of_its_axis(
     hours: int, axis: tuple[str, str, str]
 ) -> None:
-    content = DigestInput(T - hours * H, T, (), {}, 0, 0, 0)
+    content = DigestInput(T - hours * H, T, (), {}, 0, 0)
     glance = DigestGlance((), 0, (LaneRow("nas", ("0",) * hours),), 0, hours)
     m = digest_message("all_clear", "15 January 2027", content, glance, None, None, None)
     assert m.lanes_axis == axis
@@ -1240,7 +1203,6 @@ async def test_a_half_hour_period_has_a_strip_of_one_hour(
             counts={},
             muted=0,
             ignored=0,
-            learning=0,
         )
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     message = await message_of(engine)
@@ -1464,7 +1426,7 @@ def test_the_list_bounds_windows_and_events_and_names_a_count_of_one() -> None:
         return DigestWindow(number, refs, began, 0, began, 1)
 
     content = DigestInput(
-        START, T, (), {}, 0, 0, 0, tuple([found(1, events=7)] + [found(n) for n in range(2, 13)])
+        START, T, (), {}, 0, 0, tuple([found(1, events=7)] + [found(n) for n in range(2, 13)])
     )
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     assert m.headline == "Nothing needs you."
@@ -1483,7 +1445,7 @@ def test_one_more_window_and_one_more_change_are_singular() -> None:
         return DigestWindow(number, refs, 1, 0, 1, 1)
 
     content = DigestInput(
-        START, T, (), {}, 0, 0, 0, tuple([found(1, events=6)] + [found(n) for n in range(2, 12)])
+        START, T, (), {}, 0, 0, tuple([found(1, events=6)] + [found(n) for n in range(2, 12)])
     )
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     lines = list(m.lane_notes)
@@ -1503,7 +1465,6 @@ def test_the_windows_are_noted_under_the_strips() -> None:
         {"nas": {"web": {"new": 1}}},
         0,
         0,
-        0,
         one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
     )
     glance = DigestGlance((), 0, (), 3, 24)
@@ -1518,17 +1479,16 @@ def test_a_digest_of_maintenance_alone_has_no_table_of_counts() -> None:
         (),
         {},
         0,
-        0,
         2,
         one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
     )
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     assert m.counts == ()
     # What was left out still says so, as a line of its own.
-    assert Section(None, "Not listed: 2 found while learning.", False) in m.sections
+    assert Section(None, "Not listed: 2 ignored.", False) in m.sections
     html = render(m, "html")[1]
     assert "<th" not in html and "Source" not in html
-    quiet = DigestInput(START, T, (), {}, 0, 0, 0, content.maintenance)
+    quiet = DigestInput(START, T, (), {}, 0, 0, content.maintenance)
     bare = digest_message("list", "15 January 2027", quiet, QUIET, "no_provider", None, None)
     assert bare.counts == () and "Not listed" not in render(bare, "text")[1]
 
@@ -1541,7 +1501,6 @@ def test_a_hostile_host_in_a_window_is_escaped(fmt: Any) -> None:
         T,
         (),
         {},
-        0,
         0,
         0,
         one_window(EventRef("docker_restarted", T, 1, hostile, {})),
@@ -1571,7 +1530,6 @@ def test_the_request_stays_within_the_data_bound_with_many_hostile_windows() -> 
         T,
         (digest_item(1, "new"),),
         {"nas": {"web": {"new": 1}}},
-        0,
         0,
         0,
         tuple(DigestWindow(n, events, 4, 3, 1, 1) for n in range(14)),
@@ -1696,7 +1654,7 @@ async def test_digest_input_reads_upgrade_evidence_defensively(
 
 
 def upgrade_content(*upgrades: DigestUpgrade, suggestions: int = 0) -> DigestInput:
-    return DigestInput(START, T, (), {}, 0, 0, 0, suggestions=suggestions, upgrades=upgrades)
+    return DigestInput(START, T, (), {}, 0, 0, suggestions=suggestions, upgrades=upgrades)
 
 
 def test_digest_message_says_what_one_upgrade_changed() -> None:
@@ -1758,7 +1716,7 @@ def test_an_upgrade_line_cuts_long_names() -> None:
 
 
 def quiet_content(suggestions: int) -> DigestInput:
-    return DigestInput(START, T, (), {}, 0, 0, 0, suggestions=suggestions)
+    return DigestInput(START, T, (), {}, 0, 0, suggestions=suggestions)
 
 
 @pytest.mark.parametrize(
@@ -1777,7 +1735,6 @@ def test_digest_message_points_at_new_suggestions(count: int, line: str) -> None
         {"nas": {"web": {"new": 1}}},
         0,
         0,
-        0,
         suggestions=count,
     )
     m = digest_message("summary", "15 January 2027", content, QUIET, None, None, None)
@@ -1786,7 +1743,7 @@ def test_digest_message_points_at_new_suggestions(count: int, line: str) -> None
 
 
 def test_all_clear_points_at_new_suggestions() -> None:
-    content = DigestInput(START, T, (), {}, 2, 0, 0, suggestions=3)
+    content = DigestInput(START, T, (), {}, 2, 0, suggestions=3)
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert [section.text for section in m.sections] == [
         "Not listed: 2 muted.",
@@ -1799,7 +1756,7 @@ def test_all_clear_points_at_new_suggestions() -> None:
 def test_no_line_without_new_suggestions() -> None:
     m = digest_message("all_clear", "15 January 2027", quiet_content(0), QUIET, None, None, None)
     assert [section.text for section in m.sections] == ["Nothing to report for this period."]
-    content = DigestInput(START, T, (digest_item(1, "new"),), {"nas": {"web": {"new": 1}}}, 0, 0, 0)
+    content = DigestInput(START, T, (digest_item(1, "new"),), {"nas": {"web": {"new": 1}}}, 0, 0)
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     assert "Tuning page" not in render(m, "text")[1]
 
@@ -1811,7 +1768,6 @@ def test_the_line_comes_after_the_note_of_what_was_left_out() -> None:
         (),
         {},
         0,
-        0,
         2,
         one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
         suggestions=1,
@@ -1819,7 +1775,7 @@ def test_the_line_comes_after_the_note_of_what_was_left_out() -> None:
     m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     texts = [section.text for section in m.sections]
     assert texts[-1] == "1 new suggestion on the Tuning page."
-    assert texts.index("Not listed: 2 found while learning.") < len(texts) - 1
+    assert texts.index("Not listed: 2 ignored.") < len(texts) - 1
 
 
 async def test_the_digest_says_so_when_there_are_new_suggestions(

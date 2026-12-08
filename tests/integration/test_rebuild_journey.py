@@ -48,6 +48,7 @@ from panoptes.store.notify import Assignment, add_channel, set_notification_sett
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.triage import phase
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -258,8 +259,8 @@ async def test_rebuilding_a_hub_from_its_exported_file(
 
     # --- Hub A, with every kind of thing set up ------------------------------------------------
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        await watched(conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms)
     a = Hub(settings, engine, clock, local_a, seen)
     await a.start()
     assert (await sign_in(a.browser, account)).status_code == 200
@@ -338,7 +339,7 @@ async def test_rebuilding_a_hub_from_its_exported_file(
     async with engine.begin() as conn:
         await set_pipeline_settings(
             conn,
-            {"interval_seconds": 600, "min_level": int(Level.ERROR), "learning_days": 2},
+            {"interval_seconds": 600, "min_level": int(Level.ERROR), "silence_after_hours": 2},
         )
         await set_model_settings(
             conn,

@@ -4,13 +4,25 @@ issue pages read. Every name and value is synthetic."""
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db import schema
 
 MIN = 60_000
 H = 60 * MIN
 DAY = 24 * H
+
+
+async def watched(conn: AsyncConnection, source_id: int, now_ms: int) -> int:
+    """The source as one Panoptes has watched for a week: its first read and its first look are
+    behind it, so that what a pass finds now is news. The journeys start from here."""
+    week_ago = now_ms - 7 * DAY
+    await conn.execute(
+        sa.update(schema.sources)
+        .where(schema.sources.c.id == source_id)
+        .values(first_read_ms=week_ago, first_look_ms=week_ago)
+    )
+    return source_id
 
 
 class Seed:
@@ -38,7 +50,8 @@ class Seed:
             "name": name,
             "config": {},
             "created_ms": self.now_ms - 10 * DAY,
-            "learning_until_ms": self.now_ms - 7 * DAY,
+            "first_read_ms": self.now_ms - 10 * DAY,
+            "first_look_ms": self.now_ms - 10 * DAY,
             "last_ok_ms": self.now_ms - MIN,
         }
         return await self.insert(schema.sources, **(row | values))

@@ -47,7 +47,6 @@ from panoptes.sources.agent_client import (
 from panoptes.sources.base import SourceUnreachable
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
-from panoptes.store.settings import get_pipeline_settings
 from seed import Seed
 
 HOSTS = "/api/sources/hosts"
@@ -202,9 +201,8 @@ async def test_a_host_is_added_paired_and_read(
         "fingerprint": fingerprint(served_agent.cert_pem),
         "docker_api": None,
     }
-    async with engine.connect() as conn:
-        learning_days = (await get_pipeline_settings(conn)).learning_days
-    assert paired["learning_until_ms"] == clock.now_ms + learning_days * DAY_MS
+    # Its first read is the next pass's.
+    assert paired["first_read_ms"] is None
     assert paired == await listed(client, source_id)
     # The pin was checked with the token before it was saved.
     assert [path for path, _ in served_agent.requests] == ["/panoptes/hello"]
@@ -304,7 +302,7 @@ async def test_a_repin_after_the_agent_changes_keeps_the_hosts_issues(
     tmp_path: Path,
 ) -> None:
     source_id, _ = await pair(signed_in, served_agent)
-    learning_until = (await listed(signed_in, source_id) or {})["learning_until_ms"]
+    first_read = (await listed(signed_in, source_id) or {})["first_read_ms"]
     seed = Seed(engine, clock.now_ms)
     await seed.issue(source_id, await seed.stream(source_id, "web"), "ERROR it broke")
     first = served_agent.cert_pem
@@ -321,9 +319,10 @@ async def test_a_repin_after_the_agent_changes_keeps_the_hosts_issues(
     r = await send(signed_in, "POST", f"{HOSTS}/{source_id}/pin", r.json())
     assert r.status_code == 200, r.text
     assert r.json()["host"]["fingerprint"] == fingerprint(served_agent.cert_pem)
-    assert r.json()["learning_until_ms"] == learning_until
-    # The hello over the new pin has just answered, so the row no longer asks for a check.
-    assert (r.json()["error"], r.json()["state"]) == (None, "healthy")
+    assert r.json()["first_read_ms"] == first_read
+    # The hello over the new pin has just answered, so the row no longer asks for a check; the
+    # host's issue, waiting for a verdict, is what it is left needing.
+    assert (r.json()["error"], r.json()["state"]) == (None, "attention")
     assert (await listed(signed_in, source_id) or {})["error"] is None
     host = await stored_host(engine, source_id)
     assert host is not None and host.cert == served_agent.cert_pem

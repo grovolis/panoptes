@@ -329,7 +329,7 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
     source._clock = lambda: j.clock.now_ms * 1_000_000
     start_ms = millis(ha.now) - 10 * MIN
     async with j.engine.begin() as conn:
-        docker_id = await store.ensure_local_source(conn, None, start_ms, start_ms)
+        docker_id = await store.ensure_local_source(conn, None, start_ms)
     j.app.state.live_sources.opened[docker_id] = docker[1]
     docker[0].add(j.container)
     j.container.lines.append((start_ms * 1_000_000, False, b"INFO Synthetic start"))

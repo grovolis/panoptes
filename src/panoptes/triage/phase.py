@@ -2,7 +2,8 @@
 for each stream or, where no model may be asked, as milestone 2 settled it.
 
 What decides without a model goes first: a mute, a pin to ignore, the silent observation, a
-routine's missed run, and a source still learning. Hard rules alert whatever happens, with a
+routine's missed run. What a source's first read found is sent like the rest, ranked after it, and
+none of it alerts: it goes in the first look. Hard rules alert whatever happens, with a
 template's words when no model writes them. The rest is sent in order of how much it matters,
 within the pass's limit on groups, one request per stream so that one stream's text cannot sway the
 verdict on another's, or more than one when a stream's would be larger than a provider takes. The
@@ -411,7 +412,6 @@ def _plan(
     limit = settings.triage_max_groups
     ranked: list[tuple[_Class, PendingIssue]] = []
     for issue in pending:
-        learning = issue.source_learning_until_ms > now_ms
         if (issue.muted_until_ms or 0) > now_ms:
             # A muted worse issue stays worse, so that it is triaged once it is unmuted.
             plan.settle.append(issue.id)
@@ -422,10 +422,6 @@ def _plan(
         elif issue.kind == "observation" and issue.key.startswith(_MISSED):
             missed = Severity.ALERT if issue.key in alerting else Severity.DIGEST
             plan.writes.append(_Write(issue, _verdict(issue, "rule", missed=missed), False))
-        elif learning and issue.hard_rule:
-            plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
-        elif learning:
-            plan.settle.append(issue.id)
         elif _below_level(issue, settings, sightings=asking) and issue.id not in reads_badly:
             plan.writes.append(_below_level_write(issue))
         elif issue.hard_rule:
@@ -488,16 +484,26 @@ async def _reads_badly(
 
 
 def _of_baseline(issue: PendingIssue) -> bool:
-    """Whether an issue first seen while its source was learning is in its pending status
-    because of something that happened before learning ended. One that got worse or came back
-    after that is a real change; one that did so during learning stays worse, since learning
-    settles only new and returned issues, and would otherwise alert as learning ends. A new or
-    untriaged issue is judged by the start of its episode, which is its first sighting unless it
-    came back, so that a return left untriaged past the limit on groups is still a return."""
-    if not issue.during_learning:
+    """Whether an issue its source's first read found is in its pending status because of
+    something that happened by the end of that read, so that it was there before Panoptes
+    watched and is told in the first look rather than alerted. One that got worse or came back
+    after that is a real change. A new or untriaged issue is judged by the start of its episode,
+    which is its first sighting unless it came back, so that a return left untriaged past the
+    limit on groups is still a return. While the first read has not ended, as when the source
+    was lost part of the way through it, what it found is all baseline."""
+    if not issue.baseline:
         return False
-    since = issue.escalated_ms if issue.status is Status.WORSE else issue.episode_started_ms
-    return since is not None and since < issue.source_learning_until_ms
+    if issue.source_first_read_ms is None:
+        return True
+    if issue.status is Status.WORSE:
+        since = issue.escalated_ms
+    elif issue.episode_started_ms == issue.first_seen_ms:
+        # Its first episode, which the flag says began before Panoptes watched, even when it was
+        # recorded only on a later pass.
+        return True
+    else:
+        since = issue.episode_started_ms
+    return since is not None and since <= issue.source_first_read_ms
 
 
 def _below_level(
@@ -514,7 +520,7 @@ def _below_level(
         return False
     # Under first sightings a new pattern is sent whatever its level, and so is one left waiting
     # past the limit on groups.
-    first_sighting = issue.status in (Status.NEW, Status.UNTRIAGED) and not issue.during_learning
+    first_sighting = issue.status in (Status.NEW, Status.UNTRIAGED) and not issue.baseline
     return not (sightings and settings.triage_first_sightings and first_sighting)
 
 

@@ -39,7 +39,7 @@ async def docker() -> AsyncIterator[tuple[FakeDocker, DockerSource]]:
 
 async def _source(engine: AsyncEngine) -> tuple[int, str]:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, 0, 0)
+        source_id = await store.ensure_local_source(conn, None, 0)
     async with engine.connect() as conn:
         name = (
             await conn.execute(
@@ -322,7 +322,7 @@ async def _host(engine: AsyncEngine, agent: AgentServer, name: str = "media-box"
         source_id, _ = await store.add_pending_host(conn, BOX, name, port, 0)
         # The served agent was started with a token of its own.
         await put_secret(conn, BOX, store.agent_token_name(source_id), token, 0)
-        await store.pin_host(conn, source_id, address, cert_pem, 0, 0)
+        await store.pin_host(conn, source_id, address, cert_pem, 0)
     return source_id
 
 
@@ -378,7 +378,7 @@ async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
     assert "could not be opened (SSLError)" in record.getMessage()
     assert "not a certificate" not in caplog.text
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, agent_server[1], agent_server[3], 0, 0)
+        await store.pin_host(conn, source_id, agent_server[1], agent_server[3], 0)
         await delete_secret(conn, store.agent_token_name(source_id))
     opened = await open_sources(engine, BOX, None)
     summary = await LocalRuns(BOX)(engine, opened)
@@ -489,7 +489,7 @@ async def test_a_host_is_opened_once_paired_and_never_while_pending(
     await live.changed(source_id)
     assert source_id not in live.opened
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, address, cert_pem, 0, 0)
+        await store.pin_host(conn, source_id, address, cert_pem, 0)
     await live.changed(source_id)
     opened = live.opened[source_id]
     assert isinstance(opened, DockerSource) and opened.remote

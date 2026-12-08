@@ -76,7 +76,11 @@ sources = Table(
     Column("config", JSON, nullable=False),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_ms", BigInteger, nullable=False),
-    Column("learning_until_ms", BigInteger, nullable=False),
+    # When a pass first read the source, null until one has: what that read found had been there
+    # before Panoptes watched, and is the source's baseline.
+    Column("first_read_ms", BigInteger),
+    # When the one message telling the owner of that baseline was made, null until then.
+    Column("first_look_ms", BigInteger),
     Column("last_ok_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),
@@ -199,7 +203,8 @@ issues = Table(
     Column("hard_rule", Boolean, nullable=False, server_default=false()),
     Column("status", Text, nullable=False),
     Column("flapping", Boolean, nullable=False, server_default=false()),
-    Column("during_learning", Boolean, nullable=False, server_default=false()),
+    # Found by its source's first read: there before Panoptes watched.
+    Column("baseline", Boolean, nullable=False, server_default=false()),
     Column("first_seen_ms", BigInteger, nullable=False),
     Column("last_seen_ms", BigInteger, nullable=False),
     Column("count", Integer, nullable=False),

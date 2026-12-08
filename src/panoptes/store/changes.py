@@ -72,8 +72,8 @@ def _own_bucket(now_ms: int) -> Any:
 
 def _told(now_ms: int) -> list[Any]:
     """The issues whose changes are told, over `issues` joined to `sources` and outer-joined to
-    `streams`: not set aside, not a log issue of a source still learning and not explained by a
-    window of maintenance, as Today leaves them out. A host's own issue for being out of
+    `streams`: not set aside and not explained by a window of maintenance, as Today leaves them
+    out. A host's own issue for being out of
     reach is told by the host's row."""
     c = issues.c
     # A resolved issue keeps no group, so what set it aside is asked of it directly.
@@ -86,7 +86,6 @@ def _told(now_ms: int) -> list[Any]:
         sources.c.enabled,
         not_(aside),
         c.maintenance_id.is_(None),
-        not_(and_(c.kind == "log", sources.c.learning_until_ms > now_ms)),
         not_(and_(c.kind == "observation", c.key == UNREACHABLE_KEY, c.stream_id.is_(None))),
     ]
 

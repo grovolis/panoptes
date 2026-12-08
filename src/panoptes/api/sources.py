@@ -220,7 +220,7 @@ def _body(
         "token_set": token_set if home_assistant else None,
         "state": state.state,
         "error": state.error,
-        "learning_until_ms": state.learning_until_ms,
+        "first_read_ms": state.first_read_ms,
         "host": host,
     }
 

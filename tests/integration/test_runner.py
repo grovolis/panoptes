@@ -172,7 +172,8 @@ async def env(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Env]:
                 name="local",
                 config={},
                 created_ms=T0 - 10 * DAY,
-                learning_until_ms=T0 - 7 * DAY,
+                first_read_ms=T0 - 7 * DAY,
+                first_look_ms=T0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )
@@ -223,7 +224,7 @@ async def test_first_run_creates_one_issue_per_problem(env: Env) -> None:
         "ERROR upstream <ip> timed out after <n>",
         "WARNING cache miss ratio <n>",
     }
-    assert not any(i.during_learning or i.hard_rule for i in issues)
+    assert not any(i.baseline or i.hard_rule for i in issues)
     for issue in issues:
         assert await env.events(issue.id) == ["created"]
 
@@ -880,7 +881,7 @@ async def test_remote_host_observations(
     async with env.engine.begin() as conn:
         host_id, _ = await store.add_pending_host(conn, BOX, "media-box", port, T0 - 10 * DAY)
         await put_secret(conn, BOX, store.agent_token_name(host_id), token, T0 - 10 * DAY)
-        await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY, T0 - 7 * DAY)
+        await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY)
     app = FakeContainer(id="ef" * 32, name="app")
     fake.add(app)
     source = connect_agent(address, port, cert_pem, token)
@@ -1372,16 +1373,16 @@ async def test_a_gone_stream_listed_again_is_back_though_its_read_fails(env: Env
     assert (await FORGETTING(env.engine, later)).proposed == []
 
 
-async def test_issues_first_seen_during_learning_are_marked(env: Env) -> None:
+async def test_issues_found_by_the_first_read_are_marked_baseline(env: Env) -> None:
     async with env.engine.begin() as conn:
-        await conn.execute(sa.update(schema.sources).values(learning_until_ms=T0 + 3 * DAY))
+        await conn.execute(sa.update(schema.sources).values(first_read_ms=None))
     app = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
-    async with env.engine.begin() as conn:
-        await conn.execute(sa.update(schema.sources).values(learning_until_ms=T0 + 10 * MIN))
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0
     env.fake.log(app, [err("job 5 failed"), err("disk almost full")], at_ms=T0 + 15 * MIN)
     await env.run(T0 + 20 * MIN)
-    marked = {i.title: i.during_learning for i in await env.issues()}
+    marked = {i.title: i.baseline for i in await env.issues()}
     assert marked == {"ERROR job <n> failed": True, "ERROR disk almost full": False}
 
 
@@ -1598,7 +1599,8 @@ async def test_a_failure_in_one_source_leaves_the_next_one_read(
         name="other",
         config={},
         created_ms=T0 - 10 * DAY,
-        learning_until_ms=T0 - 7 * DAY,
+        first_read_ms=T0 - 7 * DAY,
+        first_look_ms=T0 - 7 * DAY,
     )
     env.sources[other_id] = DockerSource(client_for(other.docker))
     env.fake.add("app", lines=[err("job 4 failed")])
@@ -2168,16 +2170,17 @@ async def test_first_sightings_skip_a_brand_new_stream(env: Env) -> None:
     assert issue.stream_id == (await env.stream("app")).id
 
 
-async def test_first_sightings_skip_a_source_still_learning(env: Env) -> None:
+async def test_first_sightings_skip_a_source_whose_first_read_has_not_ended(env: Env) -> None:
     await env.setting("pipeline.triage_first_sightings", True)
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    # As when the source was lost part of the way through its first read.
     async with env.engine.begin() as conn:
         await conn.execute(
             sa.update(schema.sources)
             .where(schema.sources.c.id == env.source_id)
-            .values(learning_until_ms=T0 + DAY)
+            .values(first_read_ms=None)
         )
-    app = env.fake.add("app", lines=[info("request served")])
-    await env.run(T0)
     env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
     assert (await env.run(T0 + 5 * MIN)).new_issues == 0
 

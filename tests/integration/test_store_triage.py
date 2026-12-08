@@ -25,7 +25,7 @@ from panoptes.store.triage import (
     write_verdict,
 )
 from panoptes.triage.severity import Severity
-from seed import DAY, MIN, Seed
+from seed import MIN, Seed
 
 
 @pytest.fixture
@@ -325,19 +325,20 @@ async def test_retry_issues_takes_fallback_verdicts_once(seed: Seed) -> None:
     assert await retried_ids(seed) == [failed]
 
 
-async def test_retry_issues_skips_muted_ignored_and_learning(seed: Seed) -> None:
+async def test_retry_issues_skips_muted_and_ignored(seed: Seed) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")
     quiet = await seed.stream(source, "quiet", pin="ignore")
-    learning = await seed.source("new", learning_until_ms=seed.now_ms + DAY)
-    young = await seed.stream(learning, "young")
+    new = await seed.source("new", first_read_ms=None)
+    young = await seed.stream(new, "young")
     base = {"status": "open", "verdict": FALLBACK}
     await seed.issue(source, stream, "muted", muted_until_ms=seed.now_ms + 60 * MIN, **base)
     await seed.issue(source, stream, "pinned", pin="ignore", **base)
     await seed.issue(source, quiet, "in an ignored stream", **base)
-    await seed.issue(learning, young, "learning", **base)
+    # A source on its first read is sent again like any other.
+    first = await seed.issue(new, young, "first read", last_seen_ms=seed.now_ms - 2 * MIN, **base)
     ended = await seed.issue(source, stream, "mute ended", muted_until_ms=seed.now_ms - MIN, **base)
-    assert await retried_ids(seed) == [ended]
+    assert sorted(await retried_ids(seed)) == sorted([ended, first])
 
 
 async def test_open_topics_is_hub_wide(seed: Seed) -> None:

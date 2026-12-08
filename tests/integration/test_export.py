@@ -138,7 +138,7 @@ async def set_everything_up(engine: AsyncEngine, box: SecretBox) -> Seeded:
         held.agent_id, held.agent_token = await store.add_pending_host(
             conn, box, "Office NAS", 7267, NOW, "Office"
         )
-        await store.pin_host(conn, held.agent_id, "192.0.2.20", AGENT_CERT, NOW, NOW + 1)
+        await store.pin_host(conn, held.agent_id, "192.0.2.20", AGENT_CERT, NOW)
     held.local_id = await seed.source("dockerhost", network="Rack", enabled=False)
     held.app_stream = await seed.stream(held.local_id, "app", pin="alert")
     held.web_stream = await seed.stream(held.local_id, "web")
@@ -197,7 +197,8 @@ async def test_export_holds_everything_set_up(engine: AsyncEngine, box: SecretBo
     assert document.pipeline["triage_first_sightings"] is True
     assert document.pipeline["ha_expected_offline_label"] == "away"
     # Every setting is in the file, changed or not, so that a restore does not depend on defaults.
-    assert document.pipeline["learning_days"] == 3
+    assert document.pipeline["silence_after_hours"] == 3
+    assert "learning_days" not in document.pipeline
     assert set(document.pipeline) == set(pipeline_defaults())
 
     assert document.model["triage"]["preset"] == "anthropic"  # type: ignore[index]
@@ -322,7 +323,7 @@ async def test_a_stream_a_rule_names_is_exported_without_a_pin(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
     seed = Seed(engine, NOW)
     await seed.stream(source_id, "idle")
     named = await seed.stream(source_id, "named")
@@ -335,7 +336,7 @@ async def test_a_suggested_pin_is_left_out_of_the_export(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
     seed = Seed(engine, NOW)
     await seed.stream(source_id, "owned", pin="alert")
     await seed.stream(source_id, "suggested", pin="digest", pin_origin="suggestion")
@@ -352,7 +353,7 @@ async def test_a_pending_stream_is_exported_as_the_file_wrote_it(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
         await store.add_pending_stream(
             conn,
             source_id,
@@ -377,7 +378,7 @@ async def test_quiet_hours_of_every_origin_are_exported_on_their_host_and_stream
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
     seed = Seed(engine, NOW)
     # Neither stream is pinned or named by a rule: the hours alone put it in the file.
     quiet = await seed.stream(source_id, "quiet")
@@ -431,7 +432,7 @@ async def test_a_pending_streams_quiet_hours_are_exported_as_the_file_wrote_them
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
         await store.add_pending_stream(
             conn,
             source_id,
@@ -450,7 +451,7 @@ async def test_facts_of_every_scope_and_origin_are_exported(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
     # Neither stream is pinned or named by a rule: the fact alone puts it in the file.
     stream_id = await Seed(engine, NOW).stream(source_id, "fact")
     async with engine.begin() as conn:
@@ -484,7 +485,7 @@ async def test_a_pending_streams_facts_are_exported_as_the_file_wrote_them(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
         await store.add_pending_stream(
             conn,
             source_id,
@@ -515,7 +516,6 @@ async def test_a_restored_host_not_yet_turned_on_exports_what_the_file_had(
             config={"url": "https://ha.example.test:8123"},
             restore_enabled=True,
             now_ms=NOW,
-            learning_until_ms=NOW,
         )
         await store.add_restored_source(
             conn,
@@ -526,7 +526,6 @@ async def test_a_restored_host_not_yet_turned_on_exports_what_the_file_had(
             config={"port": 7267},
             restore_enabled=False,
             now_ms=NOW,
-            learning_until_ms=NOW,
         )
     text, _ = await exported(engine)
     hosts = {h.name: h for h in read_document(text).hosts}
@@ -571,7 +570,7 @@ async def test_an_export_its_own_restore_would_refuse_is_never_written(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
     long_key = "name:" + "k" * 300
     await Seed(engine, NOW).stream(source_id, "k" * 300, pin="digest")
     async with engine.connect() as conn:

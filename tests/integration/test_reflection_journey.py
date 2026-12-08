@@ -84,7 +84,8 @@ async def docker(engine: AsyncEngine) -> AsyncIterator[tuple[FakeDocker, int, So
                     name="local",
                     config={},
                     created_ms=BASE - 40 * DAY,
-                    learning_until_ms=BASE - 30 * DAY,
+                    first_read_ms=BASE - 30 * DAY,
+                    first_look_ms=BASE - 30 * DAY,
                 )
                 .returning(schema.sources.c.id)
             )

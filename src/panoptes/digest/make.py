@@ -537,7 +537,6 @@ async def _store(
             counts=content.counts,
             muted=content.muted,
             ignored=content.ignored,
-            learning=content.learning,
         )
         if digest_id is None:
             return None
@@ -636,7 +635,6 @@ def _not_listed(content: DigestInput) -> str | None:
         for count, what in (
             (content.muted, "muted"),
             (content.ignored, "ignored"),
-            (content.learning, "found while learning"),
         )
         if count > 0
     ]

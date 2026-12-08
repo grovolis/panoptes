@@ -14,6 +14,7 @@ from fakes.docker import FakeContainer, FakeDocker
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -47,8 +48,10 @@ async def test_watching_a_host_with_a_crashing_container(
     }
     crasher = containers[CRASHER]
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
 
     async def crash() -> None:
         # Each start logs one line and exits, and Docker starts it again.

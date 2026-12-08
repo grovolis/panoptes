@@ -54,7 +54,6 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
         "/api/facts",
         "/api/issues",
         "/api/issues/{issue_id}",
-        "/api/learning",
         "/api/maintenance",
         "/api/quiet-hours",
         "/api/streams/{stream_id}/logs",
@@ -78,7 +77,6 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("PUT", "/api/settings/notifications/channels/{channel_id}/address") in protected
     assert ("DELETE", "/api/settings/notifications/channels/{channel_id}") in protected
     assert ("POST", "/api/settings/notifications/channels/{channel_id}/test") in protected
-    assert ("POST", "/api/learning/{source_id}/end") in protected
     assert ("GET", "/api/suggestions") in protected
     for verb in ("accept", "dismiss", "undo"):
         assert ("POST", f"/api/suggestions/{{suggestion_id}}/{verb}") in protected

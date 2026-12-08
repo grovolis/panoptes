@@ -449,7 +449,8 @@ async def _hosts(seed: Seed, scene: Scene) -> None:
             config=source.config,
             facts=source.facts,
             created_ms=added[source.name],
-            learning_until_ms=added[source.name] + 3 * DAY,
+            first_read_ms=added[source.name],
+            first_look_ms=added[source.name],
             **reach,
         )
     changed = {place: _at(now, moment) for place, moment, _, _ in _CHANGES}
@@ -2239,7 +2240,7 @@ async def _digests(seed: Seed, scene: Scene) -> None:
                         "count": seen,
                         "summary": spec.summary,
                         "flapping": name in _RETURNING,
-                        "known_since_learning": False,
+                        "already_there": False,
                         "kind": row.kind,
                         "topic": spec.called if row.kind == "log" else None,
                     }
@@ -2260,7 +2261,6 @@ async def _digests(seed: Seed, scene: Scene) -> None:
                 counts=counts,
                 muted=0,
                 ignored=told.ignored,
-                learning=0,
             )
             sent = await create_notification(
                 conn,

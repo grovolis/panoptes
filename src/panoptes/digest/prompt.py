@@ -31,8 +31,8 @@ masked, or the name of a health observation such as a container that keeps resta
 null for a problem of the host as a whole.
 - "count": how many times it occurred in the period, by the hour; an observation has none.
 - "flapping": true for a problem that keeps stopping and coming back.
-- "known_since_learning": true for a problem that was already there while Panoptes learned what \
-is normal for its source; it has been going on for days without anyone minding.
+- "already_there": true for a problem that was already going on when Panoptes started watching \
+its source; the owner was told of it then, so it is not news.
 "maintenance", when present, lists the changes Panoptes saw on the hosts it watches, such as a \
 Docker upgrade or a reboot, each window with its "events" in words, how many issues "began" after \
 it, how many have "stopped" and how many are "still" going; "more_events" and "more_maintenance" \

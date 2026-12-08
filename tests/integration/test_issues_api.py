@@ -88,7 +88,7 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "muted": True,
         "pin": "digest",
         "flapping": True,
-        "during_learning": False,
+        "baseline": False,
         "severity": None,
         "stream_pin": None,
         "stream_pin_origin": None,
@@ -461,15 +461,15 @@ async def test_search_finds_a_topic(signed_in: AsyncClient, seed: Seed) -> None:
     assert await ids(signed_in, q="100%") == ([percent], None)
 
 
-async def test_detail_carries_the_sources_learning_end(
+async def test_detail_carries_the_sources_first_read(
     signed_in: AsyncClient, seed: Seed, clock: Clock
 ) -> None:
-    until = clock.now_ms + 2 * DAY
-    source = await seed.source(learning_until_ms=until)
+    read = clock.now_ms - 2 * DAY
+    source = await seed.source(first_read_ms=read, first_look_ms=read)
     stream = await seed.stream(source, "app")
     issue = await seed.issue(source, stream, "ERROR x")
     body = (await signed_in.get(f"/api/issues/{issue}")).json()
-    assert body["source_learning_until_ms"] == until
+    assert body["source_first_read_ms"] == read
 
 
 # --- assessing on request -----------------------------------------------------------------------

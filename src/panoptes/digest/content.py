@@ -2,11 +2,9 @@
 period, with counts for each source and stream.
 
 An issue whose severity is `ignore`, or that is muted at the end of the period, is counted and
-not listed. So is a log issue of a source still learning at the end of the period, as the
-dashboard leaves it out, so that the noise learning holds back is neither sent to the model nor
-mailed; its observations are listed. Once learning is over, an issue first seen during it is of
-the baseline: it is listed as open and marked so, never as new, since learning exists so that its
-end is not news, unless it came back or got worse after learning ended, which is a real change.
+not listed. An issue its source's first read found is of the baseline: it is listed as open and
+marked as already there, never as new, since it was there before Panoptes watched and the first
+look told of it, unless it came back or got worse after that read, which is a real change.
 
 The maintenance windows settled in the period lead the digest, each with how many issues followed
 it and how many stopped. An issue that the maintenance rule resolved early, whose window is one of
@@ -59,7 +57,8 @@ class DigestItem:
     # The verdict's summary, empty when there is none.
     summary: str
     flapping: bool
-    known_since_learning: bool
+    # Found by its source's first read: there before Panoptes watched.
+    already_there: bool
     # "log" or "observation": an observation has no hourly counts, so its `count` is 0 and means
     # nothing; a stored digest from before this field is read as "log".
     kind: str = "log"
@@ -77,7 +76,7 @@ class DigestItem:
             "count": self.count,
             "summary": self.summary,
             "flapping": self.flapping,
-            "known_since_learning": self.known_since_learning,
+            "already_there": self.already_there,
             "kind": self.kind,
             "topic": self.topic,
         }
@@ -115,8 +114,6 @@ class DigestInput:
     counts: Mapping[str, Mapping[str, Mapping[str, int]]]
     muted: int
     ignored: int
-    # Log issues of a source still learning.
-    learning: int
     # The windows settled in the period, in the order they settled.
     maintenance: Sequence[DigestWindow] = ()
     # Every source's name when there is maintenance, which Strict hides in an event's words.
@@ -135,25 +132,31 @@ class DigestInput:
 def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | None:
     """The issue's category in the period and whether it is of the baseline, or None when it
     has nothing to report there."""
-    learning = bool(row.during_learning)
+    baseline = bool(row.baseline)
+    first_read_ms = row.first_read_ms
 
-    def news(at_ms: int | None) -> bool:
+    def news(at_ms: int | None, *, first_episode: bool = False) -> bool:
+        # A baseline issue's first episode began before Panoptes watched, even when it was
+        # recorded only on a later pass.
         return (
             at_ms is not None
             and start_ms <= at_ms < end_ms
-            and (not learning or at_ms >= row.learning_until_ms)
+            and (
+                not baseline
+                or (first_read_ms is not None and at_ms > first_read_ms and not first_episode)
+            )
         )
 
     if row.status == _RESOLVED:
         resolved = row.resolved_ms
         if resolved is not None and start_ms <= resolved < end_ms:
-            return "fixed", learning
+            return "fixed", baseline
         return None
-    if news(row.episode_started_ms):
-        return "new", learning
+    if news(row.episode_started_ms, first_episode=row.episode_started_ms == row.first_seen_ms):
+        return "new", baseline
     if news(row.escalated_ms):
-        return "worse", learning
-    return "open", learning
+        return "worse", baseline
+    return "open", baseline
 
 
 async def _windows(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[DigestWindow]:
@@ -272,13 +275,14 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             i.title,
             i.kind,
             sources.c.name.label("source"),
-            sources.c.learning_until_ms,
+            sources.c.first_read_ms,
             streams.c.name.label("stream"),
             i.status,
             i.severity,
             i.verdict,
             i.flapping,
-            i.during_learning,
+            i.baseline,
+            i.first_seen_ms,
             i.episode_started_ms,
             i.escalated_ms,
             i.resolved_ms,
@@ -308,7 +312,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         [r.id for r in found_rows if r.status == _RESOLVED and r.maintenance_id in in_windows],
     )
     found: list[tuple[tuple[int, int, int, int], DigestItem]] = []
-    muted = ignored = learning = 0
+    muted = ignored = 0
     for row in found_rows:
         placed = _category(row, start_ms, end_ms)
         if placed is None:
@@ -321,9 +325,6 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             continue
         if row.severity == "ignore":
             ignored += 1
-            continue
-        if row.kind == "log" and row.learning_until_ms > end_ms:
-            learning += 1
             continue
         category, baseline = placed
         verdict = row.verdict if isinstance(row.verdict, dict) else {}
@@ -338,7 +339,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             count=int(row.occurrences),
             summary=summary if isinstance(summary, str) else "",
             flapping=bool(row.flapping),
-            known_since_learning=baseline,
+            already_there=baseline,
             kind=row.kind,
             topic=row.topic,
         )
@@ -362,7 +363,6 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         counts,
         muted,
         ignored,
-        learning,
         tuple(windows),
         tuple(await source_names(conn)) if windows else (),
         await _new_suggestions(conn, start_ms, end_ms),

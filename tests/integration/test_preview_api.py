@@ -171,7 +171,7 @@ async def test_preview_ignores_older_and_learning_and_ignored(
     quiet = await seed.stream(nas, "quiet", pin="ignore")
     old = await seed.issue(nas, app, "ERROR old", level=40)
     await created(seed, old, seed.now_ms - 2 * DAY)
-    learned = await seed.issue(nas, app, "ERROR learned", level=40, during_learning=True)
+    learned = await seed.issue(nas, app, "ERROR learned", level=40, baseline=True)
     await created(seed, learned, seed.now_ms - H)
     pinned = await seed.issue(nas, app, "ERROR pinned", level=40, pin="ignore")
     await created(seed, pinned, seed.now_ms - H)
@@ -203,7 +203,7 @@ async def test_preview_first_sightings(signed_in: AsyncClient, seed: Seed) -> No
     nas = await seed.source()
     app = await seed.stream(nas, "app")
     young = await seed.stream(nas, "young", first_seen_ms=seed.now_ms - H)
-    learning = await seed.source("learning", learning_until_ms=seed.now_ms + DAY)
+    learning = await seed.source("learning", first_read_ms=None)
     learner = await seed.stream(learning, "app")
 
     async def pattern(stream_id: int, fingerprint: str, level: int | None, at_ms: int) -> None:

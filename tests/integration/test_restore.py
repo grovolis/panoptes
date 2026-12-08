@@ -73,7 +73,6 @@ from seed import Seed
 
 NOW = 1_800_000_000_000
 DAY = 24 * 60 * 60 * 1000
-LEARNING_DAYS = 5
 WEBHOOK = "json://hooks.example.test/synthetic-restore-0001"
 
 
@@ -81,7 +80,6 @@ def everything() -> Document:
     document = Document(
         pipeline={
             "interval_seconds": 600,
-            "learning_days": LEARNING_DAYS,
             "ha_expected_offline_label": "away",
         },
         model={
@@ -194,7 +192,7 @@ async def test_restore_writes_everything(engine: AsyncEngine, box: SecretBox) ->
         notifications = await get_notification_settings(conn)
         channels = await list_channels(conn)
         rules = list(await conn.execute(select(schema.ignore_rules)))
-    assert (pipeline.interval_seconds, pipeline.learning_days) == (600, LEARNING_DAYS)
+    assert pipeline.interval_seconds == 600
     assert pipeline.ha_expected_offline_label == "away"
     # The file says nothing of it, as one written before the setting was: the default.
     assert pipeline.keep_gone_days == 7
@@ -217,7 +215,8 @@ async def test_restore_writes_everything(engine: AsyncEngine, box: SecretBox) ->
     assert house.kind == store.HA_KIND
     assert house.config == {"url": "https://ha.example.test:8123"}
     assert (house.network, house.enabled, house.restore_enabled) == ("Home", False, True)
-    assert house.learning_until_ms == NOW + LEARNING_DAYS * DAY
+    # Restored hosts have their first read when the owner turns them on and a pass reads them.
+    assert house.first_read_ms is None
 
     assert await pending(engine) == {
         (local_id, "name:app"): (
@@ -291,7 +290,7 @@ async def test_restored_items_are_off_and_listed_in_needs(
         await replace_address(conn, box, channels["Phone"].id, WEBHOOK, NOW)
         await store.replace_ha_token(conn, box, rows["House"].id, "synthetic-token-0002", NOW)
         await store_url(conn, box, "https://monitor.example.test/ping/0003", NOW)
-        await store.pin_host(conn, rows["Kitchen Pi"].id, "192.0.2.10", "PEM", NOW, NOW + DAY)
+        await store.pin_host(conn, rows["Kitchen Pi"].id, "192.0.2.10", "PEM", NOW)
     async with engine.connect() as conn:
         assert await needs(conn) == [
             Need("channel", channels["Mail"].id, "Mail", None, "email", False)
@@ -355,7 +354,7 @@ async def test_restore_onto_existing_local_streams(engine: AsyncEngine, box: Sec
     app_stream = await seed.stream(local_id, "app")
     cache_issue = await seed.issue(local_id, app_stream, "WARN cache miss <n>")
     other_issue = await seed.issue(local_id, app_stream, "ERROR disk <n> full")
-    learning_before = (await source_rows(engine))["dockerhost"].learning_until_ms
+    read_before = (await source_rows(engine))["dockerhost"].first_read_ms
 
     await restored(engine, box, everything())
 
@@ -387,7 +386,7 @@ async def test_restore_onto_existing_local_streams(engine: AsyncEngine, box: Sec
     assert statuses == {cache_issue: "resolved", other_issue: "untriaged"}
     assert (local_id, "name:app") not in await pending(engine)
     assert len(streams) == 1
-    assert (await source_rows(engine))["dockerhost"].learning_until_ms == learning_before
+    assert (await source_rows(engine))["dockerhost"].first_read_ms == read_before
 
 
 SUNDAY_NIGHT = QuietEntry(("sun",), "01:30", 120)

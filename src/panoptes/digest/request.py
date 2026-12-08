@@ -96,7 +96,7 @@ def build_digest_request(
             "stream": None if item.stream is None else text(item.stream),
             "count": item.count,
             "flapping": item.flapping,
-            "known_since_learning": item.known_since_learning,
+            "already_there": item.already_there,
         }
         # An observation is not counted by the hour; its 0 would reach the summary as a fact.
         if item.kind == "observation":

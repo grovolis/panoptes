@@ -115,14 +115,14 @@ async def test_what_became_of_the_issues_since_newest_first(
     assert await changes(signed_in, now) == []
 
 
-async def test_issues_set_aside_learning_or_explained_by_maintenance_are_left_out(
+async def test_issues_set_aside_or_explained_by_maintenance_are_left_out(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     now = seed.now_ms
     host = await seed.source("db-1")
     pg = await seed.stream(host, "postgres")
     noisy = await seed.stream(host, "noisy", pin="ignore")
-    learning = await seed.source("new-1", learning_until_ms=now + DAY)
+    first_read = await seed.source("new-1", first_read_ms=None)
     off = await seed.source("off-1", enabled=False)
     window = await seed.insert(
         schema.maintenance_windows,
@@ -137,7 +137,6 @@ async def test_issues_set_aside_learning_or_explained_by_maintenance_are_left_ou
         await seed.issue(host, pg, "ERROR pinned", **QUIET, pin="ignore"),
         await seed.issue(host, noisy, "ERROR on a pinned stream", **QUIET),
         await seed.issue(host, pg, "ERROR restarted", **QUIET, maintenance_id=window),
-        await seed.issue(learning, None, "ERROR still learning"),
         await seed.issue(off, None, "ERROR not watched", **QUIET),
         await seed.issue(host, pg, "INFO harmless and gone", status="resolved", severity="ignore"),
         # Gone quiet, and set aside all the same.
@@ -153,8 +152,8 @@ async def test_issues_set_aside_learning_or_explained_by_maintenance_are_left_ou
     for issue_id in left_out[:-2]:
         await event(seed, issue_id, now - H, "created")
     await event(seed, left_out[-2], now - H, "resolved")
-    # A crash on a host still learning is told, as it is alerted on.
-    crash = await seed.observation(learning, None, "crash:app", status="new", hard_rule=True)
+    # A crash on a host on its first read is told, as it is alerted on.
+    crash = await seed.observation(first_read, None, "crash:app", status="new", hard_rule=True)
     await event(seed, crash, now - 30 * MIN, "created")
     assert told(await changes(signed_in, now - DAY)) == [("issue_new", now - 30 * MIN, crash)]
 

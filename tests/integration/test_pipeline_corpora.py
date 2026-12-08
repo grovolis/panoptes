@@ -91,7 +91,8 @@ async def host(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Host]:
                 name="local",
                 config={},
                 created_ms=T0 - 10 * 24 * H,
-                learning_until_ms=T0 - 7 * 24 * H,
+                first_read_ms=T0 - 7 * 24 * H,
+                first_look_ms=T0 - 7 * 24 * H,
             )
             .returning(schema.sources.c.id)
         )

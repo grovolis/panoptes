@@ -154,12 +154,13 @@ class World:
         [row] = await self.rows(schema.sources, schema.sources.c.id == source_id)
         return row
 
-    async def end_learning(self, source_id: int) -> None:
+    async def watched(self, source_id: int) -> None:
+        """The source has had its first read and its first look, long ago."""
         async with self.engine.begin() as conn:
             await conn.execute(
                 sa.update(schema.sources)
                 .where(schema.sources.c.id == source_id)
-                .values(learning_until_ms=0)
+                .values(first_read_ms=0, first_look_ms=0)
             )
 
     async def setting(self, key: str, value: object) -> None:
@@ -176,7 +177,13 @@ async def world(
     docker_source = DockerSource(client_for(docker))
     created_ms = int(fake.now.timestamp() * 1000)
     async with engine.begin() as conn:
-        docker_id = await store.ensure_local_source(conn, None, created_ms, 0)
+        docker_id = await store.ensure_local_source(conn, None, created_ms)
+        # Watched long ago, as the Home Assistant source beside it is not.
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == docker_id)
+            .values(first_read_ms=0, first_look_ms=0)
+        )
         ha_id = await store.add_home_assistant_source(
             conn, BOX, name="Home", url=fake.base_url, token=TOKEN, now_ms=created_ms
         )
@@ -400,25 +407,24 @@ async def test_a_400_after_the_cursor_was_checked_is_an_error_that_clears(world:
     assert (again.errors, again.events_read) == ((), 1)
 
 
-async def test_learning_starts_when_the_source_is_added(world: World) -> None:
+async def test_what_a_new_source_s_first_read_finds_is_its_baseline(world: World) -> None:
     row = await world.source_row(world.ha_id)
-    added_ms = row.created_ms
     assert (row.kind, row.name, row.config, row.enabled) == (
         "home_assistant",
         "Home",
         {"url": world.ha.base_url},
         True,
     )
-    assert row.learning_until_ms == added_ms + PipelineSettings().learning_days * DAY
+    assert row.first_read_ms is None
     world.container("app", "ERROR upstream timed out after 30s")
-    await world.run()
-    assert {issue.during_learning for issue in await world.issues(world.ha_id)} == {True}
-    assert {issue.during_learning for issue in await world.issues(world.docker_id)} == {False}
+    first = await world.run()
+    assert (await world.source_row(world.ha_id)).first_read_ms == first.started_ms
+    assert {issue.baseline for issue in await world.issues(world.ha_id)} == {True}
+    assert {issue.baseline for issue in await world.issues(world.docker_id)} == {False}
 
 
-async def test_learning_lasts_the_days_set(engine: AsyncEngine) -> None:
+async def test_a_home_assistant_source_is_added_unread(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        await set_setting(conn, "pipeline.learning_days", 5)
         source_id = await store.add_home_assistant_source(
             conn, BOX, name="Home", url="http://192.0.2.10:8123", token=TOKEN, now_ms=1_000
         )
@@ -426,11 +432,11 @@ async def test_learning_lasts_the_days_set(engine: AsyncEngine) -> None:
             await conn.execute(sa.select(schema.sources).where(schema.sources.c.id == source_id))
         ).one()
         assert await get_secret(conn, BOX, f"ha_token.{source_id}") == TOKEN
-    assert row.learning_until_ms == 1_000 + 5 * DAY
+    assert (row.created_ms, row.first_read_ms, row.first_look_ms) == (1_000, None, None)
 
 
 async def test_a_version_change_is_recorded_as_updated_and_told_to_triage(world: World) -> None:
-    await world.end_learning(world.ha_id)
+    await world.watched(world.ha_id)
     await world.run()
     world.ha.core.version = "2026.11.2"
     world.ha.addons["example_mqtt"].version = "1.1.0"
@@ -740,19 +746,21 @@ async def test_a_check_refused_keeps_the_findings_and_the_logs_are_still_read(
     }
 
 
-async def test_a_learning_source_s_findings_are_settled_and_later_ones_go_to_triage(
+async def test_a_first_read_s_findings_never_alert_and_later_ones_are_new(
     world: World,
 ) -> None:
     fake = world.ha
     healthy(fake)
     fake.states = [state("light.example_lamp", "unavailable")]
-    for _ in range(2):
-        await world.run()
+    first = await world.run()
+    # Reported once found on two passes running, as having begun when first found.
+    assert await observations(world) == {}
+    await world.run()
     [learnt] = (await observations(world)).values()
-    assert (learnt.status, learnt.verdict, learnt.during_learning) == ("untriaged", None, True)
+    assert learnt.baseline and learnt.onset_ms == first.started_ms
     assert await world.rows(schema.alert_queue) == []
 
-    await world.end_learning(world.ha_id)
+    fake.now += timedelta(minutes=5)
     fake.devices.append(device("device0002", "Example heater", []))
     fake.entities.append(entity("climate.example_heater", "device0002"))
     fake.states.append(state("climate.example_heater", "unavailable"))
@@ -919,7 +927,7 @@ async def test_the_token_is_replaced_sealed(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         assert await store.replace_ha_token(conn, BOX, source_id, OTHER_TOKEN, 5_000)
         assert await get_secret(conn, BOX, f"ha_token.{source_id}") == OTHER_TOKEN
-        local_id = await store.ensure_local_source(conn, None, 1_000, 1_000)
+        local_id = await store.ensure_local_source(conn, None, 1_000)
         assert not await store.replace_ha_token(conn, BOX, local_id, OTHER_TOKEN, 5_000)
         assert not await store.replace_ha_token(conn, BOX, 999, OTHER_TOKEN, 5_000)
         stored = (await conn.execute(sa.select(schema.secrets.c.value))).scalars().all()
@@ -942,7 +950,7 @@ async def test_removing_a_source_deletes_its_token_and_its_rows(world: World) ->
 
 async def test_the_local_docker_source_cannot_be_removed(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        local_id = await store.ensure_local_source(conn, None, 1_000, 1_000)
+        local_id = await store.ensure_local_source(conn, None, 1_000)
         with pytest.raises(store.SourceKept):
             await store.remove_source(conn, local_id)
         assert await store.get_local_source(conn) is not None

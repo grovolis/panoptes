@@ -50,14 +50,12 @@ from panoptes.store.pipeline import (
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import (
     InvalidSettings,
-    get_pipeline_settings,
     set_pipeline_settings,
     set_setting,
 )
 
 DONE_KEY = "import.done_ms"
 HEARTBEAT_KEY = "import.heartbeat"
-_DAY_MS = 24 * 60 * 60 * 1000
 
 NeedKind = Literal["model_key", "channel", "home_assistant", "heartbeat", "host"]
 
@@ -315,7 +313,6 @@ async def restore_sources(
         raise NotFresh
 
     await _settings(conn, box, document)
-    learning_days = (await get_pipeline_settings(conn)).learning_days
 
     local = await get_local_source(conn)
     plan = _plan(document, local is not None)
@@ -324,7 +321,7 @@ async def restore_sources(
         if host.kind == LOCAL_KIND:
             if local is None:
                 continue
-            # Matched by kind, never by name, and its learning is left as the hub began it.
+            # Matched by kind, never by name, and its first read is left as the hub had it.
             await set_source_enabled(conn, local.id, host.enabled, now_ms)
             await set_source_network(conn, local.id, host.network)
             ids[host.name] = local.id
@@ -338,7 +335,6 @@ async def restore_sources(
                 config={"port": host.port},
                 restore_enabled=host.enabled,
                 now_ms=now_ms,
-                learning_until_ms=now_ms,
             )
             if host.address is not None:
                 # Kept so that the owner pairs it where it was; no certificate, so still waiting.
@@ -358,7 +354,6 @@ async def restore_sources(
                 config={"url": host.url},
                 restore_enabled=host.enabled,
                 now_ms=now_ms,
-                learning_until_ms=now_ms + learning_days * _DAY_MS,
             )
 
     for host_name, host_hours in plan.host_hours.items():

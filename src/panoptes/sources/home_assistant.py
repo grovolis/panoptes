@@ -8,6 +8,7 @@ sent without a positive count: `entries=:-0:` is the whole journal, and `entries
 entry.
 """
 
+import dataclasses
 import json
 import re
 import time
@@ -315,10 +316,12 @@ class HomeAssistantSource:
         self._runs_after_ms: dict[str, int] = {}
         # Whether Home Assistant said it was running when the pass listed the streams.
         self._running = False
-        # The offline devices the last pass's checks found. One is reported only when it is
-        # found on two passes running, so that a device that reboots, or the minute after Home
-        # Assistant starts, raises nothing.
-        self._offline_before: frozenset[str] = frozenset()
+        # The offline devices the last pass's checks found, with the start of the pass that first
+        # found each. One is reported only when it is found on two passes running, so that a
+        # device that reboots, or the minute after Home Assistant starts, raises nothing, and as
+        # having begun when it was first found, so that one already offline when Panoptes started
+        # watching is part of the first read's baseline.
+        self._offline_before: dict[str, int] = {}
         # For each log a read of which timed out, the most entries one read asks for, doubled
         # after each read that does not, so that a backlog is not asked for whole on every pass.
         self._read_counts: dict[str, int] = {}
@@ -366,11 +369,16 @@ class HomeAssistantSource:
             label=settings.ha_expected_offline_label,
             entries=entries,
         )
-        offline_keys = frozenset(o.key for o in offline)
+        pass_ms = pass_ns // 1_000_000
+        first_found = {o.key: self._offline_before.get(o.key, pass_ms) for o in offline}
         found = [
             *repairs(issues),
             *integrations(entries),
-            *(o for o in offline if o.key in self._offline_before),
+            *(
+                dataclasses.replace(o, began_ms=first_found[o.key])
+                for o in offline
+                if o.key in self._offline_before
+            ),
         ]
         # After a restart nothing is remembered, so the runs of the interval before this pass
         # are taken for new: an error reported just before the restart is seen once more, under
@@ -396,7 +404,7 @@ class HomeAssistantSource:
             reported_runs[domain], marks[domain] = remembered, after_ms
         # Only once every check has been read, so that checks that fail lose no error.
         self._reported_runs, self._runs_after_ms = reported_runs, marks
-        self._offline_before = offline_keys
+        self._offline_before = first_found
         return found
 
     async def facts(self) -> dict[str, str] | None:

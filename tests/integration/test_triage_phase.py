@@ -189,12 +189,13 @@ class World:
         [found] = await self.rows(schema.streams, schema.streams.c.name == name)
         return int(found.id)
 
-    async def learning_until(self, ms: int) -> None:
+    async def unread(self) -> None:
+        """The source has had no first read yet, as one just added."""
         async with self.engine.begin() as conn:
             await conn.execute(
                 sa.update(schema.sources)
                 .where(schema.sources.c.id == self.source_id)
-                .values(learning_until_ms=ms)
+                .values(first_read_ms=None, first_look_ms=None)
             )
 
     def bodies(self) -> list[dict[str, Any]]:
@@ -222,7 +223,8 @@ async def world(
                 name="local",
                 config={},
                 created_ms=T0 - 10 * DAY,
-                learning_until_ms=T0 - 7 * DAY,
+                first_read_ms=T0 - 7 * DAY,
+                first_look_ms=T0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )
@@ -431,41 +433,31 @@ async def test_no_provider_is_milestone_two_behaviour(world: World) -> None:
     assert (recorded.triaged, recorded.alerts, recorded.digest_items) == (0, 1, 0)
 
 
-async def test_learning_source_sends_nothing_and_hard_rules_still_alert(world: World) -> None:
+async def test_a_first_read_is_triaged_at_once_without_alerts(world: World) -> None:
     await world.configure()
-    await world.learning_until(T0 + DAY)
-    oom(world, lines=[err("db cannot write its journal")])
-    world.add("worker", status="exited", exit_code=1, finished_at=docker_ts(T0 * 1_000_000))
-    s = await world.run(T0)
-    assert s.errors == () and world.model.requests == []
-    killed = await world.issue("obs:oom_killed")
-    assert (killed.status, killed.severity, killed.verdict["by"]) == ("open", "alert", "template")
-    assert (await world.verdict_events(killed.id))[0]["alert"] is True
-    logged = await world.issue("ERROR db cannot write its journal")
-    assert (logged.status, logged.during_learning) == ("untriaged", True)
-    worker = await world.stream_id("worker")
-    [exited] = [i for i in await world.issues() if i.stream_id == worker]
-    assert (exited.key, exited.status) == ("obs:exited", "untriaged")
-
-
-async def test_baseline_is_triaged_after_learning_without_alerts(world: World) -> None:
-    await world.configure()
-    await world.learning_until(T0 + DAY)
+    await world.unread()
     world.add("app", [err("app cannot reach its database"), err("app lost its cache")])
-    await world.run(T0)
-    assert world.model.requests == []
-    async with world.engine.begin() as conn:
-        assert await actions.end_learning(conn, world.source_id, T0 + MIN)
     world.model.script(Verdicts([verdict("g1", "alert"), verdict("g2", "alert")]))
-    s = await world.run(T0 + 5 * MIN)
+    s = await world.run(T0)
     assert s.errors == ()
     assert {g["reason"] for g in world.data(0)["groups"]} == {"baseline"}
     for issue in await world.issues():
-        assert (issue.status, issue.severity) == ("open", "alert")
+        assert (issue.status, issue.severity, issue.baseline) == ("open", "alert", True)
         [event] = await world.verdict_events(issue.id)
-        assert (event["baseline"], event["alert"], event["reason"]) == (True, False, "untriaged")
+        assert (event["baseline"], event["alert"], event["reason"]) == (True, False, "new")
     [recorded] = await world.rows(schema.runs, schema.runs.c.id == s.run_id)
     assert (recorded.triaged, recorded.alerts) == (2, 0)
+    assert await world.rows(schema.alert_queue) == []
+
+
+async def test_a_hard_rule_on_a_first_read_still_alerts(world: World) -> None:
+    await world.unread()
+    oom(world)
+    s = await world.run(T0)
+    assert s.errors == ()
+    killed = await world.issue("obs:oom_killed")
+    assert (killed.status, killed.severity, killed.verdict["by"]) == ("open", "alert", "template")
+    assert (await world.verdict_events(killed.id))[0]["alert"] is True
 
 
 async def test_returned_issue_is_triaged_and_settles_open(world: World) -> None:
@@ -1405,16 +1397,15 @@ async def test_dry_run_keeps_last_error(world: World) -> None:
 
 
 async def learned_issue_changed(world: World, **changes: Any) -> Any:
-    """An issue first seen while its source was learning, changed as given once learning ended at
-    T0 + 2 min; the next pass's model calls it an alert."""
-    await world.configure()
-    await world.learning_until(T0 + DAY)
+    """An issue the source's first read found at T0, judged then without a model and changed as
+    given; the next pass's model calls it an alert."""
+    await world.unread()
     world.add("app", [err("app cannot reach its database")])
     await world.run(T0)
+    await world.configure()
     [issue] = await world.issues()
-    assert issue.during_learning
+    assert issue.baseline
     async with world.engine.begin() as conn:
-        assert await actions.end_learning(conn, world.source_id, T0 + 2 * MIN)
         await conn.execute(
             sa.update(schema.issues).where(schema.issues.c.id == issue.id).values(**changes)
         )
@@ -1424,23 +1415,23 @@ async def learned_issue_changed(world: World, **changes: Any) -> Any:
     return (await world.verdict_events(issue.id))[-1]
 
 
-async def test_baseline_worse_during_learning_is_baseline(world: World) -> None:
-    event = await learned_issue_changed(world, status="worse", escalated_ms=T0 + MIN)
+async def test_baseline_worse_by_the_first_read_is_baseline(world: World) -> None:
+    event = await learned_issue_changed(world, status="worse", escalated_ms=T0)
     assert (event["severity"], event["baseline"], event["alert"]) == ("alert", True, False)
     assert [g["reason"] for g in world.data(0)["groups"]] == ["baseline"]
 
 
-async def test_worse_after_learning_alerts(world: World) -> None:
+async def test_worse_after_the_first_read_alerts(world: World) -> None:
     event = await learned_issue_changed(world, status="worse", escalated_ms=T0 + 3 * MIN)
     assert (event["baseline"], event["alert"], event["reason"]) == (False, True, "worse")
 
 
-async def test_returned_during_learning_is_baseline(world: World) -> None:
-    event = await learned_issue_changed(world, status="returned", episode_started_ms=T0 + MIN)
+async def test_returned_by_the_first_read_is_baseline(world: World) -> None:
+    event = await learned_issue_changed(world, status="returned", episode_started_ms=T0)
     assert (event["baseline"], event["alert"]) == (True, False)
 
 
-async def test_returned_after_learning_alerts(world: World) -> None:
+async def test_returned_after_the_first_read_alerts(world: World) -> None:
     event = await learned_issue_changed(world, status="returned", episode_started_ms=T0 + 3 * MIN)
     assert (event["baseline"], event["alert"], event["reason"]) == (False, True, "returned")
 
@@ -1469,7 +1460,6 @@ async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
 
 
 async def test_lost_lease_plans_nothing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    await world.learning_until(T0 + DAY)
     oom(world)
 
     async def lost(run: Any) -> bool:
@@ -1512,15 +1502,15 @@ async def test_a_lease_that_cannot_be_read_plans_no_alerts(
     assert await alert_rows(world) == [] and len(await world.rows(schema.alert_queue)) == 1
 
 
-async def test_a_return_after_learning_left_untriaged_still_alerts(world: World) -> None:
+async def test_a_return_after_the_first_read_left_untriaged_still_alerts(world: World) -> None:
     await world.configure()
     await world.setting("pipeline.triage_max_groups", 1)
-    await world.learning_until(T0 + DAY)
+    await world.unread()
     app = world.add("app", [err("app cannot reach its database")])
+    world.model.script(Verdicts([verdict("g1", "digest")]))
     await world.run(T0)
     [issue] = await world.issues()
     async with world.engine.begin() as conn:
-        assert await actions.end_learning(conn, world.source_id, T0 + MIN)
         assert await actions.resolve(conn, issue.id, T0 + 2 * MIN)
     world.log(app, [err("app cannot reach its database")], at_ms=T0 + 3 * MIN)
     # A hard rule takes the pass's one group, so the return waits as untriaged.
@@ -1608,7 +1598,8 @@ async def other_source_issue(world: World, name: str, topic: str) -> None:
                     name=name,
                     config={},
                     created_ms=T0 - 10 * DAY,
-                    learning_until_ms=T0 - 7 * DAY,
+                    first_read_ms=T0 - 7 * DAY,
+                    first_look_ms=T0 - 7 * DAY,
                 )
                 .returning(schema.sources.c.id)
             )

@@ -70,7 +70,6 @@ async def test_an_empty_hub_counts_nothing(signed_in: AsyncClient) -> None:
             "severity": 0,
             "quiet_hours": 0,
             "routines": 0,
-            "learning": 0,
         },
         "today": {"candidates": 0, "ignored": 0},
     }
@@ -79,9 +78,7 @@ async def test_an_empty_hub_counts_nothing(signed_in: AsyncClient) -> None:
 async def test_counts_what_each_tab_holds(signed_in: AsyncClient, seed: Seed) -> None:
     now = seed.now_ms
     nas = await seed.source("nas")
-    new = await seed.source("edge-1", learning_until_ms=now + DAY)
-    # A host turned off learns nothing meanwhile, and is not counted as learning.
-    await seed.source("spare", learning_until_ms=now + DAY, enabled=False)
+    new = await seed.source("edge-1", first_read_ms=None)
     app = await seed.stream(nas, "app", pin="digest")
     db = await seed.stream(nas, "db")
     await seed.stream(nas, "old", pin="ignore", gone=True)
@@ -119,7 +116,6 @@ async def test_counts_what_each_tab_holds(signed_in: AsyncClient, seed: Seed) ->
         "severity": 4,
         "quiet_hours": 1,
         "routines": 2,
-        "learning": 1,
     }
 
 

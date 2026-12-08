@@ -708,21 +708,3 @@ def _view(row: Any) -> RuleView:
 async def list_rules(conn: AsyncConnection) -> list[RuleView]:
     rows = await conn.execute(_rules_query().order_by(ignore_rules.c.id).limit(MAX_LISTED_RULES))
     return [_view(row) for row in rows]
-
-
-async def end_learning(conn: AsyncConnection, source_id: int, now_ms: int) -> bool:
-    """End a source's learning period now, if it has not ended; whether the source exists.
-
-    Issues already marked as learned stay so: they are what the review shows.
-    """
-    s = sources.c
-    # The lock goes first, as for an issue, so that the check and the change see one state.
-    found = await conn.execute(update(sources).where(s.id == source_id).values(id=s.id))
-    if found.rowcount == 0:
-        return False
-    await conn.execute(
-        update(sources)
-        .where(s.id == source_id, s.learning_until_ms > now_ms)
-        .values(learning_until_ms=now_ms)
-    )
-    return True

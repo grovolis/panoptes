@@ -135,7 +135,7 @@ async def test_a_restored_pin_is_the_owners(engine: AsyncEngine) -> None:
     fake.add(FakeContainer(id="1" * 12 + "0" * 52, name="app"))
     source = DockerSource(client_for(fake))
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "local", NOW - 10 * DAY, NOW - 7 * DAY)
+        source_id = await store.ensure_local_source(conn, "local", NOW - 10 * DAY)
         await store.add_pending_stream(conn, source_id, "app", "digest", [])
     try:
         await run_once(engine, {source_id: source}, now_ms=NOW, box=BOX)

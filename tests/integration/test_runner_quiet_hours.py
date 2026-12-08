@@ -131,7 +131,8 @@ async def world(
                 name="local",
                 config={},
                 created_ms=DAY0 - 10 * DAY,
-                learning_until_ms=DAY0 - 7 * DAY,
+                first_read_ms=DAY0 - 7 * DAY,
+                first_look_ms=DAY0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )

@@ -162,8 +162,8 @@ async def test_an_issue_of_a_learning_source_is_sent_as_baseline_and_stays_held(
     hub: Hub,
 ) -> None:
     await hub.configure()
-    source = await hub.seed.source("nas", learning_until_ms=hub.seed.now_ms + DAY)
-    issue = await hub.issue(source=source, during_learning=True)
+    source = await hub.seed.source("nas", first_read_ms=None)
+    issue = await hub.issue(source=source, baseline=True)
     hub.model.script(answer("alert"))
     assert await hub.assess(issue) == Assessed(None)
     assert hub.data()["groups"][0]["reason"] == "baseline"

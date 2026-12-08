@@ -77,7 +77,6 @@ async def test_verdict_is_quiet_after_a_run_with_nothing_wrong(seed: Seed) -> No
     assert (v.needs, v.streams, v.sources) == (0, 1, 1)
     assert v.last_run_ms == started + 2_000
     assert v.next_run_ms == started + 300_000
-    assert v.learning == []
 
 
 async def test_a_disabled_source_is_not_watching(seed: Seed) -> None:
@@ -180,34 +179,14 @@ async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Se
     assert (row.reason, row.muted) == ("unreachable", False)
 
 
-async def test_hard_rule_during_learning_is_attention_and_log_issues_are_not(seed: Seed) -> None:
-    source = await seed.source(learning_until_ms=seed.now_ms + DAY)
+async def test_what_a_first_read_found_is_on_today_like_any_issue(seed: Seed) -> None:
+    source = await seed.source(first_read_ms=None, first_look_ms=None)
     stream = await seed.stream(source, "app")
-    await seed.issue(source, stream, "ERROR while learning", during_learning=True)
+    found = await seed.issue(source, stream, "ERROR there before", baseline=True)
     await seed.run(seed.now_ms - MIN)
-    d = await dashboard(seed)
-    assert d.verdict.state == "learning" and d.needs == []
-    loop = await seed.observation(
-        source, stream, "restart_loop", hard_rule=True, during_learning=True
-    )
     d = await dashboard(seed)
     assert d.verdict.state == "attention"
-    assert [(n.reason, n.issue_id) for n in d.needs] == [("hard_rule", loop)]
-
-
-async def test_learning_verdict_names_each_learning_source(seed: Seed) -> None:
-    until = seed.now_ms + 2 * DAY
-    first = await seed.source("first", learning_until_ms=until)
-    second = await seed.source("second", learning_until_ms=until + H)
-    await seed.source("learnt")
-    await seed.source("off", learning_until_ms=until, enabled=False)
-    await seed.run(seed.now_ms - MIN)
-    v = (await dashboard(seed)).verdict
-    assert v.state == "learning"
-    assert [(s.source_id, s.name, s.until_ms) for s in v.learning] == [
-        (first, "first", until),
-        (second, "second", until + H),
-    ]
+    assert [(n.reason, n.issue_id) for n in d.needs] == [("untriaged", found)]
 
 
 async def test_needs_order_and_exclusions(seed: Seed) -> None:
@@ -478,7 +457,7 @@ async def test_a_home_assistant_source_with_the_default_name_is_not_named_twice(
         "Home Assistant",
         kind="home_assistant",
         unreachable_since_ms=seed.now_ms,
-        learning_until_ms=seed.now_ms + DAY,
+        first_read_ms=None,
     )
     activity = (await dashboard(seed)).activity
     assert [a.text for a in activity] == ["Home Assistant could not be read"]
@@ -489,7 +468,7 @@ async def test_a_home_assistant_source_is_named_by_its_kind(seed: Seed) -> None:
         "house",
         kind="home_assistant",
         unreachable_since_ms=seed.now_ms,
-        learning_until_ms=seed.now_ms + DAY,
+        first_read_ms=None,
     )
     await seed.stream(source, "Home Assistant Core")
     activity = (await dashboard(seed)).activity
@@ -995,7 +974,6 @@ async def test_can_wait_is_what_is_open_and_not_a_need(seed: Seed) -> None:
     source = await seed.source()
     app = await seed.stream(source, "app")
     noisy = await seed.stream(source, "noisy", pin="ignore")
-    learning = await seed.source("new", learning_until_ms=seed.now_ms + DAY)
     off = await seed.source("off", enabled=False)
     digest: dict[str, object] = {"status": "open", "severity": "digest"}
     waits = await seed.issue(
@@ -1009,14 +987,13 @@ async def test_can_wait_is_what_is_open_and_not_a_need(seed: Seed) -> None:
     )
     await alert_sent(seed, waits, seed.now_ms - 30 * MIN)
     need = await seed.issue(source, app, "ERROR a need")
-    # Left out: muted, pinned or settled to ignore, on a stream pinned to ignore, resolved, a log
-    # issue of a source still learning and anything of a source turned off.
+    # Left out: muted, pinned or settled to ignore, on a stream pinned to ignore, resolved and
+    # anything of a source turned off.
     await seed.issue(source, app, "ERROR muted", muted_until_ms=seed.now_ms + H, **digest)
     await seed.issue(source, app, "ERROR pinned", pin="ignore", **digest)
     await seed.issue(source, app, "ERROR settled", status="open", severity="ignore")
     await seed.issue(source, noisy, "ERROR noisy", **digest)
     await seed.issue(source, app, "ERROR resolved", status="resolved", severity="digest")
-    await seed.issue(learning, None, "ERROR learning", **digest)
     await seed.issue(off, None, "ERROR off", **digest)
     await seed.run(seed.now_ms - MIN)
     d = await dashboard(seed)

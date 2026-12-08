@@ -37,14 +37,12 @@ from panoptes.sources.base import SourceUnreachable
 from panoptes.sources.local import AGENT_UNREADABLE, LiveSources
 from panoptes.store import pipeline as store
 from panoptes.store.secrets import get_secret
-from panoptes.store.settings import get_pipeline_settings
 
 logger = logging.getLogger(__name__)
 
 MAX_ADDRESS = 253
 # The fingerprint as the hub writes it is 103 characters; anything much longer is not one.
 MAX_FINGERPRINT = 128
-_DAY_MS = 24 * 60 * 60 * 1000
 
 NO_SUCH_HOST = "No such host."
 CONFIRM_TO_MOVE = "This host is paired at another address. Confirm it's you to move it."
@@ -253,10 +251,7 @@ async def pin(source_id: str, request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     now_ms = state.clock()
     async with state.engine.begin() as conn:
-        learning_days = (await get_pipeline_settings(conn)).learning_days
-        pinned = await store.pin_host(
-            conn, host.id, address, cert_pem, now_ms, now_ms + learning_days * _DAY_MS
-        )
+        pinned = await store.pin_host(conn, host.id, address, cert_pem, now_ms)
         # The hello over this pin has just answered, so a changed certificate's sentence is over.
         if pinned:
             await store.mark_reachable(conn, host.id, now_ms)

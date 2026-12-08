@@ -33,8 +33,6 @@ class Counts:
     severity: int
     quiet_hours: int
     routines: int
-    # The hosts still in their first days.
-    learning: int
 
 
 @dataclass(frozen=True)
@@ -92,9 +90,6 @@ async def read_counts(conn: AsyncConnection, now_ms: int) -> Counts:
         + await _count(conn, issues, *_PINNED_ISSUE),
         quiet_hours=await _count(conn, quiet_hours),
         routines=await _count(conn, routines),
-        learning=await _count(
-            conn, sources, sources.c.enabled.is_(True), sources.c.learning_until_ms > now_ms
-        ),
     )
 
 

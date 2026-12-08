@@ -60,7 +60,7 @@ async def docker(
                     name="alpha",
                     config={},
                     created_ms=clock.now_ms - 20 * DAY,
-                    learning_until_ms=clock.now_ms + 30 * DAY,
+                    first_read_ms=None,
                 )
                 .returning(schema.sources.c.id)
             )

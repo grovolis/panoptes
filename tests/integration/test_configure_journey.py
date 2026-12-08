@@ -78,7 +78,7 @@ async def test_owner_sets_up_the_model_and_reads_a_verdict(
         clock.advance(1_000)
         crasher.lines.append((clock.now_ms * 1_000_000, False, CRASH.encode()))
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        source_id = await store.ensure_local_source(conn, None, clock.now_ms)
 
     # 2. The settings page's two calls: the preset, then its key.
     await send("PATCH", "/api/settings/model", {"triage": {"preset": "anthropic"}})

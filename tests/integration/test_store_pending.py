@@ -34,7 +34,7 @@ async def docker(engine: AsyncEngine) -> AsyncIterator[tuple[FakeDocker, dict[in
     fake = FakeDocker()
     source = DockerSource(client_for(fake))
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "local", T0 - 10 * DAY, T0 - 7 * DAY)
+        source_id = await store.ensure_local_source(conn, "local", T0 - 10 * DAY)
     yield fake, {source_id: source}, source_id
     await source.aclose()
 
@@ -225,7 +225,6 @@ async def _restored_ha(engine: AsyncEngine, restore_enabled: bool) -> int:
             config={"url": "http://192.0.2.30:8123"},
             restore_enabled=restore_enabled,
             now_ms=T0,
-            learning_until_ms=T0 + 7 * DAY,
         )
 
 
@@ -238,7 +237,7 @@ async def test_a_restored_home_assistant_is_stored_off_with_no_token(engine: Asy
         "Loft",
         {"url": "http://192.0.2.30:8123"},
     )
-    assert (row.enabled, row.restore_enabled, row.learning_until_ms) == (False, True, T0 + 7 * DAY)
+    assert (row.enabled, row.restore_enabled, row.first_read_ms) == (False, True, None)
     async with engine.connect() as conn:
         assert not await has_secret(conn, store.ha_token_name(source_id))
         assert await store.enabled_ha_sources(conn) == []
@@ -271,7 +270,6 @@ async def test_a_restored_host_waits_for_pairing_with_a_new_token(engine: AsyncE
             config={"port": 7300},
             restore_enabled=True,
             now_ms=T0,
-            learning_until_ms=T0 + 7 * DAY,
         )
         host = await store.host_config(conn, source_id)
         token = await get_secret(conn, BOX, store.agent_token_name(source_id))
@@ -295,5 +293,4 @@ async def test_a_restored_source_of_another_kind_is_refused(engine: AsyncEngine)
                 config={},
                 restore_enabled=True,
                 now_ms=T0,
-                learning_until_ms=T0,
             )
