@@ -415,6 +415,12 @@ Every tool answers with a structured result and a short summary in words, with c
 | `assess_issue(id)` | `act` and `logs` | Asks the model for its verdict on the issue, and answers with it as a preview that is never saved (see below) | 2 KiB |
 | `propose(change, reason)` | `act` | Leaves a change for you on the Tuning page, and answers with the suggestion's id and kind, never with its reason (see below) | 2 KiB |
 | `act_on_issue(id, action, minutes?, pin?, reason?)` | `owner` | Resolves, reopens, mutes, unmutes, pins, ignores or gives a reason for an issue as the web app's buttons do, with their checks and their sentences when one refuses; answers with what was done, and whether the issue was so already, never with the issue (`get` reads it again) | 2 KiB |
+| `ignore_rule(action, id?, kind?, stream_id?, value?, note?)` | `owner` | Adds an ignore rule, by stream or by pattern, resolving the open issues it ignores, or removes one; answers with its id and how many it resolved | 2 KiB |
+| `fact(action, id?, text?, source_id?, stream_id?)` | `owner` | Adds a fact, for the hub, a host or a stream, changes its words or removes it, with the web app's checks, refusing a text that holds a secret in words that never repeat it; answers with its id, never with the text | 2 KiB |
+| `suggestion(action, id, revision)` | `owner` | Accepts, dismisses or undoes a suggestion at the revision the app showed, refusing as `stale` one decided meanwhile; answers with its new revision | 2 KiB |
+| `quiet_hours(action, id)` | `owner` | Removes quiet hours | 2 KiB |
+| `pin_stream(id, pin)` | `owner` | Pins every issue of a stream that has no pin of its own, or takes the stream's pin off | 2 KiB |
+| `routine(action, id, name?, on_miss?)` | `owner` | Renames a routine, says whether a missed run is an alert or for the digest, or forgets it | 2 KiB |
 
 A result over its budget is cut at whole items and says how many were left out (`omitted`); an item that is too long alone is cut and marked `truncated`. A refusal is a result of its own, within 512 bytes, with a code an assistant can act on. A token past 120 calls a minute is answered 429 before any tool runs.
 

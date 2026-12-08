@@ -1,18 +1,14 @@
 """The facts the owner keeps about the setup, for the Tuning page to list, add, edit, remove."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.api.params import MAX_ID, path_id
 from panoptes.api.settings import INVALID_REQUEST
 from panoptes.api.sources import json_object
 from panoptes.store import facts
-from panoptes.store.model import holds_stored_key
 
 NO_SUCH_FACT = "No such fact."
 NO_SUCH_SCOPE = "No such host or stream."
@@ -21,15 +17,6 @@ NO_SUCH_SCOPE = "No such host or stream."
 _SENTENCES = (facts.EMPTY, facts.TOO_LONG, facts.HOLDS_SECRET, facts.FULL)
 
 router = APIRouter()
-
-
-@asynccontextmanager
-async def _write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    """A transaction that holds SQLite's writer lock from its start, so that the count the add
-    checks is still the count when it inserts."""
-    async with engine.connect() as conn, conn.begin():
-        await conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield conn
 
 
 def _scope_id(body: dict[str, Any], name: str) -> int | None:
@@ -54,13 +41,8 @@ def _text(body: dict[str, Any], allowed: tuple[str, ...]) -> str:
 
 async def _checked(request: Request, text: str) -> None:
     """Refuses a text with a sentence that never repeats it."""
-    problem = facts.owner_problem(text)
-    if problem is None:
-        async with request.app.state.engine.connect() as conn:
-            # Searched as it would be stored, so that a key split by what cleaning removes is
-            # still found.
-            if await holds_stored_key(conn, request.app.state.box, facts.cleaned(text)):
-                problem = facts.HOLDS_SECRET
+    async with request.app.state.engine.connect() as conn:
+        problem = await facts.text_problem(conn, request.app.state.box, text)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)
 
@@ -99,7 +81,7 @@ async def add_fact(request: Request) -> JSONResponse:
     stream_id = _scope_id(body, "stream_id")
     await _checked(request, text)
     try:
-        async with _write_locked(request.app.state.engine) as conn:
+        async with facts.write_locked(request.app.state.engine) as conn:
             created = await facts.add(
                 conn,
                 text=text,

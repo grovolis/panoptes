@@ -557,6 +557,30 @@ class IssueActed(Result):
         return f"Done: {self.action} on issue {self.issue_id}."
 
 
+TunedWhat = Literal["ignore_rule", "fact", "suggestion", "quiet_hours", "stream", "routine"]
+TunedAction = Literal[
+    "add", "change", "remove", "accept", "dismiss", "undo", "pin", "rename", "on_miss", "forget"
+]
+
+
+class Tuned(Result):
+    """That the owner's own app changed what Tuning holds, or a stream or a routine, as the web
+    app does: what, its id and the action. Never the owner's words. `resolved` counts the issues
+    a new ignore rule resolved; `revision` is a suggestion's once decided, for an Undo to name;
+    `said` is the hub's own sentence when a decision has more to say, such as an Undo that found
+    nothing left to revert."""
+
+    what: TunedWhat
+    id: int
+    action: TunedAction
+    resolved: int | None = Field(default=None, exclude_if=_unset)
+    revision: int | None = Field(default=None, exclude_if=_unset)
+    said: Sentence | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        return f"Done: {self.action} on {self.what.replace('_', ' ')} {self.id}."
+
+
 class NoteKept(Result):
     """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
     as kept they are redacted, so repeating them would tell which guesses are secrets the hub
