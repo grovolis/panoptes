@@ -16,13 +16,27 @@ from sqlalchemy import select
 
 from panoptes.auth.grants import Scope
 from panoptes.db.schema import issues
-from panoptes.mcp.models import IssueActed, IssueAction, Refusal, Result, Severity, Tuned
-from panoptes.mcp.present import ACT_BYTES
+from panoptes.mcp.models import (
+    IssueActed,
+    IssueAction,
+    QuietHoursList,
+    QuietLine,
+    QuietText,
+    Refusal,
+    Result,
+    Severity,
+    SuggestionLine,
+    Suggestions,
+    SuggestionText,
+    Tuned,
+)
+from panoptes.mcp.present import ACT_BYTES, RESOURCE_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
 from panoptes.mcp.tools.read import Id
 from panoptes.store import actions, facts, quiet_hours
 from panoptes.store import routines as routine_store
 from panoptes.store import suggestions as suggestion_store
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.suggestions import Outcome
 from panoptes.store.views import MUTED_FOREVER
 
@@ -309,6 +323,85 @@ async def routine(call: ToolCall) -> Result:
     return Tuned(what="routine", id=args.id, action=args.action)
 
 
+class TuningArguments(_Arguments):
+    part: Literal["suggestions", "quiet_hours"]
+
+
+# A decided suggestion is shown as the web shows it: accepted or dismissed. The rest never are.
+_SHOWN = {"open", "accepted", "dismissed"}
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+async def _suggestions(call: ToolCall) -> Result:
+    async with call.state.engine.connect() as conn:
+        found = await suggestion_store.listing(conn, call.now_ms)
+        shown = [s for s in found.open + found.recent if s.status.value in _SHOWN]
+        hosts, streams = await suggestion_store.names(conn, shown)
+    lines = []
+    for s in shown:
+        by_assistant = suggestion_store.by_assistant(s.kind)
+        lines.append(
+            SuggestionLine(
+                id=s.id,
+                kind=s.kind,
+                status=cast(Any, s.status.value),
+                revision=s.revision,
+                created_ms=s.created_ms,
+                decided_ms=s.decided_ms,
+                undoable=suggestion_store.undoable(s),
+                by_assistant=by_assistant,
+                host_id=s.source_id,
+                stream_id=s.stream_id,
+                issue_id=s.issue_id,
+                untrusted=SuggestionText(
+                    title=s.title,
+                    why=s.why,
+                    host=None if s.source_id is None else hosts.get(s.source_id),
+                    stream=None if s.stream_id is None else streams.get(s.stream_id),
+                    proposer=_text(s.evidence.get("name")) if by_assistant else None,
+                    reason=_text(s.evidence.get("reason")) if by_assistant else None,
+                ),
+            )
+        )
+    return Suggestions(suggestions=lines, open_total=found.open_total)
+
+
+async def _quiet_hours(call: ToolCall) -> Result:
+    # Imported here: the web's route module holds the one rule for the zone's name.
+    from panoptes.api.quiet_hours import zone_name
+
+    async with call.state.engine.connect() as conn:
+        found = await quiet_hours.named(conn)
+        settings = await get_notification_settings(conn)
+    lines = [
+        QuietLine(
+            id=item.hours.id,
+            scope="stream" if item.hours.stream_id is not None else "host",
+            host_id=item.host_id,
+            stream_id=item.hours.stream_id,
+            weekdays=item.hours.weekdays,
+            start_minute=item.hours.start_minute,
+            minutes=item.hours.minutes,
+            origin="owner" if item.hours.origin == "owner" else "suggestion",
+            untrusted=QuietText(
+                host=item.host, stream=item.name if item.hours.stream_id is not None else None
+            ),
+        )
+        for item in found
+    ]
+    return QuietHoursList(zone=zone_name(settings, call.now_ms), hours=lines)
+
+
+async def tuning(call: ToolCall) -> Result:
+    args = cast(TuningArguments, call.arguments)
+    if args.part == "suggestions":
+        return await _suggestions(call)
+    return await _quiet_hours(call)
+
+
 _ID = {"type": "integer", "minimum": 1}
 
 
@@ -466,5 +559,18 @@ OWNER_TOOLS = (
         handler=routine,
         arguments=RoutineArguments,
         target=lambda args: f"routine:{args.id}",
+    ),
+    ToolSpec(
+        name="tuning",
+        scope=_OWNER,
+        description="Read what Tuning lists: the `suggestions` to decide, or the `quiet_hours`.",
+        input_schema=_schema(
+            {"part": {"enum": ["suggestions", "quiet_hours"]}}, required=("part",)
+        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+        results=(Suggestions, QuietHoursList),
+        budget=RESOURCE_BYTES,
+        handler=tuning,
+        arguments=TuningArguments,
     ),
 )

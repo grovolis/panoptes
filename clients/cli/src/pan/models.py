@@ -581,6 +581,78 @@ class Tuned(Result):
         return f"Done: {self.action} on {self.what.replace('_', ' ')} {self.id}."
 
 
+class SuggestionText(Untrusted):
+    # Written by the hub's producers from what it saw, by the model, or for an assistant's
+    # proposal by the assistant, whose grant's name and reason come with it.
+    title: str
+    why: str
+    host: HostName | None = Field(default=None, exclude_if=_unset)
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    proposer: str | None = Field(default=None, exclude_if=_unset)
+    reason: str | None = Field(default=None, exclude_if=_unset)
+
+
+class SuggestionLine(Item):
+    id: int
+    kind: Opaque
+    status: Literal["open", "accepted", "dismissed"]
+    revision: int
+    created_ms: int
+    decided_ms: int | None = Field(default=None, exclude_if=_unset)
+    undoable: bool = Field(default=False, exclude_if=_unset)
+    by_assistant: bool = Field(default=False, exclude_if=_unset)
+    host_id: int | None = Field(default=None, exclude_if=_unset)
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: SuggestionText
+
+
+class Suggestions(Result):
+    """What Tuning lists to decide: the open suggestions, newest first, then those decided
+    lately."""
+
+    cut_at: ClassVar[str | None] = "suggestions"
+
+    suggestions: list[SuggestionLine]
+    open_total: int
+    omitted: int = 0
+
+    def summary(self) -> str:
+        said = f"{_plural(self.open_total, 'suggestion')} open"
+        return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
+
+
+class QuietText(Untrusted):
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+
+
+class QuietLine(Item):
+    id: int
+    scope: Literal["host", "stream"]
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    # Bits from Monday, the start in minutes after midnight and how long, in `zone`.
+    weekdays: int
+    start_minute: int
+    minutes: int
+    origin: Literal["owner", "suggestion"]
+    untrusted: QuietText
+
+
+class QuietHoursList(Result):
+    cut_at: ClassVar[str | None] = "hours"
+
+    zone: Opaque
+    hours: list[QuietLine]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        count = len(self.hours) + self.omitted
+        said = f"{_plural(count, 'stretch')} of quiet hours, in {self.zone}"
+        return f"{said}; {self.omitted} left out." if self.omitted else f"{said}."
+
+
 class NoteKept(Result):
     """That an assistant's note on an issue was kept, at `at_ms`. Its words are not given back:
     as kept they are redacted, so repeating them would tell which guesses are secrets the hub

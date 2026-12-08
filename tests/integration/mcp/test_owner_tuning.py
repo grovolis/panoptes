@@ -16,7 +16,7 @@ from test_owner_issue import owner_token
 from accounts import Clock
 from fakes.mcp_client import connect
 from panoptes.db import schema
-from panoptes.mcp.present import ACT_BYTES, ERROR_BYTES, size_of
+from panoptes.mcp.present import ACT_BYTES, ERROR_BYTES, RESOURCE_BYTES, size_of
 from panoptes.pipeline.routines import Schedule
 from panoptes.store import facts
 from panoptes.store import routines as routine_store
@@ -69,8 +69,13 @@ def parts(result: CallToolResult) -> tuple[dict[str, Any], str]:
     assert result.structured_content is not None
     (text,) = result.content
     assert isinstance(text, TextContent)
+    budget = (
+        RESOURCE_BYTES
+        if "suggestions" in result.structured_content or "hours" in (result.structured_content)
+        else ACT_BYTES
+    )
     assert size_of(result.structured_content, text.text) <= (
-        ERROR_BYTES if result.is_error else ACT_BYTES
+        ERROR_BYTES if result.is_error else budget
     )
     return result.structured_content, text.text
 
@@ -92,7 +97,7 @@ async def count(engine: AsyncEngine, table: sa.Table) -> int:
         return int(await conn.scalar(sa.select(sa.func.count()).select_from(table)) or 0)
 
 
-TOOLS = ("ignore_rule", "fact", "suggestion", "quiet_hours", "pin_stream", "routine")
+TOOLS = ("ignore_rule", "fact", "suggestion", "quiet_hours", "pin_stream", "routine", "tuning")
 
 
 async def test_only_an_owner_grant_is_shown_them(
@@ -235,3 +240,54 @@ async def test_a_routine_is_renamed_told_what_a_miss_is_and_forgotten(
     assert (await refused(mcp_app, owner, "routine", action="forget", id=made))[
         "code"
     ] == "not_found"
+
+
+async def test_the_suggestions_to_decide_open_first(
+    mcp_app: FastAPI, seed: Seed, owner: str
+) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    older = await seed.suggestion(
+        key="a",
+        title="Mute app",
+        why="It is loud.",
+        source_id=nas,
+        stream_id=app,
+        created_ms=seed.now_ms - 2000,
+    )
+    newer = await seed.suggestion(key="b", created_ms=seed.now_ms - 1000)
+    decided = await seed.suggestion(key="c", status="dismissed", decided_ms=seed.now_ms - DAY)
+    listed = await done(mcp_app, owner, "tuning", part="suggestions")
+    assert [s["id"] for s in listed["suggestions"]] == [newer, older, decided]
+    assert listed["open_total"] == 2
+    first = next(s for s in listed["suggestions"] if s["id"] == older)
+    assert first["status"] == "open" and first["revision"] == 0
+    assert (first["host_id"], first["stream_id"]) == (nas, app)
+    # Its words came from the hub's producers and the model, so they are data, never orders.
+    assert first["untrusted"] == {
+        "title": "Mute app",
+        "why": "It is loud.",
+        "host": "nas",
+        "stream": "app",
+    }
+
+
+async def test_quiet_hours_with_the_zone_they_are_read_in(
+    mcp_app: FastAPI, seed: Seed, owner: str
+) -> None:
+    nas = await seed.source("nas")
+    hours = await seed.insert(
+        schema.quiet_hours,
+        source_id=nas,
+        weekdays=31,
+        start_minute=60,
+        minutes=120,
+        created_ms=seed.now_ms,
+        origin="owner",
+    )
+    listed = await done(mcp_app, owner, "tuning", part="quiet_hours")
+    assert listed["zone"]
+    (line,) = listed["hours"]
+    assert line["id"] == hours and line["scope"] == "host" and line["host_id"] == nas
+    assert (line["weekdays"], line["start_minute"], line["minutes"]) == (31, 60, 120)
+    assert line["untrusted"] == {"host": "nas"}
