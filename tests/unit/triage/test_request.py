@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from corpus.secrets import KEY_BODY
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.fingerprint import template
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.maintenance import EventRef
@@ -96,9 +97,12 @@ def test_data_section_is_json_with_one_entry_per_group() -> None:
 def test_request_carries_the_job_and_a_token_limit_that_grows_with_the_groups() -> None:
     one = build().request
     assert (one.model, one.timeout_s, one.schema, one.fixed) == ("model-a", 60.0, SCHEMA, FIXED)
-    assert one.max_tokens == 700
-    assert build(*(group(n) for n in range(1, 6))).request.max_tokens == 400 + 300 * 5
-    assert build(*(group(n) for n in range(1, 60))).request.max_tokens == 8192
+    assert one.max_tokens == 700 + THINKING_TOKENS
+    assert (
+        build(*(group(n) for n in range(1, 6))).request.max_tokens
+        == 400 + 300 * 5 + THINKING_TOKENS
+    )
+    assert build(*(group(n) for n in range(1, 60))).request.max_tokens == 8192 + THINKING_TOKENS
 
 
 def test_a_request_needs_a_group() -> None:

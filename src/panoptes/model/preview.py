@@ -1,9 +1,8 @@
-"""What triage would send and cost: the last 24 hours replayed under each volume preset, and the
-patterns a source learned, were they all triaged.
+"""What triage would send and cost: the last 24 hours replayed under each volume preset.
 
 These are estimates. They count what the issue events and the pattern index recorded, and leave
 out what a pass decides from text alone, such as a low-level problem that reads badly, and the
-first read of a new stream.
+first read of a new stream or of a source, which is sent once.
 """
 
 import math
@@ -31,7 +30,6 @@ from panoptes.model.spend import cost_micro, triage_choice, usd_text
 from panoptes.store.model import ModelSettings, unpriced_call
 from panoptes.store.pipeline import OVERFLOW
 from panoptes.store.settings import VOLUME_PRESETS, PipelineSettings
-from panoptes.store.views import learned_filter
 from panoptes.triage.prompt import FIXED
 from panoptes.triage.request import SAMPLE_BYTES
 
@@ -190,7 +188,8 @@ async def sendings_since(conn: AsyncConnection, since_ms: int, now_ms: int) -> l
             # A pass settles what is muted without the model; forever is a far-off time.
             or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
             not_(and_(c.kind == "observation", c.key == _SILENT)),
-            not_(and_(c.kind == "log", c.during_learning)),
+            # What a source's first read found is sent once, not each day.
+            not_(and_(c.kind == "log", c.baseline)),
             or_(pin.is_(None), pin != _IGNORE),
         )
         .order_by(e.at_ms, e.id)
@@ -218,7 +217,7 @@ async def sendings_since(conn: AsyncConnection, since_ms: int, now_ms: int) -> l
             p.first_seen_ms >= since_ms,
             p.first_seen_ms <= now_ms,
             streams.c.first_seen_ms < since_ms,
-            sources.c.learning_until_ms <= p.first_seen_ms,
+            sources.c.first_read_ms < p.first_seen_ms,
         )
         .order_by(p.first_seen_ms)
     )
@@ -271,44 +270,5 @@ async def volume_preview(
         },
         "current": body(_current_values(pipeline)),
         "presets": {name: body(values) for name, values in VOLUME_PRESETS.items()},
-        "cost_unknown": unknown,
-    }
-
-
-async def baseline_estimate(
-    conn: AsyncConnection, settings: ModelSettings, pipeline: PipelineSettings, now_ms: int
-) -> dict[str, Any]:
-    """What triaging the patterns the sources learned and triage has not yet settled would cost,
-    as one pass without a limit on groups, leaving out what a pass settles without the model."""
-    c = issues.c
-    pin = func.coalesce(c.pin, streams.c.pin)
-    waiting = (
-        *learned_filter(),
-        c.triaged_ms.is_(None),
-        # What a pass settles without the model, as the volume preview leaves it out.
-        or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
-        or_(pin.is_(None), pin != _IGNORE),
-        or_(c.hard_rule, c.level.is_(None), c.level >= pipeline.triage_min_level),
-    )
-    sizes = _sample_sizes(
-        select(c.id).outerjoin(streams, streams.c.id == c.stream_id).where(*waiting)
-    )
-    rows = (
-        await conn.execute(
-            select(c.stream_id, c.source_id, sizes.c.bytes)
-            .select_from(issues)
-            .outerjoin(streams, streams.c.id == c.stream_id)
-            .outerjoin(sizes, sizes.c.issue_id == c.id)
-            .where(*waiting)
-        )
-    ).all()
-    requests = len({_stream_label(row.stream_id, row.source_id) for row in rows})
-    price, unknown = triage_price(settings)
-    values = _current_values(pipeline)
-    cost = _cost(len(rows), requests, [_bytes(row.bytes) for row in rows], values, price)
-    return {
-        "groups": len(rows),
-        "requests": requests,
-        "cost_usd": None if cost is None else usd_text(cost),
         "cost_unknown": unknown,
     }

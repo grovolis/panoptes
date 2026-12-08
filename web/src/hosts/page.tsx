@@ -493,18 +493,14 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const states = new Map(
     (sources ?? []).map((s) => [
       s.id,
-      hostState(
-        s,
-        {
-          waiting: isWaiting(s),
-          needs:
-            asked.sources.has(s.id) ||
-            (laneOf.get(s.id)?.need ?? null) !== null ||
-            views?.get(s.id)?.state === "attention",
-          canWait: laneOf.get(s.id)?.can_wait ?? 0,
-        },
-        now,
-      ),
+      hostState(s, {
+        waiting: isWaiting(s),
+        needs:
+          asked.sources.has(s.id) ||
+          (laneOf.get(s.id)?.need ?? null) !== null ||
+          views?.get(s.id)?.state === "attention",
+        canWait: laneOf.get(s.id)?.can_wait ?? 0,
+      }),
     ]),
   );
   const stateOf = (id: number) =>

@@ -64,7 +64,7 @@ async def test_digest_routes(signed_in: AsyncClient, engine: AsyncEngine) -> Non
         "count": 3,
         "summary": "The web server cannot reach its database.",
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     older = await digest(seed, T - DAY)
     newer = await digest(

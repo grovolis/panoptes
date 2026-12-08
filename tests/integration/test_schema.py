@@ -575,7 +575,8 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         name=name,
         config={},
         created_ms=1,
-        learning_until_ms=2,
+        first_read_ms=2,
+        first_look_ms=2,
     )
     stream = await _insert(
         engine,
@@ -608,7 +609,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         hard_rule=False,
         status="new",
         flapping=False,
-        during_learning=False,
+        baseline=False,
         first_seen_ms=1,
         last_seen_ms=1,
         count=1,
@@ -956,7 +957,7 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
         hard_rule=True,
         status="new",
         flapping=False,
-        during_learning=False,
+        baseline=False,
         first_seen_ms=1,
         last_seen_ms=1,
         count=1,
@@ -1094,7 +1095,9 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     upgrade_to(db, "0004")
     assert current_revision(db) == "0004"
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('pipeline.interval_seconds', '600')"
+        )
     upgrade_to_head(db, KEY)
     assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
@@ -1102,7 +1105,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
         # The setting it had, the key check the upgrade wrote, and the mark for the first pass
         # to judge the open issues' stories.
         assert conn.execute("SELECT key FROM settings ORDER BY key").fetchall() == [
-            ("pipeline.learning_days",),
+            ("pipeline.interval_seconds",),
             ("secrets.check",),
             ("stories:first_pass",),
         ]

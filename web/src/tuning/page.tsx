@@ -29,26 +29,28 @@ type Counts = {
   severity: number;
   quiet_hours: number;
   routines: number;
-  learning: number;
 };
 
 type Summary = { counts: Counts; today: Today };
 
-// The tabs in their order, each with its address and the count it carries.
-const TABS: Record<TabName, { label: string; href: string; of: keyof Counts }> =
-  {
-    suggestions: { label: "Suggestions", href: "/tuning", of: "suggestions" },
-    facts: { label: "Facts", href: "/tuning/facts", of: "facts" },
-    rules: { label: "Ignore rules", href: "/tuning/rules", of: "rules" },
-    severity: { label: "Severity", href: "/tuning/severity", of: "severity" },
-    "quiet-hours": {
-      label: "Quiet hours",
-      href: "/tuning/quiet-hours",
-      of: "quiet_hours",
-    },
-    routines: { label: "Routines", href: "/tuning/routines", of: "routines" },
-    learning: { label: "Learning", href: "/tuning/learning", of: "learning" },
-  };
+// The tabs in their order, each with its address and the count it carries,
+// if it carries one.
+const TABS: Record<
+  TabName,
+  { label: string; href: string; of?: keyof Counts }
+> = {
+  suggestions: { label: "Suggestions", href: "/tuning", of: "suggestions" },
+  facts: { label: "Facts", href: "/tuning/facts", of: "facts" },
+  rules: { label: "Ignore rules", href: "/tuning/rules", of: "rules" },
+  severity: { label: "Severity", href: "/tuning/severity", of: "severity" },
+  "quiet-hours": {
+    label: "Quiet hours",
+    href: "/tuning/quiet-hours",
+    of: "quiet_hours",
+  },
+  routines: { label: "Routines", href: "/tuning/routines", of: "routines" },
+  learning: { label: "Learning", href: "/tuning/learning" },
+};
 
 export function isTab(name: string): name is TabName {
   return Object.hasOwn(TABS, name);
@@ -132,7 +134,7 @@ export function Tuning(props: {
     label: tab.label,
     ...(tab.of === "suggestions" && open !== null
       ? { count: open }
-      : summary === null
+      : summary === null || tab.of === undefined
         ? {}
         : { count: summary.counts[tab.of] }),
   }));
@@ -164,7 +166,7 @@ export function Tuning(props: {
       {props.tab === "severity" && <Severity onChanged={changed} />}
       {props.tab === "quiet-hours" && <QuietHours onChanged={changed} />}
       {props.tab === "routines" && <Routines />}
-      {props.tab === "learning" && <Learning onChanged={changed} />}
+      {props.tab === "learning" && <Learning />}
     </div>
   );
 }

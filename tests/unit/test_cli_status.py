@@ -93,7 +93,7 @@ async def watched(engine: AsyncEngine) -> None:
         name="dockerhost",
         config={},
         created_ms=t - 48 * H,
-        learning_until_ms=t + 24 * H,
+        first_read_ms=None,
         last_ok_ms=t - 60_000,
     )
     app = await insert(engine, schema.streams, **stream_row(source, "shop/app", last_event_ms=t))
@@ -220,7 +220,8 @@ async def test_status_escapes_control_characters(
         name="host\x1b[2J",
         config={},
         created_ms=0,
-        learning_until_ms=0,
+        first_read_ms=0,
+        first_look_ms=0,
     )
     await insert(engine, schema.issues, **issue_row(source, None, "k", title="bad\x07\x1b]0;x"))
     out = await status(capsys)

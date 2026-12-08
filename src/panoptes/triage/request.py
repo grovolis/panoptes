@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
-from panoptes.model.base import ModelRequest
+from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redact import REDACTED, Redactor
@@ -283,7 +283,8 @@ def build_request(
             fixed=FIXED,
             data=_json(data),
             schema=SCHEMA,
-            max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_GROUP * len(groups)),
+            max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_GROUP * len(groups))
+            + THINKING_TOKENS,
             timeout_s=timeout_s,
         ),
         ids,

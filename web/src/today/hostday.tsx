@@ -22,8 +22,7 @@ import {
 import type { Beside } from "./reads";
 
 // What a host's row ends with: that it is out of reach, how many things on it
-// need the owner, why it is not read, that it is learning, or that it is
-// quiet.
+// need the owner, why it is not read, or that it is quiet.
 export function hostTail(
   source: SourceView,
   needs: Need[],
@@ -46,9 +45,6 @@ export function hostTail(
     return ["needs", mine === 1 ? "1 needs you" : `${count(mine)} need you`];
   if (source.state === "attention") return ["needs", "Needs you"];
   if (source.state === "not_read") return ["quiet", "Not read yet"];
-  if (source.learning_until_ms > now) {
-    return ["quiet", `Learning until ${clock(source.learning_until_ms, now)}`];
-  }
   return ["quiet", "Quiet"];
 }
 

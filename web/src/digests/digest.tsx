@@ -21,7 +21,10 @@ type Item = {
   count: number;
   summary: string;
   flapping: boolean;
-  known_since_learning: boolean;
+  // Found by its host's first read: there when Panoptes started watching.
+  already_there?: boolean;
+  // The same, in a digest stored while hosts still had a learning period.
+  known_since_learning?: boolean;
   // The model's name for the problem; none on an observation, on an issue it
   // has not named, or in a digest stored before the name was kept.
   topic?: string | null;
@@ -38,6 +41,8 @@ type DigestBody = DigestRow & {
   counts: Counts;
   muted: number;
   ignored: number;
+  // Problems of hosts still learning, which only a digest from before the
+  // first look counted.
   learning: number;
   // The digests made before and after this one.
   older?: Neighbour | null;
@@ -152,7 +157,9 @@ function ItemRow(props: { item: Item }) {
       : (SEVERITIES[item.severity] ?? item.severity),
     item.kind === "observation" ? null : `Seen ${times(item.count)}`,
     item.flapping ? "Keeps coming back" : null,
-    item.known_since_learning ? "There since learning" : null,
+    (item.already_there ?? item.known_since_learning) === true
+      ? "There when Panoptes started"
+      : null,
   ].filter((part) => part !== null);
   const named =
     item.topic != null && item.topic !== "" && item.topic !== item.title;

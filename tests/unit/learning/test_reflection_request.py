@@ -23,6 +23,7 @@ from panoptes.learning.reflection_request import (
     checked_reason,
     parse_reflection,
 )
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store.facts import OWNER, SUGGESTION, Fact
 from panoptes.triage.privacy import Gathered as Seen
@@ -193,7 +194,7 @@ def test_the_data_holds_the_week_its_hosts_streams_and_facts() -> None:
     assert built.sent_texts[7] == "The web container serves a calendar."
     assert len(built.sent_texts) == 5
     assert built.most == 5
-    assert built.request.max_tokens == MAX_TOKENS == 1536
+    assert built.request.max_tokens == MAX_TOKENS + THINKING_TOKENS == 1536 + THINKING_TOKENS
     assert built.request.timeout_s == 60.0
     assert built.request.fixed == FIXED
     assert built.request.schema == SCHEMA

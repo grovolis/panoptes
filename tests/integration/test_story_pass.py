@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeContainer, FakeDocker, client_for
-from fakes.server import RawText, Status
+from fakes.server import RawText, Status, Truncated
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
@@ -114,7 +114,8 @@ async def world(
                 name="nas-a",
                 config={},
                 created_ms=T0 - 10 * DAY,
-                learning_until_ms=T0 - 7 * DAY,
+                first_read_ms=T0 - 7 * DAY,
+                first_look_ms=T0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )
@@ -219,6 +220,18 @@ async def test_an_answer_that_cannot_be_read_counts_a_try_and_three_end_the_aski
     assert (story.tries, story.title) == (3, None)
     await world.run(T0 + 15 * MIN)
     assert len(world.model.story_requests) == 3
+
+
+async def test_an_answer_cut_short_at_the_limit_is_told_apart_and_counts_a_try(
+    world: World,
+) -> None:
+    await world.configure()
+    together(world)
+    world.model.script_story(Truncated())
+    summary = await world.run(T0)
+    assert story_pass.CUT_SHORT in summary.errors
+    assert story_pass.UNREADABLE not in summary.errors
+    assert (await world.story()).tries == 1
 
 
 async def test_under_strict_no_source_name_or_address_is_sent_and_the_words_are_put_back(

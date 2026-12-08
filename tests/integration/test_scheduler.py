@@ -831,8 +831,6 @@ async def test_hub_names_the_local_source_after_the_docker_host_and_starts_it_le
         return DockerSource(client_for(fake), own_hostname=own_hostname)
 
     monkeypatch.setattr(DockerSource, "connect", connect)
-    async with engine.begin() as conn:
-        await set_setting(conn, "pipeline.learning_days", 5)
     before = time.time_ns() // 1_000_000
     app = create_app(
         settings.model_copy(update={"docker_host": "unix:///fake.sock"}), engine, box=BOX
@@ -845,8 +843,8 @@ async def test_hub_names_the_local_source_after_the_docker_host_and_starts_it_le
         [source] = list(await conn.execute(sa.select(schema.sources)))
         [stream] = list(await conn.execute(sa.select(schema.streams)))
     assert (source.kind, source.name, stream.key) == ("docker_local", "dockerhost", "app")
-    days = (source.learning_until_ms - source.created_ms) / 86_400_000
-    assert days == 5 and source.created_ms >= before
+    # The first pass gave the new source its first read.
+    assert source.created_ms >= before and source.first_read_ms >= source.created_ms
 
 
 class HangingSource:
@@ -881,7 +879,7 @@ async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
 ) -> None:
     monkeypatch.setattr(scheduler_module, "STOP_GRACE_SECONDS", 0.2)
     async with engine.begin() as conn:
-        source_id = await ensure_local_source(conn, None, 0, 0)
+        source_id = await ensure_local_source(conn, None, 0)
     s = Scheduler(engine, {source_id: HangingSource()}, interval=every(60), run=LocalRuns(BOX))
     await s.start()
     deadline = time.monotonic() + 5

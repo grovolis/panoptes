@@ -79,7 +79,8 @@ async def _docker_source(engine: AsyncEngine, kind: str, name: str) -> int:
                 name=name,
                 config={},
                 created_ms=T0 - 10 * DAY,
-                learning_until_ms=T0 - 7 * DAY,
+                first_read_ms=T0 - 7 * DAY,
+                first_look_ms=T0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )

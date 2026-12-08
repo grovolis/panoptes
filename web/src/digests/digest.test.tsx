@@ -23,7 +23,7 @@ function item(overrides: Body = {}): Body {
     count: 3,
     summary: "The web server cannot reach its database.",
     flapping: false,
-    known_since_learning: false,
+    already_there: false,
     ...overrides,
   };
 }
@@ -165,11 +165,18 @@ test("groups the items by category, each linking to its issue", async () => {
           category: "open",
           stream: null,
           flapping: true,
-          known_since_learning: true,
+          already_there: true,
           severity: "digest",
           summary: "",
         }),
-        item({ issue_id: 6, title: "Disk was full", category: "fixed" }),
+        // A digest stored while hosts still had a learning period says it so.
+        item({
+          issue_id: 6,
+          title: "Disk was full",
+          category: "fixed",
+          already_there: undefined,
+          known_since_learning: true,
+        }),
       ],
     }),
   );
@@ -189,10 +196,10 @@ test("groups the items by category, each linking to its issue", async () => {
   ).toHaveAttribute("href", "/issues/5");
   expect(open_).toHaveTextContent("nas");
   expect(open_).toHaveTextContent("Keeps coming back");
-  expect(open_).toHaveTextContent("There since learning");
-  expect(screen.getByRole("region", { name: "Fixed" })).toHaveTextContent(
-    "Disk was full",
-  );
+  expect(open_).toHaveTextContent("There when Panoptes started");
+  const fixed = screen.getByRole("region", { name: "Fixed" });
+  expect(fixed).toHaveTextContent("Disk was full");
+  expect(fixed).toHaveTextContent("There when Panoptes started");
   expect(screen.queryByRole("region", { name: "Worse" })).toBeNull();
 });
 

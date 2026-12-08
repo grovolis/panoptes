@@ -4,7 +4,7 @@ It is a pass's triage request holding that issue alone, sent while the owner wai
 gate, budget, privacy level, parser and verdict write, so that it obeys the spending cap, the
 dry-run switch and Strict, and none of the safety rules has a second copy. It differs from a pass
 in three ways: it is sent whatever would have kept a pass from sending it (a mute, a pin, the
-triage level, learning), since the owner asked; it never queues an alert, since the owner is
+triage level), since the owner asked; it never queues an alert, since the owner is
 looking at the issue; and an issue with nothing pending is sent with the reason "asked".
 
 A program's preview (`preview_issue`) is the same request under the same claim, answered and never
@@ -338,9 +338,9 @@ async def _ask(
         carried = facts_store.chosen(
             await facts_store.all_facts(conn), issue.source_id, issue.stream_id
         )
-    # Found during learning: there before anyone was watching, so it never alerts, as a pass
-    # treats it once learning ends.
-    baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)
+    # Found by its source's first read: there before anyone was watching, so it never alerts, as
+    # a pass treats it.
+    baseline = _of_baseline(issue)
     reason = _reason(issue, baseline)
 
     def group(lean: bool) -> TriageGroup:

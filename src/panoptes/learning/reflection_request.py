@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from panoptes.learning.decisions_request import NAME_BYTES, TITLE_BYTES, clean_fact
-from panoptes.model.base import ModelRequest
+from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.facts import OWNER, Fact
 from panoptes.triage.privacy import Placeholders
@@ -283,7 +283,7 @@ def build_reflection_request(
             fixed=FIXED,
             data=json.dumps(data, ensure_ascii=False, allow_nan=False),
             schema=SCHEMA,
-            max_tokens=MAX_TOKENS,
+            max_tokens=MAX_TOKENS + THINKING_TOKENS,
             timeout_s=timeout_s,
         ),
         {label: stream_id for stream_id, label in stream_labels.items()},

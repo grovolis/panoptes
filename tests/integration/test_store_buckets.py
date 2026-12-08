@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock
 from panoptes.db import schema
 from panoptes.store.buckets import LIVE_MS, STOPPED_MS, bucket_counts, placed_subquery
-from seed import DAY, MIN, H, Seed
+from seed import MIN, H, Seed
 
 
 @pytest.fixture
@@ -74,13 +74,6 @@ async def test_a_host_that_is_down_is_a_need(seed: Seed) -> None:
     source = await seed.source(unreachable_since_ms=seed.now_ms - H)
     down = await seed.observation(source, None, "unreachable", status="open")
     assert await shown(seed) == {down: "needs"}
-
-
-async def test_a_learning_log_issue_follows_its_activity(seed: Seed) -> None:
-    source = await seed.source(learning_until_ms=seed.now_ms + DAY)
-    app = await seed.stream(source, "app")
-    issue = await seed.issue(source, app, "new", status="new", last_seen_ms=seed.now_ms - 5 * MIN)
-    assert await shown(seed) == {issue: "live"}
 
 
 async def test_a_future_sighting_is_live(seed: Seed) -> None:

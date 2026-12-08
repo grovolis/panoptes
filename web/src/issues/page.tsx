@@ -947,9 +947,6 @@ export function IssuesPage(props: {
     page: 1,
   });
   const filtered = narrowed(filters) || filters.q !== "" || filters.type !== "";
-  const learning = (sources ?? []).some(
-    (source) => source.learning_until_ms > Date.now(),
-  );
   const down = totals?.down ?? 0;
   const unread = totals?.unread ?? 0;
   const suggestedIgnores = totals?.suggested_ignores ?? 0;
@@ -1218,13 +1215,6 @@ export function IssuesPage(props: {
             })()}`}
           {". "}
           <Link href={everything}>Show every open issue</Link>
-        </p>
-      )}
-      {learning && (
-        <p class="iss-narrow">
-          Issues from hosts that are still learning are listed here but not yet
-          assessed or alerted on, so Today shows fewer.{" "}
-          <Link href="/tuning/learning">What learning does</Link>
         </p>
       )}
       {shown.kind === "failed" && (

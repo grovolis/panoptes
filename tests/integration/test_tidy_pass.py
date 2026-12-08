@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeContainer, FakeDocker, client_for
-from fakes.server import RawText, Status, Verdicts
+from fakes.server import RawText, Status, Truncated, Verdicts
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
@@ -107,7 +107,8 @@ class World:
                     name=name,
                     config={},
                     created_ms=T0 - 10 * DAY,
-                    learning_until_ms=T0 - 7 * DAY,
+                    first_read_ms=T0 - 7 * DAY,
+                    first_look_ms=T0 - 7 * DAY,
                 )
                 .returning(schema.sources.c.id)
             )
@@ -316,6 +317,16 @@ async def test_first_run_gives_up_after_three_attempts(world: World) -> None:
     assert len(errors) == 3 and len(set(errors)) == 1
     await world.tidy([])
     assert len(world.model.tidy_requests) == 3
+
+
+async def test_an_answer_cut_short_at_the_limit_is_told_apart(world: World) -> None:
+    await world.configure()
+    await world.first_run(done=True)
+    await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
+    world.model.script_tidy(Truncated())
+    tally = await world.tidy(["Daily backup failure"])
+    assert tally.errors == (tidy.CUT_SHORT,) and tally.merged == 0
 
 
 async def test_unreadable_answer_merges_nothing(world: World) -> None:

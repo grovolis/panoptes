@@ -125,6 +125,8 @@ _TOP = (
     "heartbeat",
 )
 _SETTINGS = ("pipeline", "model", "notifications")
+# Pipeline settings an older file may hold that are read and dropped.
+_RETIRED = frozenset({"learning_days"})
 _HOST_FIELDS = ("kind", "name", "enabled", "network", "address", "port", "url", "quiet_hours")
 _STREAM_FIELDS = ("host", "key", "pin", "quiet_hours", "routines")
 _QUIET_FIELDS = ("days", "start", "minutes")
@@ -492,6 +494,8 @@ def _settings(
     notifications = _object(section.get("notifications"), "settings.notifications", problems)
 
     if pipeline:
+        # Written by a version that had a learning period, which a hub now has no setting for.
+        pipeline = {name: item for name, item in pipeline.items() if name not in _RETIRED}
         names = pipeline_defaults()
         known = {name: item for name, item in pipeline.items() if name in names}
         if len(known) != len(pipeline):

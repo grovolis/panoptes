@@ -36,7 +36,7 @@ def _info(started_ms: int | None) -> StreamInfo:
 
 async def test_a_streams_start_time_is_stored_and_read_back(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, "local", T0, T0)
+        source_id = await store.ensure_local_source(conn, "local", T0)
         info = _info(5)
         _, snapshot = docker_observations(None, info, now_ms=T0, settings=PipelineSettings())
         await store.save_stream(conn, source_id, info, snapshot, T0)

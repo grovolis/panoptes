@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes.crypto import SecretBox
 from panoptes.display import shown
 from panoptes.errors import log_unexpected
-from panoptes.model.base import ModelRequest, Provider, ProviderError, Usage
+from panoptes.model.base import THINKING_TOKENS, ModelRequest, Provider, ProviderError, Usage
 from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import triage as store
@@ -208,7 +208,8 @@ def build_tidy_request(
             fixed=FIXED,
             data=_json(data),
             schema=SCHEMA,
-            max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_TOPIC * len(new_entries)),
+            max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_TOPIC * len(new_entries))
+            + THINKING_TOKENS,
             timeout_s=timeout_s,
         ),
         kept,
@@ -296,6 +297,10 @@ _FIRST_RUN_TOLD: weakref.WeakSet[DryRunSink] = weakref.WeakSet()
 
 UNREADABLE = (
     "The model's answer about topics named twice could not be read, so they were left as they are."
+)
+CUT_SHORT = (
+    "The model's answer about topics named twice was cut short at its limit on output, so they "
+    "were left as they are."
 )
 CAPPED = "The monthly spending cap was reached, so topics named twice were not merged."
 BUSY = "The record of spending was busy, so topics named twice were not merged."
@@ -632,12 +637,14 @@ async def _ask(
     if reply.stop == "done":
         try:
             merges = parse_tidy(reply.text, built.labels, built.new_labels)
-        except InvalidVerdicts:
+        except InvalidVerdicts as exc:
+            # The parser's sentence is Panoptes's own and quotes nothing of the answer.
+            logger.debug("The tidy-up's answer was not used: %s", exc)
             merges = None
     outcome = reply.stop if reply.stop != "done" else ("ok" if merges is not None else "invalid")
     await _settle(engine, budget, gate, call_id, outcome, reply.usage, body, reserved, count)
     if merges is None:
-        count.errors.append(UNREADABLE)
+        count.errors.append(CUT_SHORT if reply.stop == "truncated" else UNREADABLE)
     return merges
 
 

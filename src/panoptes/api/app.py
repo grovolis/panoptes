@@ -30,7 +30,6 @@ from panoptes.api import (
     history,
     hosts,
     issues,
-    learning,
     logs,
     maintenance,
     model,
@@ -341,7 +340,6 @@ def create_app(
     app.include_router(handled.router)
     app.include_router(history.router)
     app.include_router(issues.router)
-    app.include_router(learning.router)
     app.include_router(logs.router)
     app.include_router(maintenance.router)
     app.include_router(quiet_hours.router)

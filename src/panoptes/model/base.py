@@ -7,6 +7,11 @@ from typing import Any, Literal, Protocol
 
 Stop = Literal["done", "truncated", "refused"]
 Effort = Literal["low", "medium", "high"]
+# Added to every request's limit on output tokens, above what its answer needs: current models
+# think before they answer unless told not to, some refuse to be told, and what they think counts
+# against the limit, so an answer sized to the limit alone is cut off whenever the model thinks.
+THINKING_TOKENS = 2_048
+
 ErrorKind = Literal[
     "unreachable", "timeout", "auth", "rate_limited", "refused_request", "bad_response"
 ]

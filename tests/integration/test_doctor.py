@@ -110,7 +110,7 @@ async def world(
     at = now_ms()
     async with engine.begin() as conn:
         await check_key(conn, box)
-        await store.ensure_local_source(conn, "fakehost", at, at)
+        await store.ensure_local_source(conn, "fakehost", at)
         await store.add_home_assistant_source(
             conn, box, name="Home", url=fake_home_assistant.base_url, token=HA_TOKEN, now_ms=at
         )

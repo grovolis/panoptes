@@ -80,7 +80,7 @@ async def journey(
     app = create_app(watching, engine, box=BOX, clock=clock)
     # What the hub's start does for the local Docker host.
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        source_id = await store.ensure_local_source(conn, None, clock.now_ms)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield Journey(app, client, clock, engine, fake, source, source_id)
 

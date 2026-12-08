@@ -342,7 +342,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         first_logged_ms=found.first_logged_ms,
         last_logged_ms=found.last_logged_ms,
         assessment=assessment,
-        source_learning_until_ms=found.source_learning_until_ms,
+        source_first_read_ms=found.source_first_read_ms,
         model=dataclasses.asdict(status),
         agent_details=_agent_details(found),
         related_issues=[issue_body(row) for row in found.related],

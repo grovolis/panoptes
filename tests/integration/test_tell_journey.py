@@ -37,6 +37,7 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.triage import phase
 from panoptes.triage.dryrun import DryRunLog
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -174,8 +175,10 @@ async def journey(
     assert (await sign_in(client, account)).status_code == 200
     _, source = docker
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
     notifier = hub_notifier(engine, BOX, clock, DryRunLog(), database_path=settings.database_path)
     return Journey(client, engine, clock, source, source_id, notifier)
 

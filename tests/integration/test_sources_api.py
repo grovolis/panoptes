@@ -96,7 +96,7 @@ async def stored_token(engine: AsyncEngine, source_id: int) -> str | None:
 
 async def local_source(engine: AsyncEngine, clock: Clock) -> int:
     async with engine.begin() as conn:
-        return await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms + DAY_MS)
+        return await store.ensure_local_source(conn, None, clock.now_ms)
 
 
 def seen_token(*texts: str) -> bool:
@@ -137,7 +137,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "token_set": None,
         "state": "not_read",
         "error": None,
-        "learning_until_ms": clock.now_ms + DAY_MS,
+        "first_read_ms": None,
         "host": None,
     }
     assert by_id[ha_id] == {
@@ -150,7 +150,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "token_set": True,
         "state": "not_read",
         "error": None,
-        "learning_until_ms": clock.now_ms + 3 * DAY_MS,
+        "first_read_ms": None,
         "host": None,
     }
     assert not seen_token(r.text)
@@ -160,7 +160,7 @@ async def test_the_pickers_list_each_source_with_its_streams_and_nothing_more(
     signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
 ) -> None:
     seed = Seed(engine, clock.now_ms)
-    later = await seed.source("zeta", kind="home_assistant", learning_until_ms=clock.now_ms + 5)
+    later = await seed.source("zeta", kind="home_assistant", first_read_ms=None)
     first = await seed.source("alpha")
     db = await seed.stream(first, "db")
     gone = await seed.stream(first, "old", gone=True)
@@ -174,7 +174,7 @@ async def test_the_pickers_list_each_source_with_its_streams_and_nothing_more(
                 "name": "zeta",
                 "kind": "home_assistant",
                 "enabled": True,
-                "learning_until_ms": clock.now_ms + 5,
+                "first_read_ms": None,
                 "streams": [],
             },
             {
@@ -182,7 +182,7 @@ async def test_the_pickers_list_each_source_with_its_streams_and_nothing_more(
                 "name": "alpha",
                 "kind": "docker_local",
                 "enabled": True,
-                "learning_until_ms": clock.now_ms - 7 * DAY_MS,
+                "first_read_ms": clock.now_ms - 10 * DAY_MS,
                 "streams": [
                     {"id": app, "name": "app", "gone": False},
                     {"id": db, "name": "db", "gone": False},
@@ -258,7 +258,7 @@ async def test_adding_tests_the_connection_and_starts_the_source_learning(
     assert body["name"] == "Home"
     assert body["url"] == fake_home_assistant.base_url
     assert body["token_set"] is True
-    assert body["learning_until_ms"] == clock.now_ms + 3 * DAY_MS
+    assert body["first_read_ms"] is None
     row = await stored_source(engine, body["id"])
     assert row.config == {"url": fake_home_assistant.base_url}
     assert row.created_ms == clock.now_ms
@@ -1086,7 +1086,6 @@ async def _restored_home_assistant(engine: AsyncEngine, clock: Clock, url: str) 
             config={"url": url},
             restore_enabled=True,
             now_ms=clock.now_ms,
-            learning_until_ms=clock.now_ms + DAY_MS,
         )
 
 

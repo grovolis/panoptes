@@ -223,7 +223,6 @@ async def morning_digest(app: FastAPI) -> None:
             counts=content.counts,
             muted=content.muted,
             ignored=content.ignored,
-            learning=content.learning,
         )
 
 

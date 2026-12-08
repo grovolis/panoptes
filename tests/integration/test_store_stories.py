@@ -127,19 +127,15 @@ async def test_a_late_member_joins_while_two_are_going(seed: Seed) -> None:
     assert story.rule["together"] == 2
 
 
-async def test_left_out_are_a_windows_issues_and_a_learning_sources(
-    seed: Seed, clock: Clock
-) -> None:
+async def test_left_out_are_a_windows_issues(seed: Seed, clock: Clock) -> None:
     web = await seed.source("web-1")
-    learning = await seed.source("new-1", learning_until_ms=seed.now_ms + DAY)
     t = seed.now_ms - 30 * MIN
     window = await seed.insert(
         schema.maintenance_windows, start_ms=t - MIN, end_ms=t + 10 * MIN, limit_ms=t + 60 * MIN
     )
     explained = await began(seed, web, "restarted", t, maintenance_id=window)
     other = await began(seed, web, "other", t + MIN)
-    fresh = await began(seed, learning, "learning web-1", t + MIN)
-    assert await judge(seed, explained, other, fresh) == set()
+    assert await judge(seed, explained, other) == set()
     assert await members(seed) == []
 
 

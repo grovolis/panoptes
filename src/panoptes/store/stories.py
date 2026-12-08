@@ -83,8 +83,7 @@ async def _hosts(conn: AsyncConnection) -> dict[int, str]:
 
 def _issue_query(now_ms: int) -> Any:
     c = issues.c
-    # One of a source still learning is not yet anyone's.
-    left_out = or_(_explained(), sources.c.learning_until_ms > now_ms, ~sources.c.enabled)
+    left_out = or_(_explained(), ~sources.c.enabled)
     return select(
         c.id, c.source_id, c.onset_ms, c.last_seen_ms, c.title, left_out.label("left_out")
     ).join(sources, sources.c.id == c.source_id)

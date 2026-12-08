@@ -1,7 +1,6 @@
 import type { BarMark, BarTick, Level, StripCell } from "../charts";
 import { shade } from "../charts";
 import { clock, count, dayAt, plural } from "../format";
-import type { LearningSource } from "./learning";
 import type { MaintenanceWindow } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 import type { Kind } from "../ui";
@@ -14,8 +13,7 @@ export type Ref = { id: number; name: string };
 export type Pin = "alert" | "digest" | "ignore";
 export type PinOrigin = "owner" | "suggestion";
 
-export type VerdictState =
-  "quiet" | "attention" | "learning" | "reading" | "empty";
+export type VerdictState = "quiet" | "attention" | "reading" | "empty";
 
 export type Verdict = {
   state: VerdictState;
@@ -26,7 +24,6 @@ export type Verdict = {
   sources: number;
   last_run_ms: number | null;
   next_run_ms: number | null;
-  learning: LearningSource[];
 };
 
 export type Need = {
@@ -83,7 +80,8 @@ export type SourceView = {
   events_per_hour: number;
   last_read_ms: number | null;
   open_issues: number;
-  learning_until_ms: number;
+  // When Panoptes first read the host, null until it has.
+  first_read_ms: number | null;
   created_ms?: number;
   // Docker's and the kernel's, as the host last said them.
   versions?: Record<string, string>;
@@ -362,8 +360,6 @@ export function sentence(verdict: Verdict): string {
       if (things === 1) return "One thing needs you.";
       return `${WORDS[things] ?? count(things)} things need you.`;
     }
-    case "learning":
-      return "Learning what normal looks like.";
     case "reading":
       return "Reading your hosts.";
     case "empty":

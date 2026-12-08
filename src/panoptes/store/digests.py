@@ -37,6 +37,8 @@ class DigestDetail:
     counts: Mapping[str, Any]
     muted: int
     ignored: int
+    # Log issues of a source still learning, which only a digest from before the first look
+    # counted.
     learning: int
 
 
@@ -57,7 +59,6 @@ async def insert_digest(
     counts: Mapping[str, Any],
     muted: int,
     ignored: int,
-    learning: int,
 ) -> int | None:
     """The new digest's id, or None, writing nothing, when one already ends where this does."""
     statement = (
@@ -74,7 +75,6 @@ async def insert_digest(
                 "sources": dict(counts),
                 "muted": muted,
                 "ignored": ignored,
-                "learning": learning,
             },
         )
         .on_conflict_do_nothing()

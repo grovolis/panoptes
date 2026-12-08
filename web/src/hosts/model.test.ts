@@ -269,56 +269,48 @@ describe("a host's reach over the week", () => {
 });
 
 describe("a host's state", () => {
-  const healthy = { enabled: true, state: "healthy", learning_until_ms: 0 };
+  const healthy = { enabled: true, state: "healthy" };
   const none = { waiting: false, needs: false, canWait: 0 };
 
   test("is quiet when nothing asks for the owner, with what can wait", () => {
-    expect(hostState(healthy, none, NOW)).toEqual({
+    expect(hostState(healthy, none)).toEqual({
       kind: "quiet",
       word: "Quiet",
     });
-    expect(hostState(healthy, { ...none, canWait: 3 }, NOW).word).toBe(
+    expect(hostState(healthy, { ...none, canWait: 3 }).word).toBe(
       "Quiet, 3 can wait",
     );
   });
 
   test("is out of reach before anything else that is true of it", () => {
     expect(
-      hostState(
-        { ...healthy, state: "unreachable" },
-        { ...none, needs: true },
-        NOW,
-      ),
+      hostState({ ...healthy, state: "unreachable" }, { ...none, needs: true }),
     ).toEqual({ kind: "serious", word: "Out of reach" });
   });
 
   test("needs the owner when an issue of its own does", () => {
-    expect(hostState(healthy, { ...none, needs: true }, NOW)).toEqual({
+    expect(hostState(healthy, { ...none, needs: true })).toEqual({
       kind: "needs",
       word: "Needs you",
     });
-    expect(hostState({ ...healthy, state: "attention" }, none, NOW).kind).toBe(
+    expect(hostState({ ...healthy, state: "attention" }, none).kind).toBe(
       "needs",
     );
   });
 
-  test("says why it is not read, and until when it learns", () => {
-    expect(hostState(healthy, { ...none, waiting: true }, NOW)).toEqual({
+  test("says why it is not read", () => {
+    expect(hostState(healthy, { ...none, waiting: true })).toEqual({
       kind: "quiet",
       word: "Waiting for pairing",
     });
     expect(
-      hostState({ ...healthy, enabled: false, state: "off" }, none, NOW),
+      hostState({ ...healthy, enabled: false, state: "off" }, none),
     ).toEqual({ kind: "aside", word: "Not watched" });
-    expect(hostState({ ...healthy, state: "not_read" }, none, NOW).word).toBe(
+    expect(hostState({ ...healthy, state: "not_read" }, none).word).toBe(
       "Not read yet",
     );
-    expect(
-      hostState({ ...healthy, learning_until_ms: at(3, 23, 30) }, none, NOW)
-        .word,
-    ).toBe("Learning until 23:30");
     // A state the hub added later still shows, in its own word.
-    expect(hostState({ ...healthy, state: "paused" }, none, NOW).word).toBe(
+    expect(hostState({ ...healthy, state: "paused" }, none).word).toBe(
       "paused",
     );
   });

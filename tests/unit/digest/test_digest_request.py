@@ -13,6 +13,7 @@ from panoptes.digest.request import (
     build_digest_request,
     parse_summary,
 )
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store.maintenance import EventRef
 from panoptes.triage.privacy import Placeholders
@@ -33,7 +34,7 @@ def item(issue_id: int = 1, **changes: Any) -> DigestItem:
         "count": 12,
         "summary": "The web server cannot reach its database.",
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     return DigestItem(**(fields | changes))
 
@@ -46,7 +47,6 @@ def digest(*items: DigestItem, **changes: Any) -> DigestInput:
         "counts": {"nas": {"web": {"new": len(items)}}},
         "muted": 1,
         "ignored": 2,
-        "learning": 3,
     }
     return DigestInput(**(fields | changes))
 
@@ -79,7 +79,7 @@ def test_the_request_carries_the_settings_and_the_items() -> None:
     request = built.request
     assert (request.model, request.max_tokens, request.effort) == (
         "claude-sonnet-5-5",
-        2_048,
+        2_048 + THINKING_TOKENS,
         "medium",
     )
     assert request.fixed == FIXED and request.schema == SCHEMA
@@ -97,7 +97,7 @@ def test_the_request_carries_the_settings_and_the_items() -> None:
         "stream": "web",
         "count": 12,
         "flapping": False,
-        "known_since_learning": False,
+        "already_there": False,
     }
     assert data["items"][1]["severity"] is None
     assert data["counts"] == {"nas": {"web": {"new": 2}}}

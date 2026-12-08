@@ -695,14 +695,8 @@ async def test_tuning_counts_something_under_every_tab_but_learning(
         "severity": 5,
         "quiet_hours": 2,
         "routines": 3,
-        # Every host finished learning weeks ago; the tab lists the five and when each ended.
-        "learning": 0,
     }
     assert body["today"]["candidates"] > body["today"]["ignored"] > 0
-    learning = (await client.get("/api/learning")).json()
-    assert [(entry["name"], entry["learning"]) for entry in learning["sources"]] == [
-        (name, False) for name in ("db-1", "web-1", "Home Assistant", "build-1", "files-1")
-    ]
 
 
 async def test_the_suggestions_lead_with_one_of_each_kind_and_its_evidence(

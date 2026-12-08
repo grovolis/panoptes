@@ -137,7 +137,7 @@ It is YAML, and starts with two comments saying which version wrote it and that 
 # It holds no password, key, token or address of a channel: you type those again after restoring.
 format: 1
 settings:
-  pipeline: {interval_seconds: 300, learning_days: 3}
+  pipeline: {interval_seconds: 300, silence_after_hours: 3}
   model: {privacy: strict}
   notifications: {digest_time: '07:30'}
 hosts:
@@ -205,4 +205,4 @@ Each one given its secret turns on again if it was on when the file was exported
 
 **Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue pairing and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
 
-The pins, rules, quiet hours, facts and routines of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.
+The pins, rules, quiet hours, facts and routines of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host has a first read of its own once a pass reads it, and a first look after it; the local Docker host keeps the first read it had when the hub first started. A file written by a version that had a learning period may name `learning_days`, which is read and left out.

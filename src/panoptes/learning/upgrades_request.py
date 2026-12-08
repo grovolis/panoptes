@@ -17,7 +17,7 @@ from panoptes.learning.decisions_request import (
     TITLE_BYTES,
     clean_fact,
 )
-from panoptes.model.base import ModelRequest
+from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.facts import Fact, chosen
 from panoptes.triage.request import (
@@ -202,7 +202,7 @@ def build_upgrade_request(
             fixed=FIXED,
             data=json.dumps(data, ensure_ascii=False, allow_nan=False),
             schema=SCHEMA,
-            max_tokens=MAX_TOKENS,
+            max_tokens=MAX_TOKENS + THINKING_TOKENS,
             timeout_s=timeout_s,
         ),
         labels,

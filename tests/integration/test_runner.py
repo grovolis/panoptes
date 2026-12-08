@@ -35,7 +35,7 @@ from panoptes.pipeline.runner import (
     run_once,
 )
 from panoptes.sources.agent_client import connect_agent
-from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
+from panoptes.sources.base import ChecksUnreadable, LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
@@ -172,7 +172,8 @@ async def env(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Env]:
                 name="local",
                 config={},
                 created_ms=T0 - 10 * DAY,
-                learning_until_ms=T0 - 7 * DAY,
+                first_read_ms=T0 - 7 * DAY,
+                first_look_ms=T0 - 7 * DAY,
             )
             .returning(schema.sources.c.id)
         )
@@ -223,7 +224,7 @@ async def test_first_run_creates_one_issue_per_problem(env: Env) -> None:
         "ERROR upstream <ip> timed out after <n>",
         "WARNING cache miss ratio <n>",
     }
-    assert not any(i.during_learning or i.hard_rule for i in issues)
+    assert not any(i.baseline or i.hard_rule for i in issues)
     for issue in issues:
         assert await env.events(issue.id) == ["created"]
 
@@ -880,7 +881,7 @@ async def test_remote_host_observations(
     async with env.engine.begin() as conn:
         host_id, _ = await store.add_pending_host(conn, BOX, "media-box", port, T0 - 10 * DAY)
         await put_secret(conn, BOX, store.agent_token_name(host_id), token, T0 - 10 * DAY)
-        await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY, T0 - 7 * DAY)
+        await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY)
     app = FakeContainer(id="ef" * 32, name="app")
     fake.add(app)
     source = connect_agent(address, port, cert_pem, token)
@@ -1372,17 +1373,129 @@ async def test_a_gone_stream_listed_again_is_back_though_its_read_fails(env: Env
     assert (await FORGETTING(env.engine, later)).proposed == []
 
 
-async def test_issues_first_seen_during_learning_are_marked(env: Env) -> None:
+async def unread(env: Env) -> None:
     async with env.engine.begin() as conn:
-        await conn.execute(sa.update(schema.sources).values(learning_until_ms=T0 + 3 * DAY))
+        await conn.execute(
+            sa.update(schema.sources).values(
+                first_read_ms=None,
+                first_look_ms=None,
+                first_reached_ms=None,
+                first_checked_ms=None,
+            )
+        )
+
+
+async def test_a_first_read_lasts_two_passes_and_what_it_finds_is_baseline(env: Env) -> None:
+    await unread(env)
     app = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
-    async with env.engine.begin() as conn:
-        await conn.execute(sa.update(schema.sources).values(learning_until_ms=T0 + 10 * MIN))
+    [source] = await env.rows(schema.sources)
+    # Reached, and still being read for the first time.
+    assert (source.first_reached_ms, source.first_read_ms) == (T0, None)
+    env.fake.log(app, [err("cache cold")], at_ms=T0 + MIN)
+    await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 5 * MIN
     env.fake.log(app, [err("job 5 failed"), err("disk almost full")], at_ms=T0 + 15 * MIN)
     await env.run(T0 + 20 * MIN)
-    marked = {i.title: i.during_learning for i in await env.issues()}
-    assert marked == {"ERROR job <n> failed": True, "ERROR disk almost full": False}
+    marked = {i.title: i.baseline for i in await env.issues()}
+    assert marked == {
+        "ERROR job <n> failed": True,
+        "ERROR cache cold": True,
+        "ERROR disk almost full": False,
+    }
+
+
+async def test_a_first_read_waits_for_checks_that_can_be_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(DockerSource, "health", unreadable)
+        await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 10 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 10 * MIN
+
+
+async def test_a_first_read_needs_two_passes_that_read_the_checks(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As Home Assistant's checks are while it starts: an offline device found on the first pass
+    that reads them is confirmed on the next, so both are part of the first read."""
+    await unread(env)
+    env.fake.add("app")
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(DockerSource, "health", unreadable)
+        await env.run(T0)
+    await env.run(T0 + 5 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert (source.first_checked_ms, source.first_read_ms) == (T0 + 5 * MIN, None)
+    await env.run(T0 + 10 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 10 * MIN
+
+
+async def test_a_first_read_ends_an_hour_on_even_while_the_source_is_lost(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def lost(self: Any) -> list[Any]:
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(DockerSource, "list_streams", lost)
+    await env.run(T0 + 30 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 65 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 65 * MIN
+
+
+async def test_an_agent_s_hello_does_not_begin_the_first_read(env: Env) -> None:
+    await unread(env)
+    async with env.engine.begin() as conn:
+        await store.mark_reachable(conn, env.source_id, T0)
+    [source] = await env.rows(schema.sources)
+    assert (source.last_ok_ms, source.first_reached_ms, source.first_checked_ms) == (
+        T0,
+        None,
+        None,
+    )
+
+
+async def test_a_first_read_ends_an_hour_after_the_source_was_first_reached(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await unread(env)
+    env.fake.add("app")
+    await env.run(T0)
+
+    async def unreadable(self: Any) -> list[Any]:
+        raise ChecksUnreadable("The checks could not be read.")
+
+    monkeypatch.setattr(DockerSource, "health", unreadable)
+    await env.run(T0 + 30 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms is None
+    await env.run(T0 + 60 * MIN)
+    [source] = await env.rows(schema.sources)
+    assert source.first_read_ms == T0 + 60 * MIN
 
 
 async def test_steady_stream_gone_quiet_is_observed_silent(env: Env) -> None:
@@ -1598,7 +1711,8 @@ async def test_a_failure_in_one_source_leaves_the_next_one_read(
         name="other",
         config={},
         created_ms=T0 - 10 * DAY,
-        learning_until_ms=T0 - 7 * DAY,
+        first_read_ms=T0 - 7 * DAY,
+        first_look_ms=T0 - 7 * DAY,
     )
     env.sources[other_id] = DockerSource(client_for(other.docker))
     env.fake.add("app", lines=[err("job 4 failed")])
@@ -2168,16 +2282,17 @@ async def test_first_sightings_skip_a_brand_new_stream(env: Env) -> None:
     assert issue.stream_id == (await env.stream("app")).id
 
 
-async def test_first_sightings_skip_a_source_still_learning(env: Env) -> None:
+async def test_first_sightings_skip_a_source_whose_first_read_has_not_ended(env: Env) -> None:
     await env.setting("pipeline.triage_first_sightings", True)
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    # As when the source was lost part of the way through its first read.
     async with env.engine.begin() as conn:
         await conn.execute(
             sa.update(schema.sources)
             .where(schema.sources.c.id == env.source_id)
-            .values(learning_until_ms=T0 + DAY)
+            .values(first_read_ms=None)
         )
-    app = env.fake.add("app", lines=[info("request served")])
-    await env.run(T0)
     env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
     assert (await env.run(T0 + 5 * MIN)).new_issues == 0
 

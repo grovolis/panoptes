@@ -100,6 +100,8 @@ logger = logging.getLogger(__name__)
 _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
+# The longest a source's first read lasts after a pass first reached it.
+_FIRST_READ_LIMIT_MS = _HOUR_MS
 _STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
 _TITLE_CHARS = 300
 # What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
@@ -682,6 +684,7 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
         sentence = await _failure(run, source, exc, where)
         tally.errors.append(f"{source.name}: {sentence}")
         await _guarded(run, source, tally, where, _source_unreachable(run, source, sentence, tally))
+        await _end_first_read(run, source, tally, where, checked=False)
         return
     found: list[Observation] | None
     try:
@@ -690,6 +693,7 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
         tally.errors.append(f"{source.name}: {exc}")
         unreachable = _source_unreachable(run, source, str(exc), tally)
         await _guarded(run, source, tally, where, unreachable)
+        await _end_first_read(run, source, tally, where, checked=False)
         return
     except ChecksUnreadable as exc:
         tally.errors.append(f"{source.name}: {exc}")
@@ -718,8 +722,38 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
             # Every stream left would wait out its own time-out and fail the same way.
             unreachable = _source_unreachable(run, source, lost, tally)
             await _guarded(run, source, tally, where, unreachable)
+            await _end_first_read(run, source, tally, where, checked=False)
             return
     await _guarded(run, source, tally, where, _record_maintenance(run, source, src, running))
+    await _end_first_read(run, source, tally, where, checked=found is not None)
+
+
+async def _end_first_read(
+    run: _Run, source: StoredSource, tally: _Tally, where: str, *, checked: bool
+) -> None:
+    if _first_read_ends(run, source, checked=checked):
+        await _guarded(run, source, tally, where, _first_read(run, source))
+
+
+def _first_read_ends(run: _Run, source: StoredSource, *, checked: bool) -> bool:
+    """Whether this pass ends the source's first read. It lasts until the end of a pass that read
+    the source's checks after an earlier pass had read them, so that a finding confirmed only on
+    a second look, as an offline device is, and a stream that failed on the first pass, are part
+    of it; and at most until the end of the first pass an hour after the source was first
+    reached, reached or not, so that a source whose checks never read, or that was lost, is not
+    left unjudged, nor a problem that begins long after counted as already there."""
+    if source.first_read_ms is not None or source.first_reached_ms is None:
+        return False
+    if run.now_ms - source.first_reached_ms >= _FIRST_READ_LIMIT_MS:
+        return True
+    return checked and source.first_checked_ms is not None and run.now_ms > source.first_checked_ms
+
+
+async def _first_read(run: _Run, source: StoredSource) -> None:
+    """What the source's first read found had been there before Panoptes watched, and what the
+    next pass finds has not."""
+    async with run.engine.begin() as conn:
+        await store.mark_first_read(conn, source.id, run.now_ms)
 
 
 async def _record_maintenance(
@@ -774,6 +808,7 @@ async def _source_reachable(
     counted = _Tally()
     async with run.engine.begin() as conn:
         await store.mark_reachable(conn, source.id, run.now_ms)
+        await store.mark_reached(conn, source.id, run.now_ms, checked=found is not None)
         if found is None:
             for issue in await store.unresolved_issues(conn, source.id, None, "observation"):
                 if issue.key == _UNREACHABLE_KEY:
@@ -882,11 +917,9 @@ async def _known(
     """The fingerprints a first sighting is told from, or None when there are no first sightings
     to look for on this stream in this pass."""
     settings = run.settings
-    # A stream read for the first time, or a source still learning, would make every pattern a
-    # first sighting.
-    if not settings.triage_first_sightings or stored is None:
-        return None
-    if source.learning_until_ms > run.now_ms:
+    # A stream read for the first time, or any stream of a source on its first read, would make
+    # every pattern a first sighting.
+    if not settings.triage_first_sightings or stored is None or source.first_read_ms is None:
         return None
     known = await store.known_fingerprints(conn, stored.id)
     # Past the cap on patterns, a pattern the index never held cannot be told from one it had no
@@ -1500,7 +1533,8 @@ async def _observe_issue(
             title=group.title[:_TITLE_CHARS],
             level=group.level,
             hard_rule=hard_rule,
-            during_learning=source.learning_until_ms > run.now_ms,
+            # Found while the source's first read lasts: there before Panoptes watched.
+            baseline=source.first_read_ms is None,
         )
     else:
         issue_id = stored.id

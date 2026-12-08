@@ -55,7 +55,7 @@ function source(
     token_set: null,
     state: "healthy",
     error: null,
-    learning_until_ms: 0,
+    first_read_ms: new Date(2026, 9, 14, 10, 0).getTime(),
     host: {
       state: "paired",
       address: "192.0.2.11",
@@ -110,7 +110,7 @@ function view(
     events_per_hour: 2446,
     last_read_ms: NOW,
     open_issues: 0,
-    learning_until_ms: 0,
+    first_read_ms: new Date(2026, 9, 14, 10, 0).getTime(),
     created_ms: new Date(2026, 9, 14, 10, 0).getTime(),
     versions: { docker: "27.3", kernel: "6.12.8" },
     streams,
@@ -1145,7 +1145,7 @@ test("a host's pane shows its state, where it is, its reach, its trouble and its
     ["Lines an hour", "904"],
     ["Services", "2"],
     ["Watched since", "14 October"],
-    ["Learning", "Finished"],
+    ["First read", "14 October"],
   ]);
   expect(
     await within(shown).findByText("Nothing changed in what it runs."),
@@ -1161,13 +1161,13 @@ test("a host's pane shows its state, where it is, its reach, its trouble and its
   );
 });
 
-test("a host that is learning, or out of reach, says so with since or until when", async () => {
+test("a host out of reach says since when, and one not read yet that its first read is to come", async () => {
   await openAt("/hosts/1", {
     "GET /api/sources": {
       body: {
         sources: [
           source(1, "db-1", { state: "unreachable", error: "No route." }),
-          source(2, "web-1", { learning_until_ms: at(3, 23, 30) }),
+          source(2, "web-1", { first_read_ms: null }),
         ],
       },
     },
@@ -1192,13 +1192,10 @@ test("a host that is learning, or out of reach, says so with since or until when
   expect(within(pane()).getByText("No route.")).toHaveClass("hs-error", "down");
   expect(within(pane()).getByText("Out of reach now.")).toBeInTheDocument();
   fireEvent.click(within(row("web-1")).getByRole("link", { name: "web-1" }));
-  expect(
-    await within(pane()).findByText("Learning until 23:30"),
-  ).toBeInTheDocument();
   await vi.waitFor(() => {
     expect(
       [...pane().querySelectorAll(".hs-kv dd")].map((dd) => dd.textContent),
-    ).toContain("Until 23:30");
+    ).toContain("Still to come");
   });
 });
 

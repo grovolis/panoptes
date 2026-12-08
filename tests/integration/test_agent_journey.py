@@ -35,6 +35,7 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.store.secrets import get_secret
 from panoptes.store.views import source_label
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -209,8 +210,10 @@ async def journey(
     fake, source = docker
     j = Journey(settings, engine, clock, source, fake, served_agent)
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        j.local_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        j.local_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
     await j.start_hub()
     assert (await sign_in(j.browser, account)).status_code == 200
     yield j
@@ -325,10 +328,8 @@ async def test_watching_a_docker_host_through_an_agent(
     assert found == {"fingerprint": fingerprint(agent.cert_pem)}
     assert found["fingerprint"] != fingerprint(first_cert)
     repinned = await j.call("POST", f"{HOSTS}/{source_id}/pin", found)
-    assert (repinned["enabled"], repinned["learning_until_ms"]) == (
-        True,
-        paired["learning_until_ms"],
-    )
+    # Its first read is kept: the host is the one it was, at another certificate.
+    assert repinned["enabled"] is True and repinned["first_read_ms"] is not None
     back = await j.run()
     assert back.errors == ()
     after = await j.issues(source_id)

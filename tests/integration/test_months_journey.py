@@ -48,6 +48,7 @@ from panoptes.store import pipeline as store
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.triage import phase
 from panoptes.triage.dryrun import DryRunLog
+from seed import watched as already_watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -186,8 +187,10 @@ async def test_the_hub_runs_for_months(
     # 02:00, a webhook for notices only, and the outside monitor's address.
     assert (await sign_in(client, account)).status_code == 200
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, start_ms, start_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await already_watched(
+            conn, await store.ensure_local_source(conn, None, start_ms), start_ms
+        )
     await send("PATCH", "/api/settings/model", {"triage": {"preset": "anthropic"}})
     await send("PUT", "/api/settings/model/keys/anthropic", {"key": KEY_TEXT})
     zone = zone_at_two(start_ms)

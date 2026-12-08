@@ -62,8 +62,6 @@ def needs_filter(now_ms: int) -> list[Any]:
         # What a maintenance window explains is not news until it settles, and one message then
         # says what is still going; Today's maintenance line stands for it meanwhile.
         or_(c.maintenance_id.is_(None), c.maintenance_id.not_in(unsettled_windows(now_ms))),
-        # Log issues wait for the learning period; hard rules and observations do not.
-        not_(and_(c.kind == "log", sources.c.learning_until_ms > now_ms)),
         # The source's own row stands for it while the source is still out of reach.
         not_(
             and_(

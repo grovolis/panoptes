@@ -77,4 +77,6 @@ def test_any_edit_makes_custom(change: dict[str, object]) -> None:
 
 
 def test_settings_outside_the_presets_leave_the_preset_as_it_is() -> None:
-    assert volume_of(PipelineSettings(min_level=Level.ERROR, learning_days=5)) == "balanced"
+    assert (
+        volume_of(PipelineSettings(min_level=Level.ERROR, unhealthy_after_minutes=7)) == "balanced"
+    )

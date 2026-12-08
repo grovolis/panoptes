@@ -65,8 +65,9 @@ const STEPS = [
   "Recovery codes",
   "Docker host",
   "Home Assistant",
+  "Privacy",
   "Model provider",
-  "Volume and privacy",
+  "Volume",
   "Notifications",
 ];
 
@@ -741,31 +742,84 @@ function ModelProvider(props: { onContinue: () => void }) {
   );
 }
 
-function VolumeAndPrivacy(props: { onContinue: () => void }) {
+// What the first read costs, said before it is made: what it finds goes to
+// the model at once, within the month's cap when there is one.
+export function firstReadSpend(cap: string | null): string {
+  const within =
+    cap === null
+      ? "No monthly cap on spending is set; you can set one in Settings, Spending."
+      : "It is held to the monthly cap on spending of $" + cap + ".";
+  return (
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. " +
+    within
+  );
+}
+
+// Before the model step, since what a pass finds goes to the model as soon as
+// one is saved: Strict chosen after that could not recall what was sent.
+function Privacy(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
-  const { volume, privacy, preview } = v;
+  const { privacy } = v;
   const id = useId();
-  const volumeId = useId();
-  const privacyId = useId();
-  const saving = v.choosing.busy || v.protecting.busy;
 
   return (
     <section class="wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
-        title="Choose volume and privacy"
-        lead="How much is sent to the model, and what is hidden from it."
+        title="Choose privacy"
+        lead="What is hidden from the model, chosen before anything is sent to it."
       />
       <div class="wiz-body">
-        {(volume === null || privacy === null) && v.loadError === null && (
+        {privacy === null && v.loadError === null && (
           <p role="status" class="gate-wait">
             Loading the settings.
           </p>
         )}
-        {volume !== null && privacy !== null && (
+        {privacy !== null && (
           <>
-            <section class="wiz-group" aria-labelledby={volumeId}>
-              <h3 id={volumeId}>Volume</h3>
+            {v.cap !== undefined && (
+              <p class="gate-note">{firstReadSpend(v.cap)}</p>
+            )}
+            <PrivacyChoice value={privacy} onChoose={v.protect} />
+            <ErrorAlert message={v.protecting.error} />
+            <p role="status" aria-live="polite" class="gate-result">
+              {v.privacySaved}
+            </p>
+            <StrictDoesNotHide />
+          </>
+        )}
+        <ErrorAlert message={v.loadError} />
+      </div>
+      <footer>
+        <Button primary disabled={v.protecting.busy} onClick={props.onContinue}>
+          Continue
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
+function Volume(props: { onContinue: () => void }) {
+  const v = useVolumePrivacy();
+  const { volume, preview } = v;
+  const id = useId();
+
+  return (
+    <section class="wiz-step" aria-labelledby={id}>
+      <StepHead
+        id={id}
+        title="Choose volume"
+        lead="How much is sent to the model."
+      />
+      <div class="wiz-body">
+        {volume === null && v.loadError === null && (
+          <p role="status" class="gate-wait">
+            Loading the settings.
+          </p>
+        )}
+        {volume !== null && (
+          <>
+            <section class="wiz-group">
               {volume === "custom" && (
                 <p class="gate-warn">
                   You have custom values; choosing a preset replaces them.
@@ -787,21 +841,12 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
                 {v.chosen}
               </p>
             </section>
-            <section class="wiz-group" aria-labelledby={privacyId}>
-              <h3 id={privacyId}>Privacy</h3>
-              <PrivacyChoice value={privacy} onChoose={v.protect} />
-              <ErrorAlert message={v.protecting.error} />
-              <p role="status" aria-live="polite" class="gate-result">
-                {v.privacySaved}
-              </p>
-              <StrictDoesNotHide />
-            </section>
           </>
         )}
         <ErrorAlert message={v.loadError} />
       </div>
       <footer>
-        <Button primary disabled={saving} onClick={props.onContinue}>
+        <Button primary disabled={v.choosing.busy} onClick={props.onContinue}>
           Continue
         </Button>
       </footer>
@@ -843,7 +888,7 @@ function NotificationChannels(props: { onDone: () => void }) {
       <StepHead
         id={id}
         title="Add a notification channel"
-        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days."
+        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. The first message for each host is its first look: what was already wrong when Panoptes started watching it."
       />
       <div class="wiz-body">
         {channels.loading && (
@@ -904,6 +949,7 @@ type Step =
   | { kind: "secrets"; needs: Need[] | null; notice: string | null }
   | { kind: "docker" }
   | { kind: "home-assistant" }
+  | { kind: "privacy" }
   | { kind: "model" }
   | { kind: "volume" }
   | { kind: "notifications" };
@@ -917,9 +963,10 @@ const NOW: Record<Step["kind"], [string[], number]> = {
   secrets: [RESTORE_STEPS, 5],
   docker: [STEPS, 4],
   "home-assistant": [STEPS, 5],
-  model: [STEPS, 6],
-  volume: [STEPS, 7],
-  notifications: [STEPS, 8],
+  privacy: [STEPS, 6],
+  model: [STEPS, 7],
+  volume: [STEPS, 8],
+  notifications: [STEPS, 9],
 };
 
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
@@ -1022,6 +1069,15 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       body = (
         <HomeAssistant
           onContinue={() => {
+            setStep({ kind: "privacy" });
+          }}
+        />
+      );
+      break;
+    case "privacy":
+      body = (
+        <Privacy
+          onContinue={() => {
             setStep({ kind: "model" });
           }}
         />
@@ -1038,7 +1094,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       break;
     case "volume":
       body = (
-        <VolumeAndPrivacy
+        <Volume
           onContinue={() => {
             setStep({ kind: "notifications" });
           }}

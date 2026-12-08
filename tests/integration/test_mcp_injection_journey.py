@@ -39,6 +39,7 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.triage import assess, phase
 from panoptes.triage.dryrun import DryRunLog
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -209,8 +210,10 @@ async def test_a_log_cannot_steer_an_assistant_into_stopping_an_alert(
     # 1. A container that logs an instruction to the assistant, which the model calls an alert.
     mailer = fake.add(FakeContainer(id="0d" * 32, name="mailer"))
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
     sources = {source_id: source}
     # The hub's own sources, which its logs view and read_logs read live.
     mcp_app.state.sources[source_id] = source

@@ -45,7 +45,8 @@ class PendingIssue:
     id: int
     source_id: int
     source_name: str
-    source_learning_until_ms: int
+    # When the source's first read was, null while it has none.
+    source_first_read_ms: int | None
     # None for an observation about the source as a whole.
     stream_id: int | None
     stream_name: str | None
@@ -59,7 +60,7 @@ class PendingIssue:
     hard_rule: bool
     status: Status
     flapping: bool
-    during_learning: bool
+    baseline: bool
     first_seen_ms: int
     last_seen_ms: int
     count: int
@@ -92,7 +93,7 @@ def _pending_select(hour_ms: int) -> Any:
             i.id,
             i.source_id,
             sources.c.name.label("source_name"),
-            sources.c.learning_until_ms,
+            sources.c.first_read_ms,
             i.stream_id,
             streams.c.name.label("stream_name"),
             streams.c.image,
@@ -105,7 +106,7 @@ def _pending_select(hour_ms: int) -> Any:
             i.hard_rule,
             i.status,
             i.flapping,
-            i.during_learning,
+            i.baseline,
             i.first_seen_ms,
             i.last_seen_ms,
             i.count.label("occurrences"),
@@ -126,7 +127,7 @@ def _pending(row: Any) -> PendingIssue:
         id=row.id,
         source_id=row.source_id,
         source_name=row.source_name,
-        source_learning_until_ms=row.learning_until_ms,
+        source_first_read_ms=row.first_read_ms,
         stream_id=row.stream_id,
         stream_name=row.stream_name,
         image=row.image,
@@ -139,7 +140,7 @@ def _pending(row: Any) -> PendingIssue:
         hard_rule=row.hard_rule,
         status=Status(row.status),
         flapping=row.flapping,
-        during_learning=row.during_learning,
+        baseline=row.baseline,
         first_seen_ms=row.first_seen_ms,
         last_seen_ms=row.last_seen_ms,
         count=row.occurrences,
@@ -278,9 +279,9 @@ async def stream_names(conn: AsyncConnection) -> list[str]:
 async def topic_less_issues(
     conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
 ) -> list[PendingIssue]:
-    """Open issues a model assessed before topics were asked for, of sources no longer
-    learning, the most recently seen first, at most `limit`. One the owner pinned to ignore, on
-    its own or through its stream, or muted is never sent, as a pass sends neither."""
+    """Open issues a model assessed before topics were asked for, the most recently seen first,
+    at most `limit`. One the owner pinned to ignore, on its own or through its stream, or muted is
+    never sent, as a pass sends neither."""
     i = issues.c
     rows = await conn.execute(
         _pending_select(hour_ms)
@@ -288,7 +289,6 @@ async def topic_less_issues(
             i.status == str(Status.OPEN),
             i.topic.is_(None),
             func.json_extract(i.verdict, "$.by") == "model",
-            sources.c.learning_until_ms <= now_ms,
             func.coalesce(i.pin, streams.c.pin, "") != "ignore",
             or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
         )
@@ -302,9 +302,8 @@ async def retry_issues(
     conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
 ) -> list[PendingIssue]:
     """Open issues whose triage answer was unusable twice and that have not been sent again
-    since, of sources no longer learning, the most recently seen first, at most `limit`. The
-    model was paid but never judged them; the owner's ignore and mute are kept as a pass keeps
-    them."""
+    since, the most recently seen first, at most `limit`. The model was paid but never judged
+    them; the owner's ignore and mute are kept as a pass keeps them."""
     i = issues.c
     rows = await conn.execute(
         _pending_select(hour_ms)
@@ -312,7 +311,6 @@ async def retry_issues(
             i.status == str(Status.OPEN),
             func.json_extract(i.verdict, "$.by") == "fallback",
             func.coalesce(func.json_extract(i.verdict, "$.retried"), 0) == 0,
-            sources.c.learning_until_ms <= now_ms,
             func.coalesce(i.pin, streams.c.pin, "") != "ignore",
             or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
         )

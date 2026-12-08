@@ -99,7 +99,7 @@ One image runs in two modes. The hub is the whole product: scheduler, pipeline, 
 
 Panoptes only connects to your sources, your model provider, your notification channels and, if you add one, an outside monitor. There is no telemetry and no update check. A fresh install sends nothing to a model until you choose a provider and give it a key.
 
-Once a provider is set up, each pass sends one request for each stream that has something worth judging. A request carries the stream's name, source and image, any notes you wrote about your setup, and for each problem its title, level, counts, times and a few redacted sample lines. Problems below the level your volume preset sends, problems you have ignored and anything from a source that is still learning are not sent, though Thorough also sends the first sighting of anything a stream has never logged before. [docs/privacy.md](docs/privacy.md) lists exactly what goes in a request.
+Once a provider is set up, each pass sends one request for each stream that has something worth judging. A request carries the stream's name, source and image, any notes you wrote about your setup, and for each problem its title, level, counts, times and a few redacted sample lines. Problems below the level your volume preset sends, and problems you have ignored are not sent, though Thorough also sends the first sighting of anything a stream has never logged before. [docs/privacy.md](docs/privacy.md) lists exactly what goes in a request.
 
 The request goes to your provider's address and nowhere else. With a local model (Ollama, LM Studio, llama.cpp or vLLM) it never leaves your network, and with a cloud provider it goes over HTTPS under that provider's terms. [docs/providers.md](docs/providers.md) lists the 18 presets.
 
@@ -130,7 +130,7 @@ Look in the log for the line starting `Panoptes is not set up yet`, which holds 
   <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
 </picture>
 
-For the first three days each host is learning. Panoptes records what it finds but only alerts on crashes and failed health checks while it works out what is normal for you. The Tuning page's Learning tab shows what it has taken as normal, so you can ignore noisy patterns before learning ends.
+Panoptes judges what it finds from the first pass. The first time it reads a host, it reads the last day of its logs, and what it finds there was already going on, so it never alerts on it: it sends you one message instead, the first look, which says what was already wrong, the serious first, and what can wait. Anything that begins after that is judged and alerted on as it happens, and crashes, restart loops and hosts out of reach alert from the start. Every night Panoptes proposes changes on the Tuning page, from what it saw and what you did with its verdicts, and none of them is applied until you accept it.
 
 Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 

@@ -13,7 +13,7 @@ from typing import Any
 
 from panoptes.digest.content import DigestInput, DigestItem, DigestWindow
 from panoptes.digest.prompt import FIELD_LIMIT, FIXED, SCHEMA
-from panoptes.model.base import Effort, ModelRequest
+from panoptes.model.base import THINKING_TOKENS, Effort, ModelRequest
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.request import (
@@ -96,7 +96,7 @@ def build_digest_request(
             "stream": None if item.stream is None else text(item.stream),
             "count": item.count,
             "flapping": item.flapping,
-            "known_since_learning": item.known_since_learning,
+            "already_there": item.already_there,
         }
         # An observation is not counted by the hour; its 0 would reach the summary as a fact.
         if item.kind == "observation":
@@ -178,7 +178,7 @@ def build_digest_request(
             fixed=FIXED,
             data=_json(data),
             schema=SCHEMA,
-            max_tokens=max_tokens,
+            max_tokens=max_tokens + THINKING_TOKENS,
             timeout_s=timeout_s,
             effort=effort,
         ),

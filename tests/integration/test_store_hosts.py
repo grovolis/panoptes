@@ -13,7 +13,6 @@ CERT_A = "-----BEGIN CERTIFICATE-----\nfirst\n-----END CERTIFICATE-----\n"
 CERT_B = "-----BEGIN CERTIFICATE-----\nsecond\n-----END CERTIFICATE-----\n"
 ADDRESS = "192.0.2.20"
 NOW = 1_800_000_000_000
-LEARNING = NOW + 7 * 24 * 60 * 60 * 1000
 
 
 async def _pending(engine: AsyncEngine, name: str = "media-box") -> tuple[int, str]:
@@ -53,45 +52,47 @@ async def test_each_pending_host_gets_a_token_of_its_own(engine: AsyncEngine) ->
     assert first != second
 
 
-async def test_pinning_turns_the_host_on_and_starts_its_learning(engine: AsyncEngine) -> None:
+async def test_pinning_turns_the_host_on_for_its_first_read(engine: AsyncEngine) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
-        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)
         assert await store.agent_hosts(conn) == [host]
     assert host == store.HostConfig(
         source_id, "media-box", ADDRESS, 7267, CERT_A, enabled=True, paired=True
     )
-    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+    assert (await _row(engine, source_id)).first_read_ms is None
 
 
-async def test_pinning_again_keeps_learning_streams_and_issues(engine: AsyncEngine) -> None:
+async def test_pinning_again_keeps_the_first_read_streams_and_issues(engine: AsyncEngine) -> None:
     source_id, token = await _pending(engine)
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW)
     seed = Seed(engine, NOW)
     await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
+    await seed.update(schema.sources, source_id, first_read_ms=NOW + 5, first_look_ms=NOW + 6)
     async with engine.begin() as conn:
-        assert await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10, NOW + 99)
+        assert await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)
         assert await get_secret(conn, BOX, store.agent_token_name(source_id)) == token
         assert len((await conn.execute(sa.select(schema.streams))).all()) == 1
         assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
     assert host is not None and (host.address, host.cert) == ("192.0.2.21", CERT_B)
-    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+    row = await _row(engine, source_id)
+    assert (row.first_read_ms, row.first_look_ms) == (NOW + 5, NOW + 6)
 
 
 async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW)
     seed = Seed(engine, NOW)
     await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
     async with engine.begin() as conn:
         await store.set_source_enabled(conn, source_id, False, NOW)
-        await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 10, NOW + 99)
+        await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 10)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)
         assert await store.agent_hosts(conn) == []
@@ -100,7 +101,7 @@ async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -
     assert host == store.HostConfig(
         source_id, "media-box", ADDRESS, 7267, CERT_B, enabled=False, paired=True
     )
-    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+    assert (await _row(engine, source_id)).first_read_ms is None
 
 
 async def test_removing_a_host_takes_its_token(engine: AsyncEngine) -> None:
@@ -114,9 +115,9 @@ async def test_removing_a_host_takes_its_token(engine: AsyncEngine) -> None:
 
 async def test_only_a_host_is_read_as_one(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        local_id = await store.ensure_local_source(conn, None, NOW, NOW)
-        assert not await store.pin_host(conn, local_id, ADDRESS, CERT_A, NOW, LEARNING)
-        assert not await store.pin_host(conn, 999, ADDRESS, CERT_A, NOW, LEARNING)
+        local_id = await store.ensure_local_source(conn, None, NOW)
+        assert not await store.pin_host(conn, local_id, ADDRESS, CERT_A, NOW)
+        assert not await store.pin_host(conn, 999, ADDRESS, CERT_A, NOW)
         assert await store.host_config(conn, local_id) is None
         assert await store.host_config(conn, 999) is None
     assert (await _row(engine, local_id)).config == {}
@@ -125,7 +126,7 @@ async def test_only_a_host_is_read_as_one(engine: AsyncEngine) -> None:
 async def test_a_malformed_row_reads_without_raising(engine: AsyncEngine) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW)
     for config in ({"address": 7, "port": "x", "cert": ["no"]}, ["not", "an", "object"]):
         async with engine.begin() as conn:
             await conn.execute(
@@ -213,8 +214,8 @@ async def test_the_network_is_set_and_cleared_and_a_pin_keeps_it(engine: AsyncEn
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
         await store.set_source_network(conn, source_id, "Office")
-        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
-        assert await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 2, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 2)
     assert (await _row(engine, source_id)).network == "Office"
     async with engine.begin() as conn:
         await store.set_source_network(conn, source_id, None)
@@ -232,16 +233,15 @@ async def _restored(engine: AsyncEngine, restore_enabled: bool) -> int:
             config={"port": 7267},
             restore_enabled=restore_enabled,
             now_ms=NOW,
-            learning_until_ms=LEARNING,
         )
 
 
 async def test_first_pin_keeps_restored_off_host_off(engine: AsyncEngine) -> None:
     source_id = await _restored(engine, False)
     async with engine.begin() as conn:
-        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1)
     row = await _row(engine, source_id)
-    assert (row.enabled, row.restore_enabled, row.learning_until_ms) == (False, None, LEARNING)
+    assert (row.enabled, row.restore_enabled, row.first_read_ms) == (False, None, None)
     async with engine.connect() as conn:
         assert await store.agent_hosts(conn) == []
 
@@ -249,6 +249,6 @@ async def test_first_pin_keeps_restored_off_host_off(engine: AsyncEngine) -> Non
 async def test_first_pin_turns_restored_on_host_on(engine: AsyncEngine) -> None:
     source_id = await _restored(engine, True)
     async with engine.begin() as conn:
-        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1)
     row = await _row(engine, source_id)
     assert (row.enabled, row.restore_enabled) == (True, None)

@@ -2,7 +2,6 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId } from "preact/hooks";
 
 import { clock, count, every, midnight, plural } from "../format";
-import { learningGroups } from "./learning";
 import { useMedia } from "../media";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
@@ -134,9 +133,8 @@ function recoveryNotice(left: number): string {
   return `You have ${plural(left, "recovery code")} left.`;
 }
 
-// What the owner should know beside the verdict: that hosts are still
-// learning, that the page is out of date, that the heartbeat fails, and that
-// the recovery codes are running low.
+// What the owner should know beside the verdict: that the page is out of
+// date, that the heartbeat fails, and that the recovery codes are running low.
 function Notes(props: {
   loaded: Loaded | null;
   error: string | null;
@@ -145,29 +143,14 @@ function Notes(props: {
 }) {
   const { loaded, now } = props;
   const left = props.recoveryCodesLeft;
-  const learning =
-    loaded === null ? [] : learningGroups(loaded.body.verdict.learning, now);
   const stale = loaded === null ? null : staleText(loaded, props.error, now);
   const heartbeat = loaded?.body.heartbeat;
   const failing =
     heartbeat !== undefined && heartbeat.configured && heartbeat.ok === false;
   const low = left !== null && left <= 3;
-  if (learning.length === 0 && stale === null && !failing && !low) return null;
+  if (stale === null && !failing && !low) return null;
   return (
     <div class="notes">
-      {learning.length > 0 && (
-        <p class="note">
-          <State kind="quiet">Learning</State>
-          <span>
-            {`Learning until ${learning
-              .map((group) => `${group.until} (${group.names.join(", ")})`)
-              .join(
-                " and ",
-              )}. Problems their logs show are recorded on the Issues page, but kept off this page and not sent to the model or alerted on until then. Health checks and crashes still show here. `}
-            <Link href="/tuning/learning">What learning does</Link>
-          </span>
-        </p>
-      )}
       {stale !== null && (
         <p class="note">
           <State kind="needs">Out of date</State>

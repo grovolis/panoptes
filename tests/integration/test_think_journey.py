@@ -35,6 +35,7 @@ from panoptes.store.model import get_model_settings, key_name, set_model_setting
 from panoptes.store.secrets import put_secret
 from panoptes.triage import phase
 from panoptes.triage.request import BuiltRequest, StreamRef
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -117,8 +118,10 @@ class Host:
 async def host(engine: AsyncEngine, clock: Clock, docker: tuple[FakeDocker, DockerSource]) -> Host:
     fake, source = docker
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
     return Host(engine, clock, fake, source, source_id)
 
 
@@ -372,7 +375,7 @@ async def test_the_hub_logs_each_request_a_dry_run_would_send(
     monkeypatch.setattr(DockerSource, "connect", connect)
     now_ms = time.time_ns() // 1_000_000
     async with engine.begin() as conn:
-        await store.ensure_local_source(conn, None, now_ms, now_ms)
+        await store.ensure_local_source(conn, None, now_ms)
         await put_secret(conn, BOX, key_name("anthropic"), KEY, now_ms)
         await set_model_settings(
             conn, {"triage": {"preset": "anthropic"}, "dry_run": True}, box=BOX
@@ -406,7 +409,7 @@ async def run_once_world(
     fake = FakeDocker()
     now_ms = time.time_ns() // 1_000_000
     async with engine.begin() as conn:
-        source_id = await store.ensure_local_source(conn, None, now_ms, now_ms)
+        source_id = await store.ensure_local_source(conn, None, now_ms)
         await put_secret(conn, box, key_name("anthropic"), KEY, now_ms)
         await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
 

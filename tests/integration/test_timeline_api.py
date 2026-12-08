@@ -57,7 +57,7 @@ async def test_what_needs_the_owner_is_still_going_or_was_alerted_is_drawn(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     now = seed.now_ms
-    host = await seed.source(learning_until_ms=now - DAY)
+    host = await seed.source(first_read_ms=now - DAY, first_look_ms=now - DAY)
     app = await seed.stream(host, "app")
     need = await seed.issue(host, app, "disk", status="untriaged")
     live = await seed.issue(host, app, "timeouts", status="open", severity="digest")
@@ -168,7 +168,7 @@ async def test_a_busy_hub_keeps_what_needs_the_owner_and_the_newest(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     now = seed.now_ms
-    host = await seed.source(learning_until_ms=now - DAY)
+    host = await seed.source(first_read_ms=now - DAY, first_look_ms=now - DAY)
     app = await seed.stream(host, "app")
     # The oldest needs the owner; then 200 still going, each newer than the last.
     need = await seed.issue(

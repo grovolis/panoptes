@@ -42,6 +42,10 @@ MAX_STORIES = 5
 JOB = "story"
 
 UNREADABLE = "The model's words for a story could not be read, so it keeps Panoptes's own."
+CUT_SHORT = (
+    "The model's words for a story were cut short at its limit on output, so it keeps "
+    "Panoptes's own."
+)
 CAPPED = "The monthly spending cap was reached, so stories keep Panoptes's own words for now."
 BUSY = "The record of spending was busy, so stories keep Panoptes's own words for now."
 TAKEN_OVER = "Another run took over, so this run kept no words for its stories."
@@ -277,13 +281,15 @@ async def _ask(
         reveal = str if one.placeholders is None else one.placeholders.reveal_in_words
         try:
             words = parse_story(reply.text, one.built.labels, reveal=reveal)
-        except InvalidVerdicts:
+        except InvalidVerdicts as exc:
+            # The parser's sentence is Panoptes's own and quotes nothing of the answer.
+            logger.debug("A story's words were not used: %s", exc)
             words = None
     outcome = reply.stop if reply.stop != "done" else ("ok" if words is not None else "invalid")
     await _settle(engine, budget, gate, call_id, outcome, reply.usage, body, reserved, count)
     if words is None:
         await _tried(engine, one.story_id)
-        count.errors.append(UNREADABLE)
+        count.errors.append(CUT_SHORT if reply.stop == "truncated" else UNREADABLE)
         return
     async with engine.begin() as conn:
         await store.keep_words(

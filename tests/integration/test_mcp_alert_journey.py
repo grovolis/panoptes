@@ -37,6 +37,7 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.triage import assess, phase
 from panoptes.triage.dryrun import DryRunLog
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -253,8 +254,10 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
         app.lines.append(((clock.now_ms - 1_000) * 1_000_000, False, FAILING.encode()))
 
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end test runs it.
-        source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        source_id = await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
     scheduler = Scheduler(
         engine,
         {source_id: source},

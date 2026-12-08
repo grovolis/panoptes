@@ -66,7 +66,6 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "sources": 1,
         "last_run_ms": 0,
         "next_run_ms": 0,
-        "learning": [],
         "things": 1,
     }
     assert body["needs"] == [
@@ -103,7 +102,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "events_per_hour",
         "last_read_ms",
         "open_issues",
-        "learning_until_ms",
+        "first_read_ms",
         "created_ms",
         "versions",
         "streams",

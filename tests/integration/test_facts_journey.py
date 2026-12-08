@@ -28,6 +28,7 @@ from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.triage import phase
+from seed import watched
 
 MIN = 60_000
 H = 60 * MIN
@@ -61,8 +62,10 @@ def provider(fake_anthropic: FakeAnthropic, monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.fixture
 async def source_id(engine: AsyncEngine, clock: Clock) -> int:
     async with engine.begin() as conn:
-        # Learning skipped, as the end-to-end tests run it.
-        return await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
+        # Watched for a while already, as the end-to-end test runs it.
+        return await watched(
+            conn, await store.ensure_local_source(conn, None, clock.now_ms), clock.now_ms
+        )
 
 
 @pytest.fixture

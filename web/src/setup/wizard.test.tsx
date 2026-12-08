@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { firstReadSpend } from "./wizard";
 import css from "../style.css?raw";
 import {
   authState,
@@ -198,8 +199,39 @@ async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
   press("Continue");
   await screen.findByRole("heading", { name: "Add Home Assistant" });
   press("Skip for now");
+  await screen.findByRole("heading", { name: "Choose privacy" });
+  await screen.findByRole("radio", { name: "Strict" });
+  press("Continue");
   await screen.findByRole("heading", { name: "Choose a model provider" });
   await screen.findByLabelText("Provider");
+  return fetched;
+}
+
+async function reachPrivacy(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
+    "GET /api/settings/volume": { body: { preset: "balanced" } },
+    "GET /api/settings/pipeline": { body: pipeline },
+    "GET /api/settings/volume/preview": { body: preview },
+    ...extra,
+  });
+  render(<App />);
+  await chooseScratch();
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  press("Continue");
+  await screen.findByRole("heading", { name: "Add Home Assistant" });
+  press("Skip for now");
+  await screen.findByRole("heading", { name: "Choose privacy" });
+  await screen.findByRole("radio", { name: "Strict" });
   return fetched;
 }
 
@@ -504,7 +536,7 @@ test("the owner chooses whether to watch the Docker host, then goes on", async (
   await screen.findByRole("heading", { name: "Add Home Assistant" });
   press("Skip for now");
   expect(
-    await screen.findByRole("heading", { name: "Choose a model provider" }),
+    await screen.findByRole("heading", { name: "Choose privacy" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
 });
@@ -568,16 +600,17 @@ test("lists every step, Home Assistant among them, and nothing as later", async 
     "Recovery codes (done)",
     "4Docker host",
     "5Home Assistant",
-    "6Model provider",
-    "7Volume and privacy",
-    "8Notifications",
+    "6Privacy",
+    "7Model provider",
+    "8Volume",
+    "9Notifications",
   ]);
   expect(within(steps).getAllByRole("listitem")[3]).toHaveAttribute(
     "aria-current",
     "step",
   );
   expect(screen.queryByText("In a later version")).toBeNull();
-  expect(screen.getByText("Step 4 of 8: Docker host")).toBeInTheDocument();
+  expect(screen.getByText("Step 4 of 9: Docker host")).toBeInTheDocument();
 });
 
 test("text from the API is rendered as text", async () => {
@@ -670,7 +703,7 @@ function homeAssistant(overrides: Record<string, unknown> = {}) {
     token_set: true,
     state: "not_read",
     error: null,
-    learning_until_ms: 0,
+    first_read_ms: 0,
     ...overrides,
   };
 }
@@ -705,7 +738,7 @@ test("the Home Assistant step tests, adds and goes on", async () => {
     "POST /api/setup/home-assistant": { status: 201, body: homeAssistant() },
   });
   await screen.findByLabelText("Address");
-  expect(screen.getByText("Step 5 of 8: Home Assistant")).toBeInTheDocument();
+  expect(screen.getByText("Step 5 of 9: Home Assistant")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Skip for now" })).toBeVisible();
   fill("Address", HA_URL);
   const token = screen.getByLabelText("Access token");
@@ -730,7 +763,7 @@ test("the Home Assistant step tests, adds and goes on", async () => {
   expect(document.body.innerHTML).not.toContain(HA_TOKEN);
   press("Continue");
   expect(
-    await screen.findByRole("heading", { name: "Choose a model provider" }),
+    await screen.findByRole("heading", { name: "Choose privacy" }),
   ).toBeInTheDocument();
 });
 
@@ -746,7 +779,7 @@ test("the Home Assistant step is skipped through its route, and goes on", async 
   const fetched = await reachHomeAssistant();
   press("Skip for now");
   expect(
-    await screen.findByRole("heading", { name: "Choose a model provider" }),
+    await screen.findByRole("heading", { name: "Choose privacy" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/home-assistant/skip")).toHaveLength(1);
   expect(fetched.to("POST /api/setup/home-assistant")).toHaveLength(0);
@@ -801,7 +834,7 @@ test("a Home Assistant already added shows as added and goes on", async () => {
   expect(screen.queryByLabelText("Access token")).toBeNull();
   press("Continue");
   expect(
-    await screen.findByRole("heading", { name: "Choose a model provider" }),
+    await screen.findByRole("heading", { name: "Choose privacy" }),
   ).toBeInTheDocument();
 });
 
@@ -822,7 +855,7 @@ test("goes from Docker to the model step", async () => {
   expect(screen.queryByLabelText("Capability")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Input")).not.toBeInTheDocument();
   const steps = screen.getByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem")[5]).toHaveAttribute(
+  expect(within(steps).getAllByRole("listitem")[6]).toHaveAttribute(
     "aria-current",
     "step",
   );
@@ -853,7 +886,7 @@ test("sets one provider for both jobs and a key", async () => {
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
   expect(
-    await screen.findByRole("heading", { name: "Choose volume and privacy" }),
+    await screen.findByRole("heading", { name: "Choose volume" }),
   ).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "anthropic" },
@@ -874,7 +907,7 @@ test("a required key typed and not saved lets Continue save it and go on", async
   fill("Key", KEY);
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   const order = fetched.calls
     .map((c) => `${c.method} ${c.path}`)
     .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
@@ -948,7 +981,7 @@ test("none and continue runs both jobs without a model", async () => {
   expect(screen.getByLabelText("Provider")).toHaveValue("ollama");
   chooseProvider("");
   press("Continue");
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: null },
     digest: { preset: null },
@@ -984,7 +1017,7 @@ test("a provider without a key needs none to go on", async () => {
   fill("Model", "local-model");
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "ollama", model: "local-model" },
     digest: { preset: "ollama", model: "local-model" },
@@ -1010,7 +1043,7 @@ test("needs an address for custom", async () => {
   fill("Model", "custom-model");
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: {
       preset: "custom",
@@ -1061,7 +1094,7 @@ test("the digest keeps the preset's own model when it has one", async () => {
   chooseProvider("router");
   fill("Model", "router-model");
   press("Continue");
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "router", model: "router-model" },
     digest: { preset: "router" },
@@ -1084,7 +1117,7 @@ test("continue saves an optional key typed but not saved", async () => {
   fill("Model", "custom-model");
   fill("Key", KEY);
   press("Continue");
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   const order = fetched.calls
     .map((c) => `${c.method} ${c.path}`)
     .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
@@ -1133,13 +1166,13 @@ test("skips without a model", async () => {
   chooseProvider("anthropic");
   press("Skip, run without a model");
   expect(
-    await screen.findByRole("heading", { name: "Choose volume and privacy" }),
+    await screen.findByRole("heading", { name: "Choose volume" }),
   ).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(0);
 });
 
-test("chooses volume and privacy and goes on to notifications", async () => {
+test("chooses privacy before the model, then volume, and goes on to notifications", async () => {
   const fetched = stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": [
@@ -1171,13 +1204,34 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   press("Continue");
   await screen.findByRole("heading", { name: "Add Home Assistant" });
   press("Skip for now");
-  await screen.findByRole("heading", { name: "Choose a model provider" });
-  press("Skip, run without a model");
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  // Privacy comes before the model step, so that Strict is set before
+  // anything can be sent.
+  await screen.findByRole("heading", { name: "Choose privacy" });
   expect(
     screen.getByText(
-      "How much is sent to the model, and what is hidden from it.",
+      "What is hidden from the model, chosen before anything is sent to it.",
     ),
+  ).toBeInTheDocument();
+  // Before the first read is made, what it costs: no cap is set here.
+  expect(
+    await screen.findByText(/^When Panoptes first reads your hosts/),
+  ).toHaveTextContent(
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. No monthly cap on spending is set; you can set one in Settings, Spending.",
+  );
+  const strict = await screen.findByRole("radio", { name: "Strict" });
+  fireEvent.click(strict);
+  expect(await screen.findByText("Strict is set.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    privacy: "strict",
+  });
+  expect(strict).toBeChecked();
+  expect(screen.getByText("Strict does not hide:")).toBeInTheDocument();
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose a model provider" });
+  press("Skip, run without a model");
+  await screen.findByRole("heading", { name: "Choose volume" });
+  expect(
+    screen.getByText("How much is sent to the model."),
   ).toBeInTheDocument();
   const balanced = await screen.findByRole("radio", {
     name: "Balanced (default)",
@@ -1201,21 +1255,13 @@ test("chooses volume and privacy and goes on to notifications", async () => {
     preset: "frugal",
   });
   expect(frugal).toBeChecked();
-  const strict = screen.getByRole("radio", { name: "Strict" });
-  fireEvent.click(strict);
-  expect(await screen.findByText("Strict is set.")).toBeInTheDocument();
-  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    privacy: "strict",
-  });
-  expect(strict).toBeChecked();
-  expect(screen.getByText("Strict does not hide:")).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
   press("Continue");
   await screen.findByRole("heading", { name: "Add a notification channel" });
   expect(
     screen.getByText(/Panoptes sends alerts, the daily digest/),
   ).toHaveTextContent(
-    "Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
+    "The first message for each host is its first look: what was already wrong when Panoptes started watching it.",
   );
   press("Finish setup");
   expect(
@@ -1224,15 +1270,15 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
 
-test("shows step 6 of 8 on a phone", async () => {
+test("shows step 7 of 9 on a phone", async () => {
   await reachModel();
-  expect(screen.getByText("Step 6 of 8: Model provider")).toBeInTheDocument();
+  expect(screen.getByText("Step 7 of 9: Model provider")).toBeInTheDocument();
 });
 
 async function reachVolume(extra: Parameters<typeof stubApi>[0] = {}) {
   const fetched = await reachModel(extra);
   press("Skip, run without a model");
-  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("heading", { name: "Choose volume" });
   await screen.findByRole("radio", { name: "Frugal" });
   return fetched;
 }
@@ -1255,7 +1301,7 @@ test("continue waits for a volume save in flight", async () => {
 });
 
 test("continue waits for a privacy save in flight", async () => {
-  const fetched = await reachVolume({
+  await reachPrivacy({
     "PATCH /api/settings/model": { hang: true },
   });
   const next = screen.getByRole("button", { name: "Continue" });
@@ -1265,9 +1311,8 @@ test("continue waits for a privacy save in flight", async () => {
   });
   fireEvent.click(next);
   expect(
-    screen.queryByRole("heading", { name: "Add a notification channel" }),
+    screen.queryByRole("heading", { name: "Choose a model provider" }),
   ).not.toBeInTheDocument();
-  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(0);
 });
 
 test("custom values are named and no preset is checked", async () => {
@@ -1323,12 +1368,12 @@ test("the notifications step says what it sends and takes all three kinds by def
   await reachNotifications();
   expect(
     screen.getByText(
-      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so Today stays mostly empty for its first days.",
+      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. The first message for each host is its first look: what was already wrong when Panoptes started watching it.",
     ),
   ).toBeInTheDocument();
-  expect(screen.getByText("Step 8 of 8: Notifications")).toBeInTheDocument();
+  expect(screen.getByText("Step 9 of 9: Notifications")).toBeInTheDocument();
   const steps = screen.getByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem")[7]).toHaveAttribute(
+  expect(within(steps).getAllByRole("listitem")[8]).toHaveAttribute(
     "aria-current",
     "step",
   );
@@ -1542,7 +1587,7 @@ test("a step done has a tick, the step now its number, and the phone's line says
   const bars = document.querySelector(".wiz-progress");
   expect(bars).toHaveAttribute("aria-hidden", "true");
   expect(bars?.querySelectorAll(".on")).toHaveLength(4);
-  expect(bars?.children).toHaveLength(8);
+  expect(bars?.children).toHaveLength(9);
 });
 
 test("every step is a ruled section in the narrow column, not a card", async () => {
@@ -1569,11 +1614,14 @@ test("every step is a ruled section in the narrow column, not a card", async () 
   await screen.findByRole("button", { name: "Skip for now" });
   expectRuledStep("Add Home Assistant");
   press("Skip for now");
+  await screen.findByRole("radio", { name: "Strict" });
+  expectRuledStep("Choose privacy");
+  press("Continue");
   await screen.findByLabelText("Provider");
   expectRuledStep("Choose a model provider");
   press("Skip, run without a model");
   await screen.findByRole("radio", { name: "Frugal" });
-  expectRuledStep("Choose volume and privacy");
+  expectRuledStep("Choose volume");
   press("Continue");
   await screen.findByRole("form", { name: "Add a channel" });
   expectRuledStep("Add a notification channel");
@@ -1603,7 +1651,7 @@ test("the account step opens like sign-in: the brand head, one panel and no side
   expect(deletedClassesIn()).toEqual([]);
   expect(
     within(card as HTMLElement).getByText(
-      "Step 1 of 8. This is the only account, and the hub's settings are reached through it.",
+      "Step 1 of 9. This is the only account, and the hub's settings are reached through it.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).toHaveClass(
@@ -1692,4 +1740,10 @@ test("a Docker host that answers is fine, in green", async () => {
   render(<App />);
   await chooseScratch();
   expect(await screen.findByText("Reachable")).toHaveClass("state", "s-ok");
+});
+
+test("the first read's cost names the monthly cap when there is one", () => {
+  expect(firstReadSpend("25.00")).toBe(
+    "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. It is held to the monthly cap on spending of $25.00.",
+  );
 });

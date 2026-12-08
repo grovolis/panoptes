@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from panoptes.model.base import ModelRequest
+from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.request import cut_bytes, hidden_with_names, iso_utc, redact_for_model
 from panoptes.triage.response import InvalidVerdicts, strict_json, tidy, too_deep
@@ -203,7 +203,7 @@ def build_story_request(
             fixed=FIXED,
             data=json.dumps(data, ensure_ascii=False, allow_nan=False),
             schema=SCHEMA,
-            max_tokens=MAX_TOKENS,
+            max_tokens=MAX_TOKENS + THINKING_TOKENS,
             timeout_s=timeout_s,
             effort="low",
         ),

@@ -179,7 +179,7 @@ export function VolumeChoice(props: {
       {preview !== null && (
         <p class="set-note">
           An estimate from what the last 24 hours recorded. Estimates leave out
-          the one-off triage of what learning found.
+          the one-off triage of what a host&apos;s first read found.
         </p>
       )}
       {empty && (
@@ -448,6 +448,8 @@ export function useVolumePrivacy() {
   const [volume, setVolume] = useState<Volume | null>(null);
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [privacy, setPrivacy] = useState<Privacy | null>(null);
+  // The month's cap on spending, null for none, undefined until read.
+  const [cap, setCap] = useState<string | null | undefined>(undefined);
   const [preview, setPreview] = useState<PreviewBody | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -471,6 +473,7 @@ export function useVolumePrivacy() {
         setVolume(v.preset);
         setPipeline(p);
         setPrivacy(m.privacy);
+        setCap(m.monthly_cap_usd);
       },
       (failed: unknown) => {
         setLoadError(messageOf(failed));
@@ -533,6 +536,7 @@ export function useVolumePrivacy() {
     volume,
     pipeline,
     privacy,
+    cap,
     preview,
     previewError,
     loadError,

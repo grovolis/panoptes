@@ -21,7 +21,6 @@ from panoptes.store.secrets import get_secret
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import DryRunSink
 
-_DAY_MS = 24 * 60 * 60 * 1000
 # Docker's own name for itself is shown to users; it is cut, since it comes from the daemon.
 MAX_NAME_CHARS = 200
 TOKEN_UNREADABLE = "The stored Home Assistant token cannot be read; enter it again."  # noqa: S105
@@ -94,9 +93,7 @@ async def open_sources(
         settings = await get_pipeline_settings(conn)
         local_id: int | None = None
         if docker_host is not None and create_local:
-            local_id = await store.ensure_local_source(
-                conn, None, now_ms, now_ms + settings.learning_days * _DAY_MS
-            )
+            local_id = await store.ensure_local_source(conn, None, now_ms)
         elif docker_host is not None:
             local = await store.get_local_source(conn)
             local_id = None if local is None else local.id

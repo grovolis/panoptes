@@ -124,7 +124,7 @@ Severity = Literal["alert", "digest", "ignore"]
 IssueStatus = Literal["new", "untriaged", "open", "worse", "returned", "resolved"]
 IssueKind = Literal["log", "observation"]
 HostState = Literal["healthy", "attention", "unreachable", "not_read", "off"]
-HubState = Literal["empty", "reading", "attention", "learning", "quiet"]
+HubState = Literal["empty", "reading", "attention", "quiet"]
 NeedReason = Literal[
     "unreachable",
     "unread",
