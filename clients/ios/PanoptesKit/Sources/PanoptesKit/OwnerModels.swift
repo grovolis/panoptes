@@ -193,7 +193,7 @@ public struct QuietLine: Decodable, Sendable, Identifiable {
     public let scope: QuietScope
     public let hostId: Int
     public let streamId: Int?
-    /// Bits from Monday (1) to Sunday (64).
+    /// Monday is bit 0, Sunday bit 6; the day the hours start on.
     public let weekdays: Int
     public let startMinute: Int
     public let minutes: Int

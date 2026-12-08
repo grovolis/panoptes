@@ -23,6 +23,7 @@ struct RootView: View {
             TabView {
                 Tab("Today", systemImage: "eye") { NavigationStack { TodayView(hub: hub) } }
                 Tab("Issues", systemImage: "list.bullet") { NavigationStack { IssuesView(hub: hub) } }
+                Tab("Tuning", systemImage: "slider.horizontal.3") { NavigationStack { TuningView(hub: hub) } }
                 Tab("Settings", systemImage: "gearshape") { NavigationStack { SettingsView(hub: hub) } }
             }
         }
