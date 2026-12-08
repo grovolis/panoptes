@@ -963,6 +963,36 @@ test("ticked rows are resolved together, every pattern of each, and can be put b
   ]);
 });
 
+test("ticked resolved rows are offered only a reopen, by its button or its key", async () => {
+  const fetched = open("/issues?tab=resolved", {
+    "POST /api/issues/11/reopen": { body: { ...DONE, status: "open" } },
+  });
+  await listed("Done");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Done" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  expect(within(bar).queryByRole("button", { name: /^Resolve/ })).toBeNull();
+  expect(within(bar).queryByRole("button", { name: /^Mute/ })).toBeNull();
+  expect(within(bar).queryByRole("button", { name: /ignore rule/ })).toBeNull();
+  expect(screen.getByText("reopen")).toBeInTheDocument();
+  fireEvent.click(within(bar).getByRole("button", { name: /^Reopen/ }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Reopened.");
+  });
+  expect(posts(fetched)).toEqual(["POST /api/issues/11/reopen"]);
+});
+
+test("E reopens the ticked rows of the resolved tab", async () => {
+  const fetched = open("/issues?tab=resolved", {
+    "POST /api/issues/11/reopen": { body: { ...DONE, status: "open" } },
+  });
+  await listed("Done");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Done" }));
+  key("e");
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/11/reopen"]);
+  });
+});
+
 test("the head's box ticks every row, and every row that matches can be selected and acted on", async () => {
   const fetched = open("/issues?tab=ongoing", {
     "GET /api/issues/problems": problemsOf({ ...BY_TAB, ongoing: MANY }),

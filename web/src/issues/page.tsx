@@ -263,18 +263,28 @@ function Choice(props: {
 
 // The keys the page answers to, and the way to turn them off; off, only the
 // way to turn them on again.
-function Keys(props: { on: boolean; onToggle: () => void }) {
-  const keys: [string[], string][] = [
-    [["J", "K"], "move"],
-    [["Enter"], "open"],
-    [["X"], "select"],
-    [["E"], "resolve"],
-    [["M"], "mute"],
-    [["A"], "take the suggestion"],
-    [["I"], "ignore"],
-    [["Z"], "undo"],
-    [["/"], "search"],
-  ];
+// On the resolved tab E reopens, and a resolved issue takes nothing else.
+function Keys(props: { on: boolean; resolved: boolean; onToggle: () => void }) {
+  const keys: [string[], string][] = props.resolved
+    ? [
+        [["J", "K"], "move"],
+        [["Enter"], "open"],
+        [["X"], "select"],
+        [["E"], "reopen"],
+        [["Z"], "undo"],
+        [["/"], "search"],
+      ]
+    : [
+        [["J", "K"], "move"],
+        [["Enter"], "open"],
+        [["X"], "select"],
+        [["E"], "resolve"],
+        [["M"], "mute"],
+        [["A"], "take the suggestion"],
+        [["I"], "ignore"],
+        [["Z"], "undo"],
+        [["/"], "search"],
+      ];
   return (
     <p class="iss-keys">
       {props.on &&
@@ -880,7 +890,14 @@ export function IssuesPage(props: {
     const rows = target.issue === null ? target.problems : Promise.resolve([]);
     const one = target.issue;
     if (name === "e" || name === "m") {
-      const action: ListAction = name === "e" ? { kind: "resolve" } : MUTE_DAY;
+      const reopen =
+        one === null ? tab === "resolved" : one.status === "resolved";
+      const action: ListAction =
+        name === "m"
+          ? MUTE_DAY
+          : reopen
+            ? { kind: "reopen" }
+            : { kind: "resolve" };
       if (one !== null) void act([one], action);
       else void withIssues(rows, (found) => act(found, action));
     } else if (name === "i") {
@@ -1116,34 +1133,49 @@ export function IssuesPage(props: {
             </Act>
           )}
           <span class="iss-grow" />
-          <Act
-            small
-            primary
-            busy={busy}
-            onClick={() => {
-              bulk({ kind: "resolve" });
-            }}
-          >
-            Resolve<Key shown={keys}>E</Key>
-          </Act>
-          <Act
-            small
-            busy={busy}
-            onClick={() => {
-              bulk(MUTE_DAY);
-            }}
-          >
-            Mute for a day<Key shown={keys}>M</Key>
-          </Act>
-          <Act
-            small
-            busy={busy}
-            onClick={() => {
-              askIgnore(chosenProblems());
-            }}
-          >
-            Add an ignore rule<Key shown={keys}>I</Key>
-          </Act>
+          {tab === "resolved" ? (
+            <Act
+              small
+              primary
+              busy={busy}
+              onClick={() => {
+                bulk({ kind: "reopen" });
+              }}
+            >
+              Reopen<Key shown={keys}>E</Key>
+            </Act>
+          ) : (
+            <>
+              <Act
+                small
+                primary
+                busy={busy}
+                onClick={() => {
+                  bulk({ kind: "resolve" });
+                }}
+              >
+                Resolve<Key shown={keys}>E</Key>
+              </Act>
+              <Act
+                small
+                busy={busy}
+                onClick={() => {
+                  bulk(MUTE_DAY);
+                }}
+              >
+                Mute for a day<Key shown={keys}>M</Key>
+              </Act>
+              <Act
+                small
+                busy={busy}
+                onClick={() => {
+                  askIgnore(chosenProblems());
+                }}
+              >
+                Add an ignore rule<Key shown={keys}>I</Key>
+              </Act>
+            </>
+          )}
           <Act
             small
             quiet
@@ -1361,7 +1393,13 @@ export function IssuesPage(props: {
             <Link href={reviewHref(filters)}>Review them one at a time</Link>
           </p>
         )}
-        {fine && <Keys on={keysOn} onToggle={toggleKeys} />}
+        {fine && (
+          <Keys
+            on={keysOn}
+            resolved={tab === "resolved"}
+            onToggle={toggleKeys}
+          />
+        )}
       </footer>
     </div>
   );
