@@ -380,9 +380,12 @@ async def test_create_notification_records_its_issues(engine: AsyncEngine) -> No
 async def test_recent_deliveries(
     engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
 ) -> None:
-    fake_webhook.answer(500)
     channel_id = await channel(engine, box, fake_webhook.url())
+    # A pass sends its deliveries together, so the refusal reaches only the alert when the
+    # alert is sent in a pass of its own; it is not due again a millisecond later.
+    fake_webhook.answer(500)
     await notify(engine, [channel_id])
+    await due(engine, box, T)
     await notify(engine, [channel_id], kind="digest", now_ms=T + 1)
     await due(engine, box, T + 1)
     async with engine.connect() as conn:
