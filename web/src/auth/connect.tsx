@@ -60,12 +60,6 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
       (found) => {
         setAsked(found);
         setPrivacy(found.privacy);
-        // Only the owner's own app is ever offered Owner, so what it asks for starts ticked.
-        if (found.scopes.includes("owner")) {
-          setLogs(found.scopes.includes("logs"));
-          setAct(found.scopes.includes("act"));
-          setOwner(true);
-        }
       },
       (refused: unknown) => {
         setAsked(
@@ -146,6 +140,15 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
           A program calling itself <strong>{asked.client.name}</strong> asks to
           reach this hub. It chose that name itself, so check the details below.
         </p>
+        {asked.scopes.includes("owner") && (
+          // A scheme like the app's callback is not exclusive: a program on
+          // this device could register it and ask under the app's client ID.
+          <p class="gate-warn" role="note">
+            Tick Owner only if you started this sign-in from the Panoptes app on
+            your phone, just now. Another program could call itself the Panoptes
+            app.
+          </p>
+        )}
         {asked.client.kind === "registered" && (
           // Any program that reached the hub while registration was on could
           // be behind this, whatever name it chose.

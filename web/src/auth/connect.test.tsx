@@ -113,20 +113,21 @@ function askedByTheApp() {
   });
 }
 
-test("the owner's own app is offered Owner, ticked with the rest, and no privacy level", async () => {
+test("the owner's own app is offered Owner, unticked, with a warning, and no privacy level once ticked", async () => {
   await openPage({ "GET /api/oauth/consent": askedByTheApp() });
   await screen.findByText(/asks to reach this hub/);
+  expect(screen.getByRole("note")).toHaveTextContent(
+    "Tick Owner only if you started this sign-in from the Panoptes app on your phone, just now. Another program could call itself the Panoptes app.",
+  );
   const owner = screen.getByRole("checkbox", { name: /Owner/ });
-  expect(owner).toBeChecked();
+  expect(owner).not.toBeChecked();
   expect(owner).toHaveAccessibleDescription(
     "What you do in the web app: settle, mute and ignore issues, and decide what Tuning holds. Not settings, sources, notification channels or sign-in. The hub gives this only to the Panoptes app.",
   );
-  expect(screen.getByRole("checkbox", { name: /Logs/ })).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: /Act/ })).toBeChecked();
+  expect(screen.getByLabelText("Privacy")).toBeInTheDocument();
+  fireEvent.click(owner);
   // Strict keeps names from assistants; the owner's own app shows what the web app shows.
   expect(screen.queryByLabelText("Privacy")).toBeNull();
-  fireEvent.click(owner);
-  expect(screen.getByLabelText("Privacy")).toBeInTheDocument();
 });
 
 test("Allow sends Owner with what else was ticked", async () => {
@@ -136,6 +137,9 @@ test("Allow sends Owner with what else was ticked", async () => {
     "POST /api/oauth/consent": { body: { redirect: BACK } },
   });
   await screen.findByText(/asks to reach this hub/);
+  for (const name of [/Logs/, /Act/, /Owner/]) {
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  }
   fill("Password", "a synthetic passphrase for tests");
   press("Allow");
   await vi.waitFor(() => {
