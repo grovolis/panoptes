@@ -22,9 +22,7 @@ struct DigestView: View {
                 }
                 Section("Its issues") {
                     ForEach(digest.items) { item in
-                        NavigationLink {
-                            IssueView(hub: hub, id: item.issueId)
-                        } label: {
+                        NavigationLink(value: Route.issue(item.issueId)) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: item.untrusted.title)
                                 HStack(spacing: 6) {

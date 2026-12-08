@@ -19,7 +19,7 @@ struct TodayView: View {
                     Section("Needs you") {
                         ForEach(overview.top) { need in
                             if let id = need.issueId {
-                                NavigationLink(value: id) { NeedRow(need: need) }
+                                NavigationLink(value: Route.issue(id)) { NeedRow(need: need) }
                             } else {
                                 NeedRow(need: need)
                             }
@@ -27,13 +27,11 @@ struct TodayView: View {
                     }
                 }
                 Section {
-                    NavigationLink("The latest digest") { DigestView(hub: hub) }
+                    NavigationLink("The latest digest", value: Route.digest)
                 }
                 Section("Hosts") {
                     ForEach(overview.hosts) { host in
-                        NavigationLink {
-                            HostView(hub: hub, host: host)
-                        } label: {
+                        NavigationLink(value: Route.host(host.id)) {
                             HStack {
                                 Circle().fill(host.state.colour).frame(width: 8, height: 8)
                                 Text(verbatim: host.untrusted.name)
@@ -45,7 +43,6 @@ struct TodayView: View {
                     }
                 }
             }
-            .navigationDestination(for: Int.self) { IssueView(hub: hub, id: $0) }
         }
         .navigationTitle("Today")
     }

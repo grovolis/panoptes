@@ -17,9 +17,7 @@ struct StoryView: View {
                 }
                 Section("Its issues") {
                     ForEach(story.members) { member in
-                        NavigationLink {
-                            IssueView(hub: hub, id: member.issueId)
-                        } label: {
+                        NavigationLink(value: Route.issue(member.issueId)) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: member.untrusted.title)
                                 Text(verbatim: [member.untrusted.host, member.untrusted.stream].compactMap(\.self).joined(separator: " / "))

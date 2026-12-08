@@ -9,7 +9,6 @@ struct IssuesView: View {
             IssuePages(hub: hub, host: nil, first: first)
         }
         .navigationTitle("Issues")
-        .navigationDestination(for: Int.self) { IssueView(hub: hub, id: $0) }
     }
 }
 
@@ -25,7 +24,7 @@ struct IssuePages: View {
     var body: some View {
         List {
             ForEach(first.issues + more) { issue in
-                NavigationLink(value: issue.id) { IssueRow(issue: issue) }
+                NavigationLink(value: Route.issue(issue.id)) { IssueRow(issue: issue) }
             }
             if let cursor = started ? cursor : first.cursor {
                 ProgressView()

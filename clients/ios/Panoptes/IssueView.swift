@@ -79,10 +79,10 @@ private struct IssueDetailView: View {
             if issue.storyId != nil || issue.streamId != nil {
                 Section {
                     if let story = issue.storyId {
-                        NavigationLink("The story it is part of") { StoryView(hub: hub, id: story) }
+                        NavigationLink("The story it is part of", value: Route.story(story))
                     }
                     if let stream = issue.streamId {
-                        NavigationLink("The stream's recent lines") { LogsView(hub: hub, stream: stream) }
+                        NavigationLink("The stream's recent lines", value: Route.lines(stream: stream))
                     }
                 }
             }
