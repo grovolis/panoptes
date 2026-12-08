@@ -33,7 +33,7 @@ The hub reads `GET /info` from each Docker host every pass, for the Docker and k
 3. Back in Panoptes, choose the host on the Hosts page, then **Continue pairing**, and give the address the hub reaches the host at: a host name, an IPv4 address such as `192.0.2.20`, or an IPv6 address in brackets such as `[2001:db8::20]`, with no scheme, port or path.
 4. The hub reads the agent's certificate and shows its fingerprint, without sending the token. Compare it with the one in the agent's log (see [The fingerprint](#the-fingerprint)) and choose **It matches, add** only if the two are the same.
 
-The hub then sends the token for the first time, over a connection that trusts that certificate alone, and asks the agent which protocol it speaks. Once it answers, the host is turned on and starts its own learning period, like any new source.
+The hub then sends the token for the first time, over a connection that trusts that certificate alone, and asks the agent which protocol it speaks. Once it answers, the host is turned on, and the next pass gives it its first read: what that read finds is told in the host's first look rather than alerted on, as for any new source.
 
 ## The snippet, line by line
 
