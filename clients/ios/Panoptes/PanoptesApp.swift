@@ -23,13 +23,20 @@ struct RootView: View {
         case .signedOut, .signingIn:
             SignInView()
         case .signedIn(let hub):
-            signedIn(hub)
-                .overlay {
-                    // Covered whenever it is not in front, so that the app switcher shows nothing.
-                    if locking && (!unlocked || phase != .active) {
-                        LockedView { Task { await unlock() } }
-                    }
+            Group {
+                if locking && !unlocked {
+                    // Locked: the screens are not built at all, so nothing reads the hub and
+                    // nothing behind the lock can be reached by touch or by VoiceOver.
+                    LockedView { Task { await unlock() } }
+                } else {
+                    signedIn(hub)
+                        .overlay {
+                            // Unlocked but not in front: covered, so that the app switcher's
+                            // snapshot shows nothing the hub said.
+                            if locking && phase != .active { LockedView {} }
+                        }
                 }
+            }
                 .task { if locking && !unlocked { await unlock() } }
                 .onChange(of: phase) { _, now in
                     if now == .background { unlocked = false }

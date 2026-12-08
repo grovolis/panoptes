@@ -29,5 +29,6 @@ struct LockedView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+        .accessibilityAddTraits(.isModal)
     }
 }
