@@ -1,0 +1,80 @@
+{
+  "id": 4,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "panoptes",
+        "version": "0.1.0"
+      }
+    },
+    "content": [
+      {
+        "text": "Issue 1: open, alert, seen 44 times, 2 events. Part of story 2.",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete",
+    "structuredContent": {
+      "action": "fix",
+      "count": 44,
+      "events": [
+        {
+          "at_ms": 1796337600000,
+          "type": "alert_sent"
+        },
+        {
+          "at_ms": 1796325000000,
+          "type": "created"
+        }
+      ],
+      "first_seen_ms": 1796325000000,
+      "host_id": 1,
+      "id": 1,
+      "issue_kind": "log",
+      "kind": "issue",
+      "last_day": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        10,
+        13,
+        13,
+        8
+      ],
+      "last_seen_ms": 1796337484000,
+      "level": 30,
+      "severity": "alert",
+      "status": "open",
+      "story_id": 2,
+      "stream_id": 1,
+      "untrusted": {
+        "action_reason": "It will not stop by itself while the backup is still writing.",
+        "cause": "At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
+        "host": "db-1",
+        "stream": "postgres",
+        "summary": "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when tonight's backup began writing a second copy.",
+        "title": "WARNING: disk usage on /var/lib/postgresql at <n>",
+        "topic": "Disk nearly full"
+      }
+    }
+  }
+}
