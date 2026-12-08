@@ -13,6 +13,7 @@ from panoptes.digest.request import (
     build_digest_request,
     parse_summary,
 )
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store.maintenance import EventRef
 from panoptes.triage.privacy import Placeholders
@@ -79,7 +80,7 @@ def test_the_request_carries_the_settings_and_the_items() -> None:
     request = built.request
     assert (request.model, request.max_tokens, request.effort) == (
         "claude-sonnet-5-5",
-        2_048,
+        2_048 + THINKING_TOKENS,
         "medium",
     )
     assert request.fixed == FIXED and request.schema == SCHEMA

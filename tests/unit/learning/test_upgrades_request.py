@@ -16,6 +16,7 @@ from panoptes.learning.upgrades_request import (
     build_upgrade_request,
     parse_changes,
 )
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store.facts import OWNER, SUGGESTION, Fact
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
@@ -132,7 +133,7 @@ def test_the_data_holds_the_stream_its_facts_and_its_patterns() -> None:
         6: "The web container restarts at 04:00.",
     }
     assert built.most == 3
-    assert built.request.max_tokens == 1024
+    assert built.request.max_tokens == 1024 + THINKING_TOKENS
     assert built.request.timeout_s == 60.0
     assert built.request.fixed == FIXED
     assert built.request.schema == SCHEMA

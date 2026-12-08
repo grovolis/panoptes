@@ -1044,7 +1044,9 @@ def _read(reply: ModelReply, built: BuiltRequest) -> dict[int, GroupVerdict] | N
         return None
     try:
         return parse_verdicts(reply.text, built.ids)
-    except InvalidVerdicts:
+    except InvalidVerdicts as exc:
+        # The parser's sentence is Panoptes's own and quotes nothing of the answer.
+        logger.debug("A triage answer was not used: %s", exc)
         return None
 
 

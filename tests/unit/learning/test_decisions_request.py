@@ -19,6 +19,7 @@ from panoptes.learning.decisions_request import (
     model_problem,
     parse_facts,
 )
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.request import TOPIC_BYTES
@@ -116,7 +117,7 @@ def test_the_data_holds_the_reasons_newest_first_with_their_issues() -> None:
     assert dict(built.streams) == {"s1": 11, "s2": 12, "": None}
     assert built.event_ids == (3, 2, 1)
     assert built.newest_ms == MS + 3_000
-    assert built.request.max_tokens == 1024
+    assert built.request.max_tokens == 1024 + THINKING_TOKENS
     assert built.request.timeout_s == 60.0
     assert built.request.fixed == FIXED
     assert built.request.schema == SCHEMA

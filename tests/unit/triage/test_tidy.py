@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from corpus.secrets import KEY_BODY
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.request import REQUEST_BYTES, TOPIC_BYTES
@@ -142,6 +143,8 @@ def test_the_request_carries_fixed_and_schema() -> None:
     assert request.schema == SCHEMA
     assert request.model == "model-a"
     assert request.timeout_s == 30.0
+    # The answer's allowance for two new topics, and room for the model's thinking on top.
+    assert request.max_tokens == 200 + 40 * 2 + THINKING_TOKENS
 
 
 def test_a_topic_given_twice_in_any_case_is_sent_once() -> None:

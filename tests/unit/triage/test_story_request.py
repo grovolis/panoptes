@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from panoptes.model.base import THINKING_TOKENS
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.response import InvalidVerdicts
@@ -70,7 +71,7 @@ def data_of(facts: StoryFacts = FACTS, **options: object) -> dict[str, object]:
 
 def test_the_request_carries_the_rules_facts_and_each_member_by_label() -> None:
     built = build_story_request(FACTS, model="m", timeout_s=30.0, redactor=REDACTOR)
-    assert built.request.max_tokens == 400
+    assert built.request.max_tokens == 400 + THINKING_TOKENS
     assert built.request.effort == "low"
     assert built.labels == ("m1", "m2", "m3")
     data = json.loads(built.request.data)

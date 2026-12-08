@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from panoptes.model.base import ModelRequest
+from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.redaction.text import IGNORABLE
 from panoptes.store.facts import MAX_TEXT
@@ -230,7 +230,7 @@ def build_decisions_request(
             fixed=FIXED,
             data=json.dumps(data, ensure_ascii=False, allow_nan=False),
             schema=SCHEMA,
-            max_tokens=MAX_TOKENS,
+            max_tokens=MAX_TOKENS + THINKING_TOKENS,
             timeout_s=timeout_s,
         ),
         {label: stream_id for stream_id, label in labels.items()} | {WHOLE: None},

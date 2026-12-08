@@ -13,7 +13,7 @@ from typing import Any
 
 from panoptes.digest.content import DigestInput, DigestItem, DigestWindow
 from panoptes.digest.prompt import FIELD_LIMIT, FIXED, SCHEMA
-from panoptes.model.base import Effort, ModelRequest
+from panoptes.model.base import THINKING_TOKENS, Effort, ModelRequest
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.request import (
@@ -178,7 +178,7 @@ def build_digest_request(
             fixed=FIXED,
             data=_json(data),
             schema=SCHEMA,
-            max_tokens=max_tokens,
+            max_tokens=max_tokens + THINKING_TOKENS,
             timeout_s=timeout_s,
             effort=effort,
         ),
