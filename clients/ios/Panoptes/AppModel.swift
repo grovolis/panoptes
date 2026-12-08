@@ -16,6 +16,8 @@ final class AppModel {
     private(set) var phase: Phase = .signedOut
     /// The sentence to show on the sign-in screen, when the last attempt failed.
     var problem: String?
+    /// The issue a tapped notification asked to open, until the screens have opened it.
+    var opening: Int?
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     private let transport = URLSessionTransport()

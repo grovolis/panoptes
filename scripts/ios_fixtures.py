@@ -16,9 +16,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from mcp_costs import token_for
 from panoptes.auth.grants import Scope
+from panoptes.notify.push import _b64, seal
 from panoptes.oauth.clients import IOS_CLIENT
 from panoptes.store.grants import create_oauth_grant
 from scene_hub import NOW_MS, ROOT, hub
@@ -112,6 +115,39 @@ async def answers() -> dict[str, str]:
             await app.state.engine.dispose()
 
 
+# Fixed, so that the vector is the same from run to run; made up for it alone.
+_PHONE_SCALAR = 0x5EED_0F_A_7E57_0001
+_EPHEMERAL_SCALAR = 0x5EED_0F_A_7E57_0002
+_NONCE = bytes(range(12))
+
+
+def push_vector() -> str:
+    """A notification sealed as the hub seals one, with fixed keys and nonce, which the app's
+    tests open with the phone's private key: the two sides agree byte for byte."""
+    phone = ec.derive_private_key(_PHONE_SCALAR, ec.SECP256R1())
+    raw = phone.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    words: dict[str, object] = {
+        "v": 1,
+        "title": "Disk nearly full on db-1",
+        "body": "Tonight's backup is filling the disk.",
+        "issue": 1,
+        "at": NOW_MS,
+    }
+    blob = seal(
+        raw,
+        words,
+        ephemeral=ec.derive_private_key(_EPHEMERAL_SCALAR, ec.SECP256R1()),
+        nonce=_NONCE,
+    )
+    vector = {
+        "phone_private": _b64(phone.private_numbers().private_value.to_bytes(32, "big")),
+        "phone_public": _b64(raw),
+        "blob": blob,
+        "words": words,
+    }
+    return json.dumps(vector, indent=2, sort_keys=True) + "\n"
+
+
 def stale(found: dict[str, str]) -> list[str]:
     return [
         name
@@ -125,7 +161,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="compare without writing")
     check = parser.parse_args(argv).check
-    found = asyncio.run(answers())
+    found = asyncio.run(answers()) | {"push_vector": push_vector()}
     if check:
         out_of_date = stale(found)
         if out_of_date:
