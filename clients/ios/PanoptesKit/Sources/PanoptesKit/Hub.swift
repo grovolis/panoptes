@@ -35,17 +35,21 @@ public actor Hub {
     private var credentials: Credentials
     private let transport: any HTTPTransport
     private let appVersion: String
-    private let saved: @Sendable (Credentials) async -> Void
+    private let saved: @Sendable (Credentials) -> Void
     private var renewal: Task<Credentials, any Error>?
+    /// Set by `signOut`: nothing is sent or saved after it, so that a renewal still in flight
+    /// cannot put the grant back on the device.
+    private(set) var isClosed = false
     private var nextID = 0
 
     /// `saved` is told of each renewal, so that the credentials kept on the device are always the
-    /// ones the hub will take next.
+    /// ones the hub will take next. It is synchronous so that it runs on the actor, never
+    /// interleaved with `signOut`.
     public init(
         credentials: Credentials,
         transport: any HTTPTransport = URLSessionTransport(),
         appVersion: String,
-        saved: @escaping @Sendable (Credentials) async -> Void
+        saved: @escaping @Sendable (Credentials) -> Void
     ) {
         self.credentials = credentials
         self.transport = transport
@@ -82,9 +86,13 @@ public actor Hub {
         try await call("get", ["kind": .string("issue"), "id": .int(id)])
     }
 
-    /// Ends the grant at the hub. The app forgets the credentials whether or not the hub answered.
+    /// Ends the grant at the hub, and this `Hub` with it. The app forgets the credentials whether or
+    /// not the hub answered.
     public func signOut() async -> Bool {
-        await credentials.revoke(via: transport)
+        isClosed = true
+        // A renewal in flight rotates the refresh token, so it is the new one that must be ended.
+        if let running = renewal, let renewed = try? await running.value { credentials = renewed }
+        return await credentials.revoke(via: transport)
     }
 
     func call<R: Decodable & Sendable>(_ tool: String, _ arguments: [String: Argument]) async throws(HubError) -> R {
@@ -148,6 +156,7 @@ public actor Hub {
     }
 
     private func post(_ method: String, _ params: [String: Param], name: String?) async throws(HubError) -> Data {
+        if isClosed { throw .signedOut }
         nextID += 1
         var params = params
         params["_meta"] = .meta([
@@ -173,6 +182,7 @@ public actor Hub {
         // Renewed first when due, and once more if the hub still says the token is not valid.
         for attempt in 0..<2 {
             let token = try await accessToken(renewing: attempt > 0)
+            if isClosed { throw .signedOut }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let data: Data, response: HTTPURLResponse
             do {
@@ -192,6 +202,7 @@ public actor Hub {
     }
 
     private func accessToken(renewing force: Bool) async throws(HubError) -> String {
+        if isClosed { throw .signedOut }
         if !force && !credentials.due() { return credentials.accessToken }
         let task: Task<Credentials, any Error>
         if let running = renewal {
@@ -204,9 +215,15 @@ public actor Hub {
         defer { renewal = nil }
         do {
             let renewed = try await task.value
+            // Whichever of this call and `signOut` resumes first, a closed hub keeps the renewed
+            // tokens only for `signOut` to end, and never saves them.
+            if isClosed {
+                credentials = renewed
+                throw HubError.signedOut
+            }
             if renewed != credentials {
                 credentials = renewed
-                await saved(renewed)
+                saved(renewed)
             }
             return renewed.accessToken
         } catch let error as HubError {

@@ -4,13 +4,15 @@ import Testing
 @testable import PanoptesKit
 
 /// Saved credentials, as the app's keychain would hold them.
-private actor Kept {
-    var saved: [Credentials] = []
-    func save(_ credentials: Credentials) { saved.append(credentials) }
+private final class Kept: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [Credentials] = []
+    var saved: [Credentials] { lock.withLock { kept } }
+    func save(_ credentials: Credentials) { lock.withLock { kept.append(credentials) } }
 }
 
 private func hub(_ fake: FakeHub, credentials held: Credentials = credentials(), kept: Kept = Kept()) -> Hub {
-    Hub(credentials: held, transport: fake, appVersion: "0.1.0") { await kept.save($0) }
+    Hub(credentials: held, transport: fake, appVersion: "0.1.0") { kept.save($0) }
 }
 
 /// The hub's answers by method and tool, as the made-up hub gave them (`scripts/ios_fixtures.py`).
@@ -128,7 +130,7 @@ struct HubTests {
         _ = try await hub(fake, credentials: credentials(expiresIn: 10), kept: kept).overview()
         #expect(fake.requests.map(\.url!.path) == ["/oauth/token", "/mcp"])
         #expect(fake.requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer access-2")
-        #expect(await kept.saved.map(\.refreshToken) == ["refresh-2"])
+        #expect(kept.saved.map(\.refreshToken) == ["refresh-2"])
     }
 
     @Test func aTokenTheHubNoLongerTakesIsRenewedOnceAndTheCallRetried() async throws {
@@ -166,5 +168,40 @@ struct HubTests {
 
     @Test func anAnswerTheAppCannotReadSaysSo() async {
         await #expect(throws: HubError.unreadable) { try await hub(FakeHub { _ in (200, json(["x": 1])) }).overview() }
+    }
+
+    @Test func aRenewalThatEndsAfterSignOutIsNeitherSavedNorLeftInForce() async throws {
+        let kept = Kept()
+        let gate = DispatchSemaphore(value: 0)
+        let fake = FakeHub { request in
+            switch request.url!.path {
+            case "/oauth/token":
+                gate.wait()
+                return (200, issuedBody("access-2", "refresh-2"))
+            case "/oauth/revoke": return (200, Data())
+            default: return scene(request)
+            }
+        }
+        let shared = hub(fake, credentials: credentials(expiresIn: 10), kept: kept)
+        let call = Task { try await shared.overview() }
+        while !fake.requests.contains(where: { $0.url!.path == "/oauth/token" }) { await Task.yield() }
+        let signOut = Task { await shared.signOut() }
+        while await !shared.isClosed { await Task.yield() }
+        gate.signal()
+        #expect(await signOut.value)
+        await #expect(throws: HubError.signedOut) { try await call.value }
+        #expect(kept.saved.isEmpty)
+        // The tokens the renewal brought are the ones ended, since the hub rotated the old ones.
+        let revoke = try #require(fake.requests.last { $0.url!.path == "/oauth/revoke" })
+        #expect(form(revoke)["token"] == "refresh-2")
+        #expect(!fake.requests.contains { $0.url!.path == "/mcp" })
+    }
+
+    @Test func aHubSignedOutOfMakesNoFurtherCalls() async {
+        let fake = FakeHub { request in request.url!.path == "/oauth/revoke" ? (200, Data()) : scene(request) }
+        let shared = hub(fake)
+        _ = await shared.signOut()
+        await #expect(throws: HubError.signedOut) { try await shared.overview() }
+        #expect(fake.requests.map(\.url!.path) == ["/oauth/revoke"])
     }
 }
