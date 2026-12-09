@@ -512,7 +512,7 @@ def test_every_settings_page_a_fix_names_is_one_of_the_web_apps() -> None:
     # With string literals split over lines joined again.
     source = re.sub(r'"\n\s*"', "", Path(doctor.__file__).read_text())
     named = [source[at.end() :] for at in re.finditer("in Settings, ", source)]
-    assert len(named) == 7
+    assert len(named) == 8
     for rest in named:
         assert any(rest.startswith(title) for title in titles), rest[:40]
 

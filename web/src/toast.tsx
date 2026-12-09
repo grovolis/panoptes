@@ -9,10 +9,15 @@ export const UNDO_SHOWN_MS = 10_000;
 // to say once it is kept.
 type Reason = (text: string) => Promise<string>;
 
+// A button of its own that the message offers, such as Reload, which holds the
+// toast until it is used.
+export type ToastAction = { label: string; run: () => void };
+
 type Toast = {
   message: string;
   undo?: () => void;
   reason?: Reason;
+  action?: ToastAction;
   announce: boolean;
 };
 
@@ -43,16 +48,23 @@ function set(toast: Toast | null, stay = false) {
 function show(
   message: string,
   undo?: () => void,
-  options: { announce?: boolean; reason?: Reason } = {},
+  options: { announce?: boolean; reason?: Reason; action?: ToastAction } = {},
 ) {
   const announce = options.announce ?? true;
-  set({
-    message,
-    announce,
-    ...(undo === undefined ? {} : { undo }),
-    ...(options.reason === undefined ? {} : { reason: options.reason }),
-  });
+  set(
+    {
+      message,
+      announce,
+      ...(undo === undefined ? {} : { undo }),
+      ...(options.reason === undefined ? {} : { reason: options.reason }),
+      ...(options.action === undefined ? {} : { action: options.action }),
+    },
+    options.action !== undefined,
+  );
 }
+
+// For what raises a message from outside any screen, such as a new version.
+export const raiseToast = show;
 
 // The toast holds still while a reason is typed into it.
 function ReasonForm(props: { reason: Reason }) {
@@ -147,6 +159,18 @@ export function Toaster(): JSX.Element {
               }}
             >
               Add a reason
+            </button>
+          )}
+          {toast.action !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                const action = toast.action;
+                set(null);
+                action?.run();
+              }}
+            >
+              {toast.action.label}
             </button>
           )}
           {toast.undo !== undefined && !typing && (

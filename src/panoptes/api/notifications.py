@@ -20,6 +20,8 @@ from panoptes.api.settings import (
     MAX_KEY_ECHOED,
     read_body,
 )
+from panoptes.crypto import SecretUnreadable
+from panoptes.notify import webpush
 from panoptes.notify.addresses import (
     ADDRESS,
     MAX_EMAIL,
@@ -38,14 +40,18 @@ from panoptes.store.model import get_model_settings
 from panoptes.store.notify import (
     KIND,
     KINDS,
+    MAX_NAME,
     NAME,
     SWITCH,
+    WEBPUSH,
     Assignment,
     Channel,
     DeliveryRow,
     NotificationSettings,
+    add_browser,
     add_channel,
     channel_problems,
+    channel_url,
     channels_with_address,
     get_channel,
     get_notification_settings,
@@ -54,6 +60,7 @@ from panoptes.store.notify import (
     remove_channel,
     replace_address,
     secret_name,
+    server_key,
     set_notification_settings,
     update_channel,
 )
@@ -63,6 +70,13 @@ from panoptes.store.settings import InvalidSettings
 NO_SUCH_CHANNEL = "No such channel."
 # A restored channel comes with no address.
 TYPE_ADDRESS = "Type its address to turn it on."
+BROWSER_ADDRESS = (
+    "A browser's address comes from the browser. Turn notifications on again on that device."
+)
+BROWSER_NAME = f"Must be 1 to {MAX_NAME} printable characters, or left out."
+# The contact a push service is given where the page that subscribed was not served over https,
+# which only a browser on the hub's own machine can do.
+LOCAL_SUBJECT = "mailto:owner@panoptes.invalid"
 NEEDED = "Needed for this kind of channel."
 NOT_USED = "Not used for this kind of channel."
 AN_OBJECT = "Must be an object."
@@ -281,6 +295,9 @@ async def set_address(channel_id: str, request: Request) -> Response:
         found = await get_channel(conn, found_id)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    if found.kind == WEBPUSH:
+        # Its address is the browser's subscription, which only the browser can give.
+        raise HTTPException(status_code=409, detail=BROWSER_ADDRESS)
     problems: dict[str, str] = {}
     if any(name not in ADDRESS_FIELD.values() for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
@@ -295,6 +312,115 @@ async def set_address(channel_id: str, request: Request) -> Response:
     if not replaced:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
     return Response(status_code=204)
+
+
+@router.get("/api/settings/notifications/push")
+async def read_push_key(request: Request) -> JSONResponse:
+    """The key a browser subscribes with, made the first time it is asked for."""
+    state = request.app.state
+    async with state.engine.begin() as conn:
+        stored = await server_key(conn, state.box, state.clock())
+    return JSONResponse({"key": webpush.public_key(stored)})
+
+
+def _subscription(
+    body: dict[str, Any], subject: str
+) -> tuple[webpush.Subscription | None, dict[str, str]]:
+    """The browser's subscription the body gives, or the problems with it, none of which repeat
+    any part of it."""
+    problems: dict[str, str] = {}
+    if any(name not in ("endpoint", "key", "auth", "name") for name in body):
+        problems[UNKNOWN] = NOT_USED_HERE
+    endpoint = body.get("endpoint")
+    if not isinstance(endpoint, str) or webpush.endpoint_problem(endpoint) is not None:
+        problems["endpoint"] = webpush.ENDPOINT_REFUSED
+    key = _decoded(body.get("key"))
+    try:
+        webpush.browser_key(key)
+    except ValueError:
+        problems["key"] = webpush.KEY_REFUSED
+    auth = _decoded(body.get("auth"))
+    if len(auth) != 16:
+        problems["auth"] = webpush.AUTH_REFUSED
+    if problems or not isinstance(endpoint, str):
+        return None, problems
+    return webpush.Subscription(endpoint, key, auth, subject), {}
+
+
+def _decoded(value: object) -> bytes:
+    """A key as the browser gave it, or nothing for anything that is not one."""
+    if not isinstance(value, str):
+        return b""
+    try:
+        return webpush.unb64(value)
+    except ValueError:
+        return b""
+
+
+def _browser_name(body: dict[str, Any]) -> str | None:
+    name = body.get("name", "This browser")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    return name if 0 < len(name) <= MAX_NAME and name.isprintable() else None
+
+
+async def _browser_channel(request: Request, endpoint: str) -> Channel | None:
+    """The browser channel already kept for this endpoint, found by opening each one's
+    address, since an endpoint is kept only sealed."""
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        for channel in await list_channels(conn):
+            if channel.kind != WEBPUSH:
+                continue
+            try:
+                stored = await channel_url(conn, state.box, channel.id)
+            except SecretUnreadable:
+                continue
+            found = None if stored is None else webpush.Subscription.read(stored)
+            if found is not None and found.endpoint == endpoint:
+                return channel
+    return None
+
+
+@router.post("/api/settings/notifications/push")
+async def subscribe_browser(request: Request) -> JSONResponse:
+    """Keep the browser that sent this as a channel, or give the one it already is its new
+    keys. The guard has checked that the request's Origin is the hub's own."""
+    body = await _json_object(request)
+    origin = request.headers.get("origin", "").lower()
+    subject = origin if origin.startswith("https://") else LOCAL_SUBJECT
+    found, problems = _subscription(body, subject)
+    name = _browser_name(body)
+    if name is None:
+        problems["name"] = BROWSER_NAME
+    if problems or found is None or name is None:
+        return _refused(problems)
+    state = request.app.state
+    held = await _browser_channel(request, found.endpoint)
+    async with state.engine.begin() as conn:
+        # The key the browser was handed, made here too for a subscription sent without asking.
+        await server_key(conn, state.box, state.clock())
+        if held is not None and await replace_address(
+            conn, state.box, held.id, found.stored(), state.clock()
+        ):
+            return JSONResponse(_channel(held, True))
+        created = await add_browser(
+            conn, state.box, name=name, address=found.stored(), now_ms=state.clock()
+        )
+    return JSONResponse(status_code=201, content=_channel(created, True))
+
+
+@router.post("/api/settings/notifications/push/find")
+async def find_browser(request: Request) -> JSONResponse:
+    """The channel this browser's subscription is, or null. Sent as a body, never in an address,
+    since the endpoint is a secret."""
+    body = await _json_object(request)
+    endpoint = body.get("endpoint")
+    if set(body) != {"endpoint"} or not isinstance(endpoint, str):
+        return _refused({"endpoint": webpush.ENDPOINT_REFUSED})
+    held = await _browser_channel(request, endpoint)
+    return JSONResponse({"channel": None if held is None else _channel(held, True)})
 
 
 @router.delete("/api/settings/notifications/channels/{channel_id}")

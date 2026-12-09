@@ -228,6 +228,10 @@ def test_every_error_has_a_sentence() -> None:
         "unreadable": (
             "The channel's address cannot be opened with this hub's secret key. Enter it again."
         ),
+        "gone": (
+            "The browser no longer takes notifications from this hub. Turn them on again in "
+            "Settings, Notifications on that device."
+        ),
     }
 
 

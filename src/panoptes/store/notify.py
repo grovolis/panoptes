@@ -50,6 +50,7 @@ from panoptes.db.schema import (
     secrets,
     settings,
 )
+from panoptes.notify import webpush
 from panoptes.notify.message import MAX_TITLE, Message
 from panoptes.notify.send import SENTENCES, SendResult
 from panoptes.pipeline.redact import Redactor
@@ -59,6 +60,10 @@ from panoptes.triage.response import tidy
 
 ROW = "notifications"
 KINDS = ("email", "pushover", "apprise")
+# A browser that subscribed in the web app, which only subscribing makes or gives an address.
+WEBPUSH = "webpush"
+# The hub's VAPID key, which every browser's subscription is bound to.
+SERVER_KEY = "webpush.server_key"
 MAX_BASE_URL = 300
 MIN_ALERTS_PER_HOUR, MAX_ALERTS_PER_HOUR = 1, 60
 MAX_COOL_DOWN_MINUTES = 1_440
@@ -281,6 +286,51 @@ async def _name_taken(conn: AsyncConnection, name: str, other_than: int | None) 
     if other_than is not None:
         query = query.where(channels.c.id != other_than)
     return (await conn.execute(query)).first() is not None
+
+
+async def server_key(conn: AsyncConnection, box: SecretBox, now_ms: int) -> str:
+    """The hub's VAPID private key, made the first time it is asked for. Two first asks at once
+    keep the one written first, since a browser subscribed with the other would hear nothing."""
+    found = await get_secret(conn, box, SERVER_KEY)
+    if found is not None:
+        return found
+    made = webpush.new_server_key()
+    statement = sqlite_insert(secrets).values(
+        name=SERVER_KEY, value=box.seal(made, purpose=SERVER_KEY), updated_ms=now_ms
+    )
+    await conn.execute(statement.on_conflict_do_nothing(index_elements=[secrets.c.name]))
+    kept = await get_secret(conn, box, SERVER_KEY)
+    return made if kept is None else kept
+
+
+async def add_browser(
+    conn: AsyncConnection, box: SecretBox, *, name: str, address: str, now_ms: int
+) -> Channel:
+    """Keep a browser's subscription as a channel of kind `webpush`, with alerts and system
+    notices on and the digest off until the owner says otherwise. Its name is made unique
+    among the channels."""
+    shown, n = name, 2
+    while await _name_taken(conn, shown, None):
+        shown, n = f"{name} ({n})", n + 1
+    created = int(
+        (
+            await conn.execute(
+                insert(channels)
+                .returning(channels.c.id)
+                .values(
+                    name=shown,
+                    kind=WEBPUSH,
+                    alerts=True,
+                    digest=False,
+                    notices=True,
+                    enabled=True,
+                    created_ms=now_ms,
+                )
+            )
+        ).scalar_one()
+    )
+    await put_secret(conn, box, secret_name(created), address, now_ms)
+    return Channel(created, shown, WEBPUSH, True, False, True, True, now_ms)
 
 
 async def list_channels(conn: AsyncConnection) -> list[Channel]:
@@ -653,7 +703,9 @@ async def record_attempt(
         values |= {"status": "sent", "sent_ms": now_ms, "error": None}
     else:
         values["error"] = SENTENCES[result.error or "failed"]
-        if result.error == "removed" or kind == "test" or attempts >= MAX_ATTEMPTS:
+        # A browser that unsubscribed will not take it later either.
+        final = result.error in ("removed", "gone")
+        if final or kind == "test" or attempts >= MAX_ATTEMPTS:
             settled = Settled("failed")
             values["status"] = "failed"
         else:

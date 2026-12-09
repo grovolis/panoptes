@@ -59,7 +59,7 @@ If you have lost the authenticator as well, `panoptes reset-2fa` in the containe
 
 ## Serving the hub over HTTPS
 
-Panoptes itself serves plain HTTP and expects a reverse proxy to provide HTTPS, so for passkeys the proxy needs a name and a certificate. Any reverse proxy will do. Three things must be right, and when the hub refuses a request because one of them is not, its log says which, once:
+Panoptes itself serves plain HTTP and expects a reverse proxy to provide HTTPS, so for passkeys the proxy needs a name and a certificate. The same is needed to install the web app on a device and to have notifications there ([notifications.md](notifications.md#notifications-on-your-devices)). Any reverse proxy will do. Three things must be right, and when the hub refuses a request because one of them is not, its log says which, once:
 
 - Browsers reach the proxy at a hostname over HTTPS, for example `https://hub.example.test`.
 - The proxy passes on the original `Host` header, since the passkey belongs to that hostname and the page's origin is compared with it.

@@ -17,24 +17,32 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.display import shown
+from panoptes.notify import webpush
 from panoptes.notify.message import Message, Section, render
 from panoptes.notify.send import SENTENCES, SendResult, send
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import (
+    SERVER_KEY,
+    WEBPUSH,
     Claimed,
     NotificationKind,
     channel_url,
     claim_due,
     claim_notification,
     create_notification,
+    get_channel,
     mark_logged,
     record_attempt,
+    remove_channel,
 )
+from panoptes.store.secrets import get_secret
 
 logger = logging.getLogger(__name__)
 
 # The one sender; a test swaps it for a fake.
 SEND: Callable[[str, Message], Awaitable[SendResult]] = send
+# A browser's, through its push service.
+PUSH = webpush.send
 MAX_IN_FLIGHT = 4
 # Batches start only this long after the first, so that the last ends well inside the claims,
 # which all run from the time the call was given.
@@ -137,7 +145,7 @@ async def _deliver(
     elif item.message is None:
         result = SendResult(False, "failed")
     else:
-        result = await _send_to(engine, box, item.channel_id, item.message)
+        result = await _send_to(engine, box, item.channel_id, item.message, kind=item.kind)
     async with engine.begin() as conn:
         settled = await record_attempt(
             conn, item.delivery_id, clock(), result, claimed_until_ms=item.claimed_until_ms
@@ -162,16 +170,36 @@ async def _deliver(
 
 
 async def _send_to(
-    engine: AsyncEngine, box: SecretBox, channel_id: int, message: Message
+    engine: AsyncEngine,
+    box: SecretBox,
+    channel_id: int,
+    message: Message,
+    *,
+    kind: NotificationKind | None = None,
 ) -> SendResult:
     try:
         async with engine.connect() as conn:
             url = await channel_url(conn, box, channel_id)
+            found = await get_channel(conn, channel_id)
+            key = (
+                await get_secret(conn, box, SERVER_KEY) if found and found.kind == WEBPUSH else None
+            )
     except SecretUnreadable:
         return SendResult(False, "unreadable")
     if url is None:
         # As reset-2fa leaves a channel, having deleted what the new key could not open.
         return SendResult(False, "unreadable")
+    if found is not None and found.kind == WEBPUSH:
+        browser = webpush.Subscription.read(url)
+        if browser is None or key is None:
+            return SendResult(False, "unreadable")
+        sent = await PUSH(browser, key, message, urgency="normal" if kind == "digest" else "high")
+        if sent.error == "gone":
+            # Its push service no longer knows the browser: it is removed, for the owner to
+            # turn notifications on again there.
+            async with engine.begin() as conn:
+                await remove_channel(conn, channel_id)
+        return sent
     return await SEND(url, message)
 
 

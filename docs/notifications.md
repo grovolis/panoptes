@@ -10,12 +10,35 @@ A channel is one place messages go, added in one of three ways.
 - **Pushover**, from the user key, the application token, an optional device and the priority (-2 to 2).
 - **Any other service** as an Apprise URL, such as `ntfy://`, `discord://` or `json://` for a webhook. Apprise's documentation lists them.
 
+A fourth kind, **Browser**, is not added in the form: it is a device you turn notifications on for, under This device on the same page. See [Notifications on your devices](#notifications-on-your-devices).
+
 Each channel is assigned to alerts, the digest, system notices, or several, and can be turned off, which keeps it from new notifications; deliveries already waiting for it are still sent. The address of a channel is a secret: it holds whatever lets Panoptes send to it, so it is sealed at rest and never shown, logged or repeated, as [secrets.md](secrets.md) explains. Apprise and the HTTP library under it log addresses and the answers they get, so their logs are switched off in the hub.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/notifications-dark.png">
   <img src="images/notifications-light.png" alt="The notification settings with two channels.">
 </picture>
+
+## Notifications on your devices
+
+The web app installs as an app on a phone, a tablet or a computer, and notifies you there like any other app, with no account, app store or relay between your hub and the device. It works in Safari on iPhone and iPad (iOS 16.4 and later) once Panoptes is on the Home Screen, in Safari on a Mac (macOS 13 and later), in Chrome, Edge and Firefox on Windows, macOS, Linux and Android, and in the browsers built on them.
+
+It needs the hub served over HTTPS at a hostname, as passkeys do ([sign-in.md](sign-in.md#serving-the-hub-over-https)): browsers offer neither installing nor notifications to a site over plain HTTP, except at `localhost`.
+
+To install it:
+
+- **iPhone and iPad:** open the hub in Safari, tap Share, then Add to Home Screen. Notifications come only to Panoptes opened from the Home Screen, not to the tab in Safari.
+- **Mac:** in Safari, choose File, Add to Dock; in Chrome or Edge, the install button in the address bar.
+- **Windows, Linux and Chromebooks:** the install button in the address bar of Chrome or Edge.
+- **Android:** Chrome's menu, Add to Home screen or Install app.
+
+Then open Settings, Notifications on that device and choose **Turn on notifications** under This device. The browser asks once whether Panoptes may notify you; allowed, the device joins the channels as a channel of kind Browser, named after it, with alerts and system notices on and the digest off. Change what it takes or rename it there like any channel, send it a test, or turn it off on the device, which removes it. Each device is a channel of its own.
+
+How it works: the browser gives the hub an address at its maker's push service (Apple, Google, Mozilla or Microsoft) and a key of its own. Each notification is encrypted for that key (RFC 8291) and signed with a key the hub made for itself (RFC 8292), so the push service carries words it cannot read, and the device shows them. The address is a secret like any channel's, sealed and never shown; the hub posts only to the push services of the browsers above, never to an address of another kind. A notification carries an alert's title and the start of its summary, and tapping it opens the issue.
+
+A device stops getting notifications when you turn them off there, when you remove its channel, when its push service says the browser no longer takes them (the channel is then removed, and the delivery is marked failed at once), or when the browser's own settings block Panoptes. An exported configuration never holds one, since only the device can subscribe again. If you lose the hub's secret key and run `reset-2fa`, the hub makes a new key of its own, and each device must turn notifications on again; `panoptes doctor` says which.
+
+The app keeps its own files on the device, so it opens, and says the hub cannot be reached, when it is offline; it never keeps anything the hub answered. When the hub is upgraded, the app says so and reloads when you choose.
 
 **Send test** sends a short message to the channel at once, with one attempt, and says whether it was sent or why not.
 

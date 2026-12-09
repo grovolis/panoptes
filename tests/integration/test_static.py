@@ -60,3 +60,14 @@ async def test_the_public_web_alone_judges_the_file_it_resolves_to(web_dir: Path
 def test_refuses_a_web_dir_without_index(tmp_path: Path) -> None:
     with pytest.raises(StartupError):
         mount_web(FastAPI(), tmp_path)
+
+
+async def test_named_assets_are_kept_and_everything_else_is_checked_each_visit(
+    client_with_web: AsyncClient, web_dir: Path
+) -> None:
+    (web_dir / "sw.js").write_text("self.addEventListener('fetch', () => {});")
+    immutable = "public, max-age=31536000, immutable"
+    assert (await client_with_web.get("/assets/app.js")).headers["cache-control"] == immutable
+    # The service worker above all, or an upgraded hub would go unnoticed by installed apps.
+    for path in ("/sw.js", "/", "/issues/42"):
+        assert (await client_with_web.get(path)).headers["cache-control"] == "no-cache", path

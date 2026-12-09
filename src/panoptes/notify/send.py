@@ -34,7 +34,9 @@ def quiet_warnings() -> None:
 
 quiet_warnings()
 
-type DeliveryError = Literal["refused", "address", "timeout", "failed", "removed", "unreadable"]
+type DeliveryError = Literal[
+    "refused", "address", "timeout", "failed", "removed", "unreadable", "gone"
+]
 
 SENTENCES: dict[DeliveryError, str] = {
     "refused": "The channel did not accept the message.",
@@ -44,6 +46,11 @@ SENTENCES: dict[DeliveryError, str] = {
     "removed": "The channel was removed before the message was sent.",
     "unreadable": (
         "The channel's address cannot be opened with this hub's secret key. Enter it again."
+    ),
+    # A browser's (`webpush.py`).
+    "gone": (
+        "The browser no longer takes notifications from this hub. Turn them on again in "
+        "Settings, Notifications on that device."
     ),
 }
 SEND_TIMEOUT_SECONDS = 30.0

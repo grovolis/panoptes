@@ -1,6 +1,17 @@
 {
+  "id": "/",
   "name": "Panoptes",
   "short_name": "Panoptes",
+  "description": "Watches your hosts and tells you only what needs you.",
+  "lang": "en-GB",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
+  "categories": ["utilities", "productivity"],
   "icons": [
     {
       "src": "/icon-192.png",
@@ -19,7 +30,18 @@
       "purpose": "maskable"
     }
   ],
+  "shortcuts": [
+    {
+      "name": "Today",
+      "url": "/",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Issues",
+      "url": "/issues",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
   "theme_color": "#0f0f10",
-  "background_color": "#0f0f10",
-  "display": "standalone"
+  "background_color": "#0f0f10"
 }

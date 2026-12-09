@@ -42,12 +42,13 @@ from panoptes.model.spend import Gate, digest_gate, triage_gate
 from panoptes.model.status import GATE_SENTENCES, NO_MODEL
 from panoptes.notify.addresses import check_url
 from panoptes.notify.heartbeat import SENTENCES as HEARTBEAT_SENTENCES
+from panoptes.notify.webpush import Subscription
 from panoptes.sources import local
 from panoptes.sources.base import Source, SourceUnreachable
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import read_state
-from panoptes.store.notify import channel_url, list_channels
+from panoptes.store.notify import SERVER_KEY, WEBPUSH, channel_url, list_channels
 from panoptes.store.oauth_clients import list_registered, registration_open
 from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
@@ -578,6 +579,9 @@ async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
         if url is None:
             checks.append(Check(name, "fail", "No address is stored for it.", _CHANNEL_FIX))
             continue
+        if channel.kind == WEBPUSH:
+            checks.append(await _browser(conn, name, url))
+            continue
         # Apprise only reads the address here; nothing is sent.
         problem = await asyncio.to_thread(check_url, url)
         if problem is not None:
@@ -585,6 +589,25 @@ async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
         else:
             checks.append(Check(name, "ok", "Its address can be used. Nothing was sent."))
     return checks
+
+
+_BROWSER_FIX = (
+    "Remove it in Settings, Notifications, then turn notifications on again on that device."
+)
+
+
+async def _browser(conn: AsyncConnection, name: str, stored: str) -> Check:
+    if Subscription.read(stored) is None:
+        return Check(
+            name, "fail", "What the browser gave when it subscribed cannot be read.", _BROWSER_FIX
+        )
+    if not await has_secret(conn, SERVER_KEY):
+        # Deleted by reset-2fa when it could not be opened: the browser's subscription was made
+        # for the key that is gone.
+        return Check(name, "fail", "The key its subscription was made for is gone.", _BROWSER_FIX)
+    return Check(
+        name, "ok", "Subscribed; alerts go to it through its push service. Nothing was sent."
+    )
 
 
 async def _heartbeat(conn: AsyncConnection, now_ms: int) -> Check:

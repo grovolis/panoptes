@@ -841,7 +841,10 @@ test("the sidebar is the design's 228 px column, held in view as the page scroll
   const sidebar = ruleOf(".sidebar");
   expect(sidebar).toMatch(/position: sticky;/);
   expect(sidebar).toMatch(/height: 100vh;/);
-  expect(sidebar).toMatch(/padding: 16px 12px 12px;/);
+  // The design's 16 px under the status bar, which a Home Screen app draws over the page.
+  expect(sidebar).toMatch(
+    /padding: calc\(16px \+ env\(safe-area-inset-top, 0px\)\) 12px 12px;/,
+  );
   expect(sidebar).toMatch(/background: var\(--bg-side\);/);
   expect(sidebar).toMatch(/border-right: 1px solid var\(--line\);/);
   // A short window scrolls the sidebar within itself.
