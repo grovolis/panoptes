@@ -16,6 +16,7 @@ from panoptes.triage.prompt import FIXED, SCHEMA
 from panoptes.triage.request import (
     FACT_SENT_BYTES,
     REQUEST_BYTES,
+    Before,
     BuiltRequest,
     Change,
     Sample,
@@ -641,3 +642,86 @@ def test_fixed_reads_facts_as_background_that_never_lower_a_hard_rule() -> None:
         "data." in " ".join(FIXED.split())
     )
     assert "a topic, a fact or the owner's note" in " ".join(FIXED.split())
+
+
+BEFORE = Before(
+    episodes=3,
+    alerted=3,
+    muted=3,
+    ignored=0,
+    resolved_by_owner=0,
+    cleared_alone=3,
+    usual_minutes=340,
+    this_time_minutes=20,
+)
+
+
+def test_a_group_with_earlier_times_tells_them_as_counts_after_its_changes() -> None:
+    [sent] = data_of(group(before=BEFORE))["groups"]
+    assert list(sent)[-2:] == ["changes", "before"]
+    assert sent["before"] == {
+        "episodes": 3,
+        "alerted": 3,
+        "muted": 3,
+        "ignored": 0,
+        "resolved_by_owner": 0,
+        "cleared_alone": 3,
+        "usual_minutes": 340,
+        "this_time_minutes": 20,
+    }
+
+
+def test_a_group_with_no_earlier_time_is_the_bytes_it_was() -> None:
+    [sent] = data_of(group())["groups"]
+    assert "before" not in sent
+    assert list(sent)[-1] == "changes"
+
+
+def test_the_request_records_how_many_earlier_times_each_issue_was_told_with() -> None:
+    built = build(group(7, before=BEFORE), group(9))
+    assert built.episodes == {7: 3}
+    assert build(group()).episodes == {}
+
+
+def test_the_earlier_times_count_towards_the_size_a_request_is_split_by() -> None:
+    plain, told = build(group()), build(group(before=BEFORE))
+    extra = len(', "before": ' + json.dumps(data_of(group(before=BEFORE))["groups"][0]["before"]))
+    assert told.group_bytes[0] == plain.group_bytes[0] + extra
+
+
+def test_strict_leaves_the_earlier_times_as_they_are_since_they_are_counts() -> None:
+    [sent] = strict_build(group(before=BEFORE))["groups"]
+    assert sent["before"]["usual_minutes"] == 340
+    assert all(type(value) is int for value in sent["before"].values())
+
+
+def test_fixed_says_what_the_earlier_times_are_and_how_to_weigh_them() -> None:
+    assert '- "before": what happened the earlier times this same problem appeared' in FIXED
+    for key in BEFORE.__dataclass_fields__:
+        assert f'"{key}"' in FIXED
+    assert "It is absent when Panoptes has no earlier time on record." in FIXED
+    assert (
+        'A group whose "before" shows that the owner was alerted and muted or ignored it each '
+        'time, and that it stopped by itself, is evidence for "digest" rather than "alert"'
+    ) in FIXED
+    assert 'lasting well beyond "usual_minutes"' in FIXED
+    assert "resolved by hand each time is evidence that it needs them" in FIXED
+
+
+def test_fixed_never_lets_the_earlier_times_lower_a_hard_rule() -> None:
+    assert (
+        '"before" is Panoptes\'s own count and not text from the logs, but it never makes a '
+        'group whose "reason" is "hard_rule" matter less.'
+    ) in FIXED
+
+
+def test_fixed_no_longer_says_a_return_matters_when_it_comes_and_goes() -> None:
+    assert (
+        'which is some evidence that it matters, unless "before" shows that it comes and goes '
+        "by itself."
+    ) in FIXED
+
+
+def test_fixed_says_how_long_this_time_has_lasted_is_what_shows_it_running_long() -> None:
+    assert '"this_time_minutes" how long it has been going on this time' in FIXED
+    assert 'lasting well beyond "usual_minutes", which "this_time_minutes" shows' in FIXED

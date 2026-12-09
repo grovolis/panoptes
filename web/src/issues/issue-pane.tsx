@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import { type BarMark, Bars, Strip, type StripCell } from "../charts";
-import { clock, count, dateOf, plural, rate, times } from "../format";
+import { clock, count, dateOf, lasting, plural, rate, times } from "../format";
 import { afterWords, maintenanceHref } from "../maintenance";
 import { ModelLine } from "../model-status";
 import { Pane } from "../pane";
@@ -15,8 +15,10 @@ import { Act, IssueActs, Key } from "./acts";
 import { hoursByDay, hoursSince } from "./hours";
 import {
   type Assessment,
+  type Before,
   canAssess,
   type Change,
+  type EarlierTime,
   type Happening,
   type IssueDetail,
   type IssueRow,
@@ -212,16 +214,31 @@ function when(at: number | null): string {
   return at === null ? "" : ` ${clock(at)}.`;
 }
 
+// What the model's request held beyond the problem itself, as it was then.
+function givenWords(verdict: Assessment): string {
+  const given = verdict.given ?? null;
+  if (given === null) return "";
+  return [
+    given.episodes > 0 ? plural(given.episodes, "earlier time") : "",
+    given.facts > 0 ? plural(given.facts, "fact") : "",
+  ]
+    .filter((words) => words !== "")
+    .join(" and ");
+}
+
 // Who decided the verdict and when, then any note the hub kept with it.
 function provenance(verdict: Assessment): string[] {
   const { note } = verdict;
   const lines: string[] = [];
   switch (verdict.by) {
-    case "model":
+    case "model": {
+      const at = verdict.at_ms === null ? "" : ` ${clock(verdict.at_ms)}`;
+      const given = givenWords(verdict);
       lines.push(
-        `Assessed by ${verdict.model ?? "the model"}${when(verdict.at_ms) || "."}`,
+        `Assessed by ${verdict.model ?? "the model"}${at}${given === "" ? "" : `, with ${given} to go by`}.`,
       );
       break;
+    }
     case "template":
       lines.push(
         `Written by Panoptes from a fixed template, since the model was not asked.${when(verdict.at_ms)}`,
@@ -807,6 +824,65 @@ function Lines(props: { issue: IssueDetail }) {
   );
 }
 
+// A length of time, from its minutes.
+function forMinutes(minutes: number): string {
+  return lasting(0, minutes * 60_000);
+}
+
+function earlierWords(time: EarlierTime): string {
+  const length = lasting(time.began_ms, time.ended_ms);
+  const end = time.ignored
+    ? `You ignored it after ${length}.`
+    : time.by_owner
+      ? `You resolved it after ${length}.`
+      : `Stopped by itself after ${length}.`;
+  return [
+    time.alerted ? "Alerted." : "Not alerted.",
+    time.muted ? "You muted it." : "",
+    end,
+  ]
+    .filter((words) => words !== "")
+    .join(" ");
+}
+
+// The earlier times the issue appeared, which triage is told as counts: what
+// happened each time, and whether the model had them when it assessed this.
+function SeenBefore(props: { before: Before; assessment: Assessment | null }) {
+  const { before, assessment } = props;
+  const told =
+    assessment?.by === "model" ? (assessment.given?.episodes ?? 0) : null;
+  return (
+    <Section
+      title="Seen before"
+      aside={`${times(before.episodes)}, ${before.episodes === 1 ? "" : "usually "}for ${forMinutes(before.usual_minutes)}`}
+    >
+      <ol class="iss-hist">
+        {before.latest.map((time) => (
+          <li key={time.began_ms}>
+            <time dateTime={new Date(time.began_ms).toISOString()}>
+              {dateOf(time.began_ms)}
+            </time>
+            <div>{earlierWords(time)}</div>
+          </li>
+        ))}
+      </ol>
+      {before.episodes > before.latest.length && (
+        <p class="iss-w">
+          The latest {count(before.latest.length)} of {count(before.episodes)}{" "}
+          are listed.
+        </p>
+      )}
+      {told !== null && (
+        <p class="iss-w">
+          {told > 0
+            ? `The model was given the counts of ${plural(told, "earlier time")} when it assessed this.`
+            : "The model had no earlier time to go by when it assessed this. It is given them the next time."}
+        </p>
+      )}
+    </Section>
+  );
+}
+
 function History(props: { events: Happening[] }) {
   return (
     <Section title="History">
@@ -1355,6 +1431,9 @@ export function IssuePane(props: {
         onAssess={assess}
         onSuggested={takeSuggestion}
       />
+      {issue.before != null && (
+        <SeenBefore before={issue.before} assessment={issue.assessment} />
+      )}
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
       <Patterns
         issue={issue}

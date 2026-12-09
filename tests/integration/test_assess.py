@@ -444,3 +444,34 @@ async def test_an_assessment_carries_the_issues_facts_and_stamps_them(hub: Hub) 
         "Backups run at 02:00 and are loud.": hub.seed.now_ms,
         "This other host is never on.": None,
     }
+
+
+async def test_an_assessment_tells_of_the_earlier_times_and_records_what_was_given(
+    hub: Hub,
+) -> None:
+    await hub.configure()
+    now = hub.seed.now_ms
+    issue = await hub.issue(first_seen_ms=now - 3 * DAY, status="returned")
+    for kind, at_ms, detail in (
+        ("alert_sent", now - 3 * DAY + MIN, {}),
+        ("muted", now - 3 * DAY + 2 * MIN, {"by": "owner"}),
+        ("resolved", now - 3 * DAY + 90 * MIN, {}),
+        ("returned", now - 25 * MIN, {}),
+    ):
+        await hub.seed.insert(
+            schema.issue_events, issue_id=issue, at_ms=at_ms, type=kind, detail=detail
+        )
+    hub.model.script(answer())
+    assert await hub.assess(issue) == Assessed(None)
+    [group] = hub.data()["groups"]
+    assert group["before"] == {
+        "episodes": 1,
+        "alerted": 1,
+        "muted": 1,
+        "ignored": 0,
+        "resolved_by_owner": 0,
+        "cleared_alone": 1,
+        "usual_minutes": 90,
+        "this_time_minutes": 25,
+    }
+    assert (await hub.row(issue)).verdict["given"] == {"episodes": 1, "facts": 0}

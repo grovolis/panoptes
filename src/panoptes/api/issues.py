@@ -18,6 +18,7 @@ from panoptes.store import actions
 from panoptes.store.buckets import BUCKETS
 from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
+from panoptes.store.precedents import Times, read_times, summed
 from panoptes.store.problems import PROBLEM_SORTS, TABS, problem_page
 from panoptes.store.views import (
     MAX_LIST,
@@ -64,7 +65,10 @@ ASSESSMENT_KEYS = (
     "base",
     "action",
     "action_reason",
+    "given",
 )
+# The earlier times an issue's page lists, the latest of them.
+LATEST_TIMES = 5
 
 router = APIRouter()
 
@@ -77,7 +81,25 @@ def assessment_body(verdict: Any) -> dict[str, Any] | None:
     """The stored verdict with exactly the keys a page reads, each null if the row lacks it."""
     if not isinstance(verdict, dict):
         return None
-    return {key: verdict.get(key) for key in ASSESSMENT_KEYS}
+    return {key: verdict.get(key) for key in ASSESSMENT_KEYS} | {"given": _given(verdict)}
+
+
+def _given(verdict: dict[str, Any]) -> dict[str, int] | None:
+    """What a model's verdict says it was given, only as the two counts a pass writes."""
+    raw = verdict.get("given")
+    if not isinstance(raw, dict):
+        return None
+    episodes, facts = raw.get("episodes"), raw.get("facts")
+    if type(episodes) is not int or type(facts) is not int:
+        return None
+    return {"episodes": episodes, "facts": facts}
+
+
+def _before_body(times: Times | None) -> dict[str, Any] | None:
+    if times is None:
+        return None
+    latest = [dataclasses.asdict(one) for one in times.earlier[-LATEST_TIMES:]]
+    return dataclasses.asdict(summed(times)) | {"latest": latest}
 
 
 def _shown_action(found: IssueDetail) -> Action | None:
@@ -326,6 +348,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await issue_detail(conn, wanted, now_ms=now_ms)
         status = await model_status(conn, request.app.state.box, now_ms)
+        times = (await read_times(conn, [wanted], now_ms)).get(wanted)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
     assessment = assessment_body(found.verdict)
@@ -346,6 +369,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         model=dataclasses.asdict(status),
         agent_details=_agent_details(found),
         related_issues=[issue_body(row) for row in found.related],
+        before=_before_body(times),
     )
     return JSONResponse(body)
 

@@ -2101,3 +2101,61 @@ async def test_a_fact_cannot_lower_a_hard_rule(world: World) -> None:
 def test_the_owner_reads_assessed_not_triaged() -> None:
     sentences = (phase.FALLBACK_NOTE, phase.TOO_MANY_PLACEHOLDERS, phase.TOO_LARGE)
     assert all("triag" not in sentence.lower() for sentence in (*sentences, phase.TAKEN_OVER_AFTER))
+
+
+async def test_a_first_sighting_tells_of_no_earlier_time(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [group] = world.data()["groups"]
+    assert "before" not in group
+    [issue] = await world.issues()
+    assert issue.verdict["given"] == {"episodes": 0, "facts": 0}
+
+
+async def test_a_returned_issue_tells_the_model_what_happened_the_time_before(
+    world: World,
+) -> None:
+    await world.configure()
+    app = world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    async with world.engine.begin() as conn:
+        await facts_store.add(conn, text="The database restarts each night.", now_ms=T0)
+        await conn.execute(
+            sa.insert(schema.issue_events).values(
+                issue_id=issue.id, at_ms=T0 + 30_000, type="alert_sent", detail={}
+            )
+        )
+        assert await actions.resolve(conn, issue.id, T0 + MIN)
+    world.log(app, [err("app cannot reach its database")], at_ms=T0 + 2 * MIN)
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == () and len(world.model.requests) == 2
+    [group] = world.data(1)["groups"]
+    usual = group["before"].pop("usual_minutes")
+    # It came back in this pass, so this time has only begun.
+    assert group["before"].pop("this_time_minutes") == 0
+    assert group["before"] == {
+        "episodes": 1,
+        "alerted": 1,
+        "muted": 0,
+        "ignored": 0,
+        "resolved_by_owner": 1,
+        "cleared_alone": 0,
+    }
+    assert usual == (T0 + MIN - issue.first_seen_ms) // MIN
+    returned = await world.issue(issue.key)
+    # What the model was given, kept with its verdict.
+    assert returned.verdict["given"] == {"episodes": 1, "facts": 1}
+
+
+async def test_a_verdict_no_model_wrote_records_nothing_given(world: World) -> None:
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.verdict is None or "given" not in issue.verdict
+    oom(world)
+    await world.run(T0 + 5 * MIN)
+    killed = await world.issue("obs:oom_killed")
+    assert killed.verdict["by"] != "model" and "given" not in killed.verdict

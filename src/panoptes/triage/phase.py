@@ -22,7 +22,7 @@ import dataclasses
 import functools
 import json
 import logging
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Literal
@@ -42,6 +42,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
 from panoptes.store import facts as facts_store
+from panoptes.store import precedents
 from panoptes.store import routines as routine_store
 from panoptes.store import triage as store
 from panoptes.store.facts import Fact
@@ -58,6 +59,7 @@ from panoptes.triage.privacy import (
 )
 from panoptes.triage.request import (
     REQUEST_BYTES,
+    Before,
     BuiltRequest,
     Change,
     Sample,
@@ -357,6 +359,7 @@ async def _triage(
         names = await store.source_names(conn)
         maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
         facts = await facts_store.all_facts(conn)
+        before = await precedents.told(conn, [i.id for i in plan.chosen], now_ms)
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
@@ -375,6 +378,7 @@ async def _triage(
         dry_run,
         maintenance,
         facts,
+        before,
     )
     if dry_run:
         for request in requests:
@@ -562,6 +566,7 @@ def _verdict(
     model: str | None = None,
     below_level: bool = False,
     missed: Severity | None = None,
+    given: Mapping[str, int] | None = None,
 ) -> Verdict:
     """A verdict whose words are filled in later, from the samples, unless a model wrote them."""
     model_severity = None if answer is None else answer.severity
@@ -588,7 +593,15 @@ def _verdict(
         action=None if answer is None else answer.action,
         action_reason="" if answer is None else answer.action_reason,
         topic=None if answer is None else answer.topic,
+        given=given,
     )
+
+
+def given_by(built: BuiltRequest | None, issue_id: int) -> dict[str, int] | None:
+    """What a request gave the model to judge an issue by, beyond the problem itself."""
+    if built is None:
+        return None
+    return {"episodes": built.episodes.get(issue_id, 0), "facts": len(built.fact_ids)}
 
 
 def _worded(write: _Write, samples: dict[int, list[Sample]]) -> _Write:
@@ -688,7 +701,10 @@ def _rate(issue: PendingIssue) -> float | None:
 
 
 def _groups(
-    request: _Request, samples: dict[int, list[Sample]], changes: dict[int, list[Change]]
+    request: _Request,
+    samples: dict[int, list[Sample]],
+    changes: dict[int, list[Change]],
+    before: Mapping[int, Before],
 ) -> list[TriageGroup]:
     def kept(issue: PendingIssue) -> list[Sample]:
         found = samples.get(issue.id, [])
@@ -714,6 +730,7 @@ def _groups(
             ),
             samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
+            before=before.get(issue.id),
         )
         for issue in request.issues
     ]
@@ -746,6 +763,7 @@ async def _build(
     dry_run: bool,
     maintenance: Sequence[EventRef],
     facts: Sequence[Fact] = (),
+    before: Mapping[int, Before] | None = None,
 ) -> list[_Request]:
     """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
     Strict the private values of each are numbered first, in a transaction of its own, so that
@@ -761,7 +779,7 @@ async def _build(
         build = functools.partial(
             build_request,
             request.stream,
-            _groups(request, samples, changes),
+            _groups(request, samples, changes, before or {}),
             about=settings.about_setup,
             model=model,
             timeout_s=float(settings.timeout_seconds),
@@ -1114,7 +1132,13 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
             # the issue's severity, its place in the digest or whether it alerts.
             topics[issue.id] = answer.topic
             continue
-        verdict = _verdict(issue, "model", answer=answer, model=sender.gate.model)
+        verdict = _verdict(
+            issue,
+            "model",
+            answer=answer,
+            model=sender.gate.model,
+            given=given_by(request.built, issue.id),
+        )
         writes.append(_Write(issue, verdict, issue.id in request.baseline))
     await _settle(sender.engine, [], writes, sender.now_ms, sender.count)
     if topics:

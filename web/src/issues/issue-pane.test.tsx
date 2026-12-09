@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -627,6 +628,28 @@ test.each([
     "Assessed by example-model 11 Nov 14:05.The model was asked twice.",
   ],
   [{ ...VERDICT, model: null, at_ms: null }, "Assessed by the model."],
+  [
+    { ...VERDICT, given: { episodes: 3, facts: 1 } },
+    "Assessed by example-model 11 Nov 14:05, with 3 earlier times and 1 fact to go by.",
+  ],
+  [
+    { ...VERDICT, given: { episodes: 1, facts: 0 } },
+    "Assessed by example-model 11 Nov 14:05, with 1 earlier time to go by.",
+  ],
+  [
+    { ...VERDICT, at_ms: null, given: { episodes: 0, facts: 2 } },
+    "Assessed by example-model, with 2 facts to go by.",
+  ],
+  [
+    { ...VERDICT, given: { episodes: 0, facts: 0 } },
+    "Assessed by example-model 11 Nov 14:05.",
+  ],
+  [{ ...VERDICT, given: null }, "Assessed by example-model 11 Nov 14:05."],
+  // Only a model is given anything to go by.
+  [
+    { ...VERDICT, by: "owner", given: { episodes: 3, facts: 1 } },
+    "Decided by your pin. 11 Nov 14:05.",
+  ],
 ])("who decided it is said in the page's own words", async (verdict, words) => {
   open(detail({ assessment: verdict }));
   await shown();
@@ -1442,4 +1465,167 @@ test("the pane carries no class of the pages before it", async () => {
     [...el.classList].filter((name) => old.test(name)),
   );
   expect(carried).toEqual([]);
+});
+
+const DAY = 24 * H;
+
+function earlierTime(at: number, overrides: Body = {}): Body {
+  return {
+    began_ms: at,
+    ended_ms: at + 3 * H + 40 * MIN,
+    alerted: true,
+    muted: true,
+    ignored: false,
+    by_owner: false,
+    ...overrides,
+  };
+}
+
+function before(overrides: Body = {}): Body {
+  const first = new Date(2026, 10, 1, 8, 0).getTime();
+  return {
+    episodes: 3,
+    alerted: 3,
+    muted: 3,
+    ignored: 0,
+    resolved_by_owner: 0,
+    cleared_alone: 3,
+    usual_minutes: 340,
+    this_time_minutes: 20,
+    latest: [
+      earlierTime(first),
+      earlierTime(first + 3 * DAY, { ended_ms: first + 3 * DAY + 50 * MIN }),
+      earlierTime(first + 5 * DAY),
+    ],
+    ...overrides,
+  };
+}
+
+test("an issue seen once has no section for earlier times", async () => {
+  open(detail({ assessment: VERDICT, before: null }));
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Seen before" }),
+  ).toBeNull();
+});
+
+test("a hub from before earlier times were read shows none", async () => {
+  open(detail({ assessment: VERDICT }));
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Seen before" }),
+  ).toBeNull();
+});
+
+test("the earlier times are listed with what happened each time, after the assessment", async () => {
+  open(detail({ assessment: VERDICT, before: before() }));
+  await shown();
+  const seen = part("Seen before");
+  expect(seen.querySelector(".iss-h")).toHaveTextContent(
+    "Seen before3 times, usually for 5 h",
+  );
+  expect(
+    [...seen.querySelectorAll("li")].map((item) => item.textContent),
+  ).toEqual([
+    "1 NovAlerted. You muted it. Stopped by itself after 3 h.",
+    "4 NovAlerted. You muted it. Stopped by itself after 50 min.",
+    "6 NovAlerted. You muted it. Stopped by itself after 3 h.",
+  ]);
+  const regions = within(pane())
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-labelledby"))
+    .map((id) => (id === null ? "" : document.getElementById(id)?.textContent));
+  expect(regions.indexOf("Seen before")).toBe(
+    regions.indexOf("Assessment") + 1,
+  );
+});
+
+test.each([
+  [
+    { alerted: false, muted: false },
+    "Not alerted. Stopped by itself after 3 h.",
+  ],
+  [{ muted: false, by_owner: true }, "Alerted. You resolved it after 3 h."],
+  [{ muted: false, ignored: true }, "Alerted. You ignored it after 3 h."],
+  [
+    { muted: true, ignored: true },
+    "Alerted. You muted it. You ignored it after 3 h.",
+  ],
+  [
+    { alerted: false, muted: true, by_owner: true },
+    "Not alerted. You muted it. You resolved it after 3 h.",
+  ],
+])("an earlier time says what happened in it", async (flags, words) => {
+  const at = new Date(2026, 10, 1, 8, 0).getTime();
+  open(
+    detail({
+      before: before({ episodes: 1, latest: [earlierTime(at, flags)] }),
+    }),
+  );
+  await shown();
+  expect(part("Seen before").querySelector("li div")).toHaveTextContent(words);
+});
+
+test("one earlier time is said as once, and more than are listed says so", async () => {
+  const at = new Date(2026, 10, 1, 8, 0).getTime();
+  open(
+    detail({
+      before: before({
+        episodes: 1,
+        usual_minutes: 50,
+        latest: [earlierTime(at)],
+      }),
+    }),
+  );
+  await shown();
+  expect(part("Seen before").querySelector(".iss-h")).toHaveTextContent(
+    "Seen beforeonce, for 50 min",
+  );
+  expect(part("Seen before")).not.toHaveTextContent("are listed");
+  cleanup();
+  open(detail({ before: before({ episodes: 12 }) }));
+  await shown();
+  expect(part("Seen before")).toHaveTextContent(
+    "The latest 3 of 12 are listed.",
+  );
+});
+
+test.each([
+  [
+    { ...VERDICT, given: { episodes: 3, facts: 0 } },
+    "The model was given the counts of 3 earlier times when it assessed this.",
+  ],
+  [
+    { ...VERDICT, given: { episodes: 1, facts: 0 } },
+    "The model was given the counts of 1 earlier time when it assessed this.",
+  ],
+  [
+    { ...VERDICT, given: { episodes: 0, facts: 2 } },
+    "The model had no earlier time to go by when it assessed this. It is given them the next time.",
+  ],
+  [
+    VERDICT,
+    "The model had no earlier time to go by when it assessed this. It is given them the next time.",
+  ],
+])(
+  "says whether the model was given the earlier times",
+  async (verdict, words) => {
+    open(detail({ assessment: verdict, before: before() }));
+    await shown();
+    expect(part("Seen before").querySelector(".iss-w")).toHaveTextContent(
+      words,
+    );
+  },
+);
+
+test("says nothing of the model where no model assessed the issue", async () => {
+  open(
+    detail({ assessment: { ...VERDICT, by: "template" }, before: before() }),
+  );
+  await shown();
+  expect(part("Seen before")).not.toHaveTextContent("The model");
+  cleanup();
+  open(detail({ assessment: null, before: before() }));
+  await shown();
+  expect(part("Seen before")).not.toHaveTextContent("The model");
 });
