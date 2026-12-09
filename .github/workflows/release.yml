@@ -169,6 +169,11 @@ jobs:
             echo "::error::$REGISTRY_IMAGE:$VERSION is already published. Release a new version instead."
             exit 1
           fi
+      # The Dockerfile's SECURITY_FIXES, so that a release installs the day's Debian fixes rather
+      # than a cached layer's.
+      - name: Name the day
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       # The version tag alone: the moving tags wait for the checks below. buildx's own provenance
       # and SBOM stay off, since signed ones are attested for the digest further down.
       - name: Build both platforms, and push the version tag
@@ -186,6 +191,7 @@ jobs:
             VERSION=${{ env.VERSION }}
             REVISION=${{ github.sha }}
             IMAGE=${{ env.REGISTRY_IMAGE }}:${{ env.VERSION }}
+            SECURITY_FIXES=${{ steps.day.outputs.day }}
           cache-from: |
             type=gha,scope=image-amd64
             type=gha,scope=image-arm64

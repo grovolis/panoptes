@@ -38,7 +38,10 @@ RUN uv sync --frozen --no-dev --no-editable --package panoptes
 
 FROM python AS runtime
 
-# The base image can trail Debian's security fixes by weeks, so they are installed here.
+# The base image can trail Debian's security fixes by weeks, so they are installed here. A build
+# cache would keep this layer until the base image changes, so CI sets SECURITY_FIXES to the day,
+# which every RUN below reads: the layer is built again, with the day's fixes, once a day.
+ARG SECURITY_FIXES=""
 RUN apt-get update \
     && apt-get upgrade --yes --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*

@@ -8,3 +8,7 @@
 8544db3bdd50ac9f36f1fbfe49309ae3964f0908:tests/integration/test_access_api.py:generic-api-key:213
 df926c49539cc9e326e3e3fb96a0c646879c0b1c:tests/integration/test_access_api.py:generic-api-key:165
 4edf2e26e40cfc88d1807f5bd8f765d52df29624:tests/integration/test_grant_gate.py:jwt:197
+# The public key of RFC 8291's example, used as the hub's key in the web tests, already in the
+# history; the tests now build it in parts.
+c4d80ae3949f2f6e6dc05811ebc764702bd1a580:web/src/push.test.ts:generic-api-key:12
+c4d80ae3949f2f6e6dc05811ebc764702bd1a580:web/src/settings/device.test.tsx:generic-api-key:9

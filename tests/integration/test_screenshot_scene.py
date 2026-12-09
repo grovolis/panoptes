@@ -546,8 +546,12 @@ async def test_the_logs_page_reads_each_stream_from_its_made_up_host(
 
 
 async def test_the_logs_page_tells_what_became_of_postgress_lines(
-    scene_client: tuple[AsyncClient, Scene],
+    scene_client: tuple[AsyncClient, Scene], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # What became of a line is asked here, not how long a rule may take: on a busy runner a rule
+    # can pass its limits and be passed over, and the line reads as known rather than ignored.
+    monkeypatch.setattr("panoptes.api.logs._RULE_BUDGET_S", 60.0)
+    monkeypatch.setattr("panoptes.pipeline.patterns.MATCH_TIMEOUT_S", 5.0)
     client, scene = scene_client
     postgres = f"/api/streams/{scene.streams['db-1/postgres']}"
     params: dict[str, int] = {"from_ms": NOW - H, "limit": 170, "sample": 1}
