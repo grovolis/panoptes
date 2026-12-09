@@ -5942,13 +5942,16 @@ button.iss-chip[aria-disabled="true"] {
 
 .tu-head {
   display: flex;
+  /* On a phone what is said beside the heading goes under it. */
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
+  gap: 2px 12px;
   margin: 32px 0 10px;
 }
 
 .tu-head h2 {
+  flex: none;
   margin: 0;
 }
 
@@ -6512,6 +6515,125 @@ span.tu-dots {
   background: var(--d4);
 }
 
+/* What Panoptes changed by itself: rows in one box with hairlines between
+   them, each with its buttons at its right. A chip says a change is on
+   trial; it is never amber, since a trial asks nothing of the owner. */
+.tu-done,
+.tu-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tu-done {
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+
+.tu-done > li,
+.tu-facts > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.tu-done > li {
+  padding: 14px 20px;
+}
+
+.tu-done > li:first-child {
+  border-top: 0;
+}
+
+.tu-done h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 2px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.tu-done p {
+  max-width: 86ch;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.tu-done p.tu-quiet {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-done .tu-acts,
+.tu-facts .tu-acts {
+  margin-top: 0;
+}
+
+.tu-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Several proposed facts in one card, a row each. */
+.tu-facts {
+  margin-top: 10px;
+}
+
+.tu-facts > li {
+  padding: 11px 0;
+}
+
+.tu-facts q {
+  color: var(--ink);
+  quotes: "\201c" "\201d";
+  overflow-wrap: anywhere;
+}
+
+.tu-facts span {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* Said once, until the owner puts it away. */
+.tu-told {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 24px;
+  margin: 14px 0 0;
+  padding: 14px 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg-sunk);
+}
+
+.tu-told p {
+  flex: 1 1 320px;
+  max-width: 86ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.tu-told b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
 /* What was decided in the last week, folded under the list. */
 .tu-decided {
   margin-top: 24px;
@@ -6556,6 +6678,11 @@ span.tu-dots {
 @media (max-width: 820px) {
   .tu-scroll table {
     min-width: 680px;
+  }
+
+  .tu-done > li,
+  .tu-facts > li {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .tu-figs {

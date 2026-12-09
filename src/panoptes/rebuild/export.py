@@ -18,6 +18,7 @@ from panoptes.agent.protocol import AGENT_PORT
 from panoptes.api.routines import name_problem as routine_name_problem
 from panoptes.db.schema import channels as channel_rows
 from panoptes.db.schema import ignore_rules, issues, pending_streams, sources, streams
+from panoptes.learning import alone
 from panoptes.pipeline.bursts import WHOLE
 from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import (
@@ -148,6 +149,7 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
         channels=channels,
         rules=rules,
         heartbeat=await has_secret(conn, HEARTBEAT_SECRET),
+        changes_alone=(await alone.state(conn)).on,
         # A hub holds MAX_FACTS in all, but the facts a restore is still holding for streams not
         # yet listed are not counted until they are; the excess would be refused then, and would
         # make a file that its own restore refuses now.
@@ -276,15 +278,25 @@ def _entry_of(hours: quiet.QuietHours) -> QuietEntry:
     )
 
 
+# Who set what the file may carry as the owner's. A pin with no origin is from before origins
+# were kept, when only the owner could pin.
+_OWNERS_PIN = (None, "owner")
+_OWNERS_HOURS = ("owner", "suggestion")
+
+
 async def _quiet_hours(
     conn: AsyncConnection, names: dict[int, str], stream_names: dict[int, tuple[str, str]]
 ) -> tuple[dict[str, tuple[QuietEntry, ...]], dict[tuple[str, str], tuple[QuietEntry, ...]]]:
-    """Every set of quiet hours by its host or its stream, whatever made it: hours act the same
-    however they came to be, and a rebuilt hub should keep them. A restore makes them the
-    owner's."""
+    """Every set of quiet hours by its host or its stream, the owner's and those of a suggestion
+    the owner accepted alike: they act the same, and a rebuilt hub should keep them. A restore
+    makes them the owner's, which is why hours on trial are left out: Panoptes set those alone
+    and has not kept them, and as the owner's they would hold an issue that got worse, with no
+    trial left to end them."""
     by_host: dict[str, list[QuietEntry]] = defaultdict(list)
     by_stream: dict[tuple[str, str], list[QuietEntry]] = defaultdict(list)
     for hours in await quiet.listing(conn):
+        if hours.origin not in _OWNERS_HOURS:
+            continue
         if hours.source_id is not None and hours.source_id in names:
             by_host[names[hours.source_id]].append(_entry_of(hours))
         elif hours.stream_id is not None and hours.stream_id in stream_names:
@@ -401,9 +413,10 @@ async def _streams(
     kept: dict[tuple[str, str], tuple[RoutineEntry, ...]],
 ) -> tuple[StreamEntry, ...]:
     """The streams with a pin and those a rule or quiet hours name, which is all a restore needs
-    to say of them; the rest are found again by the sources. A pin from an accepted suggestion is
-    left out, since calibration may offer it again once the rebuilt hub has gathered enough
-    evidence."""
+    to say of them; the rest are found again by the sources. Only a pin the owner set is
+    written. One from an accepted suggestion is left out, since calibration may offer it again
+    once the rebuilt hub has gathered enough evidence; one on trial is left out because a restore
+    would make it the owner's own, which binds a hard rule and an issue that got worse."""
     pinned = {
         stream_id: pin
         for stream_id, pin, origin in await conn.execute(
@@ -411,7 +424,9 @@ async def _streams(
                 streams.c.pin.is_not(None)
             )
         )
-        if origin != "suggestion"
+        # Named for what is kept, so that an origin added later is left out until it is
+        # decided here whether it is the owner's.
+        if origin in _OWNERS_PIN
     }
     found: list[StreamEntry] = []
     for stream_id, (host, key) in stream_names.items():

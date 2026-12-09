@@ -843,3 +843,26 @@ def test_a_file_from_before_the_first_look_still_reads_and_its_learning_days_are
     assert isinstance(settings, dict)
     settings["pipeline"]["learning_days"] = 3
     assert read_document(dump(data)).pipeline == sample().pipeline
+
+
+def test_a_hub_that_changes_things_alone_writes_nothing_of_it() -> None:
+    # Left out while it is as a new hub has it, so that the file reads in an older Panoptes.
+    assert "changes_alone" not in mapping()
+    assert read_document(written(sample())).changes_alone is True
+    assert read_document("format: 1\n").changes_alone is True
+
+
+def test_the_switch_for_changes_made_alone_is_written_when_off_and_read_back() -> None:
+    off = dataclasses.replace(sample(), changes_alone=False)
+    data = mapping(off)
+    assert data["changes_alone"] is False
+    # Before the heartbeat, which stays last.
+    assert list(data)[-2:] == ["changes_alone", "heartbeat"]
+    assert read_document(written(off)).changes_alone is False
+
+
+@pytest.mark.parametrize("value", ["no", 0, None, []])
+def test_a_switch_for_changes_made_alone_that_is_not_one_is_refused(value: object) -> None:
+    data = mapping()
+    data["changes_alone"] = value
+    assert places(dump(data)) == ["changes_alone"]

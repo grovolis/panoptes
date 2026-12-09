@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from panoptes.api.sources import DEFAULT_NAME as HA_DEFAULT_NAME
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import channels, ignore_rules, secrets, settings, sources, streams
+from panoptes.learning import alone
 from panoptes.model.presets import PRESETS
 from panoptes.pipeline.routines import Schedule
 from panoptes.rebuild.document import (
@@ -431,6 +432,10 @@ async def restore_sources(
     await set_setting(conn, DONE_KEY, now_ms)
     if document.heartbeat:
         await set_setting(conn, HEARTBEAT_KEY, True)
+    if not document.changes_alone:
+        # Only the owner's "off" is carried over. When the rebuilt hub's first night comes it
+        # still only says what it would begin, should the owner turn this on again.
+        await alone.set_on(conn, False)
     return plan.summary(len(document.channels)), sorted(set(ids.values()))
 
 

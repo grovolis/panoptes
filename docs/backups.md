@@ -118,7 +118,10 @@ Everything you set up and chose, by name:
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
 - the facts on the Tuning page;
+- whether you turned off the changes Panoptes makes without asking, written as `changes_alone: false` and left out while they are on, as on a new hub;
 - whether a heartbeat address was set.
+
+A pin or quiet hours that Panoptes set by itself and that are still on trial are not in the file: they are not yet your choice, and a restore would make them yours for good.
 
 A stream pin set from a suggestion you accepted is not exported. Calibration may offer such a pin again once the rebuilt hub has gathered enough evidence.
 

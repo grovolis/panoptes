@@ -273,3 +273,21 @@ async def test_events_of_issues_outside_the_period_do_not_count(
 
     assert await noise(engine, 30) == [row(source)]
     assert await noise(engine, 90) == [row(source, raised=1, alerted=1, muted=1)]
+
+
+async def test_a_stream_pin_on_trial_is_not_the_owners_pinning_down(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest", pin_origin="trial")
+    await seed.issue(
+        source,
+        stream,
+        "held by the trial",
+        status="resolved",
+        first_seen_ms=NOW - DAY,
+        resolved_ms=NOW - 1000,
+        verdict={"base": "alert", "summary": "x"},
+    )
+    # Panoptes set the pin alone, so the owner did nothing to this issue.
+    assert await noise(engine) == [row(source, raised=1, resolved_untouched=1)]

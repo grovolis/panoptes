@@ -235,9 +235,10 @@ test("shows how many more wait", async () => {
   });
   const shown = await panel();
   await waitFor(() => {
-    expect(within(shown).getAllByRole("heading", { level: 2 })).toHaveLength(
-      20,
-    );
+    // The cards alone: the tab's two parts have headings of their own.
+    expect(
+      within(shown).getAllByRole("heading", { level: 2, name: /^Suggestion / }),
+    ).toHaveLength(20);
   });
   expect(shown).toHaveTextContent(
     "and 3 more waiting; they show as you decide these.",
@@ -267,7 +268,9 @@ test("shows the producers' notes under the list, and that nothing is applied una
       "Noise suggestions wait until a week has been seen.",
     );
   });
-  expect(shown).toHaveTextContent("Nothing is applied until you accept it.");
+  expect(shown).toHaveTextContent(
+    "Nothing in this list is applied until you accept it.",
+  );
 });
 
 test("renders a title with markup as text", async () => {

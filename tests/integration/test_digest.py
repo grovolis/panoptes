@@ -45,6 +45,7 @@ from panoptes.store.maintenance import EventRef
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel, set_notification_settings
 from panoptes.store.secrets import put_secret
+from panoptes.store.settings import set_setting
 from panoptes.store.views import Need, Ref, read_lanes, read_needs
 from panoptes.triage.request import BuiltRequest, StreamRef, TriageGroup, build_request
 from seed import DAY, MIN, H, Seed
@@ -1811,3 +1812,45 @@ async def test_the_digest_says_so_when_there_are_new_suggestions(
     title, body = text_of(notification)
     assert title.startswith("All clear for ")
     assert body == "1 new suggestion on the Tuning page."
+
+
+ALONE_BEGINS = (
+    "From tonight Panoptes makes the changes that are safe to make by itself and lists each on"
+    " the Tuning page, where you can undo any of them or turn this off."
+)
+
+
+@pytest.mark.parametrize(
+    ("since", "begins"),
+    [(START, True), (T - 1, True), (START - 1, False), (T, False), (None, False)],
+)
+async def test_digest_input_says_when_panoptes_began_to_act_alone_in_its_period(
+    engine: AsyncEngine, since: int | None, begins: bool
+) -> None:
+    if since is not None:
+        async with engine.begin() as conn:
+            await set_setting(conn, "learning.alone_since_ms", since)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.alone_begins is begins
+    # Not news about the watched systems, so it makes no digest by itself.
+    assert content.empty
+
+
+def test_the_digest_says_once_that_panoptes_now_acts_alone_and_how_to_stop_it() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0, suggestions=2, alone_begins=True)
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert [section.text for section in m.sections[-2:]] == [
+        "2 new suggestions on the Tuning page.",
+        ALONE_BEGINS,
+    ]
+    assert m.sections[-1] == Section(None, ALONE_BEGINS, False)
+    plain = DigestInput(START, T, (), {}, 0, 0, suggestions=2)
+    m = digest_message("all_clear", "15 January 2027", plain, QUIET, None, None, None)
+    assert ALONE_BEGINS not in [section.text for section in m.sections]
+
+
+def test_a_digest_that_only_says_panoptes_now_acts_alone_is_not_an_all_clear_text() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0, alone_begins=True)
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert [section.text for section in m.sections] == [ALONE_BEGINS]

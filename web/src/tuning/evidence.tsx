@@ -37,6 +37,12 @@ export type Suggestion = {
   evidence?: Record<string, unknown>;
   source: Named | null;
   stream: Named | null;
+  // Who accepted it, the owner or Panoptes by itself, and for a change it
+  // made on trial until when and, once ended, when and how.
+  decided_by?: string | null;
+  trial_until_ms?: number | null;
+  trial_ended_ms?: number | null;
+  trial_end?: string | null;
 };
 
 function num(value: unknown): number | null {

@@ -81,7 +81,10 @@ async def read_noise(
     base = _rank(sa.func.coalesce(sa.func.json_extract(i.verdict, "$.base"), "digest"), 1)
     # The issue's pin, else its stream's, as `severity.pinned` reads them. With neither, the
     # rank is the highest, which is never below a base.
-    pinned_down = _rank(sa.func.coalesce(i.pin, streams.c.pin), 2) < base
+    # A pin on trial is one Panoptes set alone and has not kept, so it is not the owner's
+    # pinning down, and an issue it holds may still resolve untouched.
+    stream_pin = sa.case((streams.c.pin_origin == "trial", None), else_=streams.c.pin)
+    pinned_down = _rank(sa.func.coalesce(i.pin, stream_pin), 2) < base
     # A stream pin below the base is the owner's doing too, though it records no event on the
     # issue.
     untouched = sa.and_(

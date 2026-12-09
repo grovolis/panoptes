@@ -53,6 +53,7 @@ test("a table wider than its box scrolls in a region the keyboard can reach", ()
 test("says who set a thing, where a stream is and how long ago in days", () => {
   expect(originWords("suggestion")).toBe("A suggestion you accepted");
   expect(originWords("owner")).toBe("You");
+  expect(originWords("trial")).toBe("Panoptes, on trial");
   expect(originWords(null)).toBe("You");
   expect(on("app", "nas")).toBe("app on nas");
   expect(on("app", null)).toBe("app");

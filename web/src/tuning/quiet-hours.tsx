@@ -18,7 +18,7 @@ type Hours = {
   weekdays: number;
   start_minute: number;
   minutes: number;
-  origin: "owner" | "suggestion";
+  origin: "owner" | "suggestion" | "trial";
 };
 
 type Listing = { zone: string; quiet_hours: Hours[] };

@@ -25,6 +25,7 @@ from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.learning import alone
 from panoptes.rebuild.document import (
     ALREADY_IN_USE,
     FACT_PLACE,
@@ -994,3 +995,22 @@ async def test_routines_survive_export_and_restore(
     assert {(s.host, s.key): s.routines for s in again.streams if s.routines} == {
         (s.host, s.key): s.routines for s in document.streams if s.routines
     }
+
+
+async def test_a_restore_carries_over_that_changes_made_alone_are_off(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    empty = Document({}, {}, {}, (), (), (), (), False)
+    await restored(engine, box, dataclasses.replace(empty, changes_alone=False))
+    async with engine.connect() as conn:
+        held = await alone.state(conn)
+    # Off as the owner had it, and not begun: the rebuilt hub has had no night of its own.
+    assert (held.on, held.since_ms) == (False, None)
+
+
+async def test_a_restore_of_a_file_that_says_nothing_leaves_changes_made_alone_on(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await restored(engine, box, Document({}, {}, {}, (), (), (), (), False))
+    async with engine.connect() as conn:
+        assert (await alone.state(conn)).on is True

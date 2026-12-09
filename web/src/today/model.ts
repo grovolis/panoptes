@@ -11,7 +11,8 @@ const DAY = 24 * H;
 export type Ref = { id: number; name: string };
 
 export type Pin = "alert" | "digest" | "ignore";
-export type PinOrigin = "owner" | "suggestion";
+// `trial` is a pin Panoptes set by itself and has not yet kept.
+export type PinOrigin = "owner" | "suggestion" | "trial";
 
 export type VerdictState = "quiet" | "attention" | "reading" | "empty";
 

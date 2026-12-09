@@ -1629,3 +1629,13 @@ test("says nothing of the model where no model assessed the issue", async () => 
   await shown();
   expect(part("Seen before")).not.toHaveTextContent("The model");
 });
+
+test("a stream's severity that Panoptes set on trial says so and where to keep or undo it", async () => {
+  open(detail({ stream_pin: "digest", stream_pin_origin: "trial" }));
+  await shown();
+  expect(
+    within(pane()).getByLabelText("Severity for everything on app"),
+  ).toHaveAccessibleDescription(
+    "The issue's own choice wins over the service's. Set by Panoptes on trial: it applies to log issues only, lets go of one that gets worse, and is taken back if the service does. You can keep or undo it under Tuning.",
+  );
+});
