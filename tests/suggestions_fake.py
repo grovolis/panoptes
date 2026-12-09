@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db import schema
@@ -21,13 +22,21 @@ class FakeApplier:
         # Raised after the write, so that a test sees whether the write was rolled back.
         self.fail_apply: Exception | None = None
         self.fail_undo: Exception | None = None
+        # The suggestion as `apply` was given it, and what a trial of it is asked.
+        self.given: Suggestion | None = None
+        self.kept = 0
+        self.still_standing = True
 
     async def apply(
         self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
     ) -> dict[str, Any]:
         self.applied += 1
+        self.given = suggestion
+        # One row whichever suggestion wrote it, so that a test may accept several.
         await conn.execute(
-            sa.insert(schema.settings).values(key=KEY, value={"suggestion": suggestion.id})
+            sqlite_insert(schema.settings)
+            .values(key=KEY, value={"suggestion": suggestion.id})
+            .on_conflict_do_nothing()
         )
         if self.fail_apply is not None:
             raise self.fail_apply
@@ -42,6 +51,16 @@ class FakeApplier:
         )
         if self.fail_undo is not None:
             raise self.fail_undo
+
+    async def standing(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any]
+    ) -> bool:
+        return self.still_standing
+
+    async def keep(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        self.kept += 1
 
 
 def register(monkeypatch: pytest.MonkeyPatch) -> FakeApplier:

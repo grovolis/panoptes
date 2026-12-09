@@ -1,10 +1,11 @@
+import dataclasses
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
-from sqlalchemy import Row, delete, func, insert, select, update
+from sqlalchemy import Row, and_, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -46,6 +47,27 @@ NOTHING_LEFT = "Undone, though nothing of it was left to take back: it had chang
 NOT_REOPENED = (
     "An assistant's proposal is not opened again once decided; ask the assistant for it again."
 )
+NOT_ON_TRIAL = "This change is not on trial."
+TRIAL_CHANGED = "It has been changed since Panoptes made it, so it has been left as it is."
+
+# Who accepted a suggestion.
+OWNER = "owner"
+PANOPTES = "panoptes"
+
+
+class TrialEnd(StrEnum):
+    """How a trial of a change Panoptes made alone ended."""
+
+    # The owner kept it before its term.
+    KEPT = "kept"
+    # It reached its term with nothing against it, and is kept.
+    CLEAN = "clean"
+    # What it quietened got worse, so it was taken back.
+    WORSE = "worse"
+    # The owner took it back.
+    UNDONE = "undone"
+    # The owner changed the same thing by hand, which stands.
+    CHANGED = "changed"
 
 
 class Status(StrEnum):
@@ -95,6 +117,25 @@ class Suggestion:
     rule_id: int | None
     # The grant whose assistant proposed it, while that grant is kept.
     grant_id: int | None = None
+    # Who accepted it: the owner, or Panoptes for a change it made alone. None on a row not
+    # accepted, or accepted before Panoptes could, which was the owner's.
+    decided_by: str | None = None
+    # For a change made alone on trial: until when, and once ended when and how.
+    trial_until_ms: int | None = None
+    trial_ended_ms: int | None = None
+    trial_end: str | None = None
+
+    @property
+    def alone(self) -> bool:
+        return self.decided_by == PANOPTES
+
+    @property
+    def on_trial(self) -> bool:
+        return (
+            self.status is Status.ACCEPTED
+            and self.trial_until_ms is not None
+            and self.trial_ended_ms is None
+        )
 
 
 def by_assistant(kind: str) -> bool:
@@ -106,6 +147,8 @@ class Listing:
     open: list[Suggestion]
     open_total: int
     recent: list[Suggestion]
+    # What Panoptes changed alone in the last week, and every trial still going.
+    alone: list[Suggestion] = dataclasses.field(default_factory=list)
 
 
 class NotApplicable(Exception):
@@ -129,6 +172,25 @@ class Applier(Protocol):
     async def undo(
         self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
     ) -> bool | None: ...
+
+
+# What the applier of a kind that Panoptes may put on trial adds. A trial is the same change with
+# its origin marked `trial`, which `apply` writes when the suggestion it is given has
+# `trial_until_ms`.
+@runtime_checkable
+class TrialApplier(Protocol):
+    async def standing(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any]
+    ) -> bool:
+        """Whether the change is still as the trial made it: not removed, and not set again by
+        the owner's own hand."""
+        ...
+
+    async def keep(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        """Make the change one the owner accepted: its origin `suggestion`, no longer `trial`."""
+        ...
 
 
 # Each kind's module registers its applier here when it is imported.
@@ -170,6 +232,10 @@ def _suggestion(row: Row[Any]) -> Suggestion:
         issue_id=row.issue_id,
         rule_id=row.rule_id,
         grant_id=row.grant_id,
+        decided_by=row.decided_by,
+        trial_until_ms=row.trial_until_ms,
+        trial_ended_ms=row.trial_ended_ms,
+        trial_end=row.trial_end,
     )
 
 
@@ -447,21 +513,38 @@ async def listing(conn: AsyncConnection, now_ms: int) -> Listing:
         .order_by(suggestions.c.created_ms.desc(), suggestions.c.id.desc())
         .limit(SHOWN)
     )
+    s = suggestions.c
+    made_alone = func.coalesce(s.decided_by, OWNER) == PANOPTES
     recent = await conn.execute(
         select(suggestions)
         .where(
-            suggestions.c.status.in_(
-                (Status.ACCEPTED, Status.DISMISSED, Status.EXPIRED, Status.UNDONE)
-            ),
-            suggestions.c.decided_ms > now_ms - RECENT_MS,
+            s.status.in_((Status.ACCEPTED, Status.DISMISSED, Status.EXPIRED, Status.UNDONE)),
+            s.decided_ms > now_ms - RECENT_MS,
+            # What Panoptes decided is listed apart, as done without the owner.
+            ~made_alone,
         )
-        .order_by(suggestions.c.decided_ms.desc(), suggestions.c.id.desc())
+        .order_by(s.decided_ms.desc(), s.id.desc())
+        .limit(SHOWN)
+    )
+    going = and_(
+        s.status == Status.ACCEPTED, s.trial_until_ms.is_not(None), s.trial_ended_ms.is_(None)
+    )
+    alone = await conn.execute(
+        select(suggestions)
+        .where(
+            made_alone,
+            s.status.in_((Status.ACCEPTED, Status.DISMISSED)),
+            # A trial still going is listed however long ago it began.
+            or_(s.decided_ms > now_ms - RECENT_MS, going),
+        )
+        .order_by(s.decided_ms.desc(), s.id.desc())
         .limit(SHOWN)
     )
     return Listing(
         open=[_suggestion(row) for row in opened],
         open_total=await open_count(conn),
         recent=[_suggestion(row) for row in recent],
+        alone=[_suggestion(row) for row in alone],
     )
 
 
@@ -491,7 +574,17 @@ async def _move(
     return None if row is None else _suggestion(row)
 
 
-async def accept(engine: AsyncEngine, suggestion_id: int, revision: int, now_ms: int) -> Decided:
+async def accept(
+    engine: AsyncEngine,
+    suggestion_id: int,
+    revision: int,
+    now_ms: int,
+    *,
+    by: str = OWNER,
+    trial_until_ms: int | None = None,
+) -> Decided:
+    """Apply an open suggestion. `by` is who decided, the owner unless Panoptes made the change
+    alone, and `trial_until_ms` puts a change made alone on trial until then."""
     try:
         async with engine.begin() as conn:
             found = await get(conn, suggestion_id)
@@ -516,9 +609,15 @@ async def accept(engine: AsyncEngine, suggestion_id: int, revision: int, now_ms:
                 revision,
                 status=Status.ACCEPTED,
                 decided_ms=now_ms,
+                decided_by=by,
+                trial_until_ms=trial_until_ms,
+                trial_ended_ms=None,
+                trial_end=None,
             ):
                 return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
-            applied = await applier.apply(conn, found, now_ms)
+            # The applier is told who decided and whether it is a trial, which it marks.
+            deciding = dataclasses.replace(found, decided_by=by, trial_until_ms=trial_until_ms)
+            applied = await applier.apply(conn, deciding, now_ms)
             # Read back after the applier, whose own writes may have changed the row.
             row = (
                 await conn.execute(
@@ -578,6 +677,7 @@ async def _reopen(conn: AsyncConnection, found: Suggestion, now_ms: int) -> bool
             created_ms=now_ms,
             decided_ms=None,
             applied=None,
+            decided_by=None,
         )
     except IntegrityError as clash:
         # A producer offered the key again after undo looked for one: the open row it made wins,
@@ -594,6 +694,8 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, revision: int, now_ms
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     if by_assistant(found.kind):
         return await _undo_proposal(conn, found, now_ms)
+    if found.alone:
+        return await _undo_alone(conn, found, now_ms)
     reoffered = await conn.scalar(
         select(suggestions.c.id).where(
             suggestions.c.kind == found.kind,
@@ -620,10 +722,95 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, revision: int, now_ms
 
 def undoable(suggestion: Suggestion) -> bool:
     """Whether Undo is offered: for an acceptance, or for a dismissal of anything but an
-    assistant's proposal, which is never opened again."""
+    assistant's proposal or a change Panoptes made alone, neither of which is opened again."""
     if suggestion.status is Status.ACCEPTED:
         return True
-    return suggestion.status is Status.DISMISSED and not by_assistant(suggestion.kind)
+    return (
+        suggestion.status is Status.DISMISSED
+        and not by_assistant(suggestion.kind)
+        and not suggestion.alone
+    )
+
+
+async def _undo_alone(conn: AsyncConnection, found: Suggestion, now_ms: int) -> Decided:
+    """Take back a change Panoptes made alone. The owner's Undo of it is a no: the suggestion is
+    closed as dismissed, so that it is not made again while a dismissal is remembered, and it is
+    never put back as a card to decide."""
+    if found.status is not Status.ACCEPTED:
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    applier = APPLIERS.get(found.kind)
+    if applier is None or found.applied is None:
+        return Decided(Outcome.NOT_APPLICABLE, UNDO_GONE)
+    trial = {"trial_ended_ms": now_ms, "trial_end": TrialEnd.UNDONE} if found.on_trial else {}
+    # Claimed first, as an Undo of any acceptance is, so that only the decision read is undone.
+    if not await _move(
+        conn,
+        found.id,
+        Status.ACCEPTED,
+        found.revision,
+        status=Status.DISMISSED,
+        decided_ms=now_ms,
+        **trial,
+    ):
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    reverted = await applier.undo(conn, found, found.applied, now_ms)
+    return Decided(
+        Outcome.DONE,
+        NOTHING_LEFT if reverted is False else None,
+        suggestion=await get(conn, found.id),
+    )
+
+
+async def keep(engine: AsyncEngine, suggestion_id: int, revision: int, now_ms: int) -> Decided:
+    """The owner keeps a change on trial for good, before its term."""
+    async with engine.begin() as conn:
+        found = await get(conn, suggestion_id)
+        if found is None:
+            return Decided(Outcome.NO_SUCH)
+        if not found.on_trial or found.revision != revision:
+            return Decided(Outcome.WRONG_STATE, NOT_ON_TRIAL)
+        return await end_trial(conn, found, TrialEnd.KEPT, now_ms)
+
+
+async def end_trial(
+    conn: AsyncConnection, found: Suggestion, how: TrialEnd, now_ms: int
+) -> Decided:
+    """End a trial as the row was read. Kept or clean, the change becomes one the owner
+    accepted. Worse, it is taken back and the suggestion closed as dismissed, so that it is not
+    made again while a dismissal is remembered. Changed by the owner's hand meanwhile, what the
+    owner set stands and only the trial ends; a change that turns out to be so while being kept
+    or taken back ends that way too."""
+    applier = APPLIERS.get(found.kind)
+    applied = found.applied
+    if not found.on_trial or applied is None or not isinstance(applier, TrialApplier):
+        return Decided(Outcome.WRONG_STATE, NOT_ON_TRIAL)
+    if how is not TrialEnd.CHANGED and not await applier.standing(conn, found, applied):
+        how = TrialEnd.CHANGED
+    values: dict[str, Any] = {"trial_ended_ms": now_ms, "trial_end": how}
+    if how is TrialEnd.WORSE:
+        values |= {"status": Status.DISMISSED, "decided_ms": now_ms}
+    moved = await _move(conn, found.id, Status.ACCEPTED, found.revision, **values)
+    if moved is None:
+        return Decided(Outcome.WRONG_STATE, NOT_ON_TRIAL)
+    if how in (TrialEnd.KEPT, TrialEnd.CLEAN):
+        await applier.keep(conn, found, applied, now_ms)
+    elif how is TrialEnd.WORSE:
+        await APPLIERS[found.kind].undo(conn, found, applied, now_ms)
+    sentence = TRIAL_CHANGED if how is TrialEnd.CHANGED else None
+    return Decided(Outcome.DONE, sentence, suggestion=await get(conn, found.id))
+
+
+async def trials(conn: AsyncConnection) -> list[Suggestion]:
+    """Every trial still going, the oldest first."""
+    s = suggestions.c
+    rows = await conn.execute(
+        select(suggestions)
+        .where(
+            s.status == Status.ACCEPTED, s.trial_until_ms.is_not(None), s.trial_ended_ms.is_(None)
+        )
+        .order_by(s.decided_ms, s.id)
+    )
+    return [_suggestion(row) for row in rows]
 
 
 async def _undo_proposal(conn: AsyncConnection, found: Suggestion, now_ms: int) -> Decided:

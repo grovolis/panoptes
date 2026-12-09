@@ -2,7 +2,7 @@ import json
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Text, cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes.db.schema import issue_events, issues, settings, stream_changes, streams
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
-from panoptes.store.actions import set_stream_pin
+from panoptes.store.actions import keep_stream_pin, set_stream_pin
 from panoptes.store.scorecard import by_owner, mostly_quietened, read_alerts, tunable
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
@@ -287,7 +287,11 @@ class PinStream:
         quiet, loud = _conditions(held)
         if (quiet, loud) != (pin == "digest", pin == "alert"):
             raise NotApplicable(STALE)
-        pinned = await set_stream_pin(conn, stream_id, pin, now_ms, origin="suggestion")
+        # A change Panoptes made alone on trial is marked as one, which the ladder reads.
+        origin: Literal["suggestion", "trial"] = (
+            "suggestion" if suggestion.trial_until_ms is None else "trial"
+        )
+        pinned = await set_stream_pin(conn, stream_id, pin, now_ms, origin=origin)
         if pinned is None:
             raise NotApplicable(GONE)
         # Undo takes back only this change, so that it never clears a later acceptance's pin.
@@ -311,13 +315,42 @@ class PinStream:
         ).scalar()
         # The pin and origin alone cannot tell this acceptance's pin from the same pin set by a
         # later one after the owner cleared it in between, which Undo must leave alone.
-        if (found.pin, found.pin_origin) != (suggestion.proposal["pin"], "suggestion") or (
-            latest is None or latest != applied.get("change_id")
-        ):
+        if not _ours(found, suggestion) or latest is None or latest != applied.get("change_id"):
             raise NotApplicable(UNDO_CHANGED)
-        await set_stream_pin(
-            conn, stream_id, applied.get("pin"), now_ms, origin=applied.get("origin") or "owner"
+        before, was = applied.get("pin"), applied.get("origin")
+        # A pin that was on trial had its trial ended by this change, so nothing is left to end
+        # it if it were put back.
+        if was == "trial":
+            before = None
+        origin: Literal["owner", "suggestion"] = "suggestion" if was == "suggestion" else "owner"
+        await set_stream_pin(conn, stream_id, before, now_ms, origin=origin)
+
+    async def standing(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any]
+    ) -> bool:
+        stream_id = int(suggestion.evidence["stream_id"])
+        s, c = streams.c, stream_changes.c
+        found = (
+            await conn.execute(select(s.pin, s.pin_origin).where(s.id == stream_id))
+        ).one_or_none()
+        latest = await conn.scalar(
+            select(func.max(c.id)).where(c.stream_id == stream_id, c.kind == "pinned")
         )
+        return (
+            found is not None
+            and (found.pin, found.pin_origin) == (suggestion.proposal["pin"], "trial")
+            and latest == applied.get("change_id")
+        )
+
+    async def keep(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        await keep_stream_pin(conn, int(suggestion.evidence["stream_id"]))
+
+
+def _ours(found: Any, suggestion: Suggestion) -> bool:
+    """Whether the stream's pin is still the one this suggestion set, on trial or kept."""
+    return found.pin == suggestion.proposal["pin"] and found.pin_origin in ("suggestion", "trial")
 
 
 APPLIERS[KIND] = PinStream()

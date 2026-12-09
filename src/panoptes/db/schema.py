@@ -138,7 +138,8 @@ streams = Table(
     Column("checkpoint", Text),
     # The owner's `alert`, `digest` or `ignore` for every issue of the stream.
     Column("pin", Text),
-    # `owner` or `suggestion`: who set the pin, null exactly when there is none.
+    # `owner`, `suggestion`, or `trial` for one Panoptes set alone and has not yet kept: who set
+    # the pin, null exactly when there is none.
     Column("pin_origin", Text),
     # The start of the stream's present burst, and its lines so far, null until its first line
     # after revision 0027; see `bursts`.
@@ -719,6 +720,15 @@ suggestions = Table(
     Column("rule_id", Integer, ForeignKey("ignore_rules.id", ondelete="SET NULL")),
     # The grant whose assistant proposed it, if one did; kept when the grant goes, without it.
     Column("grant_id", Integer, ForeignKey("grants.id", ondelete="SET NULL")),
+    # Who accepted it: `owner`, or `panoptes` for a change it made alone. Null on a row decided
+    # before that could happen, which was always the owner's.
+    Column("decided_by", Text),
+    # A change made alone on trial: until when, and once it has ended when and how (`kept` by the
+    # owner, `clean` at its term, `worse` and taken back, `undone` by the owner, or `changed` by
+    # the owner's own hand meanwhile). All null for anything that is no trial.
+    Column("trial_until_ms", BigInteger),
+    Column("trial_ended_ms", BigInteger),
+    Column("trial_end", Text),
     Index("ix_suggestions_status_created_ms", "status", "created_ms"),
     Index(
         "ux_suggestions_open_kind_key",
@@ -737,7 +747,8 @@ suggestions = Table(
 
 # Recurring hours in which alerts for a source or one of its streams are held back and let out when
 # the hours end, such as a nightly job that is loud by design. They are the owner's or are
-# suggested, and `origin` says which (`owner` or `suggestion`). `weekdays` is a bit set with Monday
+# suggested, and `origin` says which (`owner`, `suggestion`, or `trial` for hours Panoptes set
+# alone and has not yet kept). `weekdays` is a bit set with Monday
 # as bit 0; `start_minute` is minutes after midnight in the digest's time zone and the hours last
 # `minutes` of elapsed time, which may run past midnight into the next day.
 quiet_hours = Table(

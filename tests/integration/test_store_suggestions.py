@@ -984,3 +984,252 @@ async def test_tidy_expires_the_open_proposals_of_a_grant_that_ran_out(
     found = await _found(engine, gone.suggestion_id)
     assert (found.status, found.decided_ms, found.revision) == (Status.EXPIRED, NOW + DAY, 1)
     assert (await _found(engine, kept.suggestion_id)).status is Status.OPEN
+
+
+TRIAL = 14 * DAY
+
+
+async def _alone(
+    engine: AsyncEngine, seed: Seed, *, trial: bool = True, key: str = "k1", at: int = NOW
+) -> store.Suggestion:
+    """A change Panoptes made alone, on trial unless told otherwise."""
+    suggestion_id = await seed.suggestion(key=key)
+    until = at + TRIAL if trial else None
+    return _done(
+        await store.accept(engine, suggestion_id, 0, at, by=store.PANOPTES, trial_until_ms=until)
+    )
+
+
+async def _end(engine: AsyncEngine, found: store.Suggestion, how: store.TrialEnd) -> Decided:
+    async with engine.begin() as conn:
+        return await store.end_trial(conn, found, how, NOW + DAY)
+
+
+async def test_an_acceptance_is_the_owners_unless_it_says_otherwise(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = _done(await store.accept(engine, await seed.suggestion(), 0, NOW))
+    assert (found.decided_by, found.trial_until_ms, found.alone, found.on_trial) == (
+        "owner",
+        None,
+        False,
+        False,
+    )
+    assert fake.given is not None and fake.given.decided_by == "owner"
+
+
+async def test_panoptes_accepts_alone_and_the_applier_is_told_of_the_trial(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    assert (found.status, found.decided_by, found.decided_ms) == (
+        Status.ACCEPTED,
+        "panoptes",
+        NOW,
+    )
+    assert (found.trial_until_ms, found.trial_ended_ms, found.trial_end) == (
+        NOW + TRIAL,
+        None,
+        None,
+    )
+    assert found.alone and found.on_trial
+    assert fake.given is not None
+    assert (fake.given.decided_by, fake.given.trial_until_ms) == ("panoptes", NOW + TRIAL)
+    assert await written(engine)
+
+
+async def test_a_change_made_alone_need_not_be_a_trial(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed, trial=False)
+    assert found.alone and not found.on_trial
+    assert fake.given is not None and fake.given.trial_until_ms is None
+
+
+async def test_the_owner_keeps_a_trial_for_good(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    kept = _done(await store.keep(engine, found.id, found.revision, NOW + DAY))
+    assert (kept.status, kept.decided_by, kept.decided_ms) == (Status.ACCEPTED, "panoptes", NOW)
+    assert (kept.trial_ended_ms, kept.trial_end) == (NOW + DAY, "kept")
+    assert not kept.on_trial and kept.revision == found.revision + 1
+    assert fake.kept == 1 and await written(engine)
+
+
+async def test_only_a_trial_still_going_can_be_kept_and_only_as_it_was_seen(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    assert (await store.keep(engine, 999, 0, NOW)).outcome is Outcome.NO_SUCH
+    plain = await _alone(engine, seed, trial=False, key="plain")
+    refused = Decided(Outcome.WRONG_STATE, store.NOT_ON_TRIAL)
+    assert await store.keep(engine, plain.id, plain.revision, NOW) == refused
+    found = await _alone(engine, seed)
+    assert await store.keep(engine, found.id, found.revision - 1, NOW) == refused
+    kept = _done(await store.keep(engine, found.id, found.revision, NOW))
+    assert await store.keep(engine, found.id, kept.revision, NOW) == refused
+    assert fake.kept == 1
+
+
+async def test_undoing_a_change_made_alone_is_a_no_and_never_a_card_again(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    undone = _done(await store.undo(engine, found.id, found.revision, NOW + DAY))
+    assert (undone.status, undone.decided_ms, undone.decided_by) == (
+        Status.DISMISSED,
+        NOW + DAY,
+        "panoptes",
+    )
+    assert (undone.trial_ended_ms, undone.trial_end) == (NOW + DAY, "undone")
+    assert fake.undone == 1 and not await written(engine)
+    assert not store.undoable(undone)
+    again = await store.undo(engine, found.id, undone.revision, NOW + DAY)
+    assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    # Remembered as a dismissal is: the same change is not offered again.
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + 2 * DAY) == 0
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + 92 * DAY) == 1
+
+
+async def test_undoing_a_change_made_alone_that_was_no_trial_marks_no_trial(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed, trial=False)
+    undone = _done(await store.undo(engine, found.id, found.revision, NOW + DAY))
+    assert (undone.status, undone.trial_ended_ms, undone.trial_end) == (
+        Status.DISMISSED,
+        None,
+        None,
+    )
+
+
+async def test_undoing_a_kept_trial_takes_it_back_and_leaves_how_the_trial_ended(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    kept = _done(await store.keep(engine, found.id, found.revision, NOW + DAY))
+    undone = _done(await store.undo(engine, found.id, kept.revision, NOW + 2 * DAY))
+    assert (undone.status, undone.trial_end, undone.trial_ended_ms) == (
+        Status.DISMISSED,
+        "kept",
+        NOW + DAY,
+    )
+    assert fake.undone == 1
+
+
+async def test_the_owners_own_acceptance_is_still_opened_again_by_undo(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = _done(await store.accept(engine, await seed.suggestion(), 0, NOW))
+    undone = _done(await store.undo(engine, found.id, found.revision, NOW + DAY))
+    assert (undone.status, undone.decided_by) == (Status.OPEN, None)
+
+
+async def test_a_trial_that_reaches_its_term_clean_is_kept(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    ended = _done(await _end(engine, found, store.TrialEnd.CLEAN))
+    assert (ended.status, ended.trial_end, ended.trial_ended_ms) == (
+        Status.ACCEPTED,
+        "clean",
+        NOW + DAY,
+    )
+    assert fake.kept == 1 and fake.undone == 0 and await written(engine)
+
+
+async def test_a_trial_that_got_worse_is_taken_back_and_remembered_as_a_no(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    ended = _done(await _end(engine, found, store.TrialEnd.WORSE))
+    assert (ended.status, ended.decided_ms, ended.trial_end) == (
+        Status.DISMISSED,
+        NOW + DAY,
+        "worse",
+    )
+    assert fake.undone == 1 and not await written(engine)
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + 2 * DAY) == 0
+
+
+@pytest.mark.parametrize(
+    "how", [store.TrialEnd.CLEAN, store.TrialEnd.WORSE, store.TrialEnd.KEPT, store.TrialEnd.CHANGED]
+)
+async def test_a_trial_the_owner_changed_by_hand_ends_with_their_change_left_alone(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, how: store.TrialEnd
+) -> None:
+    found = await _alone(engine, seed)
+    fake.still_standing = False
+    decided = await _end(engine, found, how)
+    ended = _done(decided)
+    assert decided.sentence == store.TRIAL_CHANGED
+    assert (ended.status, ended.trial_end, ended.trial_ended_ms) == (
+        Status.ACCEPTED,
+        "changed",
+        NOW + DAY,
+    )
+    assert fake.kept == 0 and fake.undone == 0
+
+
+async def test_a_trial_ends_once_and_only_as_it_was_read(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    found = await _alone(engine, seed)
+    _done(await _end(engine, found, store.TrialEnd.CLEAN))
+    refused = Decided(Outcome.WRONG_STATE, store.NOT_ON_TRIAL)
+    assert await _end(engine, found, store.TrialEnd.WORSE) == refused
+    assert await _end(engine, await _found(engine, found.id), store.TrialEnd.WORSE) == refused
+    assert fake.undone == 0
+
+
+async def test_an_applier_that_knows_no_trial_ends_none(
+    engine: AsyncEngine, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Plain:
+        async def apply(self, conn: AsyncConnection, s: store.Suggestion, now_ms: int) -> Any:
+            return {}
+
+        async def undo(
+            self, conn: AsyncConnection, s: store.Suggestion, applied: Any, now_ms: int
+        ) -> None:
+            return None
+
+    monkeypatch.setitem(store.APPLIERS, "test", Plain())
+    found = await _alone(engine, seed)
+    refused = Decided(Outcome.WRONG_STATE, store.NOT_ON_TRIAL)
+    assert await _end(engine, found, store.TrialEnd.CLEAN) == refused
+
+
+async def test_the_trials_still_going_are_read_oldest_first(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    newer = await _alone(engine, seed, key="newer", at=NOW)
+    older = await _alone(engine, seed, key="older", at=NOW - DAY)
+    ended = await _alone(engine, seed, key="ended", at=NOW - 2 * DAY)
+    _done(await _end(engine, ended, store.TrialEnd.CLEAN))
+    await _alone(engine, seed, trial=False, key="plain")
+    async with engine.connect() as conn:
+        assert [t.id for t in await store.trials(conn)] == [older.id, newer.id]
+
+
+async def test_what_panoptes_did_alone_is_listed_apart_from_what_the_owner_decided(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    owners = _done(await store.accept(engine, await seed.suggestion(key="mine"), 0, NOW))
+    applied = await _alone(engine, seed, trial=False, key="applied", at=NOW - DAY)
+    old = await _alone(engine, seed, trial=False, key="old", at=NOW - 8 * DAY)
+    going = await _alone(engine, seed, key="going", at=NOW - 12 * DAY)
+    taken_back = await _alone(engine, seed, key="back", at=NOW - 3 * DAY)
+    undone = _done(await store.undo(engine, taken_back.id, taken_back.revision, NOW - 2 * DAY))
+    still_open = await seed.suggestion(key="open")
+    async with engine.connect() as conn:
+        found = await store.listing(conn, NOW)
+    assert [s.id for s in found.open] == [still_open]
+    assert found.open_total == 1
+    assert [s.id for s in found.recent] == [owners.id]
+    # The newest decision first; a trial still going stays listed whatever its age, and what
+    # was done more than a week ago and is no trial has left the list.
+    assert [s.id for s in found.alone] == [applied.id, undone.id, going.id]
+    assert old.id not in [s.id for s in found.alone]

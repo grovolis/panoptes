@@ -453,7 +453,8 @@ class SetQuietHours:
             start_minute=proposal["start_minute"],
             minutes=proposal["minutes"],
             now_ms=now_ms,
-            origin="suggestion",
+            # Hours Panoptes set alone on trial are marked as such, which a pass reads.
+            origin="suggestion" if suggestion.trial_until_ms is None else "trial",
         )
         return {"quiet_hours_id": made}
 
@@ -462,6 +463,16 @@ class SetQuietHours:
     ) -> None:
         if not await hours_store.remove(conn, int(applied["quiet_hours_id"])):
             raise NotApplicable(UNDO_REMOVED)
+
+    async def standing(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any]
+    ) -> bool:
+        return await hours_store.origin_of(conn, int(applied["quiet_hours_id"])) == "trial"
+
+    async def keep(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        await hours_store.keep_trial(conn, int(applied["quiet_hours_id"]))
 
 
 APPLIERS[KIND] = SetQuietHours()

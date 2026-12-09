@@ -238,8 +238,8 @@ async def test_open_now_gives_only_the_hours_that_are_open_with_their_end(
         )
         opened = await store.open_now(conn, _ms(12, 0), LONDON)
     assert opened == [
-        Open(by_source, source_id, None, _ms(13, 0)),
-        Open(by_stream, None, stream_id, _ms(12, 29)),
+        Open(by_source, source_id, None, _ms(13, 0), "owner"),
+        Open(by_stream, None, stream_id, _ms(12, 29), "suggestion"),
     ]
 
 
@@ -323,3 +323,55 @@ async def test_link_quiet_skips_hours_removed_since_they_were_read(engine: Async
     async with engine.begin() as conn:
         assert await store.link_quiet(conn, issue, alpha, None, opened, hard_rule=False) is None
     assert await _linked(engine, issue) == (None, None)
+
+
+async def test_hours_on_trial_hold_an_issue_until_it_gets_worse(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    web = await seed.stream(alpha, "web")
+    issue = await _issue(seed, alpha, stream_id=web)
+    hours = await _hours(engine, stream_id=web)
+    opened = [Open(hours, None, web, NOW + 10, "trial")]
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, web, opened, hard_rule=False) == hours
+    assert await _linked(engine, issue) == (hours, NOW + 10)
+    # It got worse: hours Panoptes set alone let go of it, so its alert goes out now.
+    async with engine.begin() as conn:
+        held = await store.link_quiet(
+            conn, issue, alpha, web, opened, hard_rule=False, escalated=True
+        )
+    assert held is None
+    assert await _linked(engine, issue) == (None, None)
+
+
+@pytest.mark.parametrize("origin", ["owner", "suggestion"])
+async def test_hours_that_are_no_trial_hold_an_issue_that_got_worse_too(
+    engine: AsyncEngine, origin: str
+) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    issue = await _issue(seed, alpha)
+    hours = await _hours(engine, source_id=alpha)
+    opened = [Open(hours, alpha, None, NOW + 10, origin)]
+    async with engine.begin() as conn:
+        held = await store.link_quiet(
+            conn, issue, alpha, None, opened, hard_rule=False, escalated=True
+        )
+    assert held == hours
+
+
+async def test_an_issue_that_got_worse_falls_back_to_other_hours_that_are_no_trial(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    web = await seed.stream(alpha, "web")
+    issue = await _issue(seed, alpha, stream_id=web)
+    trial = await _hours(engine, stream_id=web)
+    own = await _hours(engine, source_id=alpha)
+    opened = [Open(trial, None, web, NOW + 50, "trial"), Open(own, alpha, None, NOW + 10, "owner")]
+    async with engine.begin() as conn:
+        held = await store.link_quiet(
+            conn, issue, alpha, web, opened, hard_rule=False, escalated=True
+        )
+    assert held == own
