@@ -1,11 +1,16 @@
 import { Link } from "../router";
 import { NoiseTable } from "./noise";
+import { Scored } from "./scorecard";
 
-// How Panoptes learns, from the first look to what each night proposes, and
-// how loud each host has been.
+// How well Panoptes judged, how it learns, from the first look to what each
+// night proposes, and how loud each host has been.
 export function Learning() {
   return (
     <div class="tuning">
+      <section aria-label="How well it judged">
+        <h2>How well it judged</h2>
+        <Scored />
+      </section>
       <section class="tu-prose" aria-label="How Panoptes learns">
         <h2>How Panoptes learns</h2>
         <h3>The first look</h3>

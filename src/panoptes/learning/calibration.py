@@ -4,13 +4,14 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, delete, func, select
+from sqlalchemy import Text, cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import issue_events, issues, settings, stream_changes, streams
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.store.actions import set_stream_pin
+from panoptes.store.scorecard import by_owner, mostly_quietened, read_alerts, tunable
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
@@ -23,8 +24,6 @@ from panoptes.store.suggestions import (
 
 KIND = "calibration"
 DAYS = 30
-MIN_ALERTS = 3
-SHARE = 0.8
 MIN_PINNED = 2
 
 SKIPPED = (
@@ -42,30 +41,12 @@ STALE = (
     "What this was based on has changed since it was suggested, so the pin has been left as it is."
 )
 
-_LOWER = ("digest", "ignore")
-
 
 @dataclass
 class _Tally:
     alerts: int = 0
     acted: Counter[str] = field(default_factory=Counter)
     pinned: int = 0
-
-
-def _by_owner(detail: Any) -> Any:
-    # An event written before events said who acted was always the owner's.
-    return func.coalesce(func.json_extract(detail, "$.by"), "owner") == "owner"
-
-
-def _counted(stream_ids: Collection[int] | None) -> Any:
-    # Hard rules alert whatever the stream's suggested pin, so the owner quieting one says nothing
-    # about the stream's log issues.
-    counted = and_(
-        issues.c.kind == "log", issues.c.hard_rule.is_(False), issues.c.stream_id.is_not(None)
-    )
-    if stream_ids is None:
-        return counted
-    return and_(counted, issues.c.stream_id.in_(list(stream_ids)))
 
 
 async def _retained(conn: AsyncConnection) -> bool:
@@ -125,7 +106,7 @@ async def _tally(
 
 def _conditions(held: _Tally) -> tuple[bool, bool]:
     """Whether the stream's alerts were mostly quietened, and whether the owner asked for more."""
-    quiet = held.alerts >= MIN_ALERTS and sum(held.acted.values()) / held.alerts >= SHARE
+    quiet = mostly_quietened(held.alerts, sum(held.acted.values()))
     return quiet, held.pinned >= MIN_PINNED
 
 
@@ -136,45 +117,16 @@ async def _alerts(
     tally: dict[int, _Tally],
     stream_ids: Collection[int] | None,
 ) -> None:
-    e = issue_events.c
-    # An alert is counted when a channel first delivered it, since one that was planned and never
-    # delivered asked nothing of the owner; the notifier writes one event per issue it named.
-    sent = list(
-        await conn.execute(
-            select(e.issue_id, issues.c.stream_id, e.at_ms)
-            .join(issues, issues.c.id == e.issue_id)
-            .where(
-                e.type == "alert_sent",
-                e.at_ms >= since_ms,
-                e.at_ms <= now_ms,
-                _counted(stream_ids),
-            )
-        )
-    )
-    if not sent:
-        return
-    pin = func.json_extract(e.detail, "$.pin")
-    quieting = await conn.execute(
-        select(e.issue_id, e.type, e.at_ms)
-        .where(
-            e.issue_id.in_(list({row.issue_id for row in sent})),
-            e.at_ms >= since_ms,
-            e.at_ms <= now_ms,
-            (e.type.in_(("muted", "ignored")) | ((e.type == "pinned") & pin.in_(_LOWER))),
-            _by_owner(e.detail),
-        )
-        .order_by(e.at_ms, e.id)
-    )
-    events: dict[int, list[Any]] = {}
-    for row in quieting:
-        events.setdefault(row.issue_id, []).append(row)
-    for row in sent:
-        held = tally.setdefault(row.stream_id, _Tally())
+    # The scorecard's own read, so that the page and this producer count the same alerts.
+    for alert in await read_alerts(
+        conn, since_ms, now_ms, stream_ids=stream_ids, tunable_only=True
+    ):
+        if alert.stream_id is None:
+            continue
+        held = tally.setdefault(alert.stream_id, _Tally())
         held.alerts += 1
-        # Each alert is credited to the first thing the owner did about it, and to nothing else.
-        first = next((ev for ev in events.get(row.issue_id, []) if ev.at_ms >= row.at_ms), None)
-        if first is not None:
-            held.acted[first.type] += 1
+        if alert.by is not None:
+            held.acted[alert.by] += 1
 
 
 async def _pinned(
@@ -198,10 +150,10 @@ async def _pinned(
         .join(issues, issues.c.id == latest.c.issue_id)
         .where(
             func.json_extract(e.detail, "$.pin") == "alert",
-            _by_owner(e.detail),
+            by_owner(e.detail),
             # An alert pin the owner has since cleared or changed is no longer what they want.
             issues.c.pin == "alert",
-            _counted(stream_ids),
+            tunable(stream_ids),
         )
         .group_by(issues.c.stream_id)
     )

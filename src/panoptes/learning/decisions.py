@@ -31,7 +31,6 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
-from panoptes.learning.calibration import _by_owner
 from panoptes.learning.calls import (
     DEADLINE_MARGIN_S,
     ModelCalls,
@@ -64,6 +63,7 @@ from panoptes.model.spend import Gate, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
 from panoptes.store.facts import FULL, MAX_FACTS, SUGGESTION, Fact, normalised
+from panoptes.store.scorecard import by_owner
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
@@ -215,7 +215,7 @@ async def _reasons(
         .join(issues, i.id == e.issue_id)
         .where(
             e.type.in_(_ACTIONS),
-            _by_owner(e.detail),
+            by_owner(e.detail),
             func.json_type(e.detail, "$.reason") == "text",
             e.at_ms > floor,
             e.at_ms <= now_ms,

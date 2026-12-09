@@ -36,7 +36,7 @@ from panoptes.db.schema import (
 )
 from panoptes.digest.schedule import _MONTHS, instant
 from panoptes.learning import calibration
-from panoptes.learning.calibration import _by_owner, _counted, _tally
+from panoptes.learning.calibration import _tally
 from panoptes.learning.calls import (
     DEADLINE_MARGIN_S,
     ModelCalls,
@@ -84,6 +84,7 @@ from panoptes.store.actions import set_stream_pin
 from panoptes.store.facts import FULL, MAX_FACTS, Fact, all_facts, normalised
 from panoptes.store.housekeeping import resolved_pruned_before
 from panoptes.store.notify import get_notification_settings
+from panoptes.store.scorecard import by_owner, tunable
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
@@ -437,10 +438,10 @@ async def _wanting_alert(
         select(issues.c.stream_id)
         .join(issue_events, e.issue_id == issues.c.id)
         .where(
-            _counted(stream_ids),
+            tunable(stream_ids),
             e.type == "pinned",
             func.json_extract(e.detail, "$.pin") == "alert",
-            _by_owner(e.detail),
+            by_owner(e.detail),
             # No upper bound, so that a pin made while the night runs counts too.
             e.at_ms >= from_ms,
         )
@@ -467,7 +468,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
         return None
     ids = [stream.id for stream in found]
     i, e, ih = issues.c, issue_events.c, issue_hours.c
-    counted = and_(_counted(ids), i.verdict.is_not(None))
+    counted = and_(tunable(ids), i.verdict.is_not(None))
 
     events = await conn.execute(
         select(
@@ -475,7 +476,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
             e.type,
             e.at_ms,
             func.json_extract(e.detail, "$.pin").label("pin"),
-            _by_owner(e.detail).label("owner"),
+            by_owner(e.detail).label("owner"),
         )
         .join(issues, i.id == e.issue_id)
         .where(counted, e.type.in_((*_ACTIONS, "alert_sent")), _in_week(e.at_ms, week))
@@ -493,7 +494,7 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
     acted_on = exists().where(
         e.issue_id == i.id,
         e.type.in_(_ACTIONS),
-        _by_owner(e.detail),
+        by_owner(e.detail),
         _in_week(e.at_ms, week),
     )
     held: dict[int, list[tuple[Any, WeekIssue]]] = {}

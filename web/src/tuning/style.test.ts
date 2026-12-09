@@ -66,3 +66,29 @@ test("a field's edge is the rim, and the fold's summary is touch-sized on a touc
     /\.tu-decided summary \{ min-height: 44px; \}/,
   );
 });
+
+test("the scorecard's columns and key keep their colours under a forced palette", () => {
+  expect(css).toMatch(/\.tu-cols \{[^}]*forced-color-adjust: none;/);
+  expect(css).toMatch(/\.tu-keys \{[^}]*forced-color-adjust: none;/);
+});
+
+test("the scorecard's quietened are the pale of the ramp, never amber or red", () => {
+  expect(css).toMatch(/\.tu-cols > i \{[^}]*background: var\(--d5\);/);
+  expect(css).toMatch(/\.tu-cols b \{[^}]*background: var\(--d2\);/);
+  expect(css).not.toMatch(
+    /\.tu-(cols|keys|figs)[^{]*\{[^}]*var\(--(amber|red)\)/,
+  );
+});
+
+test("on a phone the four figures stand two by two and the weeks go under their name", () => {
+  expect(css).toMatch(
+    /\.tu-figs \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/,
+  );
+  const phone = media("(max-width: 820px)");
+  expect(phone).toMatch(
+    /\.tu-figs \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/,
+  );
+  expect(phone).toMatch(
+    /\.tu-weeks \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+  );
+});
