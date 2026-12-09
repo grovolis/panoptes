@@ -102,7 +102,7 @@ Strict is also not a promise that a provider cannot work out more than it is sho
 
 ## Assistants and programs
 
-An assistant or a script that reads Panoptes through its MCP server ([docs/mcp.md](mcp.md)) is shown what its token allows, and its token has a privacy level of its own, chosen when you make it on the Access page. What it is shown follows the stricter of that level and the hub's: Standard only when both are Standard, and Strict otherwise, so a Strict token on a Standard hub sees Strict, and a Standard token on a Strict hub does too. The hub's level still decides what the model is sent, whichever tokens exist. The one exception is the Panoptes app on your own phone: a grant holding the `owner` scope, which only that app can hold, sees what the web app shows, whatever either level says ([docs/mcp.md](mcp.md#the-panoptes-app)).
+An assistant or a script that reads Panoptes through its MCP server ([docs/mcp.md](mcp.md)) is shown what its token allows, and its token has a privacy level of its own, chosen when you make it on the Access page. What it is shown follows the stricter of that level and the hub's: Standard only when both are Standard, and Strict otherwise, so a Strict token on a Standard hub sees Strict, and a Standard token on a Strict hub does too. The hub's level still decides what the model is sent, whichever tokens exist.
 
 Every result is redacted again on its way out, at every level, with the secrets the hub holds among what it removes, and stripped of control and invisible characters. Under Strict it then hides what Strict hides from the model, with these differences:
 

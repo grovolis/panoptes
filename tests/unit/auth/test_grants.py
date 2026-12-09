@@ -34,7 +34,7 @@ def test_each_kind_of_token_has_its_prefix_and_a_fresh_body(
 
 
 def test_scopes_are_their_words() -> None:
-    assert [scope.value for scope in Scope] == ["read", "logs", "act", "owner"]
+    assert [scope.value for scope in Scope] == ["read", "logs", "act"]
 
 
 @pytest.mark.parametrize(

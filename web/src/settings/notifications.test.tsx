@@ -164,14 +164,14 @@ test("lists channels with a stored address and never the address", async () => {
   ).toBeInTheDocument();
 });
 
-test("a phone the app paired can be removed but never given an address", async () => {
+test("a browser's channel can be removed but never given an address", async () => {
   await openPage(
-    body({ channels: [channel({ id: 4, name: "My iPhone", kind: "iphone" })] }),
+    body({ channels: [channel({ id: 4, name: "iPhone", kind: "webpush" })] }),
   );
-  const row = channelRow("My iPhone");
-  expect(within(row).getByText("iPhone")).toBeInTheDocument();
+  const row = channelRow("iPhone");
+  expect(within(row).getByText("Browser")).toBeInTheDocument();
   expect(
-    within(row).getByText("Paired from the Panoptes app."),
+    within(row).getByText("Notifications go to a browser."),
   ).toBeInTheDocument();
   expect(
     within(row.querySelector(".set-secret") as HTMLElement)
@@ -181,6 +181,16 @@ test("a phone the app paired can be removed but never given an address", async (
   expect(
     within(row).queryByRole("button", { name: /Replace address/ }),
   ).toBeNull();
+});
+
+test("the page says when this browser cannot take notifications", async () => {
+  await openPage();
+  // The tests' page is not served over HTTPS.
+  expect(
+    await screen.findByText(
+      "This browser offers notifications only to a hub served over HTTPS, as for passkeys.",
+    ),
+  ).toBeInTheDocument();
 });
 
 test("adds an email channel and empties the password field", async () => {

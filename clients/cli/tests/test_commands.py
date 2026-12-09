@@ -29,8 +29,7 @@ async def last_call(hub: Hub) -> tuple[str, str | None]:
 
 def test_every_tool_and_resource_of_the_hub_has_its_command() -> None:
     targets = {target for command in TABLE for target in command.targets}
-    # `pan` never holds `owner`, which only the owner's own app is given.
-    tools = {spec.name for spec in registry.tools() if Scope.OWNER not in spec.scope}
+    tools = {spec.name for spec in registry.tools()}
     resources = {spec.uri or spec.template for spec in registry.resources()}
     assert tools | resources <= targets
     # And nothing else, but the listing and the call of any tool by name.

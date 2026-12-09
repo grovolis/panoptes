@@ -6,6 +6,17 @@ from fastapi.responses import FileResponse
 from panoptes.api.guard import reserved, served_on
 from panoptes.preflight import check_web_dir
 
+# The built app's scripts and styles are named by their content, so a name is never reused for
+# other bytes. Everything else keeps its name across versions, the service worker above all, which
+# a browser must check on every visit to learn that the hub was upgraded.
+IMMUTABLE = "public, max-age=31536000, immutable"
+REVALIDATE = "no-cache"
+
+
+def _file(path: Path, root: Path) -> FileResponse:
+    named = path.relative_to(root).parts[:1] == ("assets",)
+    return FileResponse(path, headers={"cache-control": IMMUTABLE if named else REVALIDATE})
+
 
 def mount_web(app: FastAPI, web_dir: Path) -> None:
     check_web_dir(web_dir)
@@ -22,11 +33,11 @@ def mount_web(app: FastAPI, web_dir: Path) -> None:
         try:
             candidate = (root / path).resolve()
             if candidate.is_relative_to(root) and candidate.is_file():
-                return FileResponse(candidate)
+                return _file(candidate, root)
         except ValueError:
             # An embedded null byte cannot name a file; treat it as a client route.
             pass
-        return FileResponse(index)
+        return _file(index, root)
 
 
 def mount_public_web(app: FastAPI, web_dir: Path) -> None:
@@ -38,7 +49,7 @@ def mount_public_web(app: FastAPI, web_dir: Path) -> None:
 
     @app.get("/connect", include_in_schema=False)
     async def connect() -> FileResponse:
-        return FileResponse(index)
+        return _file(index, root)
 
     @app.get("/{path:path}", include_in_schema=False)
     async def serve(path: str) -> FileResponse:
@@ -49,7 +60,7 @@ def mount_public_web(app: FastAPI, web_dir: Path) -> None:
             if candidate.is_relative_to(root) and candidate.is_file():
                 served = "/" + candidate.relative_to(root).as_posix()
                 if served_on(served, "public"):
-                    return FileResponse(candidate)
+                    return _file(candidate, root)
         except ValueError:
             pass
         raise HTTPException(status_code=404)

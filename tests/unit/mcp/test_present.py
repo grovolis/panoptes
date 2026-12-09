@@ -262,15 +262,6 @@ def test_the_effective_level_is_the_stricter(hub: Privacy, mine: Privacy, effect
     assert context(hub=hub, mine=mine).privacy == effective
 
 
-def test_a_grant_holding_owner_is_never_presented_under_strict() -> None:
-    held = grant(privacy="strict")
-    owner = dataclasses.replace(held, scopes=frozenset({Scope.READ, Scope.OWNER}))
-    ctx = dataclasses.replace(context(hub="strict", mine="strict"), grant=owner)
-    assert ctx.privacy == "standard"
-    structured, _ = present(hostile_lines(1), ctx)
-    assert SOURCE in json.dumps(structured)
-
-
 def test_two_grants_see_different_aliases_for_one_value() -> None:
     one, _ = present(hostile_lines(1), context(hub="strict", grant_id=1))
     other, _ = present(hostile_lines(1), context(hub="strict", grant_id=2))

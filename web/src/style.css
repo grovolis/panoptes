@@ -944,7 +944,8 @@ a.btn.quiet:hover {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 16px 12px 12px;
+  /* Below the status bar, which an app on the Home Screen draws over the page. */
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 12px 12px;
   overflow-y: auto;
   border-right: 1px solid var(--line);
   background: var(--bg-side);
@@ -1135,6 +1136,7 @@ a.btn.quiet:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .page {
@@ -1862,8 +1864,10 @@ svg.bars .mk-text {
     height: 18px;
   }
 
-  /* Room for the bar under whatever the page ends with. */
+  /* Room for the bar under whatever the page ends with. The bar at the top
+     keeps the status bar's room itself. */
   .main {
+    padding-top: 0;
     padding-bottom: calc(60px + env(safe-area-inset-bottom));
   }
 
@@ -7702,7 +7706,8 @@ label.set-check,
   display: grid;
   place-items: center;
   min-height: 100vh;
-  padding: 48px max(16px, env(safe-area-inset-right, 0px)) 48px
+  padding: max(48px, calc(16px + env(safe-area-inset-top, 0px)))
+    max(16px, env(safe-area-inset-right, 0px)) 48px
     max(16px, env(safe-area-inset-left, 0px));
 }
 

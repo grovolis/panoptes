@@ -28,9 +28,6 @@ class Scope(StrEnum):
     READ = "read"
     LOGS = "logs"
     ACT = "act"
-    # The owner's own app: what the owner does in the web app, but change settings, sources,
-    # channels and sign-in. Never given to any client but that app (`oauth/clients.py`).
-    OWNER = "owner"
 
 
 class UnknownScope(ValueError):

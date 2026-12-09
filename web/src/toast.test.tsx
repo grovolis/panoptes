@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { Toaster, useToast } from "./toast";
+import { raiseToast, Toaster, useToast } from "./toast";
 
 function Trigger(props: {
   message: string;
@@ -178,4 +178,20 @@ test("escape leaves the reason unsaid", () => {
   });
   expect(document.querySelector(".toaster")).toBeEmptyDOMElement();
   expect(reason).not.toHaveBeenCalled();
+});
+
+test("a message with an action stays until the action is used", async () => {
+  const run = vi.fn();
+  render(<Toaster />);
+  await act(() => {
+    raiseToast("A new version of Panoptes is ready.", undefined, {
+      action: { label: "Reload", run },
+    });
+  });
+  await act(() => {
+    vi.advanceTimersByTime(60_000);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(run).toHaveBeenCalledOnce();
+  expect(screen.queryByText("A new version of Panoptes is ready.")).toBeNull();
 });

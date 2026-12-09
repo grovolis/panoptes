@@ -15,6 +15,7 @@ import {
   whole,
 } from "./channels";
 import { Deliveries, useDeliveries } from "./deliveries";
+import { ThisDevice } from "./device";
 import { Section, Waiting } from "./parts";
 
 function timezones(): string[] | null {
@@ -306,6 +307,14 @@ export function Notifications() {
           being sent.
         </p>
       )}
+      <ThisDevice
+        channels={channels.channels}
+        onAdded={() => {
+          void channels.reload();
+        }}
+        onRemove={onRemove}
+        onTest={onTest}
+      />
       <Section title="Channels">
         <ErrorAlert message={channels.error} />
         <ChannelList

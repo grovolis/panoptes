@@ -521,8 +521,7 @@ channels = Table(
     metadata,
     _id(),
     Column("name", Text, nullable=False),
-    # `email`, `pushover` or `apprise`, which Settings makes, or `iphone`, a phone the owner's app
-    # paired (`notify/push.py`), whose address is the phone's token and key.
+    # `email`, `pushover` or `apprise`.
     Column("kind", Text, nullable=False),
     Column("alerts", Boolean, nullable=False),
     Column("digest", Boolean, nullable=False),
@@ -531,14 +530,7 @@ channels = Table(
     Column("created_ms", BigInteger, nullable=False),
     # As `sources.restore_enabled`: whether a restored channel was on, until its address is typed.
     Column("restore_enabled", Boolean),
-    # The owner's app's grant, for an `iphone` channel: revoking it removes the phone.
-    Column(
-        "grant_id",
-        Integer,
-        ForeignKey("grants.id", ondelete="CASCADE", name="fk_channels_grant_id_grants"),
-    ),
     UniqueConstraint("name", name="uq_channels_name"),
-    Index("ix_channels_grant_id", "grant_id"),
     sqlite_autoincrement=True,
 )
 

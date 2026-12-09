@@ -114,26 +114,6 @@ def _from(proposal: int | None) -> dict[str, Any]:
     return {} if proposal is None else {"proposal": proposal}
 
 
-# The owner's sentences for what the web app and the owner's own app both refuse.
-MUTE_RANGE = "Mute for 1 minute to 365 days, or until you unmute it."
-NOT_A_LOG_PATTERN = "Only a log pattern can be ignored. Mute this issue instead."
-NO_ACTION_FOR_REASON = "There is no resolve, mute or ignore of yours to give a reason for."
-# The owner's own words for why, kept with the event so that they remember later.
-MAX_REASON = 300
-REASON_TOO_LONG = f"reason must be at most {MAX_REASON} characters."
-
-
-def owner_reason(raw: str | None) -> str | None:
-    """The owner's reason as kept, its spaces folded, None when it has no words; ValueError
-    (`REASON_TOO_LONG`) when it is too long to keep."""
-    if raw is None:
-        return None
-    text = " ".join(raw.split())
-    if len(text) > MAX_REASON:
-        raise ValueError(REASON_TOO_LONG)
-    return text or None
-
-
 def mute_minutes_ok(minutes: int) -> bool:
     return 1 <= minutes <= MAX_MUTE_MINUTES
 

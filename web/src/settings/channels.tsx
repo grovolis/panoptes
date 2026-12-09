@@ -20,8 +20,8 @@ import {
 import { Tag } from "./parts";
 
 export type Kind = "email" | "pushover" | "apprise";
-// A phone the Panoptes app paired, which only the app can make or give an address.
-export type ChannelKind = Kind | "iphone";
+// A browser that subscribed, which only that browser can make or give an address.
+export type ChannelKind = Kind | "webpush";
 
 export type Assignment = { alerts: boolean; digest: boolean; notices: boolean };
 
@@ -96,7 +96,7 @@ export const KIND_WORDS: Record<ChannelKind, string> = {
   email: "Email",
   pushover: "Pushover",
   apprise: "Apprise",
-  iphone: "iPhone",
+  webpush: "Browser",
 };
 
 const KIND_CHOICES: { kind: Kind; title: string; detail: string }[] = [
@@ -1071,19 +1071,19 @@ function ChannelRow(props: {
         {!channel.address_set && replaceButton}
         {!channel.address_set && removeButton}
       </div>
-      {channel.address_set && channel.kind === "iphone" && (
+      {channel.address_set && channel.kind === "webpush" && (
         <div class="set-secret">
           <p>
-            <b>Paired from the Panoptes app.</b>
+            <b>Notifications go to a browser.</b>
             <span>
-              To pair it again, turn notifications off and on in the app.
-              Removing it here stops alerts to it.
+              Turned on in that browser, in Settings, Notifications. Removing it
+              here stops them.
             </span>
           </p>
           <div class="set-acts">{removeButton}</div>
         </div>
       )}
-      {channel.address_set && channel.kind !== "iphone" && (
+      {channel.address_set && channel.kind !== "webpush" && (
         <div class="set-secret">
           <p>
             <b>An address is stored.</b>
@@ -1129,7 +1129,7 @@ function ChannelRow(props: {
           </div>
         </ConfirmBox>
       )}
-      {open === "replace" && channel.kind !== "iphone" && (
+      {open === "replace" && channel.kind !== "webpush" && (
         <ConfirmBox
           title={`Replace the address of ${channel.name}?`}
           onCancel={close}

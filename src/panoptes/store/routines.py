@@ -23,7 +23,6 @@ from panoptes.db.schema import (
 )
 from panoptes.pipeline.bursts import WHOLE, Burst
 from panoptes.pipeline.lifecycle import Status
-from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.routines import (
     EITHER,
     LOCAL,
@@ -37,27 +36,6 @@ from panoptes.pipeline.routines import (
     settle_running,
 )
 from panoptes.store.needs import needs_filter, rank
-
-MAX_NAME = 60
-NAME = f"Must be 1 to {MAX_NAME} printable characters."
-NAME_LOOKS_PRIVATE = (
-    "This looks like an address or a secret, so it was not saved. Enter a name for the routine."
-)
-CHOICE = "Must be digest or alert."
-
-
-def name_problem(value: object) -> str | None:
-    """What refuses a name the owner gives a routine, as a sentence that never repeats it."""
-    if not isinstance(value, str):
-        return NAME
-    name = value.strip()
-    if not (0 < len(name) <= MAX_NAME and name.isprintable()):
-        return NAME
-    # The name is stored unsealed and shown, so a token or an address pasted into it is refused.
-    if Redactor().redact(name) != name:
-        return NAME_LOOKS_PRIVATE
-    return None
-
 
 ON_MISS = ("digest", "alert")
 _MIN_MS = 60_000

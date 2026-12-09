@@ -63,7 +63,7 @@ async def test_each_listener_names_its_own_resource_and_issuer(
             assert [str(server).rstrip("/") for server in document.authorization_servers] == [
                 origin
             ]
-            assert document.scopes_supported == ["read", "logs", "act", "owner"]
+            assert document.scopes_supported == ["read", "logs", "act"]
             assert document.bearer_methods_supported == ["header"]
         r = await client.get(SERVER_DOC)
         assert r.status_code == 200

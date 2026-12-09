@@ -42,9 +42,6 @@ router = APIRouter()
 EXPIRIES = (30, 90, 365)
 ACTIVITY_SHOWN = 50
 _DAY_MS = 86_400_000
-OWNER_SCOPE_REFUSED = (
-    "A token made here cannot hold the owner scope, which only the Panoptes app holds."
-)
 NAME_RULE = f"A token's name is 1 to {MAX_NAME} characters, and holds no token or password."
 NO_SUCH_GRANT = "There is no such token."
 CONNECTOR_NAME_RULE = (
@@ -172,9 +169,6 @@ async def read_access(request: Request) -> JSONResponse:
 @router.post("/api/access/tokens")
 async def make_token(body: NewToken, request: Request) -> JSONResponse:
     session = session_of(request)
-    if Scope.OWNER in body.scopes:
-        # Only the owner's own app holds it, through OAuth, never a token pasted into a program.
-        raise HTTPException(status_code=422, detail=OWNER_SCOPE_REFUSED)
     name = grant_name(body.name)
     # Before the owner is asked to prove anything, so that a code is not spent on a name to fix.
     if name is None:

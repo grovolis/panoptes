@@ -6,7 +6,11 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: {
-        projectService: true,
+        // The build's config runs in Node, with its own tsconfig.
+        projectService: {
+          allowDefaultProject: ["vite.config.ts"],
+          defaultProject: "tsconfig.node.json",
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },

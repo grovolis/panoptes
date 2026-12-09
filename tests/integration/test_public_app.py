@@ -119,6 +119,7 @@ def bearer(token: str) -> dict[str, str]:
 def configured(settings: Settings, web_dir: Path) -> Settings:
     (web_dir / "favicon.svg").write_text("<svg/>")
     (web_dir / "secret.txt").write_text("not for the public listener")
+    (web_dir / "sw.js").write_text("self.addEventListener('fetch', () => {});")
     return settings.model_copy(
         update={"web_dir": web_dir, "public_url": PUBLIC, "lan_url": LAN, "public_port": 7268}
     )
@@ -171,6 +172,16 @@ async def test_every_page_but_sign_in_and_consent_is_not_found_there(
             assert "<title>Panoptes</title>" not in r.text, path
             assert r.headers["cache-control"] == "no-store", path
     assert (await outside.get("/secret.txt")).status_code == 404
+
+
+async def test_the_service_worker_is_served_on_the_hubs_port_alone(
+    outside: AsyncClient, lan: AsyncClient
+) -> None:
+    # The consent page registers none; a worker there would answer for paths the listener
+    # does not serve.
+    assert (await outside.get("/sw.js")).status_code == 404
+    served = await lan.get("/sw.js")
+    assert served.status_code == 200 and "addEventListener" in served.text
 
 
 async def test_the_sign_in_and_consent_pages_and_their_files_are_served(
