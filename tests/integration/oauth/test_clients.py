@@ -3,11 +3,9 @@ document, and connector clients the owner makes; every other client is refused f
 looked up by fetching anything."""
 
 import asyncio
-import json
 import re
 import socket
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -39,16 +37,12 @@ CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 CLAUDE_COM_CALLBACK = "https://claude.com/api/mcp/auth_callback"
 CODEX = "https://chatgpt.com/oauth/codex/client.json"
 PAN = "https://grovolis.github.io/panoptes/clients/pan.json"
-IOS = "https://grovolis.github.io/panoptes/clients/ios.json"
-# The app's private-use scheme (RFC 8252, 7.1): the reverse of a domain its publisher holds.
-IOS_CALLBACK = "io.github.grovolis.panoptes:/oauth"
 DAY = 86_400_000
 NAME_RULE = "A connector's name is 1 to 60 characters, and holds no token or password."
 CALLBACK_RULE = (
     "A callback is an https:// address with a host name and a path, and no query, as the client "
     "documents it."
 )
-ROOT = Path(__file__).resolve().parents[3]
 OTHER_CALLBACK = "https://assistant.example.test/oauth/callback"
 WRONG = "a wrong password, long enough"
 
@@ -143,60 +137,18 @@ async def codes_of(engine: AsyncEngine, client_id: str) -> int:
 # Known by the address of their document.
 
 
-def test_the_hub_knows_claude_code_codex_pan_and_the_ios_app_by_their_documents() -> None:
-    assert set(KNOWN_DOCUMENT_CLIENTS) == {CLAUDE_CODE, CODEX, PAN, IOS}
+def test_the_hub_knows_claude_code_codex_and_pan_by_their_documents() -> None:
+    assert set(KNOWN_DOCUMENT_CLIENTS) == {CLAUDE_CODE, CODEX, PAN}
     for client_id, client in KNOWN_DOCUMENT_CLIENTS.items():
         assert client.client_id == client_id
         assert client.kind == "document"
         # Shown on the consent page and in an issue's history as a grant's name.
         assert grant_name(client.name) == client.name
-    assert [KNOWN_DOCUMENT_CLIENTS[c].name for c in (CLAUDE_CODE, CODEX, PAN, IOS)] == [
+    assert [KNOWN_DOCUMENT_CLIENTS[c].name for c in (CLAUDE_CODE, CODEX, PAN)] == [
         "Claude Code",
         "Codex",
         "pan",
-        "Panoptes for iOS",
     ]
-
-
-async def test_the_ios_app_is_sent_back_only_to_its_own_scheme(engine: AsyncEngine) -> None:
-    client = await resolved(engine, IOS)
-    assert client is not None
-    assert client.accepts(IOS_CALLBACK)
-    for redirect in (
-        "io.github.grovolis.panoptes://oauth",
-        "io.github.grovolis.panoptes:/oauth/",
-        "io.github.grovolis.panoptes:/oauth?x=1",
-        "io.github.grovolis.panoptes:/oauth#x",
-        "io.github.grovolis.panoptes:/OAuth",
-        "IO.GITHUB.GROVOLIS.PANOPTES:/oauth",
-        "io.github.grovolis.panoptes.evil:/oauth",
-        "io.github.grovolis:/oauth",
-        "panoptes:/oauth",
-        f"{IOS_CALLBACK} ",
-        f"{IOS_CALLBACK}\n",
-        "http://127.0.0.1:3118/callback",
-        "http://localhost:3118/callback",
-        CLAUDE_CALLBACK,
-        "",
-    ):
-        assert not client.accepts(redirect), redirect
-    # No other known client is sent to the app's scheme.
-    for other in (CLAUDE_CODE, CODEX, PAN):
-        known = await resolved(engine, other)
-        assert known is not None
-        assert not known.accepts(IOS_CALLBACK)
-
-
-def test_the_ios_apps_published_document_is_the_one_the_hub_knows() -> None:
-    document = json.loads((ROOT / "docs" / "clients" / "ios.json").read_text())
-    known = KNOWN_DOCUMENT_CLIENTS[IOS]
-    assert document["client_id"] == IOS
-    assert document["client_name"] == known.name
-    assert document["redirect_uris"] == [IOS_CALLBACK] == list(known.redirect_uris)
-    assert document["token_endpoint_auth_method"] == "none"  # noqa: S105  (a method's name)
-    assert document["grant_types"] == ["authorization_code", "refresh_token"]
-    assert document["response_types"] == ["code"]
-    assert document["scope"] == "read logs act owner"
 
 
 @pytest.mark.parametrize(
@@ -260,7 +212,6 @@ async def test_a_known_client_is_sent_back_only_to_its_loopback_callback_on_any_
         f" {CLAUDE_CODE}",
         "https://chatgpt.com/oauth/codex/abc123/client.json",
         "https://grovolis.github.io/panoptes/clients/pan.json.evil.example.test",
-        "https://grovolis.github.io/panoptes/clients/ios.json/",
         "https://evil.example.test/client.json",
         "connector-" + "0" * 32,
         "connector-" + "A" * 32,
@@ -345,7 +296,6 @@ async def test_resolving_a_client_fetches_nothing(
         CLAUDE_CODE,
         CODEX,
         PAN,
-        IOS,
         made.client_id,
         "https://evil.example.test/client.json",
         "https://claude.ai/oauth/another-client-metadata",

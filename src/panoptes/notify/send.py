@@ -34,9 +34,7 @@ def quiet_warnings() -> None:
 
 quiet_warnings()
 
-type DeliveryError = Literal[
-    "refused", "address", "timeout", "failed", "removed", "unreadable", "gone", "no_relay"
-]
+type DeliveryError = Literal["refused", "address", "timeout", "failed", "removed", "unreadable"]
 
 SENTENCES: dict[DeliveryError, str] = {
     "refused": "The channel did not accept the message.",
@@ -47,9 +45,6 @@ SENTENCES: dict[DeliveryError, str] = {
     "unreadable": (
         "The channel's address cannot be opened with this hub's secret key. Enter it again."
     ),
-    # A paired phone's (`push.py`).
-    "gone": "The phone is no longer registered for notifications. Pair it again from the app.",
-    "no_relay": "This hub has no push relay set, so it cannot reach a phone (PANOPTES_PUSH_RELAY).",
 }
 SEND_TIMEOUT_SECONDS = 30.0
 _FORMATS: dict[NotifyFormat, Format] = {

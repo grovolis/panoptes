@@ -76,23 +76,6 @@ def _document(client_id: str, name: str, hosts: tuple[str, ...]) -> tuple[str, C
     return client_id, client
 
 
-# The iOS app's callback, in a private-use scheme (RFC 8252, 7.1) named for a domain its
-# publisher holds, since one App Store build cannot claim an https callback on every hub's domain.
-# The system hands it only to the sign-in session the app opened; it is compared whole.
-IOS_CALLBACK = "io.github.grovolis.panoptes:/oauth"
-IOS_CLIENT = "https://grovolis.github.io/panoptes/clients/ios.json"
-
-
-def owner_allowed(client_id: str) -> bool:
-    """Whether a client may hold the `owner` scope: only the owner's own app, known by its
-    published document, whose callback no other program can be sent to."""
-    return client_id == IOS_CLIENT
-
-
-def _app(client_id: str, name: str, callback: str) -> tuple[str, Client]:
-    return client_id, Client(client_id, "document", name, redirect_uris=(callback,))
-
-
 # Each as its own document says, read when it was added here: the hosts and the path of its
 # `redirect_uris`, which list no port, since each client listens on one it picks when it signs in.
 KNOWN_DOCUMENT_CLIENTS: Mapping[str, Client] = MappingProxyType(
@@ -111,7 +94,6 @@ KNOWN_DOCUMENT_CLIENTS: Mapping[str, Client] = MappingProxyType(
             _document(
                 "https://grovolis.github.io/panoptes/clients/pan.json", "pan", ("127.0.0.1",)
             ),
-            _app(IOS_CLIENT, "Panoptes for iOS", IOS_CALLBACK),
         )
     )
 )

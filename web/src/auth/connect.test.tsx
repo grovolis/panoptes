@@ -103,58 +103,11 @@ test("what Act allows names the page where a proposal is decided", async () => {
   );
 });
 
-const IOS = "https://grovolis.github.io/panoptes/clients/ios.json";
-
-function askedByTheApp() {
-  return asked({
-    client: { name: "Panoptes for iOS", client_id: IOS, kind: "document" },
-    redirect_uri: "io.github.grovolis.panoptes:/oauth",
-    scopes: ["act", "logs", "owner", "read"],
-  });
-}
-
-test("the owner's own app is offered Owner, unticked, with a warning, and no privacy level once ticked", async () => {
-  await openPage({ "GET /api/oauth/consent": askedByTheApp() });
-  await screen.findByText(/asks to reach this hub/);
-  expect(screen.getByRole("note")).toHaveTextContent(
-    "Tick Owner only if you started this sign-in from the Panoptes app on your phone, just now. Another program could call itself the Panoptes app.",
-  );
-  const owner = screen.getByRole("checkbox", { name: /Owner/ });
-  expect(owner).not.toBeChecked();
-  expect(owner).toHaveAccessibleDescription(
-    "What you do in the web app: settle, mute and ignore issues, and decide what Tuning holds. Not settings, sources, notification channels or sign-in. The hub gives this only to the Panoptes app.",
-  );
-  expect(screen.getByLabelText("Privacy")).toBeInTheDocument();
-  fireEvent.click(owner);
-  // Strict keeps names from assistants; the owner's own app shows what the web app shows.
-  expect(screen.queryByLabelText("Privacy")).toBeNull();
-});
-
-test("Allow sends Owner with what else was ticked", async () => {
-  vi.spyOn(away, "go").mockImplementation(() => undefined);
-  const api = await openPage({
-    "GET /api/oauth/consent": askedByTheApp(),
-    "POST /api/oauth/consent": { body: { redirect: BACK } },
-  });
-  await screen.findByText(/asks to reach this hub/);
-  for (const name of [/Logs/, /Act/, /Owner/]) {
-    fireEvent.click(screen.getByRole("checkbox", { name }));
-  }
-  fill("Password", "a synthetic passphrase for tests");
-  press("Allow");
-  await vi.waitFor(() => {
-    expect(api.to("POST /api/oauth/consent")).toHaveLength(1);
-  });
-  const [sent] = api.to("POST /api/oauth/consent");
-  expect(sent?.body).toMatchObject({ scopes: ["logs", "act", "owner"] });
-});
-
 test("a request for reading alone offers nothing more", async () => {
   await openPage({ "GET /api/oauth/consent": asked({ scopes: ["read"] }) });
   await screen.findByText(/asks to reach this hub/);
   expect(screen.queryByRole("checkbox", { name: /Logs/ })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /Act/ })).toBeNull();
-  expect(screen.queryByRole("checkbox", { name: /Owner/ })).toBeNull();
 });
 
 test("Allow sends what was ticked with the password, then goes back to the client", async () => {

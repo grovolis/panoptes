@@ -10,8 +10,6 @@ A channel is one place messages go, added in one of three ways.
 - **Pushover**, from the user key, the application token, an optional device and the priority (-2 to 2).
 - **Any other service** as an Apprise URL, such as `ntfy://`, `discord://` or `json://` for a webhook. Apprise's documentation lists them.
 
-A fourth kind, **iPhone**, is not added here: it is the phone the Panoptes app runs on, paired when notifications are turned on in the app, and removed when they are turned off, when the app's access is revoked in Settings, Access, or when Apple says the phone no longer takes them. It takes alerts and system notices to begin with; change that here as for any channel, or remove it. Each message is sealed for that phone alone and handed to the project's push relay, set by `PANOPTES_PUSH_RELAY`, which passes it to Apple: neither can read it ([threat-model.md](threat-model.md)). Without a relay set, a phone can pair but hears nothing, and Settings, Diagnostics says so. Its address comes only from the app, so there is nothing to type or replace.
-
 Each channel is assigned to alerts, the digest, system notices, or several, and can be turned off, which keeps it from new notifications; deliveries already waiting for it are still sent. The address of a channel is a secret: it holds whatever lets Panoptes send to it, so it is sealed at rest and never shown, logged or repeated, as [secrets.md](secrets.md) explains. Apprise and the HTTP library under it log addresses and the answers they get, so their logs are switched off in the hub.
 
 <picture>

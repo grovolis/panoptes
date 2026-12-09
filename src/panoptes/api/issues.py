@@ -40,8 +40,8 @@ NO_SUCH_ISSUE = "No such issue."
 NO_SUCH_RULE = "No such rule."
 NO_SUCH_STREAM = "No such stream."
 CHOOSE_STREAM = actions.CHOOSE_STREAM
-MUTE_RANGE = actions.MUTE_RANGE
-NOT_A_LOG_PATTERN = actions.NOT_A_LOG_PATTERN
+MUTE_RANGE = "Mute for 1 minute to 365 days, or until you unmute it."
+NOT_A_LOG_PATTERN = "Only a log pattern can be ignored. Mute this issue instead."
 MAX_MUTE_MINUTES = actions.MAX_MUTE_MINUTES
 MAX_NOTE_CHARS = actions.MAX_RULE_NOTE_CHARS
 NOTE_TOO_LONG = actions.RULE_NOTE_TOO_LONG
@@ -538,7 +538,8 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-MAX_REASON = actions.MAX_REASON
+# The owner's own words for why, kept with the event so that they remember later.
+MAX_REASON = 300
 
 
 class Reason(_Body):
@@ -551,10 +552,15 @@ class Mute(Reason):
 
 
 def _reason(body: Reason | None) -> str | None:
-    try:
-        return actions.owner_reason(None if body is None else body.reason)
-    except ValueError as refused:
-        raise HTTPException(status_code=422, detail=str(refused)) from None
+    raw = None if body is None else body.reason
+    if raw is None:
+        return None
+    text = " ".join(raw.split())
+    if len(text) > MAX_REASON:
+        raise HTTPException(
+            status_code=422, detail=f"reason must be at most {MAX_REASON} characters."
+        )
+    return text or None
 
 
 class Pin(_Body):
@@ -620,7 +626,7 @@ async def resolve(request: Request, issue_id: str, body: Reason | None = None) -
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
 
 
-NO_ACTION_FOR_REASON = actions.NO_ACTION_FOR_REASON
+NO_ACTION_FOR_REASON = "There is no resolve, mute or ignore of yours to give a reason for."
 
 
 @router.post("/api/issues/{issue_id}/reason")

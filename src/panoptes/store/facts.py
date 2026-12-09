@@ -1,12 +1,10 @@
-from collections.abc import AsyncIterator, Collection, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy import delete, func, insert, select, update
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.crypto import SecretBox
 from panoptes.db.schema import facts, sources, streams
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.response import tidy
@@ -84,28 +82,6 @@ def _checked(text: str) -> str:
 
 async def count(conn: AsyncConnection) -> int:
     return int(await conn.scalar(select(func.count()).select_from(facts)) or 0)
-
-
-async def text_problem(conn: AsyncConnection, box: SecretBox, text: str) -> str | None:
-    """What refuses the owner's text for a fact, as a sentence that never repeats it: its own
-    problem, or a key stored for a preset, searched as the text would be stored, so that a key
-    split by what cleaning removes is still found."""
-    # Imported here, since the model's store reads facts.
-    from panoptes.store.model import holds_stored_key
-
-    problem = owner_problem(text)
-    if problem is None and await holds_stored_key(conn, box, cleaned(text)):
-        problem = HOLDS_SECRET
-    return problem
-
-
-@asynccontextmanager
-async def write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    """A transaction that holds SQLite's writer lock from its start, so that the count an add
-    checks is still the count when it inserts."""
-    async with engine.connect() as conn, conn.begin():
-        await conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield conn
 
 
 async def add(

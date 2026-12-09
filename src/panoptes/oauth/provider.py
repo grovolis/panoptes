@@ -15,7 +15,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.auth.grants import Audience, Privacy, Scope, new_code
-from panoptes.oauth.clients import Client, owner_allowed
+from panoptes.oauth.clients import Client
 from panoptes.oauth.consent import Asking
 from panoptes.store.audit import (
     CODE,
@@ -77,12 +77,6 @@ async def issue_code(
     now_ms: int,
 ) -> str:
     """A code bound to what the owner allowed of the request, returned here and never again."""
-    if Scope.OWNER in scopes:
-        # Refused at /oauth/authorize already; here too, since a code is where a grant begins.
-        if not owner_allowed(asking.client_id):
-            raise ValueError("Only the owner's own app may hold the owner scope.")
-        # The owner's own app shows the owner's own hub; Strict would only hide their words.
-        privacy = "standard"
     code = new_code()
     allowed = Allowed(
         client_id=asking.client_id,

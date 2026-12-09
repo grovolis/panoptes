@@ -1,7 +1,5 @@
 """Every client pays for the tool list on every turn, so the whole of it, for a grant with every
-scope an assistant may hold, is held under 6 KiB of compact JSON. The `owner` scope's tools are
-listed only to the owner's own app, which reads the list without a model, so a list that holds
-them has a cap of its own."""
+scope, is held under 6 KiB of compact JSON."""
 
 import json
 from itertools import combinations
@@ -13,7 +11,6 @@ from panoptes.mcp import registry
 from panoptes.mcp.server import tool_listing
 
 TOOL_LIST_BYTES = 6 * 1024
-OWNER_TOOL_LIST_BYTES = 16 * 1024
 
 
 def listed_bytes(scopes: frozenset[Scope]) -> int:
@@ -27,8 +24,7 @@ def test_a_grant_with_every_scope_is_shown_every_tool() -> None:
     assert [tool.name for tool in shown] == [spec.name for spec in registry.tools()]
 
 
-def test_the_tool_list_stays_under_six_kib_for_every_scope_an_assistant_may_hold() -> None:
+def test_the_tool_list_stays_under_six_kib_for_every_scope() -> None:
     for size in range(len(Scope) + 1):
         for scopes in combinations(Scope, size):
-            cap = OWNER_TOOL_LIST_BYTES if Scope.OWNER in scopes else TOOL_LIST_BYTES
-            assert listed_bytes(frozenset(scopes)) <= cap
+            assert listed_bytes(frozenset(scopes)) <= TOOL_LIST_BYTES

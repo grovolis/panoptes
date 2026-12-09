@@ -59,8 +59,6 @@ from panoptes.triage.response import tidy
 
 ROW = "notifications"
 KINDS = ("email", "pushover", "apprise")
-# A phone the owner's app paired, which only pairing makes and only its grant holds.
-IPHONE = "iphone"
 MAX_BASE_URL = 300
 MIN_ALERTS_PER_HOUR, MAX_ALERTS_PER_HOUR = 1, 60
 MAX_COOL_DOWN_MINUTES = 1_440
@@ -283,73 +281,6 @@ async def _name_taken(conn: AsyncConnection, name: str, other_than: int | None) 
     if other_than is not None:
         query = query.where(channels.c.id != other_than)
     return (await conn.execute(query)).first() is not None
-
-
-async def pair_phone(
-    conn: AsyncConnection,
-    box: SecretBox,
-    *,
-    grant_id: int,
-    name: str,
-    address: str,
-    now_ms: int,
-) -> int:
-    """Keep the phone the owner's app paired as its grant's one `iphone` channel, replacing the
-    one it held, with alerts and notices on and the digest off until the owner says otherwise in
-    Settings. Its name is the phone's, made unique among the channels."""
-    held = (
-        await conn.execute(
-            select(channels.c.id).where(channels.c.grant_id == grant_id, channels.c.kind == IPHONE)
-        )
-    ).scalar()
-    shown, n = name, 2
-    while await _name_taken(conn, shown, held):
-        shown, n = f"{name} ({n})", n + 1
-    if held is None:
-        held = int(
-            (
-                await conn.execute(
-                    insert(channels)
-                    .returning(channels.c.id)
-                    .values(
-                        name=shown,
-                        kind=IPHONE,
-                        alerts=True,
-                        digest=False,
-                        notices=True,
-                        enabled=True,
-                        created_ms=now_ms,
-                        grant_id=grant_id,
-                    )
-                )
-            ).scalar_one()
-        )
-    else:
-        await conn.execute(update(channels).where(channels.c.id == held).values(name=shown))
-    await put_secret(conn, box, secret_name(held), address, now_ms)
-    return held
-
-
-async def unpair_phone(conn: AsyncConnection, grant_id: int) -> bool:
-    """Remove the grant's phone and its address; False when it held none."""
-    held = (
-        await conn.execute(
-            select(channels.c.id).where(channels.c.grant_id == grant_id, channels.c.kind == IPHONE)
-        )
-    ).scalar()
-    return held is not None and await remove_channel(conn, held)
-
-
-async def first_issue(conn: AsyncConnection, notification_id: int) -> int | None:
-    """The issue a notification was sent about, the lowest id when it covered several, for a
-    phone to open when its notification is tapped."""
-    nc = notification_issues.c
-    found: int | None = await conn.scalar(
-        select(func.min(nc.issue_id)).where(
-            nc.notification_id == notification_id, nc.role == "sent"
-        )
-    )
-    return found
 
 
 async def list_channels(conn: AsyncConnection) -> list[Channel]:
@@ -722,9 +653,7 @@ async def record_attempt(
         values |= {"status": "sent", "sent_ms": now_ms, "error": None}
     else:
         values["error"] = SENTENCES[result.error or "failed"]
-        # A phone Apple no longer knows, or a hub with no relay, will not take it later either.
-        final = result.error in ("removed", "gone", "no_relay")
-        if final or kind == "test" or attempts >= MAX_ATTEMPTS:
+        if result.error == "removed" or kind == "test" or attempts >= MAX_ATTEMPTS:
             settled = Settled("failed")
             values["status"] = "failed"
         else:

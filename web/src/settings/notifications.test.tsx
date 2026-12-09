@@ -164,25 +164,6 @@ test("lists channels with a stored address and never the address", async () => {
   ).toBeInTheDocument();
 });
 
-test("a phone the app paired can be removed but never given an address", async () => {
-  await openPage(
-    body({ channels: [channel({ id: 4, name: "My iPhone", kind: "iphone" })] }),
-  );
-  const row = channelRow("My iPhone");
-  expect(within(row).getByText("iPhone")).toBeInTheDocument();
-  expect(
-    within(row).getByText("Paired from the Panoptes app."),
-  ).toBeInTheDocument();
-  expect(
-    within(row.querySelector(".set-secret") as HTMLElement)
-      .getAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["Remove"]);
-  expect(
-    within(row).queryByRole("button", { name: /Replace address/ }),
-  ).toBeNull();
-});
-
 test("adds an email channel and empties the password field", async () => {
   const added = channel({
     id: 4,

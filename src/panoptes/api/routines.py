@@ -18,12 +18,13 @@ from panoptes.api.sources import (
     json_object,
     refused,
 )
+from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.routines import Schedule
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
 from panoptes.store.routines import ON_MISS, Run
 
-MAX_NAME = routine_store.MAX_NAME
+MAX_NAME = 60
 _DAY_MS = 86_400_000
 # A week, and a day more for a page whose midnight six days back is further than seven days ago.
 FROM_DAYS = 8
@@ -31,9 +32,11 @@ FROM_DAYS = 8
 NO_SUCH_SOURCE = "No such source."
 NO_SUCH_ROUTINE = "No such routine."
 FROM = f"from_ms must be within the last {FROM_DAYS} days."
-NAME = routine_store.NAME
-NAME_LOOKS_PRIVATE = routine_store.NAME_LOOKS_PRIVATE
-CHOICE = routine_store.CHOICE
+NAME = f"Must be 1 to {MAX_NAME} printable characters."
+NAME_LOOKS_PRIVATE = (
+    "This looks like an address or a secret, so it was not saved. Enter a name for the routine."
+)
+CHOICE = "Must be digest or alert."
 
 router = APIRouter()
 
@@ -113,7 +116,16 @@ async def source_routines(source_id: str, request: Request) -> JSONResponse:
     return JSONResponse({"from_ms": from_ms, "now_ms": now_ms} | found)
 
 
-name_problem = routine_store.name_problem
+def name_problem(value: object) -> str | None:
+    if not isinstance(value, str):
+        return NAME
+    name = value.strip()
+    if not (0 < len(name) <= MAX_NAME and name.isprintable()):
+        return NAME
+    # The name is stored unsealed and shown, so a token or an address pasted into it is refused.
+    if Redactor().redact(name) != name:
+        return NAME_LOOKS_PRIVATE
+    return None
 
 
 @router.patch("/api/routines/{routine_id}")

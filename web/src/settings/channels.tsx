@@ -20,15 +20,13 @@ import {
 import { Tag } from "./parts";
 
 export type Kind = "email" | "pushover" | "apprise";
-// A phone the Panoptes app paired, which only the app can make or give an address.
-export type ChannelKind = Kind | "iphone";
 
 export type Assignment = { alerts: boolean; digest: boolean; notices: boolean };
 
 export type Channel = Assignment & {
   id: number;
   name: string;
-  kind: ChannelKind;
+  kind: Kind;
   enabled: boolean;
   address_set: boolean;
 };
@@ -92,11 +90,10 @@ const CHANNELS = `${SETTINGS}/channels`;
 export const NO_ASSIGNMENT =
   "Choose at least one of alerts, the digest and system notices.";
 
-export const KIND_WORDS: Record<ChannelKind, string> = {
+export const KIND_WORDS: Record<Kind, string> = {
   email: "Email",
   pushover: "Pushover",
   apprise: "Apprise",
-  iphone: "iPhone",
 };
 
 const KIND_CHOICES: { kind: Kind; title: string; detail: string }[] = [
@@ -1071,19 +1068,7 @@ function ChannelRow(props: {
         {!channel.address_set && replaceButton}
         {!channel.address_set && removeButton}
       </div>
-      {channel.address_set && channel.kind === "iphone" && (
-        <div class="set-secret">
-          <p>
-            <b>Paired from the Panoptes app.</b>
-            <span>
-              To pair it again, turn notifications off and on in the app.
-              Removing it here stops alerts to it.
-            </span>
-          </p>
-          <div class="set-acts">{removeButton}</div>
-        </div>
-      )}
-      {channel.address_set && channel.kind !== "iphone" && (
+      {channel.address_set && (
         <div class="set-secret">
           <p>
             <b>An address is stored.</b>
@@ -1129,7 +1114,7 @@ function ChannelRow(props: {
           </div>
         </ConfirmBox>
       )}
-      {open === "replace" && channel.kind !== "iphone" && (
+      {open === "replace" && (
         <ConfirmBox
           title={`Replace the address of ${channel.name}?`}
           onCancel={close}
