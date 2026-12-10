@@ -462,6 +462,10 @@ export function signedInRoutes(routes: Routes): Routes {
       body: { open: [], open_total: 0, recent: [], notes: [] },
     },
     "GET /api/quiet-hours": { body: { zone: "UTC", quiet_hours: [] } },
+    // A week with no spot check, so that a page that shows one shows none.
+    "GET /api/tuning/spot-checks": {
+      body: { week_start_ms: 0, checks: [], checked: 0, missed: 0 },
+    },
     "GET /api/facts": { body: { facts: [] } },
     "GET /api/stories": { body: { stories: [] } },
     ...routes,

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -469,4 +475,65 @@ test("an item the model named goes by that name, with its pattern under it", asy
   // Named the same as its pattern, it is said once.
   expect(screen.getAllByText(HOSTILE)).toHaveLength(1);
   expect(document.querySelector("img")).toBeNull();
+});
+
+const CHECK = {
+  id: 1,
+  issue_id: 41,
+  title: "cache volume nearly full",
+  source: "build-1",
+  stream: "runner-1",
+  answer: null,
+  answered_ms: null,
+};
+
+function spotChecks(weekStart: number) {
+  return {
+    body: { week_start_ms: weekStart, checks: [CHECK], checked: 0, missed: 0 },
+  };
+}
+
+test("a digest of the week shows what was kept from the owner, to be checked", async () => {
+  const body = digest();
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/digests/7": { body },
+      "GET /api/tuning/spot-checks": spotChecks(END - 1),
+      "POST /api/tuning/spot-checks/1": {
+        body: { ...CHECK, answer: "right" },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  const kept = await screen.findByRole("region", { name: "Kept from you" });
+  expect(kept).toHaveTextContent("cache volume nearly full");
+  expect(kept).toHaveTextContent("runner-1 on build-1");
+  fireEvent.click(
+    within(kept).getByRole("button", {
+      name: "That was right: cache volume nearly full",
+    }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/tuning/spot-checks/1")[0]?.body).toEqual({
+      answer: "right",
+    });
+  });
+});
+
+test("an earlier week's digest, and a week with nothing to check, show none", async () => {
+  const body = digest();
+  stubApi(
+    signedInRoutes({
+      "GET /api/digests/7": { body },
+      "GET /api/tuning/spot-checks": spotChecks(END + 1),
+    }),
+  );
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(screen.queryByText("Reading the digest.")).toBeNull();
+  });
+  expect(screen.queryByRole("region", { name: "Kept from you" })).toBeNull();
 });

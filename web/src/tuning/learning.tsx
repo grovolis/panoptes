@@ -2,6 +2,7 @@ import { Link } from "../router";
 import { Ledger } from "./ledger";
 import { NoiseTable } from "./noise";
 import { Scored } from "./scorecard";
+import { SpotChecks } from "./spot-checks";
 
 // How well Panoptes judged, how it learns, from the first look to what each
 // night proposes, and how loud each host has been.
@@ -11,6 +12,10 @@ export function Learning() {
       <section aria-label="How well it judged">
         <h2>How well it judged</h2>
         <Scored />
+      </section>
+      <section aria-label="Kept from you">
+        <h2>Kept from you</h2>
+        <SpotChecks />
       </section>
       <section aria-label="What has been changed">
         <h2>What has been changed</h2>

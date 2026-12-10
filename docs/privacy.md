@@ -39,7 +39,7 @@ When you press Assess now (or Assess again) on an issue's page, Panoptes sends t
 
 "Copy for your agent", offered on a row of the Issues table that holds several issues, is the same text for every issue of the row, at most 100 of them, in one report with a section for each, whatever the model suggested: the model's assessment where a model wrote one, and the stored sample lines, redacted and not hidden by Strict, in the same way. It leaves Panoptes only when you paste it.
 
-Notifications are not covered by the privacy level. An alert, the digest and the notices carry titles, summaries and the names of sources and streams, with the addresses and hostnames in them, to whatever service each channel uses, at Standard and at Strict alike; only the request to the model is hidden. Choose channels with that in mind.
+Notifications are not covered by the privacy level. Once a week the digest's message also names three problems the model judged noise, with their streams and hosts, for you to check; they are named to you and are not sent to a model again. An alert, the digest and the notices carry titles, summaries and the names of sources and streams, with the addresses and hostnames in them, to whatever service each channel uses, at Standard and at Strict alike; only the request to the model is hidden. Choose channels with that in mind.
 
 Each request also carries a fixed part, the same for every request, that holds Panoptes's instructions and none of your data.
 

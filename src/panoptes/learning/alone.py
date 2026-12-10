@@ -26,6 +26,9 @@ from panoptes.learning.producers import Producer, run_producers
 from panoptes.learning.rhythms import KIND as QUIET_HOURS
 from panoptes.learning.routines import KIND as ROUTINE
 from panoptes.learning.stale_facts import KIND as STALE_FACT
+from panoptes.notify.alerts import digest_zone_or_utc
+from panoptes.store import spot_checks
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.scorecard import tunable
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
@@ -272,3 +275,10 @@ async def run_night(engine: AsyncEngine, now_ms: int, producers: Sequence[Produc
     """The nightly suggestions, and then what Panoptes does with them alone."""
     ran = await run_producers(engine, now_ms, producers)
     await night(engine, now_ms, ran)
+    try:
+        # Whatever the switch says: looking at what was kept from the owner changes nothing.
+        async with engine.begin() as conn:
+            zone = digest_zone_or_utc(await get_notification_settings(conn))
+            await spot_checks.draw(conn, spot_checks.week_of(now_ms, zone), now_ms)
+    except Exception as exc:
+        log_unexpected(logger, "the week's spot check", exc)

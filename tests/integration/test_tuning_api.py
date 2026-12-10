@@ -7,10 +7,13 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
+from panoptes.notify.alerts import digest_zone_or_utc
 from panoptes.pipeline.routines import Schedule
 from panoptes.store import routines as routine_store
+from panoptes.store import spot_checks
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import set_pipeline_settings
 from seed import DAY, MIN, H, Seed
 
@@ -450,3 +453,94 @@ async def test_the_ledger_takes_only_a_page_it_can_give(
 
 async def test_the_ledger_needs_a_session(client: AsyncClient) -> None:
     assert (await client.get("/api/tuning/ledger")).status_code == 401
+
+
+async def checked(seed: Seed, n: int = 3) -> list[int]:
+    """Things a model judged noise this week, drawn as the night draws them."""
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    issues = [
+        await seed.issue(
+            nas,
+            app,
+            f"chatter {k}",
+            severity="ignore",
+            verdict={"by": "model", "base": "ignore"},
+            triaged_ms=seed.now_ms - H,
+        )
+        for k in range(n)
+    ]
+    async with seed.engine.begin() as conn:
+        zone = digest_zone_or_utc(await get_notification_settings(conn))
+        await spot_checks.draw(conn, spot_checks.week_of(seed.now_ms, zone), seed.now_ms - MIN)
+    return issues
+
+
+async def answer(client: AsyncClient, check_id: int | str, said: object) -> Any:
+    return await client.post(
+        f"/api/tuning/spot-checks/{check_id}",
+        json={"answer": said},
+        headers=await csrf_headers(client),
+    )
+
+
+async def test_a_week_with_nothing_drawn_has_no_spot_check(signed_in: AsyncClient) -> None:
+    body = await read(signed_in, "/api/tuning/spot-checks")
+    assert body == {"week_start_ms": body["week_start_ms"], "checks": [], "checked": 0, "missed": 0}
+
+
+async def test_the_weeks_spot_check_lists_what_was_kept_from_the_owner(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    issues = await checked(seed)
+    body = await read(signed_in, "/api/tuning/spot-checks")
+    assert len(body["checks"]) == 3
+    first = body["checks"][0]
+    assert set(first) == {"id", "issue_id", "title", "source", "stream", "answer", "answered_ms"}
+    assert first["issue_id"] in issues
+    assert (first["source"], first["stream"], first["answer"]) == ("nas", "app", None)
+    assert first["title"].startswith("chatter ")
+    # The Monday the week began on, for a page that shows a digest of the same week.
+    assert seed.now_ms - 7 * DAY < body["week_start_ms"] <= seed.now_ms
+
+
+async def test_the_owner_says_a_silence_was_right_or_should_have_reached_them(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine
+) -> None:
+    await checked(seed)
+    right, missed, _ = (await read(signed_in, "/api/tuning/spot-checks"))["checks"]
+    r = await answer(signed_in, right["id"], "right")
+    assert r.status_code == 200, r.text
+    assert (r.json()["answer"], r.json()["answered_ms"]) == ("right", seed.now_ms)
+    r = await answer(signed_in, missed["id"], "missed")
+    assert r.json()["answer"] == "missed"
+    body = await read(signed_in, "/api/tuning/spot-checks")
+    assert [c["answer"] for c in body["checks"]] == ["right", "missed", None]
+    assert (body["checked"], body["missed"]) == (2, 1)
+    # What should have reached them is pinned to the digest, as their own pin.
+    detail = await read(signed_in, f"/api/issues/{missed['issue_id']}")
+    assert (detail["pin"], detail["severity"]) == ("digest", "digest")
+    assert (await read(signed_in, f"/api/issues/{right['issue_id']}"))["pin"] is None
+
+
+async def test_an_answer_is_given_once_and_is_one_of_two(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    await checked(seed, 1)
+    [check] = (await read(signed_in, "/api/tuning/spot-checks"))["checks"]
+    for said in ("maybe", "", None, 1):
+        assert (await answer(signed_in, check["id"], said)).status_code == 422
+    assert (await answer(signed_in, 999, "right")).status_code == 404
+    assert (await answer(signed_in, "nine", "right")).status_code == 404
+    assert (await answer(signed_in, check["id"], "right")).status_code == 200
+    again = await answer(signed_in, check["id"], "missed")
+    assert (again.status_code, again.json()["detail"]) == (
+        409,
+        "This check has already been answered.",
+    )
+
+
+async def test_the_spot_check_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/tuning/spot-checks")).status_code == 401
+    r = await client.post("/api/tuning/spot-checks/1", json={"answer": "right"})
+    assert r.status_code in (401, 403)
