@@ -382,7 +382,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | --- | --- | --- | --- |
 | `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host | 6 KiB |
 | `list_issues(host?, stream?, status?, severity?, kind?, since?, limit?, cursor?)` | `read` | Issues as compact rows, newest first: open by default, filtered by host, stream, status, severity, kind (`log` or `observation`) or `since`, last seen at or after a time in milliseconds since the epoch; 10 a page by default and 25 at most, with a `cursor` to pass back for the next | 8 KiB |
-| `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts | 8 KiB |
+| `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
 | `read_logs(stream, since?, grep?, limit?)` | `logs` | A stream's recent lines, read from its source as you call it (see below) | 16 KiB |
 | `note_issue(id, text, key?)` | `act` | Adds a note to the issue's history, and answers with when it was kept, never with its words (see below) | 2 KiB |
@@ -520,7 +520,7 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `overview` | 273 | 1,190 |
 | `list_issues` | 276 | 2,953 |
 | `get` an issue, the first `overview` names | 289 | 1,342 |
-| `get` a story | 289 | 1,203 |
+| `get` a story | 289 | 1,242 |
 | `get` the latest digest | 297 | 8,188 |
 | `read_logs` of that issue's stream | 284 | 1,565 |
 | `resources/list` | 244 | 682 |
@@ -530,9 +530,9 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,025** | **36,886** |
+| **The session** | **4,025** | **36,925** |
 
-A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,461 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
+A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,500 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
@@ -542,7 +542,7 @@ What each tool's result comes to as its budget counts it, the structured result 
 | `overview` | 973 | 6,144 | 69 |
 | `list_issues` | 2,736 | 8,192 | 55 |
 | `get` an issue | 1,125 | 8,192 | 63 |
-| `get` a story | 986 | 8,192 | 48 |
+| `get` a story | 1,025 | 8,192 | 48 |
 | `get` the latest digest | 7,971 | 8,192 | 32 |
 | `read_logs` | 1,348 | 16,384 | 46 |
 

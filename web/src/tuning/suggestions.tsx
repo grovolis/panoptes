@@ -61,6 +61,7 @@ const FROM: Record<string, string> = {
   reflection: "From the week’s review",
   stale_rule: "From a rule gone quiet",
   stale_fact: "From a fact gone unused",
+  dependency: "From stories that keep pairing two hosts",
 };
 
 const STILL_ALERT =
@@ -99,6 +100,17 @@ function effect(view: Suggestion): string | null {
       return "The rule is removed. What it ignored can raise issues again from the next read.";
     case "stale_fact":
       return "The fact is removed, and triage is no longer given it.";
+    case "dependency": {
+      const host =
+        typeof view.proposal?.host === "string"
+          ? view.proposal.host
+          : "This host";
+      const on =
+        typeof view.proposal?.on === "string"
+          ? view.proposal.on
+          : "the other host";
+      return `Problems on ${host} and ${on} that begin within minutes of each other are told as one story, with ${on} as where to look first. Nothing alerts more or less. You can remove it under Dependencies.`;
+    }
     case "calibration":
     case "reflection":
     case "fact":

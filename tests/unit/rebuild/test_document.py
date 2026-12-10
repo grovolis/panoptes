@@ -12,6 +12,7 @@ from panoptes.api.routines import NAME_LOOKS_PRIVATE as ROUTINE_NAME_PRIVATE
 from panoptes.pipeline.patterns import UNREADABLE
 from panoptes.pipeline.routines import Schedule
 from panoptes.rebuild.document import (
+    DEPENDENCY_TWICE,
     FACT_PLACE,
     FORMAT,
     FORMAT_NUMBER,
@@ -35,10 +36,12 @@ from panoptes.rebuild.document import (
     ROUTINE_ONE,
     ROUTINE_TOLERANCE,
     ROUTINE_USUAL,
+    SAME_HOST,
     STREAM_KEY,
     TOO_LARGE_FILE,
     UNKNOWN_HOST,
     ChannelEntry,
+    DependencyEntry,
     Document,
     DocumentRefused,
     FactEntry,
@@ -866,3 +869,35 @@ def test_a_switch_for_changes_made_alone_that_is_not_one_is_refused(value: objec
     data = mapping()
     data["changes_alone"] = value
     assert places(dump(data)) == ["changes_alone"]
+
+
+DEPENDS = (DependencyEntry("Kitchen Pi", "Office NAS"),)
+
+
+def test_dependencies_are_written_only_when_there_are_some_and_round_trip() -> None:
+    assert "dependencies" not in mapping()
+    document = dataclasses.replace(sample(), dependencies=DEPENDS)
+    assert mapping(document)["dependencies"] == [{"host": "Kitchen Pi", "on": "Office NAS"}]
+    assert read_document(written(document)) == document
+
+
+@pytest.mark.parametrize(
+    ("entry", "place", "sentence"),
+    [
+        ({"host": "Nowhere", "on": "Office NAS"}, "dependencies[1].host", UNKNOWN_HOST),
+        ({"host": "Kitchen Pi", "on": "Nowhere"}, "dependencies[1].on", UNKNOWN_HOST),
+        ({"host": "Office NAS", "on": "Office NAS"}, "dependencies[1]", SAME_HOST),
+        ({"host": "Office NAS", "on": "Kitchen Pi"}, "dependencies[1]", DEPENDENCY_TWICE),
+        (
+            {"host": "Waiting", "on": "Office NAS", "origin": "owner"},
+            "dependencies[1]",
+            NOT_USED_HERE,
+        ),
+    ],
+)
+def test_bad_dependencies_are_refused_by_place(
+    entry: dict[str, object], place: str, sentence: str
+) -> None:
+    data = mapping(dataclasses.replace(sample(), dependencies=DEPENDS))
+    data["dependencies"] = [{"host": "Kitchen Pi", "on": "Office NAS"}, entry]
+    assert refused(dump(data)) == (Problem(place, sentence),)

@@ -25,6 +25,7 @@ from panoptes.rebuild.document import (
     MAX_TOLERANCE,
     ROUTINE_PERIODS,
     ChannelEntry,
+    DependencyEntry,
     Document,
     DocumentRefused,
     FactEntry,
@@ -39,6 +40,7 @@ from panoptes.rebuild.document import (
     read_document,
     write_document,
 )
+from panoptes.store import dependencies as dependency_store
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
 from panoptes.store import routines as routine_store
@@ -154,6 +156,11 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
         # yet listed are not counted until they are; the excess would be refused then, and would
         # make a file that its own restore refuses now.
         facts=tuple(held_facts[: fact_store.MAX_FACTS]),
+        dependencies=tuple(
+            DependencyEntry(names[d.source_id], names[d.on_source_id])
+            for d in await dependency_store.every(conn)
+            if d.source_id in names and d.on_source_id in names
+        ),
     )
     return document, ExportSummary(len(hosts), len(channels), len(rules), left_out)
 

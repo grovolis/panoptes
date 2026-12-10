@@ -20,6 +20,7 @@ from panoptes.api.routines import name_problem as routine_name_problem
 from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, network_of
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
 from panoptes.pipeline.routines import WEEK_MINUTES
+from panoptes.store import dependencies as dependency_store
 from panoptes.store import facts as fact_store
 from panoptes.store.model import ModelSettings, model_problems
 from panoptes.store.notify import NAME_TAKEN, channel_problems, notification_problems
@@ -91,6 +92,9 @@ NOTE = "Must be text or null."
 LOCAL_NAME = f"Must be 1 to {MAX_LOCAL_NAME} printable characters."
 FACT_PLACE = "Name a host for a stream, or neither for the whole hub."
 MANY_FACTS = f"A hub holds at most {fact_store.MAX_FACTS} facts."
+MANY_DEPENDENCIES = f"A hub holds at most {dependency_store.MAX_DEPENDENCIES} dependencies."
+SAME_HOST = "A host cannot depend on itself."
+DEPENDENCY_TWICE = "These two hosts already have a dependency in this file."
 QUIET_DAYS = f"Must be a list of days, each of {', '.join(DAY_NAMES)} at most once."
 QUIET_START = "Must be a time of day as HH:MM, from 00:00 to 23:59."
 QUIET_MINUTES = f"Must be a whole number of minutes from {MIN_MINUTES} to {DAY_MINUTES}."
@@ -122,6 +126,7 @@ _TOP = (
     "channels",
     "ignore_rules",
     "facts",
+    "dependencies",
     "changes_alone",
     "heartbeat",
 )
@@ -146,6 +151,7 @@ _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _CHANNEL_FIELDS = ("name", "kind", "alerts", "digest", "notices", "enabled")
 _RULE_FIELDS = ("kind", "host", "stream", "value", "note")
 _FACT_FIELDS = ("host", "stream", "text")
+_DEPENDENCY_FIELDS = ("host", "on")
 
 
 @dataclass(frozen=True)
@@ -239,6 +245,13 @@ class FactEntry:
 
 
 @dataclass(frozen=True)
+class DependencyEntry:
+    # The host that depends, and the host it depends on, by name.
+    host: str
+    on: str
+
+
+@dataclass(frozen=True)
 class Document:
     pipeline: dict[str, object]
     model: dict[str, object]
@@ -251,6 +264,7 @@ class Document:
     facts: tuple[FactEntry, ...] = ()
     # Whether Panoptes makes the changes that are safe to make by itself, as a new hub does.
     changes_alone: bool = True
+    dependencies: tuple[DependencyEntry, ...] = ()
 
 
 def _quiet_out(hours: tuple[QuietEntry, ...]) -> list[dict[str, object]]:
@@ -309,6 +323,8 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
         body["facts"] = [
             {"host": fact.host, "stream": fact.stream, "text": fact.text} for fact in document.facts
         ]
+    if document.dependencies:
+        body["dependencies"] = [{"host": d.host, "on": d.on} for d in document.dependencies]
     # Left out while it is as a new hub has it, for the same reason.
     if not document.changes_alone:
         body["changes_alone"] = False
@@ -446,6 +462,7 @@ def read_document(text: str) -> Document:
     channels = _channels(loaded.get("channels"), problems)
     rules = _rules(loaded.get("ignore_rules"), names, problems)
     facts = _facts(loaded.get("facts"), names, problems)
+    depends = _dependencies(loaded.get("dependencies"), names, problems)
     heartbeat = loaded.get("heartbeat", False)
     if not isinstance(heartbeat, bool):
         problems.add("heartbeat", SWITCH)
@@ -466,6 +483,7 @@ def read_document(text: str) -> Document:
         heartbeat,
         facts,
         changes_alone,
+        depends,
     )
 
 
@@ -850,6 +868,33 @@ def _rules(value: object, names: set[str], problems: _Problems) -> tuple[RuleEnt
                 )
             )
     return tuple(rules)
+
+
+def _dependencies(
+    value: object, names: set[str], problems: _Problems
+) -> tuple[DependencyEntry, ...]:
+    found: list[DependencyEntry] = []
+    seen: set[frozenset[str]] = set()
+    entries = _entries(value, "dependencies", problems)
+    if len(entries) > dependency_store.MAX_DEPENDENCIES:
+        problems.add("dependencies", MANY_DEPENDENCIES)
+    for place, entry in entries:
+        _only(entry, _DEPENDENCY_FIELDS, place, problems)
+        host = _host_name(entry, names, place, problems)
+        on = entry.get("on")
+        if not isinstance(on, str) or on not in names:
+            problems.add(f"{place}.on", UNKNOWN_HOST)
+            continue
+        if host is None:
+            continue
+        if host == on:
+            problems.add(place, SAME_HOST)
+        elif frozenset((host, on)) in seen:
+            problems.add(place, DEPENDENCY_TWICE)
+        else:
+            seen.add(frozenset((host, on)))
+            found.append(DependencyEntry(host, on))
+    return tuple(found)
 
 
 def _facts(value: object, names: set[str], problems: _Problems) -> tuple[FactEntry, ...]:

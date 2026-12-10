@@ -1558,6 +1558,29 @@ test("an issue that began with others says so, with the story's words and each o
   ]);
 });
 
+test("the member a story most likely began with comes first, saying why to look there", async () => {
+  open(
+    detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),
+    {
+      "GET /api/stories/5": {
+        body: { ...story(), cause_issue_id: 43, cause_by: "depended_on" },
+      },
+    },
+  );
+  await shown();
+  const together = await within(pane()).findByRole("region", {
+    name: "Began together",
+  });
+  const members = within(together).getAllByRole("link");
+  expect(members.map((a) => a.textContent)).toEqual([
+    "The nightly backup failedbackup on nas, since 14:52",
+    "Device not respondingapp on nas, since 3 Nov 09:12",
+  ]);
+  expect(together).toHaveTextContent(
+    "Look here first: the other hosts depend on this one.",
+  );
+});
+
 test("an unknown issue says there is none, and Close goes to the list", async () => {
   open({ status: 404, body: { detail: "No such issue." } });
   expect(

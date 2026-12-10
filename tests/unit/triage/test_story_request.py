@@ -1,5 +1,6 @@
 """The request for a story's words, under each privacy level, and the parser of its answer."""
 
+import dataclasses
 import json
 
 import pytest
@@ -9,6 +10,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.response import InvalidVerdicts
 from panoptes.triage.story_request import (
+    FIXED,
     MAX_MEMBERS,
     SAMPLE_BYTES,
     StoryFacts,
@@ -255,3 +257,16 @@ def test_with_none_shown_that_began_it_the_late_are_counted_from_the_storys_begi
         "all_name": None,
         "late": [{"id": "m1", "minutes_after": 55}, {"id": "m2", "minutes_after": 60}],
     }
+
+
+def test_the_member_to_look_at_first_goes_with_why() -> None:
+    facts = dataclasses.replace(FACTS, cause_index=1, cause_by="depended_on")
+
+    rule = data_of(facts)["rule"]
+
+    assert rule["look_first"] == {"id": "m2", "why": "depended_on"}  # type: ignore[index]
+    assert "look_first" in FIXED and '"depended_on"' in FIXED
+
+
+def test_no_cause_found_sends_no_look_first() -> None:
+    assert "look_first" not in data_of()["rule"]  # type: ignore[operator]

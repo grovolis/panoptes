@@ -118,6 +118,7 @@ Everything you set up and chose, by name:
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
 - the facts on the Tuning page;
+- which hosts depend on which, under `dependencies`, each as the `host` that depends and the host it depends `on`, by name, whether you set it or accepted it from a suggestion; a restore makes them all yours, and leaves out one that names the local Docker host a hub without one cannot have. A version before 0.3.0 refuses a file that holds them;
 - whether you turned off the changes Panoptes makes without asking, written as `changes_alone: false` and left out while they are on, as on a new hub;
 - whether a heartbeat address was set.
 

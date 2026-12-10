@@ -63,6 +63,7 @@ TABLES = [
     "story_members",
     "bursts",
     "spikes",
+    "dependencies",
     "routines",
     "routine_runs",
     "grants",
@@ -913,6 +914,8 @@ SEEDED = [
         # So are the clients it is made through, and their codes.
         "oauth_clients",
         "oauth_codes",
+        # A dependency joins two sources; its own test shows either going takes it.
+        "dependencies",
     )
 ]
 
@@ -925,6 +928,43 @@ async def test_cascade_removes_a_sources_rows(engine: AsyncEngine) -> None:
         await conn.execute(sa.delete(schema.sources).where(schema.sources.c.id == doomed["source"]))
     for table in SEEDED:
         assert await _count(engine, table) == 1, table.name
+
+
+async def test_either_host_going_takes_its_dependencies(engine: AsyncEngine) -> None:
+    hosts = [
+        await _insert(engine, schema.sources, kind="docker", name=n, config={}, created_ms=1)
+        for n in ("alpha", "beta", "gamma")
+    ]
+    for dependent, on in ((hosts[0], hosts[1]), (hosts[2], hosts[0]), (hosts[2], hosts[1])):
+        await _insert(
+            engine,
+            schema.dependencies,
+            source_id=dependent,
+            on_source_id=on,
+            origin="owner",
+            created_ms=1,
+        )
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.sources).where(schema.sources.c.id == hosts[0]))
+        left = (
+            await conn.execute(
+                sa.select(schema.dependencies.c.source_id, schema.dependencies.c.on_source_id)
+            )
+        ).all()
+    assert [tuple(row) for row in left] == [(hosts[2], hosts[1])]
+
+
+async def test_a_dependency_needs_two_hosts(engine: AsyncEngine) -> None:
+    host = await _insert(engine, schema.sources, kind="docker", name="a", config={}, created_ms=1)
+    with pytest.raises(sa.exc.IntegrityError):
+        await _insert(
+            engine,
+            schema.dependencies,
+            source_id=host,
+            on_source_id=host,
+            origin="owner",
+            created_ms=1,
+        )
 
 
 async def test_a_window_going_takes_its_events_and_leaves_what_it_explained(
@@ -1082,6 +1122,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "stories",
         "bursts",
         "spikes",
+        "dependencies",
         "routines",
         "model_calls",
         "spend_events",
@@ -1099,7 +1140,18 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
 
 @pytest.mark.parametrize("table", KEYED_BY_ID, ids=lambda t: t.name)
 async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> None:
-    await _seed_source(engine, "alpha")
+    alpha = await _seed_source(engine, "alpha")
+    beta = await _insert(
+        engine, schema.sources, kind="docker", name="beta", config={}, created_ms=1
+    )
+    await _insert(
+        engine,
+        schema.dependencies,
+        source_id=alpha["source"],
+        on_source_id=beta,
+        origin="owner",
+        created_ms=1,
+    )
     await _insert(engine, schema.recovery_codes, code_hash="h", created_ms=1)
     await _insert(
         engine,

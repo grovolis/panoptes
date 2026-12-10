@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock, Owner, sign_in
 from panoptes.db import schema
 from panoptes.pipeline.stories import names_in
-from panoptes.store import stories
+from panoptes.store import dependencies, stories
 from panoptes.store.housekeeping import housekeep
 from seed import DAY, MIN, Seed
 
@@ -410,3 +410,64 @@ async def test_a_member_a_window_explains_since_leaves_its_story(seed: Seed) -> 
     late = await began(seed, web, "late", t + 40 * MIN)
     await seed.update(schema.issues, a, maintenance_id=window)
     assert await judge(seed, late) == set()
+
+
+async def test_issues_on_a_host_and_one_it_depends_on_are_one_story(seed: Seed) -> None:
+    media = await seed.source("media")
+    files = await seed.source("files")
+    t = seed.now_ms - 2 * DAY
+    going = {"status": "open", "severity": "digest"}
+    share = await began(seed, files, "Share offline", t, **going)
+    player = await began(seed, media, "Library scan failed", t + 2 * MIN, **going)
+    assert await judge(seed, share, player) == set()
+    async with seed.engine.begin() as conn:
+        await dependencies.add(conn, media, files, seed.now_ms)
+        await conn.execute(sa.delete(schema.story_members))
+
+    assert await judge(seed, share, player) == {1}
+    assert await members(seed) == [(1, share, "depends", None), (1, player, "depends", None)]
+
+
+async def test_a_dependency_is_kept_once_one_way_and_never_on_itself(seed: Seed) -> None:
+    media = await seed.source("media")
+    files = await seed.source("files")
+    async with seed.engine.begin() as conn:
+        await dependencies.add(conn, media, files, seed.now_ms)
+        for source_id, on in ((media, files), (files, media), (media, media), (media, 999)):
+            with pytest.raises(dependencies.Refused):
+                await dependencies.add(conn, source_id, on, seed.now_ms)
+        [kept] = await dependencies.every(conn)
+    assert (kept.source, kept.on_source, kept.origin) == ("media", "files", "owner")
+
+
+async def test_a_story_names_its_cause_and_why(seed: Seed, signed_in: AsyncClient) -> None:
+    media = await seed.source("media")
+    files = await seed.source("files")
+    t = seed.now_ms - 2 * DAY
+    going = {"status": "open", "severity": "digest"}
+    player = await began(seed, media, "Library scan failed", t, **going)
+    share = await began(seed, files, "Share offline", t + 2 * MIN, **going)
+    async with seed.engine.begin() as conn:
+        await dependencies.add(conn, media, files, seed.now_ms)
+    [story_id] = await judge(seed, player, share)
+
+    body = (await signed_in.get(f"/api/stories/{story_id}")).json()
+
+    assert (body["cause_issue_id"], body["cause_by"]) == (share, "depended_on")
+
+
+async def test_a_host_out_of_reach_is_a_storys_cause(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 2 * DAY
+    going = {"status": "open", "severity": "digest"}
+    slow = await began(seed, web, "Requests slow", t, **going)
+    down = await began(
+        seed, web, "Host out of reach", t + MIN, kind="observation", key="obs:unreachable", **going
+    )
+    [story_id] = await judge(seed, slow, down)
+
+    async with seed.engine.connect() as conn:
+        view = await stories.read_story(conn, story_id, now_ms=seed.now_ms)
+
+    assert view is not None
+    assert (view.cause_issue_id, view.cause_by) == (down, "unreachable")

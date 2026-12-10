@@ -105,7 +105,7 @@ test("without the figures the heading still says what the page is", async () => 
   expect(screen.queryByText("The hub could not read the figures.")).toBeNull();
 });
 
-test("the tabs are seven, each at its own address with its count", async () => {
+test("the tabs are eight, each at its own address with its count", async () => {
   openAt("/tuning/learning", { "GET /api/tuning": COUNTS });
   const tabs = await screen.findByRole("navigation", { name: "Tuning" });
   await within(tabs).findByRole("link", { name: /^Facts\s*5$/ });
@@ -124,6 +124,7 @@ test("the tabs are seven, each at its own address with its count", async () => {
     ["Severity", "3", "/tuning/severity"],
     ["Quiet hours", "1", "/tuning/quiet-hours"],
     ["Routines", "4", "/tuning/routines"],
+    ["Dependencies", undefined, "/tuning/dependencies"],
     // Learning explains and counts nothing.
     ["Learning", undefined, "/tuning/learning"],
   ]);
@@ -185,7 +186,7 @@ test("counts that cannot be read leave the tabs without them", async () => {
   });
   const tabs = await screen.findByRole("navigation", { name: "Tuning" });
   await waitFor(() => {
-    expect(within(tabs).getAllByRole("link")).toHaveLength(7);
+    expect(within(tabs).getAllByRole("link")).toHaveLength(8);
   });
   await Promise.resolve();
   expect(tabs.querySelector(".n")).toBeNull();

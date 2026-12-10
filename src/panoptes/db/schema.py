@@ -904,6 +904,25 @@ spikes = Table(
     sqlite_autoincrement=True,
 )
 
+# One host depending on another (`source_id` on `on_source_id`), as the owner said or accepted:
+# what lets a story join issues on hosts whose logs never name each other, and tells the story's
+# cause. `origin` is `owner` or `suggestion`, and `suggestion_id` the suggestion accepted.
+dependencies = Table(
+    "dependencies",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("on_source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("origin", Text, nullable=False),
+    Column("suggestion_id", Integer, ForeignKey("suggestions.id", ondelete="SET NULL")),
+    Column("created_ms", BigInteger, nullable=False),
+    CheckConstraint("source_id != on_source_id", name="ck_dependencies_two_hosts"),
+    Index("ux_dependencies_pair", "source_id", "on_source_id", unique=True),
+    Index("ix_dependencies_on_source_id", "on_source_id"),
+    Index("ix_dependencies_suggestion_id", "suggestion_id"),
+    sqlite_autoincrement=True,
+)
+
 # A job that logs on a schedule, watched once the owner accepted it. Slots fall at `phase_minute`
 # minutes after midnight by the clock `frame` names (the digest's time zone or UTC), and every
 # `period_minutes` after that within the day when the period is under a day, on the days
