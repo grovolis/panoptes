@@ -1,7 +1,7 @@
 [project]
 name = "panoptes-cli"
 # Released with the hub under the same version: pan refuses a hub of another minor version.
-version = "0.2.0"
+version = "0.3.0"
 description = "pan, a command-line client of a Panoptes hub's MCP server"
 requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"

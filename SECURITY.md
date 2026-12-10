@@ -9,7 +9,7 @@ Security fixes go into the latest release only, and each fix is published as a n
 Each released image is signed with [cosign](https://docs.sigstore.dev/cosign/) by the release workflow of this repository, with no key of its own: the signature is tied to the workflow's identity and recorded in Sigstore's public transparency log. Check it before you run a version:
 
 ```sh
-cosign verify ghcr.io/grovolis/panoptes:0.2.0 \
+cosign verify ghcr.io/grovolis/panoptes:0.3.0 \
   --certificate-identity-regexp '^https://github\.com/grovolis/panoptes/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -17,8 +17,8 @@ cosign verify ghcr.io/grovolis/panoptes:0.2.0 \
 Each also carries the build's provenance and an SPDX SBOM, both attested with GitHub's artifact attestations, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/grovolis/panoptes:0.2.0 --repo grovolis/panoptes
-gh attestation verify oci://ghcr.io/grovolis/panoptes:0.2.0 --repo grovolis/panoptes \
+gh attestation verify oci://ghcr.io/grovolis/panoptes:0.3.0 --repo grovolis/panoptes
+gh attestation verify oci://ghcr.io/grovolis/panoptes:0.3.0 --repo grovolis/panoptes \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 

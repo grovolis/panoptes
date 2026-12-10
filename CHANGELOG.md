@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+You can now ask the model about a problem, a story or a group of problems in a short conversation kept with it. Panoptes also tells more of what happened around a problem: the lines it kept as the problem began, what changed just before, whether its stream was logging far more than usual, and, for a story, where to look first, with the hosts you say depend on one another told as one story.
+
+To upgrade from 0.2, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.2` to `:0.3` and run `docker compose up -d`; `docker compose pull` alone stays within 0.2. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)). An agent of 0.2.0 still speaks this hub's protocol, but update its image to `0.3.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - Where a story began. A story now names the issue to look at first, and why: a host out of reach or a container that stopped, a host the others depend on, a host the others name, something that changed just before, or simply the first to begin. Began together lists it first, the story's words lead with it, and `get` gives it to an assistant.
@@ -18,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - A row of the Issues table that holds several issues of one topic now opens as that group. Its pane names the topic, shows how many of the group are resolved, and its buttons act on what is left and say so: Resolve the other 3, Mute all 3 for a day, Ignore these patterns. E, M and I over the pane do what those buttons say. Below, each issue is listed by its own pattern, with its own Resolve and mute lengths, and one you or Panoptes resolved stays in the list, struck through, with when and by whom, and Reopen. Opening one shows it alone, named by its pattern, with buttons that say this one and a way back to the group, which Escape takes first. Before, the pane was the first issue's, and its Resolve took that one alone while the row stayed. The row also says how many of its group were resolved this time.
+
+### Fixed
+
+- On iOS, the installed app now starts below the status bar, and on a phone the page behind an open pane no longer scrolls with it.
 
 ## [0.2.0] - 2026-12-10
 
@@ -154,6 +164,7 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/grovolis/panoptes/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/grovolis/panoptes/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/grovolis/panoptes/releases/tag/v0.1.0

@@ -1,6 +1,6 @@
 services:
   panoptes:
-    image: ghcr.io/grovolis/panoptes:0.2
+    image: ghcr.io/grovolis/panoptes:0.3
     restart: unless-stopped
     ports:
       - "7266:7266"
@@ -64,7 +64,7 @@ services:
   # this hub's version, the port and a token of the host's own; this is its shape, with no token.
   # See docs/agents.md.
   # panoptes-agent:
-  #   image: ghcr.io/grovolis/panoptes:0.2.0
+  #   image: ghcr.io/grovolis/panoptes:0.3.0
   #   command: agent
   #   restart: unless-stopped
   #   environment:
