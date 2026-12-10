@@ -1,6 +1,7 @@
 from panoptes.crypto import SecretBox
 from panoptes.learning.calibration import CALIBRATION
 from panoptes.learning.decisions import Decisions
+from panoptes.learning.dependencies import DEPENDENCIES
 from panoptes.learning.forgetting import FORGETTING
 from panoptes.learning.producers import Producer
 from panoptes.learning.reflection import Reflection
@@ -17,6 +18,7 @@ def producers(box: SecretBox) -> tuple[Producer, ...]:
         CALIBRATION,
         RHYTHMS,
         ROUTINES,
+        DEPENDENCIES,
         StaleFacts(box),
         Decisions(box),
         Upgrades(box),

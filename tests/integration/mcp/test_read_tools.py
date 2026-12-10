@@ -589,6 +589,8 @@ async def test_get_gives_a_story_with_its_members(
     assert structured["untrusted"]["title"] == "Both hosts lost power"
     assert structured["untrusted"]["hosts"] == ["nas", "pi"]
     assert summary == f"Story {story}, going on: 2 issues that began together."
+    # Neither went down, depends, is named or changed, so the first to begin is where to look.
+    assert (structured["cause_issue_id"], structured["cause_by"]) == (one, "first")
 
 
 async def test_get_finds_a_digest_by_id_latest_and_its_day_in_the_hub_s_zone(

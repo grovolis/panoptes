@@ -37,7 +37,13 @@ import {
 import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
-import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
+import {
+  CAUSE_WORDS,
+  type Rule,
+  ruleWords,
+  shownMembers,
+  type Story,
+} from "./stories";
 import {
   dayCells,
   dayClock,
@@ -386,9 +392,13 @@ function Together(props: {
   onAsk: () => void;
 }) {
   const { story, now } = props;
-  const members = shownMembers(story).flatMap((member) =>
+  const found = shownMembers(story).flatMap((member) =>
     member.issue === null ? [] : [member.issue],
   );
+  // The member to look at first leads, with why.
+  const lead = found.find((m) => m.id === story.cause_issue_id) ?? null;
+  const members =
+    lead === null ? found : [lead, ...found.filter((m) => m !== lead)];
   const names = Object.fromEntries(members.map((m) => [m.id, issueName(m)]));
   const rule =
     "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
@@ -412,6 +422,9 @@ function Together(props: {
                 {`${placeOf(member)}, since ${dayClock(member.first_seen_ms, now)}`}
               </span>
             </IssueLink>
+            {member === lead && story.cause_by && (
+              <p class="iss-w">{CAUSE_WORDS[story.cause_by]}</p>
+            )}
             <Strip
               thin
               cells={dayCells(

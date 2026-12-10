@@ -3,7 +3,7 @@ began and the hosts they name, with no database and no clock, so that every case
 tested. The model never decides it; it only words a story once the rule has told it."""
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -23,7 +23,10 @@ MIN_NAME_CHARS = 3
 # A story's lanes are drawn for this many members, the rest counted.
 LANES = 8
 
-JoinedBy = Literal["together", "names", "late"]
+JoinedBy = Literal["together", "names", "depends", "late"]
+# Pairs of hosts, (dependent, depended on), as the owner set them or accepted them.
+Depends = Collection[tuple[int, int]]
+CauseBy = Literal["unreachable", "depended_on", "named", "changed", "first"]
 
 
 @dataclass(frozen=True)
@@ -130,11 +133,14 @@ def begins_again(last_seen_ms: int, first_line_ms: int, *, flapping: bool) -> bo
     return not flapping and first_line_ms - last_seen_ms >= BEGINS_AGAIN_MS
 
 
-def _link(new: Began, other: Began) -> tuple[JoinedBy, int | None] | None:
+def _link(new: Began, other: Began, depends: Depends) -> tuple[JoinedBy, int | None] | None:
     common = new.names & other.names
     shared = min(common) if common else None
     if new.source_id == other.source_id:
         return "together", shared
+    # The owner's knowledge of how hosts lean on each other, which no log line has to say.
+    if (new.source_id, other.source_id) in depends or (other.source_id, new.source_id) in depends:
+        return "depends", None
     if other.source_id in new.names:
         return "names", other.source_id
     if new.source_id in other.names:
@@ -144,16 +150,19 @@ def _link(new: Began, other: Began) -> tuple[JoinedBy, int | None] | None:
     return None
 
 
-def judge(new: Began, others: Sequence[Began], stories: Sequence[Story]) -> Join | None:
+def judge(
+    new: Began, others: Sequence[Began], stories: Sequence[Story], depends: Depends = ()
+) -> Join | None:
     """What the rule makes of `new`: the story it joins, the issue it forms one with, or None.
-    `others` are the issues that began around it, `stories` those that might take it late."""
+    `others` are the issues that began around it, `stories` those that might take it late, and
+    `depends` the pairs of hosts one of which depends on the other."""
     by_id = {s.id: s for s in stories}
     told: list[tuple[int, int, Join]] = []
     free: list[tuple[int, int, Join]] = []
     for other in others:
         if other.issue_id == new.issue_id or abs(other.onset_ms - new.onset_ms) > TOGETHER_MS:
             continue
-        link = _link(new, other)
+        link = _link(new, other, depends)
         if link is None:
             continue
         joined_by, named = link
@@ -164,7 +173,12 @@ def judge(new: Began, others: Sequence[Began], stories: Sequence[Story]) -> Join
             free.append(
                 (other.onset_ms, other.issue_id, Join(None, other.issue_id, joined_by, named))
             )
-    reach = {new.source_id} | new.names
+    reach = (
+        {new.source_id}
+        | new.names
+        | {on for dependent, on in depends if dependent == new.source_id}
+        | {dependent for dependent, on in depends if on == new.source_id}
+    )
     for candidate in stories:
         if not 0 <= new.onset_ms - candidate.began_ms <= LATE_MS:
             continue
@@ -173,13 +187,67 @@ def judge(new: Began, others: Sequence[Began], stories: Sequence[Story]) -> Join
         hosts = {m.source_id for m in candidate.members}
         if not hosts & reach:
             continue
-        named = None if new.source_id in hosts else min(hosts & new.names)
+        named_hosts = hosts & new.names
+        named = None if new.source_id in hosts or not named_hosts else min(named_hosts)
         told.append((candidate.began_ms, candidate.id, Join(candidate.id, None, "late", named)))
     if told:
         return min(told, key=lambda found: (found[0], found[1]))[2]
     if free:
         return min(free, key=lambda found: (found[0], found[1]))[2]
     return None
+
+
+@dataclass(frozen=True)
+class CauseFacts:
+    """What the cause of a story is judged by, for one member."""
+
+    issue_id: int
+    source_id: int
+    onset_ms: int
+    # Its host out of reach, or its container stopped.
+    down: bool
+    # A change linked to it by `pipeline/linked.py`'s rule, on its own stream or host.
+    changed: bool
+    names: frozenset[int]
+
+
+@dataclass(frozen=True)
+class Cause:
+    issue_id: int
+    by: CauseBy
+
+
+def cause(members: Sequence[CauseFacts], depends: Depends = ()) -> Cause | None:
+    """The member the story most likely began with, and why: a host out of reach or a container
+    stopped first, then one whose host the others depend on, then one whose host the others name,
+    then one that changed just before, and else the first to begin. Panoptes's own judgement of
+    where to look first, which a model words but never chooses."""
+    if len(members) < 2:
+        return None
+
+    def others(member: CauseFacts) -> list[CauseFacts]:
+        return [m for m in members if m.source_id != member.source_id]
+
+    def depended_on(member: CauseFacts) -> int:
+        return sum((m.source_id, member.source_id) in depends for m in others(member))
+
+    def named(member: CauseFacts) -> int:
+        return sum(member.source_id in m.names for m in others(member))
+
+    def first(pool: Sequence[CauseFacts]) -> CauseFacts:
+        return min(pool, key=lambda m: (m.onset_ms, m.issue_id))
+
+    tests: list[tuple[CauseBy, Callable[[CauseFacts], bool]]] = [
+        ("unreachable", lambda m: m.down),
+        ("depended_on", lambda m: depended_on(m) > 0),
+        ("named", lambda m: named(m) > 0),
+        ("changed", lambda m: m.changed),
+    ]
+    for by, test in tests:
+        pool = [m for m in members if test(m)]
+        if pool:
+            return Cause(first(pool).issue_id, by)
+    return Cause(first(members).issue_id, "first")
 
 
 def _listed(names: Sequence[str]) -> str:

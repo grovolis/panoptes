@@ -14,6 +14,7 @@ from typing import Any
 
 import pyotp
 import pytest
+import sqlalchemy as sa
 import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
@@ -40,6 +41,7 @@ from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import Document, read_document
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
+from panoptes.store import dependencies as dependency_store
 from panoptes.store import facts as fact_store
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import store_url
@@ -205,6 +207,7 @@ def comparable(document: Document) -> dict[str, Any]:
         "channels": document.channels,
         "rules": set(document.rules),
         "facts": set(document.facts),
+        "dependencies": set(document.dependencies),
         "heartbeat": document.heartbeat,
     }
 
@@ -383,6 +386,11 @@ async def test_rebuilding_a_hub_from_its_exported_file(
             network="Home",
         )
         await store_url(conn, BOX, HEARTBEAT, clock.now_ms)
+        hosts = {
+            row.name: row.id
+            for row in await conn.execute(sa.select(schema.sources.c.id, schema.sources.c.name))
+        }
+        await dependency_store.add(conn, hosts["House"], hosts["media-box"], clock.now_ms)
 
     text_a = await a.export()
     await a.stop()
@@ -394,6 +402,7 @@ async def test_rebuilding_a_hub_from_its_exported_file(
         ("home_assistant", "House"),
     ]
     assert {r.kind for r in document_a.rules} == {"stream", "regex", "title"}
+    assert [(d.host, d.on) for d in document_a.dependencies] == [("House", "media-box")]
     assert [(f.host, f.stream) for f in document_a.facts] == [
         (None, None),
         ("media-box", None),

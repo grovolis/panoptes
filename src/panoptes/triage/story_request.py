@@ -35,15 +35,21 @@ _MIN = 60_000
 FIXED = """\
 You are the storyteller of Panoptes, a self-hosted log watcher for small setups. Panoptes groups \
 problems that began together into a story, by a fixed rule over the times they began and the \
-hosts they name: two or more began within minutes of each other on one host or naming the same \
-host, and others joined while those were still going. The rule has already decided which \
+hosts they name: two or more began within minutes of each other on one host, naming the same \
+host or on hosts the owner said depend on one another, and others joined while those were still \
+going. The rule has already decided which \
 problems are in the story. Your task is only to word it for the owner.
 
 How the data is given
 The data section is a JSON document. "rule" holds what the rule found: which members began \
 together ("began_together") and within how many minutes, when ("began", in UTC), on which hosts, \
 the host every one of them names ("all_name", or null), and each member that joined later \
-("late"), with how many minutes after. "members" holds the problems by when they began, each \
+("late"), with how many minutes after, and, when Panoptes's own rule found one, the member to \
+look at first ("look_first"), with why: "unreachable" (its host was out of reach or its container \
+stopped), "depended_on" (the others' hosts depend on its host, as the owner said), "named" (the \
+others name its host), "changed" (something changed on it just before) or "first" (it began \
+first). Lead with that member when it fits the problems; it is where the owner should look. \
+"members" holds the problems by when they began, each \
 with a label ("id") such as m1, its host, stream and image, its kind and level, its title (a log \
 pattern with the parts that vary masked, or the name of a check), when it began and was last \
 seen, whether it is still going, the summary and cause an earlier assessment gave it if any, and \
@@ -111,6 +117,10 @@ class StoryFacts:
     named: str | None
     # When the story began, which the late are counted from when none that began it is sent.
     began_ms: int | None = None
+    # Which member, by its place in `members`, Panoptes's rule found the story most likely began
+    # with, and why.
+    cause_index: int | None = None
+    cause_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +186,13 @@ def build_story_request(
                 for label, m in zip(labels, sent, strict=True)
                 if m.joined_by == "late"
             ],
+            **(
+                {"look_first": {"id": labels[facts.cause_index], "why": facts.cause_by}}
+                if facts.cause_index is not None
+                and facts.cause_index < len(labels)
+                and facts.cause_by is not None
+                else {}
+            ),
         },
         "members": [
             {

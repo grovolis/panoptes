@@ -440,6 +440,8 @@ async def _story(conn: AsyncConnection, call: ToolCall, story_id: int) -> tuple[
         group=known(view.group, groups),
         members=members,
         omitted=len(view.members) - len(members),
+        cause_issue_id=view.cause_issue_id,
+        cause_by=known(view.cause_by, StoryDetail.model_fields["cause_by"].annotation),
         untrusted=StoryText(
             title=view.title, cause=_text(view.cause), hosts=view.hosts[:MAX_STORY_HOSTS]
         ),

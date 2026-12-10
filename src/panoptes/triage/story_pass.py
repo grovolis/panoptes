@@ -150,7 +150,15 @@ def facts_of(detail: store.StoryDetail) -> StoryFacts:
                 joined_by=m.joined_by,
             )
         )
-    return StoryFacts(members=members, named=view.rule.get("named"), began_ms=view.began_ms)
+    shown = [m.issue_id for m in store.shown_members(view)]
+    index = shown.index(view.cause_issue_id) if view.cause_issue_id in shown else None
+    return StoryFacts(
+        members=members,
+        named=view.rule.get("named"),
+        began_ms=view.began_ms,
+        cause_index=index,
+        cause_by=view.cause_by if index is not None else None,
+    )
 
 
 async def _tell(

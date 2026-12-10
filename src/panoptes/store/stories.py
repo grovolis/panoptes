@@ -30,16 +30,21 @@ from panoptes.pipeline.stories import (
     LOOKBACK_MS,
     TOGETHER_MS,
     Began,
+    Cause,
+    CauseFacts,
     HostNames,
     Join,
     Member,
     Story,
+    cause,
     host_names,
     judge,
     names_in,
     story_title,
 )
 from panoptes.store.buckets import BUCKETS, bucket_case
+from panoptes.store.dependencies import pairs as dependency_pairs
+from panoptes.store.linked import linked_changes
 
 FIRST_PASS_KEY = "stories:first_pass"  # noqa: S105  (a settings key)
 _RESOLVED = str(Status.RESOLVED)
@@ -237,6 +242,7 @@ class _Names:
 
     hosts: dict[int, str]
     known: dict[int, frozenset[int]]
+    depends: frozenset[tuple[int, int]] = frozenset()
     compiled: HostNames | None = None
 
     async def of(
@@ -286,7 +292,7 @@ async def _judge_one(
         if began is not None:
             told[story_id] = Story(story_id, int(began), ())
     new = Began(issue.id, issue.source_id, issue.onset_ms, named[issue.id])
-    decided = judge(new, others, list(told.values()))
+    decided = judge(new, others, list(told.values()), names.depends)
     if decided is None:
         return None
     return await _write(conn, decided, issue, {o.id: o for o in around}, now_ms)
@@ -346,7 +352,7 @@ async def judge_began(
         return set()
     rows = await conn.execute(_issue_query(now_ms).where(issues.c.id.in_(list(set(issue_ids)))))
     began = sorted((_issue(row) for row in rows), key=lambda i: (i.onset_ms, i.id))
-    names = _Names(await _hosts(conn), dict(named or {}))
+    names = _Names(await _hosts(conn), dict(named or {}), await dependency_pairs(conn))
     joined: set[int] = set()
     for issue in began:
         if issue.left_out:
@@ -425,6 +431,8 @@ class StoryMember:
     # Open and not set aside, so drawn in the story.
     shown: bool
     named: str | None = None
+    # A host out of reach or a container stopped, crashing or killed for memory.
+    down: bool = False
 
 
 @dataclass(frozen=True)
@@ -443,6 +451,9 @@ class StoryView:
     rule: dict[str, Any]
     resolved_ms: int | None
     members: list[StoryMember] = field(default_factory=list)
+    # The member it most likely began with, and why, by `pipeline/stories.py`'s rule.
+    cause_issue_id: int | None = None
+    cause_by: str | None = None
 
 
 def _member_query(now_ms: int) -> Any:
@@ -461,6 +472,8 @@ def _member_query(now_ms: int) -> Any:
             streams.c.name.label("stream_name"),
             c.onset_ms,
             c.last_seen_ms,
+            c.kind,
+            c.key,
             case((c.status == _RESOLVED, None), else_=bucket_case(now_ms)).label("bucket"),
             named.c.name.label("named"),
         )
@@ -470,6 +483,10 @@ def _member_query(now_ms: int) -> Any:
         .outerjoin(named, named.c.id == m.named_source_id)
         .where(~_explained())
     )
+
+
+# An observation that says a host or a container is down, which is where a story most likely began.
+_DOWN = frozenset({"obs:unreachable", "obs:exited", "obs:oom_killed", "obs:restart_loop"})
 
 
 def _member(row: Any) -> StoryMember:
@@ -485,6 +502,7 @@ def _member(row: Any) -> StoryMember:
         bucket=row.bucket,
         shown=row.bucket in _SHOWN,
         named=row.named,
+        down=row.kind == "observation" and row.key in _DOWN,
     )
 
 
@@ -516,10 +534,17 @@ def rule_facts(members: Sequence[StoryMember], began_ms: int) -> dict[str, Any]:
     }
 
 
-def _view(row: Any, members: list[StoryMember]) -> StoryView:
+def _told(members: Sequence[StoryMember]) -> list[StoryMember]:
+    """The members a story is told by: those shown, or all of them when fewer than two are."""
+    ordered = sorted(members, key=lambda m: (m.onset_ms, m.issue_id))
+    shown = [m for m in ordered if m.shown]
+    return shown if len(shown) >= 2 else ordered
+
+
+def _view(row: Any, members: list[StoryMember], found: Cause | None = None) -> StoryView:
     members = sorted(members, key=lambda m: (m.onset_ms, m.issue_id))
     shown = [m for m in members if m.shown]
-    told = shown if len(shown) >= 2 else members
+    told = _told(members)
     hosts = _distinct(m.source["name"] for m in told)
     hub_title = story_title(len(told), hosts) if told else ""
     worded = row.title is not None and row.related is not False
@@ -539,6 +564,8 @@ def _view(row: Any, members: list[StoryMember]) -> StoryView:
         rule=rule_facts(told, row.began_ms) if told else {},
         resolved_ms=row.resolved_ms,
         members=members,
+        cause_issue_id=None if found is None else found.issue_id,
+        cause_by=None if found is None else found.by,
     )
 
 
@@ -552,7 +579,49 @@ async def _views(conn: AsyncConnection, story_ids: Collection[int], now_ms: int)
         _member_query(now_ms).where(story_members.c.story_id.in_(list(story_ids)))
     ):
         found[row.story_id].append(_member(row))
-    return [_view(row, found[row.id]) for row in rows]
+    causes = await _causes(conn, {story_id: _told(found[story_id]) for story_id in found})
+    return [_view(row, found[row.id], causes.get(row.id)) for row in rows]
+
+
+async def _causes(
+    conn: AsyncConnection, told: Mapping[int, Sequence[StoryMember]]
+) -> dict[int, Cause]:
+    """Each story's cause, judged over the members it is told by."""
+    members = [m for found in told.values() for m in found]
+    if not members:
+        return {}
+    ids = [m.issue_id for m in members]
+    hosts = await _hosts(conn)
+    compiled = host_names(hosts)
+    texts: dict[int, list[str]] = {m.issue_id: [m.title] for m in members}
+    s = issue_samples.c
+    for row in await conn.execute(select(s.issue_id, s.text).where(s.issue_id.in_(ids))):
+        texts[row.issue_id].append(row.text)
+    changed = {
+        issue_id
+        for issue_id, linked in (await linked_changes(conn, ids)).items()
+        if any(change.relation != "named" for change in linked)
+    }
+    depends = await dependency_pairs(conn)
+    found: dict[int, Cause] = {}
+    for story_id, story in told.items():
+        decided = cause(
+            [
+                CauseFacts(
+                    m.issue_id,
+                    m.source["id"],
+                    m.onset_ms,
+                    m.down,
+                    m.issue_id in changed,
+                    frozenset(names_in(texts[m.issue_id], compiled) - {m.source["id"]}),
+                )
+                for m in story
+            ],
+            depends,
+        )
+        if decided is not None:
+            found[story_id] = decided
+    return found
 
 
 async def list_stories(conn: AsyncConnection, *, now_ms: int) -> list[StoryView]:

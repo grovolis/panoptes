@@ -416,7 +416,7 @@ class StoryMember(Item):
     issue_id: int
     host_id: int
     stream_id: int | None = Field(default=None, exclude_if=_unset)
-    joined_by: Literal["together", "names", "late"]
+    joined_by: Literal["together", "names", "depends", "late"]
     onset_ms: int
     last_seen_ms: int
     # The issue's group by its own state; absent once it is resolved.
@@ -434,6 +434,11 @@ class StoryDetail(Result):
     group: Group | None = Field(default=None, exclude_if=_unset)
     members: list[StoryMember]
     omitted: int = 0
+    # The member it most likely began with, by Panoptes's own rule, and why.
+    cause_issue_id: int | None = Field(default=None, exclude_if=_unset)
+    cause_by: Literal["unreachable", "depended_on", "named", "changed", "first"] | None = Field(
+        default=None, exclude_if=_unset
+    )
     untrusted: StoryText
 
     def summary(self) -> str:

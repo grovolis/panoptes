@@ -7,10 +7,13 @@ import pytest
 
 from panoptes.pipeline.stories import (
     Began,
+    Cause,
+    CauseFacts,
     Join,
     Member,
     Story,
     begins_again,
+    cause,
     host_names,
     judge,
     names_in,
@@ -256,3 +259,96 @@ def test_names_that_overlap_are_each_found(
 ) -> None:
     assert names_in([text], hosts) == expected
     assert names_in([text], host_names(hosts)) == expected
+
+
+# --- dependencies and causes -------------------------------------------------------------------
+
+MEDIA = 8
+# The media host depends on the files host: (dependent, depended on).
+DEPENDS = frozenset({(MEDIA, FILES)})
+
+
+def test_a_host_that_depends_on_another_joins_its_issue_without_naming_it() -> None:
+    joined = judge(began(2, MEDIA, MIN), [began(1, FILES, 0)], [], depends=DEPENDS)
+
+    assert joined == Join(None, 1, "depends", None)
+
+
+def test_the_host_depended_on_joins_its_dependents_issue_too() -> None:
+    joined = judge(began(2, FILES, MIN), [began(1, MEDIA, 0)], [], depends=DEPENDS)
+
+    assert joined == Join(None, 1, "depends", None)
+
+
+def test_without_the_dependency_two_hosts_that_name_nothing_stay_apart() -> None:
+    assert judge(began(2, MEDIA, MIN), [began(1, FILES, 0)], []) is None
+
+
+def test_a_dependent_hosts_issue_joins_a_story_late() -> None:
+    told = story(9, 0, (1, FILES, True), (2, FILES, True))
+
+    joined = judge(began(3, MEDIA, 30 * MIN), [], [told], depends=DEPENDS)
+
+    assert joined == Join(9, None, "late", None)
+
+
+def facts(
+    issue_id: int,
+    source_id: int,
+    at: int,
+    *,
+    down: bool = False,
+    changed: bool = False,
+    names: frozenset[int] = frozenset(),
+) -> CauseFacts:
+    return CauseFacts(issue_id, source_id, T + at, down, changed, names)
+
+
+def test_a_host_out_of_reach_is_the_cause_before_anything_else() -> None:
+    found = cause(
+        [
+            facts(1, MEDIA, 0, changed=True),
+            facts(2, FILES, MIN, down=True),
+            facts(3, WEB, -MIN, names=frozenset({MEDIA})),
+        ],
+        depends=DEPENDS,
+    )
+
+    assert found == Cause(2, "unreachable")
+
+
+def test_then_the_host_the_others_depend_on() -> None:
+    found = cause(
+        [facts(1, MEDIA, 0), facts(2, FILES, 2 * MIN), facts(3, MEDIA, MIN)],
+        depends=DEPENDS,
+    )
+
+    assert found == Cause(2, "depended_on")
+
+
+def test_then_the_host_the_others_name() -> None:
+    found = cause(
+        [
+            facts(1, WEB, 0, names=frozenset({DB})),
+            facts(2, DB, 2 * MIN),
+            facts(3, BUILD, MIN, names=frozenset({DB})),
+        ]
+    )
+
+    assert found == Cause(2, "named")
+
+
+def test_then_one_that_changed_just_before() -> None:
+    found = cause([facts(1, WEB, 0), facts(2, WEB, MIN, changed=True)])
+
+    assert found == Cause(2, "changed")
+
+
+def test_else_the_first_to_begin() -> None:
+    found = cause([facts(1, WEB, MIN), facts(2, WEB, 0), facts(3, WEB, 0)])
+
+    assert found == Cause(2, "first")
+
+
+def test_a_story_of_fewer_than_two_has_no_cause() -> None:
+    assert cause([facts(1, WEB, 0)]) is None

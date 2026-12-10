@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { midnight } from "../format";
 import { kept, readKept } from "../kept";
 import { type Tab, Tabs, useTitle } from "../ui";
+import { Dependencies } from "./dependencies";
 import { Facts } from "./facts";
 import { Learning } from "./learning";
 import { noiseSentence, type SourceNoise } from "./noise";
@@ -20,6 +21,7 @@ export type TabName =
   | "severity"
   | "quiet-hours"
   | "routines"
+  | "dependencies"
   | "learning";
 
 type Counts = {
@@ -49,6 +51,7 @@ const TABS: Record<
     of: "quiet_hours",
   },
   routines: { label: "Routines", href: "/tuning/routines", of: "routines" },
+  dependencies: { label: "Dependencies", href: "/tuning/dependencies" },
   learning: { label: "Learning", href: "/tuning/learning" },
 };
 
@@ -166,6 +169,7 @@ export function Tuning(props: {
       {props.tab === "severity" && <Severity onChanged={changed} />}
       {props.tab === "quiet-hours" && <QuietHours onChanged={changed} />}
       {props.tab === "routines" && <Routines />}
+      {props.tab === "dependencies" && <Dependencies onChanged={changed} />}
       {props.tab === "learning" && <Learning />}
     </div>
   );

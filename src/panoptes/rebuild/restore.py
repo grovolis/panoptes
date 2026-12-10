@@ -26,6 +26,7 @@ from panoptes.rebuild.document import (
     QuietEntry,
     RoutineEntry,
 )
+from panoptes.store import dependencies as dependency_store
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
 from panoptes.store import routines
@@ -362,6 +363,10 @@ async def restore_sources(
             await _add_quiet_hours(conn, entry, now_ms, source_id=ids[host_name])
 
     await _add_facts(conn, plan.hub_facts, now_ms)
+    for needed in document.dependencies:
+        # A host the file names but this hub does not have, the local Docker it lacks, is left out.
+        if needed.host in ids and needed.on in ids:
+            await dependency_store.add(conn, ids[needed.host], ids[needed.on], now_ms)
     for host_name, texts in plan.host_facts.items():
         await _add_facts(conn, texts, now_ms, source_id=ids[host_name])
 

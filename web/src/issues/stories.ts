@@ -17,7 +17,7 @@ export type StoryMember = {
   issue_id: number;
   // The model's name for the problem where it gave one, shown only as text.
   title: string;
-  joined_by: "together" | "names" | "late";
+  joined_by: "together" | "names" | "depends" | "late";
   onset_ms: number;
   bucket: string | null;
   // Open and not set aside, so drawn in the story.
@@ -38,6 +38,22 @@ export type Story = {
   rule: Rule | Record<string, never>;
   resolved_ms: number | null;
   members: StoryMember[];
+  // The member it most likely began with by the hub's own rule, and why.
+  cause_issue_id?: number | null;
+  cause_by?: CauseBy | null;
+};
+
+export type CauseBy =
+  "unreachable" | "depended_on" | "named" | "changed" | "first";
+
+// Why the hub points at a member first, in the page's words.
+export const CAUSE_WORDS: Record<CauseBy, string> = {
+  unreachable:
+    "Look here first: its host went out of reach or its container stopped.",
+  depended_on: "Look here first: the other hosts depend on this one.",
+  named: "Look here first: the others name its host.",
+  changed: "Look here first: something changed on it just before.",
+  first: "Look here first: it began first.",
 };
 
 const MIN = 60_000;

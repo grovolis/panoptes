@@ -46,6 +46,7 @@ from panoptes.api import (
     suggestions,
     tuning,
 )
+from panoptes.api import dependencies as dependency_routes
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
 from panoptes.api.forwarded import Forwarded
@@ -342,6 +343,7 @@ def create_app(
     app.include_router(diagnostics.router)
     app.include_router(digests.router)
     app.include_router(doctor.router)
+    app.include_router(dependency_routes.router)
     app.include_router(facts.router)
     app.include_router(handled.router)
     app.include_router(history.router)
