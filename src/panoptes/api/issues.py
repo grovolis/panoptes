@@ -2,6 +2,7 @@
 the ignore rules."""
 
 import dataclasses
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -12,6 +13,8 @@ from sqlalchemy import select
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
 from panoptes.db.schema import issues as issues_table
 from panoptes.digest.schedule import next_digest_ms
+from panoptes.errors import log_unexpected
+from panoptes.learning.calibration import offer_now
 from panoptes.model.status import model_status
 from panoptes.pipeline.types import Level
 from panoptes.store import actions
@@ -20,6 +23,7 @@ from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.precedents import Times, read_times, summed
 from panoptes.store.problems import PROBLEM_SORTS, TABS, problem_page
+from panoptes.store.suggestions import names as suggestion_names
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
@@ -69,6 +73,8 @@ ASSESSMENT_KEYS = (
 )
 # The earlier times an issue's page lists, the latest of them.
 LATEST_TIMES = 5
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -568,6 +574,8 @@ MAX_REASON = 300
 
 class Reason(_Body):
     reason: StrictStr | None = None
+    # Why, at one tap, beside or in place of the words.
+    why: Literal["expected", "noise", "will_fix", "not_mine"] | None = None
 
 
 class Mute(Reason):
@@ -608,6 +616,40 @@ def _found(done: bool) -> None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
 
 
+async def _offer(request: Request, issue_id: int) -> dict[str, Any]:
+    """What to add to an action's answer when it has just made calibration's condition true for
+    the issue's stream: the suggestion to send its log issues to the digest, to be asked where
+    the owner is. Made after the action, in a transaction of its own, and never its failure."""
+    now_ms: int = request.app.state.clock()
+    i = issues_table.c
+    try:
+        async with request.app.state.engine.begin() as conn:
+            # Only a log issue that is no hard rule says anything of its stream's log issues.
+            stream_id = await conn.scalar(
+                select(i.stream_id)
+                .select_from(issues_table)
+                .where(i.id == issue_id, i.kind == "log", i.hard_rule.is_(False))
+            )
+            if stream_id is None:
+                return {}
+            found = await offer_now(conn, stream_id, now_ms)
+            if found is None:
+                return {}
+            _, streams = await suggestion_names(conn, [found])
+    except Exception as exc:
+        log_unexpected(logger, "an offer after an action", exc)
+        return {}
+    return {
+        "offer": {
+            "id": found.id,
+            "revision": found.revision,
+            "title": found.title,
+            "why": found.why,
+            "stream": {"id": stream_id, "name": streams.get(stream_id, "")},
+        }
+    }
+
+
 @router.post("/api/issues/{issue_id}/mute")
 async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
@@ -618,8 +660,12 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
     until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
     reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason))
-    return await _answer(request, wanted)
+        _found(
+            await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason, why=body.why)
+        )
+    # A mute that says the owner is dealing with it is no sign of noise.
+    offer = {} if body.why in actions.ACTING_ON_IT else await _offer(request, wanted)
+    return JSONResponse(await _row_body(request, wanted) | offer)
 
 
 @router.post("/api/issues/{issue_id}/unmute")
@@ -635,7 +681,8 @@ async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
         _found(await actions.set_pin(conn, wanted, body.pin, request.app.state.clock()))
-    return await _answer(request, wanted)
+    offer = await _offer(request, wanted) if body.pin in ("digest", "ignore") else {}
+    return JSONResponse(await _row_body(request, wanted) | offer)
 
 
 @router.post("/api/issues/{issue_id}/resolve")
@@ -644,7 +691,15 @@ async def resolve(request: Request, issue_id: str, body: Reason | None = None) -
     reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
         was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
-        _found(await actions.resolve(conn, wanted, request.app.state.clock(), reason=reason))
+        _found(
+            await actions.resolve(
+                conn,
+                wanted,
+                request.app.state.clock(),
+                reason=reason,
+                why=None if body is None else body.why,
+            )
+        )
     # Whether this request resolved it, so that a list acting on many does not count one a pass
     # or another tab resolved first.
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
@@ -658,10 +713,10 @@ async def reason(request: Request, issue_id: str, body: Reason) -> JSONResponse:
     """A reason given after the action, as its toast offers."""
     wanted = parse_issue_id(issue_id)
     text = _reason(body)
-    if text is None:
+    if text is None and body.why is None:
         raise HTTPException(status_code=422, detail="reason must not be empty.")
     async with request.app.state.engine.begin() as conn:
-        done = await actions.give_reason(conn, wanted, text)
+        done = await actions.give_reason(conn, wanted, text, body.why)
     _found(done is not None)
     if not done:
         raise HTTPException(status_code=409, detail=NO_ACTION_FOR_REASON)
@@ -683,12 +738,18 @@ async def ignore(request: Request, issue_id: str, body: Reason | None = None) ->
     reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
         outcome, rule_id = await actions.ignore(
-            conn, wanted, request.app.state.clock(), reason=reason
+            conn,
+            wanted,
+            request.app.state.clock(),
+            reason=reason,
+            why=None if body is None else body.why,
         )
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)
-    return JSONResponse(await _row_body(request, wanted) | {"rule_id": rule_id})
+    return JSONResponse(
+        await _row_body(request, wanted) | {"rule_id": rule_id} | await _offer(request, wanted)
+    )
 
 
 # --- ignore rules ------------------------------------------------------------------------------

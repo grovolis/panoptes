@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import BOX, Clock
 from panoptes.db import schema
 from panoptes.learning import registry
-from panoptes.learning.calibration import CALIBRATION, KIND, _tally
+from panoptes.learning.calibration import CALIBRATION, KIND, _tally, offer_now
 from panoptes.store import actions
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import set_pipeline_settings
@@ -23,6 +23,7 @@ from panoptes.store.suggestions import (
     TrialApplier,
     TrialEnd,
     accept,
+    dismiss,
     end_trial,
     get,
     keep,
@@ -925,3 +926,95 @@ async def test_undo_never_puts_back_a_pin_whose_trial_the_change_ended(
     # The trial ended when its pin was replaced, so nothing is left to end a pin put back.
     assert await stream_pin(engine, stream) == (None, None)
     assert not await standing(engine, trial)
+
+
+async def offered_now(engine: AsyncEngine, stream: int, now: int) -> Any:
+    async with engine.begin() as conn:
+        return await offer_now(conn, stream, now)
+
+
+async def test_the_offer_is_made_the_moment_the_owners_action_makes_it_true(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    # No month of kept history yet: the nightly producer would still be waiting.
+    await kept_since(engine, None)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(2):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    assert await offered_now(engine, stream, now) is None
+    await quieted(seed, source, stream, "issue 2", "muted")
+    found = await offered_now(engine, stream, now)
+    assert found is not None
+    assert (found.kind, found.status, found.proposal) == (KIND, Status.OPEN, {"pin": "digest"})
+    assert found.title == "Send the log issues of app to the digest only"
+    assert found.why == "3 alerts in 30 days; after 3 of them you muted the issue."
+    assert found.evidence["in_context"] is True
+    assert (found.source_id, found.stream_id) == (source, stream)
+    # Asked again after another mute, it is the same card and not a second.
+    again = await offered_now(engine, stream, now + MIN)
+    assert again is not None and again.id == found.id
+
+
+async def test_the_owner_accepts_the_offer_without_the_wait_for_a_month_of_history(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    await kept_since(engine, None)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    found = await offered_now(engine, stream, now)
+    assert found is not None
+    decided = await accept(engine, found.id, found.revision, now + MIN)
+    assert decided.outcome is Outcome.DONE
+    # The owner's own acceptance: for good, and no trial.
+    assert await stream_pin(engine, stream) == ("digest", "suggestion")
+
+
+async def test_a_suggestion_the_night_made_still_waits_for_the_history(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, _, suggestion_id = await offered(engine, seed, now)
+    await kept_since(engine, None)
+    decided = await accept(engine, suggestion_id, 0, now)
+    assert (decided.outcome, decided.sentence) == (Outcome.NOT_APPLICABLE, STALE)
+
+
+async def test_no_offer_where_the_producer_would_make_none(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    for name, values in (
+        ("owners", {"pin": "alert"}),
+        ("already", {"pin": "digest", "pin_origin": "suggestion"}),
+        ("on trial", {"pin": "digest", "pin_origin": "trial"}),
+        ("gone", {"gone": True}),
+    ):
+        stream = await seed.stream(source, name, **values)
+        for n in range(3):
+            await quieted(seed, source, stream, f"{name} {n}", "muted")
+        assert await offered_now(engine, stream, now) is None, name
+    both = await seed.stream(source, "both")
+    for n in range(3):
+        await quieted(seed, source, both, f"both {n}", "muted")
+    for n in range(2):
+        await pinned_alert(seed, source, both, f"wanted {n}")
+    # Quietened and asked for more at once: neither is the safer guess.
+    assert await offered_now(engine, both, now) is None
+    assert await offered_now(engine, 999, now) is None
+
+
+async def test_just_this_once_is_remembered_and_the_offer_is_not_made_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    found = await offered_now(engine, stream, now)
+    assert found is not None
+    async with engine.begin() as conn:
+        await dismiss(conn, found.id, found.revision, now + MIN)
+    assert await offered_now(engine, stream, now + DAY) is None
+    assert await offered_now(engine, stream, now + 89 * DAY) is None

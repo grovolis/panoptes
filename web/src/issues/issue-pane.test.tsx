@@ -397,7 +397,17 @@ test("the mute menu offers every length and takes a reason", async () => {
     within(menu)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["1 hour", "1 day", "1 week", "Until I unmute"]);
+  ).toEqual([
+    "1 hour",
+    "1 day",
+    "1 week",
+    "Until I unmute",
+    // Then why, at one tap.
+    "Expected",
+    "Noise",
+    "I know, will fix",
+    "Not mine to fix",
+  ]);
   // The focus goes into the menu, and Escape gives it back and closes only
   // the menu.
   expect(document.activeElement).toHaveTextContent("1 hour");
@@ -1638,4 +1648,199 @@ test("a stream's severity that Panoptes set on trial says so and where to keep o
   ).toHaveAccessibleDescription(
     "The issue's own choice wins over the service's. Set by Panoptes on trial: it applies to log issues only, lets go of one that gets worse, and is taken back if the service does. You can keep or undo it under Tuning.",
   );
+});
+
+test("a mute takes a why at one tap, which a second tap takes back", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/mute": { body: row({ muted: true }) },
+  });
+  await shown();
+  fireEvent.click(button("Mute for another length"));
+  const why = within(pane()).getByRole("group", { name: "Why" });
+  const noise = within(why).getByRole("button", { name: "Noise" });
+  const fix = within(why).getByRole("button", { name: "I know, will fix" });
+  expect(noise).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(noise);
+  expect(noise).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(noise);
+  expect(noise).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(noise);
+  fireEvent.click(fix);
+  expect(noise).toHaveAttribute("aria-pressed", "false");
+  expect(fix).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(within(pane()).getByRole("button", { name: "1 week" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+      for_minutes: 10080,
+      why: "will_fix",
+    });
+  });
+});
+
+test("a mute with no why sends none, and one with words too sends both", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/mute": [
+      { body: row({ muted: false }) },
+      { body: row({ muted: true }) },
+    ],
+  });
+  await shown();
+  fireEvent.click(button("Mute for another length"));
+  fireEvent.click(within(pane()).getByRole("button", { name: "1 hour" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+      for_minutes: 60,
+    });
+  });
+  await waitFor(() => {
+    expect(button("Mute for another length")).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+  fireEvent.click(button("Mute for another length"));
+  fireEvent.click(within(pane()).getByRole("button", { name: "Expected" }));
+  fireEvent.input(within(pane()).getByLabelText("Reason (optional)"), {
+    target: { value: "Planned work" },
+  });
+  fireEvent.click(within(pane()).getByRole("button", { name: "1 day" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/mute")[1]?.body).toEqual({
+      for_minutes: 1440,
+      reason: "Planned work",
+      why: "expected",
+    });
+  });
+});
+
+test("an ignore takes a why too", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/ignore": {
+      body: { ...row({ status: "resolved" }), rule_id: 7 },
+    },
+  });
+  await shown();
+  fireEvent.click(button("Ignore this pattern…"));
+  fireEvent.click(within(pane()).getByRole("button", { name: "Noise" }));
+  fireEvent.click(
+    within(pane()).getByRole("button", { name: "Ignore the pattern" }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/ignore")[0]?.body).toEqual({
+      why: "noise",
+    });
+  });
+});
+
+const OFFER = {
+  id: 9,
+  revision: 0,
+  title: "Send the log issues of app to the digest only",
+  why: "3 alerts in 30 days; after 3 of them you muted the issue.",
+  stream: { id: 11, name: "app" },
+};
+
+test("the hub's offer after a mute is asked in the pane, and Yes accepts its suggestion", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/mute": {
+      body: { ...row({ muted: true }), offer: OFFER },
+    },
+    "POST /api/suggestions/9/accept": { body: {} },
+  });
+  await shown();
+  expect(
+    within(pane()).queryByRole("button", { name: "Yes, digest only" }),
+  ).toBeNull();
+  fireEvent.click(button("Mute for a day"));
+  const yes = await within(pane()).findByRole("button", {
+    name: "Yes, digest only",
+  });
+  const asked = within(pane()).getByRole("group", {
+    name: "Send the log issues of app to the digest only?",
+  });
+  expect(asked).toHaveTextContent(
+    "3 alerts in 30 days; after 3 of them you muted the issue. Crashes, running out of memory, failing health checks and losing contact still alert at once.",
+  );
+  await waitFor(() => {
+    expect(yes).not.toHaveAttribute("aria-disabled");
+  });
+  fireEvent.click(yes);
+  await waitFor(() => {
+    expect(fetched.to("POST /api/suggestions/9/accept")[0]?.body).toEqual({
+      revision: 0,
+    });
+  });
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "Log issues from app go to the digest from now on. You can change it under Tuning.",
+    );
+  });
+  expect(
+    within(pane()).queryByRole("button", { name: "Yes, digest only" }),
+  ).toBeNull();
+});
+
+test("Just this once dismisses the offer, which the hub remembers", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/mute": {
+      body: { ...row({ muted: true }), offer: OFFER },
+    },
+    "POST /api/suggestions/9/dismiss": { body: {} },
+  });
+  await shown();
+  fireEvent.click(button("Mute for a day"));
+  const once = await within(pane()).findByRole("button", {
+    name: "Just this once",
+  });
+  await waitFor(() => {
+    expect(once).not.toHaveAttribute("aria-disabled");
+  });
+  fireEvent.click(once);
+  await waitFor(() => {
+    expect(fetched.to("POST /api/suggestions/9/dismiss")[0]?.body).toEqual({
+      revision: 0,
+    });
+  });
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "Left as it is. Panoptes will not ask this again for 90 days.",
+    );
+  });
+  expect(fetched.to("POST /api/suggestions/9/accept")).toHaveLength(0);
+});
+
+test("an action the hub asks nothing in return for shows no offer", async () => {
+  open(detail(), {
+    "POST /api/issues/42/mute": { body: row({ muted: true }) },
+  });
+  await shown();
+  fireEvent.click(button("Mute for a day"));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted for a day.");
+  });
+  expect(
+    within(pane()).queryByRole("button", { name: "Just this once" }),
+  ).toBeNull();
+});
+
+test("the history says why, where the owner said so at one tap", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 10 * MIN,
+          type: "muted",
+          detail: { by: "owner", until_ms: Date.now() + H, why: "will_fix" },
+        },
+        {
+          at_ms: Date.now() - 20 * MIN,
+          type: "resolved",
+          detail: { by: "owner", why: "something_new" },
+        },
+      ],
+    }),
+  );
+  await shown();
+  const history = part("History");
+  expect(history).toHaveTextContent("You said you know, and will fix it.");
+  expect(history.querySelectorAll("li p")).toHaveLength(1);
 });

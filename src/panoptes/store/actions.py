@@ -105,8 +105,14 @@ async def _event(
     )
 
 
-def _why(reason: str | None) -> dict[str, Any]:
-    return {} if reason is None else {"reason": reason}
+# Why the owner did it, at one tap, beside any words of their own. The last two say the alert
+# was right and is being dealt with, so a mute that carries one is not a quietening.
+WHYS = ("expected", "noise", "will_fix", "not_mine")
+ACTING_ON_IT = ("will_fix", "not_mine")
+
+
+def _why(reason: str | None, why: str | None = None) -> dict[str, Any]:
+    return ({} if reason is None else {"reason": reason}) | ({} if why is None else {"why": why})
 
 
 def _from(proposal: int | None) -> dict[str, Any]:
@@ -125,6 +131,7 @@ async def set_mute(
     *,
     now_ms: int,
     reason: str | None = None,
+    why: str | None = None,
     proposal: int | None = None,
 ) -> bool:
     if not await _lock(conn, issue_id):
@@ -143,7 +150,7 @@ async def set_mute(
             issue_id,
             now_ms,
             "muted",
-            BY_OWNER | {"until_ms": until_ms} | _why(reason) | _from(proposal),
+            BY_OWNER | {"until_ms": until_ms} | _why(reason, why) | _from(proposal),
         )
     elif current is not None and current > now_ms:
         # A mute that had run out was holding nothing back, so there is nothing to record.
@@ -251,6 +258,7 @@ async def resolve(
     now_ms: int,
     reason: str | None = None,
     *,
+    why: str | None = None,
     proposal: int | None = None,
 ) -> bool:
     if not await _lock(conn, issue_id):
@@ -263,14 +271,17 @@ async def resolve(
             issue_id,
             now_ms,
             "resolved",
-            BY_OWNER | {"from": str(before)} | _why(reason) | _from(proposal),
+            BY_OWNER | {"from": str(before)} | _why(reason, why) | _from(proposal),
         )
     return True
 
 
-async def give_reason(conn: AsyncConnection, issue_id: int, reason: str) -> bool | None:
-    """Keep a reason with the owner's latest resolve, mute or ignore of an issue, given after
-    it; whether there was one, None when there is no such issue."""
+async def give_reason(
+    conn: AsyncConnection, issue_id: int, reason: str | None, why: str | None = None
+) -> bool | None:
+    """Keep a reason, in the owner's words or at one tap, with their latest resolve, mute or
+    ignore of an issue, given after it; whether there was one, None when there is no such
+    issue."""
     if not await _lock(conn, issue_id):
         return None
     e = issue_events.c
@@ -294,7 +305,7 @@ async def give_reason(conn: AsyncConnection, issue_id: int, reason: str) -> bool
     await conn.execute(
         update(issue_events)
         .where(e.id == latest.id)
-        .values(detail=latest.detail | {"reason": reason})
+        .values(detail=latest.detail | _why(reason, why))
     )
     return True
 
@@ -466,7 +477,11 @@ async def reopen_if_latest(
 
 
 async def ignore(
-    conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
+    conn: AsyncConnection,
+    issue_id: int,
+    now_ms: int,
+    reason: str | None = None,
+    why: str | None = None,
 ) -> tuple[Ignored, int | None]:
     """Ignore a log issue's pattern from now on, on its stream, and resolve it; with the id of
     the rule this call added, None when the rule was already there or nothing was done, so that
@@ -504,7 +519,7 @@ async def ignore(
     # With the rule already there, an issue still open (one the owner reopened, or that a run
     # wrote just before the rule) is resolved all the same.
     if await _resolve(conn, issue_id, now_ms) is not None or existing is None:
-        await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason))
+        await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason, why))
     return Ignored.DONE, rule_id
 
 

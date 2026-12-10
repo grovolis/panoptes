@@ -499,6 +499,20 @@ async def get(conn: AsyncConnection, suggestion_id: int) -> Suggestion | None:
     return None if row is None else _suggestion(row)
 
 
+async def open_of(conn: AsyncConnection, kind: str, dedupe_key: str) -> Suggestion | None:
+    """The open suggestion of a kind about one thing, of which there is at most one."""
+    row = (
+        await conn.execute(
+            select(suggestions).where(
+                suggestions.c.kind == kind,
+                suggestions.c.dedupe_key == dedupe_key,
+                suggestions.c.status == Status.OPEN,
+            )
+        )
+    ).one_or_none()
+    return None if row is None else _suggestion(row)
+
+
 async def open_count(conn: AsyncConnection) -> int:
     count = await conn.scalar(
         select(func.count()).select_from(suggestions).where(suggestions.c.status == Status.OPEN)

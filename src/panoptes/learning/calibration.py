@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from collections import Counter
 from collections.abc import Collection
@@ -20,6 +21,8 @@ from panoptes.store.suggestions import (
     NotApplicable,
     Proposed,
     Suggestion,
+    offer_counted,
+    open_of,
 )
 
 KIND = "calibration"
@@ -260,6 +263,43 @@ class Calibration:
 
 CALIBRATION = Calibration()
 
+# Marks a suggestion offered at the moment the owner's own action made it true, which is
+# accepted without the wait for a month of kept history.
+IN_CONTEXT = "in_context"
+
+
+async def offer_now(conn: AsyncConnection, stream_id: int, now_ms: int) -> Suggestion | None:
+    """The suggestion to send a stream's log issues to the digest, stored now if what the owner
+    has just done makes the producer's condition true, so that it can be asked where they are
+    and not the morning after. None when the condition does not hold, when the owner dismissed
+    the same within the time a dismissal is remembered, or when the day's cap is full.
+
+    It asks the producer's question without its wait for 30 days of kept history: with less kept,
+    fewer of the stream's alerts are counted, which can only make the offer rarer."""
+    held = (await _tally(conn, now_ms, stream_ids=[stream_id])).get(stream_id)
+    if held is None:
+        return None
+    quiet, loud = _conditions(held)
+    if not quiet or loud:
+        return None
+    s = streams.c
+    stream = (
+        await conn.execute(
+            select(s.id, s.source_id, s.name, s.pin, s.pin_origin).where(
+                s.id == stream_id,
+                s.gone.is_(False),
+                # A pin the owner chose is never second-guessed.
+                s.pin_origin.is_distinct_from("owner"),
+            )
+        )
+    ).one_or_none()
+    if stream is None or stream.pin == "digest":
+        return None
+    asked = _digest(stream, held)
+    asked = dataclasses.replace(asked, evidence={**asked.evidence, IN_CONTEXT: True})
+    await offer_counted(conn, KIND, [asked], now_ms)
+    return await open_of(conn, KIND, asked.dedupe_key)
+
 
 class PinStream:
     async def apply(
@@ -281,7 +321,8 @@ class PinStream:
         # it was asked, and a skipped producer leaves its suggestions open. Accept leaves the
         # nightly mark of kept history alone and only reads it.
         pin = suggestion.proposal["pin"]
-        if not await _ready(conn, now_ms):
+        # One asked of the owner the moment their own action made it true does not wait.
+        if evidence.get(IN_CONTEXT) is not True and not await _ready(conn, now_ms):
             raise NotApplicable(STALE)
         held = (await _tally(conn, now_ms, stream_ids=[stream_id])).get(stream_id, _Tally())
         quiet, loud = _conditions(held)

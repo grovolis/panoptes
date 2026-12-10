@@ -3078,6 +3078,12 @@ button.iss-chip[aria-disabled="true"] {
   max-width: 420px;
 }
 
+/* The one-tap choices are as wide as their words, not as the menu. */
+.iss-reason .seg {
+  justify-self: start;
+  flex-wrap: wrap;
+}
+
 /* The table: one row a problem. */
 .issues table {
   width: 100%;

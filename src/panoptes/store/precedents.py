@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issue_events, issues
+from panoptes.store.actions import ACTING_ON_IT
 from panoptes.store.scorecard import by_owner
 from panoptes.triage.request import Before
 
@@ -99,6 +100,7 @@ async def read_times(
                 e.at_ms,
                 by_owner(e.detail).label("owner"),
                 func.json_extract(e.detail, "$.by").label("by"),
+                func.json_extract(e.detail, "$.why").label("why"),
             )
             .where(e.issue_id.in_(chunk), e.type.in_(_READ))
             .order_by(e.issue_id, e.at_ms, e.id)
@@ -122,7 +124,8 @@ async def read_times(
             elif row.type == "alert_sent":
                 now.alerted = True
             elif row.owner and row.type == "muted":
-                now.muted = True
+                # Not when the owner said they were dealing with it: that time needed them.
+                now.muted = now.muted or row.why not in ACTING_ON_IT
             elif row.owner and row.type == "ignored":
                 now.ignored, now.ended_ms, now.by_owner = True, row.at_ms, False
     return {
