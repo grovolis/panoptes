@@ -38,10 +38,12 @@ def labels(data: str, members: tuple[int, ...]) -> dict[str, Label]:
     except ValueError:
         return {}
     groups = document.get("groups") if isinstance(document, dict) else None
-    if not isinstance(groups, list):
+    # A thread whose groups and members do not pair one for one is offered nothing, rather
+    # than an action on the wrong issue.
+    if not isinstance(groups, list) or len(groups) != len(members):
         return {}
     found: dict[str, Label] = {}
-    for group, issue_id in zip(groups, members, strict=False):
+    for group, issue_id in zip(groups, members, strict=True):
         if isinstance(group, dict) and isinstance(group.get("id"), str):
             found[group["id"]] = Label(issue_id, group.get("role") == "context")
     return found

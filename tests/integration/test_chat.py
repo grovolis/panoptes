@@ -27,6 +27,7 @@ from panoptes.store.triage import Verdict, merge_topics, write_verdict
 from panoptes.triage import chat
 from panoptes.triage.assess import REFUSED, UNUSABLE, provider_refused
 from panoptes.triage.chat import Asked, Asking, ask
+from panoptes.triage.chat_offers import Label, labels
 from panoptes.triage.chat_prompt import FIXED, REPLY_LIMIT
 from panoptes.triage.severity import Severity
 from seed import DAY, MIN, Seed
@@ -702,3 +703,11 @@ async def test_an_offer_is_shown_stale_once_taken_elsewhere_and_decided_once(
         f"/api/conversations/turns/{owner_turn}/decide", json={"state": "declined"}, headers=headers
     )
     assert missing.status_code == 404
+
+
+def test_labels_pair_groups_with_members_one_for_one_or_not_at_all() -> None:
+    data = json.dumps({"groups": [{"id": "g1"}, {"id": "g2", "role": "context"}]})
+    assert labels(data, (5, 6)) == {"g1": Label(5, False), "g2": Label(6, True)}
+    assert labels(data, (5,)) == {}
+    assert labels(data, (5, 6, 7)) == {}
+    assert labels("not json", (5,)) == {}
