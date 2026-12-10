@@ -4,7 +4,11 @@ import { clock } from "../format";
 import { messageOf } from "../ui";
 import { Act } from "./acts";
 import {
+  actionWords,
   askAbout,
+  decideOffer,
+  type Offer,
+  takeOffer,
   type Conversation as Read,
   keptWords,
   leftWords,
@@ -24,7 +28,120 @@ type Loaded =
   | { kind: "read"; read: Read }
   | { kind: "failed"; message: string };
 
-function Turns(props: { thread: Thread; now: number }) {
+const FACT_NOTE =
+  "The model's words. Change them as you like: the fact goes with every assessment";
+
+function OfferCard(props: {
+  turn: number;
+  offer: Offer;
+  // Absent for a closed thread, whose offers are only told.
+  onTaken?: (sentence: string) => void;
+}) {
+  const { offer } = props;
+  const [text, setText] = useState(offer.kind === "fact" ? offer.text : "");
+  const [working, setWorking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const label =
+    offer.kind === "fact"
+      ? "Add this fact"
+      : actionWords(offer.action, offer.issue_ids.length);
+  if (offer.state !== "open" || props.onTaken === undefined) {
+    const said =
+      offer.state === "accepted"
+        ? "You took it."
+        : offer.state === "declined"
+          ? "You left it."
+          : (offer.stale ?? "It can no longer be taken.");
+    return <p class="chat-sent">{`Offered: ${label}. ${said}`}</p>;
+  }
+  const taken = props.onTaken;
+
+  async function take() {
+    setWorking(true);
+    setRefusal(null);
+    try {
+      await takeOffer(props.turn, offer, text.trim());
+      taken(offer.kind === "fact" ? "Fact added." : "Done.");
+    } catch (caught) {
+      setRefusal(messageOf(caught));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function leave() {
+    setWorking(true);
+    try {
+      await decideOffer(props.turn, "declined");
+      taken("Left.");
+    } catch (caught) {
+      setRefusal(messageOf(caught));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <div class="chat-offer" role="group" aria-label="Offered">
+      <h4>
+        <span class="iss-chip">Offered</span>
+        {offer.kind === "fact" ? "Add this fact?" : `${label}?`}
+      </h4>
+      {offer.kind === "fact" && (
+        <>
+          <textarea
+            class="input"
+            aria-label="The fact"
+            value={text}
+            maxLength={300}
+            onInput={(event) => {
+              setText(event.currentTarget.value);
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+            }}
+          />
+          <p>
+            {`${FACT_NOTE} of ${offer.stream_id === null ? "this host" : "this service"} from now on, and you can edit or remove it under Tuning, Facts.`}
+          </p>
+        </>
+      )}
+      {offer.why !== "" && <p>{offer.why}</p>}
+      {refusal !== null && (
+        <p role="alert" class="iss-error">
+          {refusal}
+        </p>
+      )}
+      <div class="iss-acts">
+        <Act
+          small
+          primary
+          busy={working || (offer.kind === "fact" && text.trim() === "")}
+          onClick={() => {
+            void take();
+          }}
+        >
+          {offer.kind === "fact" ? "Add fact" : label}
+        </Act>
+        <Act
+          small
+          busy={working}
+          onClick={() => {
+            void leave();
+          }}
+        >
+          Not now
+        </Act>
+      </div>
+    </div>
+  );
+}
+
+function Turns(props: {
+  thread: Thread;
+  now: number;
+  onTaken?: (sentence: string) => void;
+}) {
   return (
     <>
       {props.thread.turns.map((turn) =>
@@ -36,6 +153,15 @@ function Turns(props: { thread: Thread; now: number }) {
                 <p key={index}>{part}</p>
               ))}
             </div>
+            {turn.offer != null && (
+              <OfferCard
+                turn={turn.id}
+                offer={turn.offer}
+                {...(props.onTaken === undefined
+                  ? {}
+                  : { onTaken: props.onTaken })}
+              />
+            )}
           </div>
         ) : (
           <div key={turn.id} class="chat-turn owner">
@@ -89,6 +215,8 @@ export function ConversationPart(props: {
   now: number;
   // Counts up when the owner asks to talk, so that the box takes the focus.
   focus: number;
+  // After an offer was taken, so that what it changed is read again.
+  onChanged?: () => void;
 }) {
   const [chosen, setChosen] = useState(0);
   const subject = props.subjects[Math.min(chosen, props.subjects.length - 1)];
@@ -96,6 +224,8 @@ export function ConversationPart(props: {
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // What the last offer taken did, said once.
+  const [note, setNote] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const showing = useRef<Subject | undefined>(subject);
   showing.current = subject;
@@ -105,6 +235,7 @@ export function ConversationPart(props: {
     if (subject === undefined) return;
     setLoaded({ kind: "loading" });
     setRefusal(null);
+    setNote(null);
     const controller = new AbortController();
     readConversation(subject, controller.signal).then(
       (read) => {
@@ -210,7 +341,28 @@ export function ConversationPart(props: {
           </p>
         )}
         {thread !== null && <Sent thread={thread} />}
-        {thread !== null && <Turns thread={thread} now={props.now} />}
+        {thread !== null && (
+          <Turns
+            thread={thread}
+            now={props.now}
+            onTaken={(sentence) => {
+              setNote(sentence);
+              props.onChanged?.();
+              const asked = subject;
+              readConversation(asked).then(
+                (found) => {
+                  if (here(asked)) setLoaded({ kind: "read", read: found });
+                },
+                () => undefined,
+              );
+            }}
+          />
+        )}
+        {note !== null && (
+          <p role="status" class="chat-sent">
+            {note}
+          </p>
+        )}
         {asking && (
           <p role="status" class="chat-waiting">{`Asking ${model}…`}</p>
         )}

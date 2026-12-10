@@ -35,6 +35,7 @@ from panoptes.store import triage as triage_store
 from panoptes.store.conversations import IssueSubject, StorySubject, Subject, TopicSubject
 from panoptes.triage.assess import REFUSED, UNUSABLE, provider_refused
 from panoptes.triage.chat_data import TOO_LARGE, build_data, members_of
+from panoptes.triage.chat_offers import checked_offer, labels
 from panoptes.triage.chat_prompt import FIXED, REPLY_LIMIT, SCHEMA
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.request import (
@@ -196,7 +197,7 @@ async def _ask(
             made = await build_data(engine, gate, subject, found, now_ms, redactor, strict=strict)
             if isinstance(made, str):
                 return Asked(made, "refused")
-            data = _Data(made.text, tuple(m.issue_id for m in found.members), made.hidden)
+            data = _Data(made.text, made.members, made.hidden)
         else:
             data = _Data(thread.data, thread.member_ids, thread.hidden)
         texts = [turn.text for turn in before] + [question]
@@ -226,9 +227,25 @@ async def _ask(
             async with engine.begin() as conn:
                 await store.add_cost(conn, thread.id, answered.cost)
         return Asked(answered.sentence, "refused")
-    answer = clean_reply(reveal.reveal(answered.text))
+    answer = clean_reply(reveal.reveal(answered.parsed.reply))
     if not answer:
         return Asked(UNUSABLE, "refused")
+    async with engine.connect() as conn:
+        hour_ms = now_ms - now_ms % 3_600_000
+        current = {
+            issue_id: issue
+            for issue_id in data.members
+            if (issue := await triage_store.issue_for_triage(conn, issue_id, hour_ms)) is not None
+        }
+    offer = checked_offer(
+        answered.parsed.offer,
+        labelled=labels(data.text, data.members),
+        issues=current,
+        group_thread=not isinstance(subject, IssueSubject),
+        reveal=reveal,
+        redactor=redactor,
+        now_ms=now_ms,
+    )
     async with engine.begin() as conn:
         if thread is None:
             thread_id = await store.start(
@@ -249,6 +266,7 @@ async def _ask(
             question=question,
             answer=answer,
             call_id=answered.call_id,
+            offer=offer,
             now_ms=now_ms,
         )
         await store.add_cost(conn, thread_id, answered.cost)
@@ -290,7 +308,7 @@ async def _turns(
 
 @dataclass(frozen=True)
 class _Answered:
-    text: str
+    parsed: Parsed
     call_id: int
     cost: int
 
@@ -326,7 +344,7 @@ async def _send(
     body = request.data if gate.settings.keep_request_bodies else None
     provider = build_provider(gate.preset, gate.job, gate.key)
     outcome, usage = "error", None
-    found: str | None = None
+    found: Parsed | None = None
     refusal = UNUSABLE
     try:
         try:
@@ -377,17 +395,25 @@ async def _settle(
         return
 
 
-def parse_reply(text: str) -> str:
-    """The reply's words, as the model gave them; `ValueError` for anything but the schema."""
+@dataclass(frozen=True)
+class Parsed:
+    reply: str
+    # As the model gave it, checked only once the issues are read again.
+    offer: object = None
+
+
+def parse_reply(text: str) -> Parsed:
+    """The reply's words and its offer, as the model gave them; `ValueError` for anything but
+    the schema. A server without structured output may leave the offer out, which is no offer."""
     if len(text) > _MAX_ANSWER or too_deep(text, 3):
         raise ValueError("Not a conversation's answer.")
     document = json.loads(text)
-    if not isinstance(document, dict) or set(document) != {"reply"}:
+    if not isinstance(document, dict) or set(document) not in ({"reply"}, {"reply", "offer"}):
         raise ValueError("Not a conversation's answer.")
     reply = document["reply"]
     if not isinstance(reply, str) or not reply.strip():
         raise ValueError("Not a conversation's answer.")
-    return reply
+    return Parsed(reply, document.get("offer"))
 
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]")
