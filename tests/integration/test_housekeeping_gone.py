@@ -165,6 +165,17 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
     await seed.insert(
         schema.bursts, stream_id=stream, fingerprint="", start_ms=hour, end_ms=hour + MIN, lines=3
     )
+    await seed.insert(
+        schema.spikes,
+        stream_id=stream,
+        start_ms=hour,
+        last_ms=hour,
+        lines=900,
+        usual=10,
+        times_usual=90,
+        top=[],
+        created_ms=hour,
+    )
     held.window = await seed.insert(
         schema.maintenance_windows,
         start_ms=hour,

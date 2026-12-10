@@ -531,6 +531,33 @@ async def test_bursts_and_routine_runs_go_after_the_runs_period(engine: AsyncEng
     assert runs == [NOW - 89 * DAY]
 
 
+async def test_a_spike_goes_after_the_runs_period_from_when_it_ended(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "db")
+    for stream_id, end in ((stream, NOW - 91 * DAY), (stream, NOW - 89 * DAY), (other, None)):
+        await seed.insert(
+            schema.spikes,
+            stream_id=stream_id,
+            start_ms=NOW - 100 * DAY,
+            last_ms=end or NOW,
+            end_ms=end,
+            lines=900,
+            usual=10,
+            times_usual=90,
+            top=[],
+            created_ms=NOW - 100 * DAY,
+        )
+
+    pruned = await housekeep(engine, NOW)
+
+    assert pruned.spikes == 1
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.spikes.c.end_ms))).scalars().all()
+    assert sorted(left, key=lambda e: e or 0) == [None, NOW - 89 * DAY]
+
+
 async def test_programs_calls_go_after_ninety_days_on_a_quiet_hub(engine: AsyncEngine) -> None:
     # Calls are pruned as each is recorded, too; a hub no program calls any more still lets them
     # go after their 90 days.

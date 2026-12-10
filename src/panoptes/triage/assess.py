@@ -32,6 +32,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
 from panoptes.store import linked as linked_store
 from panoptes.store import precedents
+from panoptes.store import spikes as spike_store
 from panoptes.store import triage as store
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
@@ -65,6 +66,7 @@ from panoptes.triage.request import (
     BuiltRequest,
     Change,
     Sample,
+    SpikeRef,
     StreamRef,
     TriageGroup,
     build_request,
@@ -343,6 +345,7 @@ async def _ask(
         )
         before = (await precedents.told(conn, [issue.id], now_ms)).get(issue.id)
         nearby = (await linked_store.nearby_changes(conn, [issue.id])).get(issue.id, [])
+        spike = (await spike_store.for_issues(conn, [issue.id])).get(issue.id)
     # Found by its source's first read: there before anyone was watching, so it never alerts, as
     # a pass treats it.
     baseline = _of_baseline(issue)
@@ -364,6 +367,7 @@ async def _ask(
             changes=changes,
             before=before,
             nearby=() if lean else nearby,
+            spike=None if spike is None else SpikeRef(spike.lines, spike.usual, spike.times_usual),
         )
 
     if gate.model is None or gate.preset is None or gate.job is None:

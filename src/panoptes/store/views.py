@@ -76,6 +76,8 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.spikes import Spike
+from panoptes.store.spikes import for_issues as spikes_for
 from panoptes.store.stories import StoryRef, story_refs
 from panoptes.store.suggestions import open_count
 from panoptes.store.windows import Window
@@ -431,6 +433,8 @@ class IssueDetail:
     windows: list[Window] = field(default_factory=list)
     # The changes in the hours before it last began, by `pipeline/linked.py`'s rule.
     linked: list[LinkedChange] = field(default_factory=list)
+    # The spike its stream was in when it last began.
+    spike: Spike | None = None
 
 
 def source_label(kind: str, name: str) -> str:
@@ -2944,6 +2948,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         related=related,
         windows=await windows_for(conn, issue_id),
         linked=(await linked_changes(conn, [issue_id])).get(issue_id, []),
+        spike=(await spikes_for(conn, [issue_id])).get(issue_id),
     )
 
 

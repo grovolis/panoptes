@@ -58,6 +58,7 @@ from panoptes.pipeline.observations import (
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.routines import overrun_after_ms
 from panoptes.pipeline.select import is_candidate
+from panoptes.pipeline.spikes import MIN_LINES, grew, judge
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.pipeline.windows import AFTER, BEFORE, Tails, cut
 from panoptes.sources.base import (
@@ -76,6 +77,7 @@ from panoptes.store import bursts as burst_store
 from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
+from panoptes.store import spikes as spike_store
 from panoptes.store import windows as window_store
 from panoptes.store.model import link_calls
 from panoptes.store.notify import get_notification_settings
@@ -110,6 +112,8 @@ _TITLE_CHARS = 300
 # more than anyone reads or a model should be sent.
 _SAMPLE_BYTES = 8_192
 _CONTEXT_LINE_BYTES = 1_024
+# What a spike keeps of a pattern that grew: enough to tell it, as a title does.
+_EXAMPLE_BYTES = 300
 # How far back the window of a sample's context may reach for the start of the lines with no
 # level before it, such as a key block of a few hundred lines logged a line at a time.
 _CONTEXT_LOOKBACK_EVENTS = 1_024
@@ -1292,6 +1296,8 @@ class _Sorted:
     # what the next batch's windows take before their first.
     head: list[LogEvent] = field(default_factory=list)
     tail: Sequence[LogEvent] = ()
+    # The first line of each pattern, redacted and cut, which a spike shows of those that grew.
+    examples: dict[str, str] = field(default_factory=dict)
 
 
 def _sort(
@@ -1336,6 +1342,8 @@ def _sort(
         out.events += 1
         out.latest_ms = at_ms if out.latest_ms is None else max(out.latest_ms, at_ms)
         out.patterns[fp] = _counted(out.patterns.get(fp), event.level, at_ms)
+        if fp not in out.examples:
+            out.examples[fp] = _cut(text, _EXAMPLE_BYTES)
         # Only the stream's bursts: a pattern's would be read only by pattern routines, which are
         # not built, and they turn on with them, starting with no history.
         out.bursts.add(WHOLE, at_ms)
@@ -1462,6 +1470,7 @@ async def _record_logs(
         conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
+    await _judge_spike(conn, run, stream_id, sorted_)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
     now_hour = _hour(run.now_ms)
     past = await store.hour_counts(
@@ -1510,6 +1519,24 @@ async def _record_logs(
         )
         tally.bursts_not_recorded += await burst_store.add_bursts(conn, stream_id, whole, closed)
     return not_recorded
+
+
+async def _judge_spike(conn: AsyncConnection, run: _Run, stream_id: int, sorted_: _Sorted) -> None:
+    """Begin, carry on or end the stream's spike by the hour so far. Only shown, never raised."""
+    hour = _hour(run.now_ms)
+    lines = await spike_store.hour_events(conn, stream_id, hour)
+    spiking = (
+        None
+        if lines < MIN_LINES
+        else judge(lines, await spike_store.usual_hours(conn, stream_id, hour))
+    )
+    if spiking is None:
+        await spike_store.calm(conn, stream_id, run.now_ms)
+        return
+    counts = {fp: count.count for fp, count in sorted_.patterns.items()}
+    rates = await spike_store.pattern_rates(conn, stream_id, counts, run.now_ms)
+    top = grew(counts, usual_per_hour=rates, examples=sorted_.examples)
+    await spike_store.keep(conn, stream_id, spiking, top, hour_ms=hour, now_ms=run.now_ms)
 
 
 def _resolved_since(stored: store.StoredIssue, group: _Group) -> bool:

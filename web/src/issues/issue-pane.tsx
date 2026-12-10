@@ -1215,6 +1215,41 @@ function Related(props: {
   );
 }
 
+// A flood of lines from its stream when it began, which is shown and never
+// alerted: the problem may be its cause or one of its effects.
+function Spiking(props: { issue: IssueDetail }) {
+  const spike = props.issue.spike;
+  if (spike === undefined || spike === null) return null;
+  const stream = props.issue.stream?.name ?? "The stream";
+  const how =
+    spike.usual > 0
+      ? `${count(spike.times_usual)} times its usual hour: ${count(spike.lines)} lines against about ${count(spike.usual)}`
+      : `${count(spike.lines)} lines in an hour, where it usually logs next to none`;
+  const until =
+    spike.end_ms === null ? "and still is" : `until ${clock(spike.end_ms)}`;
+  return (
+    <Section title="Began during a spike">
+      <p class="iss-w">{`${stream} was logging ${how}, from ${clock(spike.start_ms)}, ${until}.`}</p>
+      {spike.top.length > 0 && (
+        <ul class="iss-hist">
+          {spike.top.map((grew, index) => (
+            <li key={String(index)}>
+              <span>
+                {`${count(grew.count)} · ${grew.times_usual === null ? "new" : `${count(grew.times_usual)} times its usual`}`}
+              </span>
+              <div>
+                <p class="iss-mono">
+                  <Redacted text={grew.example} />
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 // Where a linked change happened, as seen from the issue.
 function linkedWhere(change: LinkedChange): string {
   if (change.relation === "stream") return "this service";
@@ -1656,6 +1691,7 @@ export function IssuePane(props: {
       />
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
       <Linked issue={issue} />
+      <Spiking issue={issue} />
       {group === null && (
         <Patterns
           issue={issue}

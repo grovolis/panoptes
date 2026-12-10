@@ -24,7 +24,7 @@ This page is for an owner deciding whether to trust Panoptes with their hosts, a
 | The secret key | `PANOPTES_SECRET_KEY`, or `secret.key` in the data directory | It opens every sealed secret below |
 | Sealed secrets | The database's `secrets` table, each sealed with AES-256-GCM and bound to its name | Model keys spend money; channel addresses hold SMTP passwords and service tokens; the Home Assistant token is an administrator's; the agent tokens open the agents; the heartbeat address holds the monitor's token |
 | The Docker socket | Mounted into the hub, and into each agent | Access to it is root on that host |
-| The logs themselves, and what is derived from them | The database: redacted samples, the redacted lines kept as each problem began, titles, the model's verdicts and topics; the Strict placeholder mapping holds real addresses and hostnames | Logs describe your network and can hold personal data |
+| The logs themselves, and what is derived from them | The database: redacted samples, the redacted lines kept as each problem began, a redacted example line of each pattern that grew in a spike, titles, the model's verdicts and topics; the Strict placeholder mapping holds real addresses and hostnames | Logs describe your network and can hold personal data |
 | The configuration file | Wherever the owner keeps an export | It names the hosts, their addresses, the rules and the notes about the setup, though no secret |
 
 ## Who might attack it

@@ -44,6 +44,7 @@ from panoptes.store import facts as facts_store
 from panoptes.store import linked as linked_store
 from panoptes.store import precedents
 from panoptes.store import routines as routine_store
+from panoptes.store import spikes as spike_store
 from panoptes.store import triage as store
 from panoptes.store.facts import Fact
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, EventRef, recent_events
@@ -64,6 +65,7 @@ from panoptes.triage.request import (
     Change,
     Nearby,
     Sample,
+    SpikeRef,
     StreamRef,
     TriageGroup,
     build_request,
@@ -362,6 +364,12 @@ async def _triage(
         facts = await facts_store.all_facts(conn)
         before = await precedents.told(conn, [i.id for i in plan.chosen], now_ms)
         nearby = await linked_store.nearby_changes(conn, [i.id for i in plan.chosen])
+        spiking = {
+            issue_id: SpikeRef(spike.lines, spike.usual, spike.times_usual)
+            for issue_id, spike in (
+                await spike_store.for_issues(conn, [i.id for i in plan.chosen])
+            ).items()
+        }
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
@@ -382,6 +390,7 @@ async def _triage(
         facts,
         before,
         nearby,
+        spiking,
     )
     if dry_run:
         for request in requests:
@@ -710,6 +719,7 @@ def _groups(
     changes: dict[int, list[Change]],
     before: Mapping[int, Before],
     nearby: Mapping[int, Sequence[Nearby]],
+    spiking: Mapping[int, SpikeRef],
 ) -> list[TriageGroup]:
     def kept(issue: PendingIssue) -> list[Sample]:
         found = samples.get(issue.id, [])
@@ -738,6 +748,7 @@ def _groups(
             before=before.get(issue.id),
             # A lean request keeps to what the problem itself logged.
             nearby=() if request.lean else nearby.get(issue.id, ()),
+            spike=spiking.get(issue.id),
         )
         for issue in request.issues
     ]
@@ -772,6 +783,7 @@ async def _build(
     facts: Sequence[Fact] = (),
     before: Mapping[int, Before] | None = None,
     nearby: Mapping[int, Sequence[Nearby]] | None = None,
+    spiking: Mapping[int, SpikeRef] | None = None,
 ) -> list[_Request]:
     """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
     Strict the private values of each are numbered first, in a transaction of its own, so that
@@ -787,7 +799,7 @@ async def _build(
         build = functools.partial(
             build_request,
             request.stream,
-            _groups(request, samples, changes, before or {}, nearby or {}),
+            _groups(request, samples, changes, before or {}, nearby or {}, spiking or {}),
             about=settings.about_setup,
             model=model,
             timeout_s=float(settings.timeout_seconds),

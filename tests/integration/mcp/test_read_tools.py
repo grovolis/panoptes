@@ -494,6 +494,36 @@ async def test_get_gives_the_changes_linked_to_when_an_issue_began(
     ]
 
 
+async def test_get_says_an_issue_began_during_a_spike_in_numbers(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    issue = await seed.issue(nas, web, "disk full", onset_ms=clock.now_ms - H)
+    await seed.insert(
+        schema.spikes,
+        stream_id=web,
+        start_ms=clock.now_ms - 2 * H,
+        last_ms=clock.now_ms,
+        lines=4_000,
+        usual=40,
+        times_usual=100,
+        top=[{"fingerprint": "f", "count": 9, "times_usual": None, "example": "a line"}],
+        created_ms=clock.now_ms - 2 * H,
+    )
+
+    async with connect(mcp_app, await token_for(engine, clock)) as client:
+        structured, _ = await answer(client, "get", kind="issue", id=issue)
+
+    assert structured["spike"] == {
+        "start_ms": clock.now_ms - 2 * H,
+        "lines": 4_000,
+        "usual": 40,
+        "times_usual": 100,
+    }
+
+
 async def test_get_refuses_what_is_not_there_and_ids_that_do_not_fit(reader: Reader) -> None:
     for kind, wanted in (("issue", 9999), ("story", 9999), ("digest", 9999), ("digest", "latest")):
         result = await reader.call_tool("get", {"kind": kind, "id": wanted})

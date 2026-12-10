@@ -89,6 +89,15 @@ class Nearby:
 
 
 @dataclass(frozen=True)
+class SpikeRef:
+    """The spike the issue's stream was in when it began: Panoptes's own counts, no text."""
+
+    lines: int
+    usual: int
+    times_usual: int
+
+
+@dataclass(frozen=True)
 class Before:
     """What happened the earlier times an issue appeared, as counts of those times. Panoptes's
     own record and no text from outside, so nothing in it is redacted or hidden. Here so that
@@ -126,6 +135,7 @@ class TriageGroup:
     # None for an issue with no earlier time on record.
     before: Before | None = None
     nearby: Sequence[Nearby] = ()
+    spike: SpikeRef | None = None
 
 
 @dataclass(frozen=True)
@@ -399,6 +409,17 @@ def _group(
             for change in group.changes
         ],
         **nearby,
+        **(
+            {}
+            if group.spike is None
+            else {
+                "during_spike": {
+                    "lines_in_hour": group.spike.lines,
+                    "usual_per_hour": group.spike.usual,
+                    "times_usual": group.spike.times_usual,
+                }
+            }
+        ),
         **before,
     }
 

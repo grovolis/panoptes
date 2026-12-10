@@ -256,6 +256,7 @@ async def test_issue_detail_has_24_hours_with_zeros_and_its_changes(
     assert body["assessment"] is None
     assert body["windows"] == []
     assert body["linked_changes"] == []
+    assert body["spike"] is None
 
 
 async def test_issue_detail_has_the_windows_kept_around_its_beginnings_newest_first(
@@ -325,6 +326,40 @@ async def test_issue_detail_has_the_changes_linked_to_when_it_began(
             "detail": {"image": "example/db:2"},
         }
     ]
+
+
+async def test_issue_detail_says_when_it_began_during_a_spike_of_its_stream(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    onset = seed.now_ms - H
+    issue = await seed.issue(source, stream, "ERROR x", onset_ms=onset)
+    calm = await seed.issue(source, stream, "ERROR y", onset_ms=seed.now_ms - 5 * H)
+    await seed.insert(
+        schema.spikes,
+        stream_id=stream,
+        start_ms=onset - H,
+        last_ms=seed.now_ms,
+        lines=4_000,
+        usual=40,
+        times_usual=100,
+        top=[{"fingerprint": "f", "count": 3_500, "times_usual": 90, "example": "WARN retry"}],
+        created_ms=onset - H,
+    )
+
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    other = (await signed_in.get(f"/api/issues/{calm}")).json()
+
+    assert body["spike"] == {
+        "start_ms": onset - H,
+        "end_ms": None,
+        "lines": 4_000,
+        "usual": 40,
+        "times_usual": 100,
+        "top": [{"count": 3_500, "times_usual": 90, "example": "WARN retry"}],
+    }
+    assert other["spike"] is None
 
 
 async def test_detail_says_when_the_problem_was_logged_beside_when_it_was_seen(

@@ -47,6 +47,7 @@ from panoptes.mcp.models import (
     IssueLine,
     IssueList,
     IssueSample,
+    IssueSpike,
     IssueStatus,
     IssueText,
     IssueWindow,
@@ -386,6 +387,15 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
             for change in detail.linked
             if (kind := known(change.kind, _CHANGE_KIND)) is not None
         ],
+        spike=None
+        if detail.spike is None
+        else IssueSpike(
+            start_ms=detail.spike.start_ms,
+            end_ms=detail.spike.end_ms,
+            lines=detail.spike.lines,
+            usual=detail.spike.usual,
+            times_usual=detail.spike.times_usual,
+        ),
         untrusted=IssueDetailText(
             title=row.title,
             topic=_text(row.topic),

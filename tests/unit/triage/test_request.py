@@ -21,6 +21,7 @@ from panoptes.triage.request import (
     Change,
     Nearby,
     Sample,
+    SpikeRef,
     StreamRef,
     TriageGroup,
     build_request,
@@ -768,3 +769,14 @@ def test_strict_hides_the_hosts_of_nearby_changes_whole() -> None:
 def test_fixed_tells_the_model_what_nearby_changes_are() -> None:
     assert '"nearby_changes"' in FIXED
     assert "a host it names" in FIXED
+
+
+def test_a_group_that_began_in_a_spike_says_so_in_numbers() -> None:
+    [sent] = data_of(group(spike=SpikeRef(4_000, 40, 100)))["groups"]
+
+    assert sent["during_spike"] == {
+        "lines_in_hour": 4_000,
+        "usual_per_hour": 40,
+        "times_usual": 100,
+    }
+    assert '"during_spike"' in FIXED
