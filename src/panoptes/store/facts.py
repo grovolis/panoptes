@@ -39,6 +39,8 @@ class Fact:
     suggestion_id: int | None
     last_used_ms: int | None
     counted_from_ms: int
+    # How many requests it has been sent with.
+    uses: int = 0
 
 
 @dataclass(frozen=True)
@@ -215,7 +217,11 @@ async def exists_same(
 async def mark_used(conn: AsyncConnection, fact_ids: Collection[int], now_ms: int) -> None:
     if not fact_ids:
         return
-    await conn.execute(update(facts).where(facts.c.id.in_(fact_ids)).values(last_used_ms=now_ms))
+    await conn.execute(
+        update(facts)
+        .where(facts.c.id.in_(fact_ids))
+        .values(last_used_ms=now_ms, uses=facts.c.uses + 1)
+    )
 
 
 def chosen(

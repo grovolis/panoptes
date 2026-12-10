@@ -49,6 +49,10 @@ class QuietHours:
     created_ms: int
     # `owner`, `suggestion`, or `trial` for hours Panoptes set alone and has not yet kept.
     origin: str
+    # The beginnings of issues the hours held an alert for, and those of them they resolved
+    # early because the problem had stopped.
+    held: int = 0
+    stopped: int = 0
 
 
 @dataclass(frozen=True)
@@ -269,9 +273,25 @@ async def link_quiet(
             .values(quiet_hours_id=chosen.quiet_hours_id, quiet_until_ms=chosen.until_ms)
         )
         if linked.rowcount:
+            # Counted on the hours, as a rule's matches are on the rule, for the account of
+            # what they have done.
+            await conn.execute(
+                update(quiet_hours)
+                .where(quiet_hours.c.id == chosen.quiet_hours_id)
+                .values(held=quiet_hours.c.held + 1)
+            )
             return chosen.quiet_hours_id
     await unlink_quiet(conn, issue_id)
     return None
+
+
+async def count_stopped(conn: AsyncConnection, quiet_hours_id: int) -> None:
+    """Count an issue the hours resolved early because its problem had stopped."""
+    await conn.execute(
+        update(quiet_hours)
+        .where(quiet_hours.c.id == quiet_hours_id)
+        .values(stopped=quiet_hours.c.stopped + 1)
+    )
 
 
 async def unlink_quiet(conn: AsyncConnection, issue_id: int) -> None:

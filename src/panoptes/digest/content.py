@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
@@ -28,11 +28,13 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
+from panoptes.learning.alone import TRIAL_MS
 from panoptes.learning.alone import state as alone_state
 from panoptes.learning.calls import int_or_none
 from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.maintenance import EventRef, settle_counts
+from panoptes.store.suggestions import PANOPTES
 from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.store.triage import source_names
 
@@ -106,6 +108,23 @@ class DigestUpgrade:
 
 
 @dataclass(frozen=True)
+class DigestAlone:
+    """What Panoptes decided without the owner in a period, as counts."""
+
+    # Changes it made that are no trial, and trials it began.
+    applied: int = 0
+    trials: int = 0
+    # Trials that ended kept, by the owner or at their term, and trials taken back because what
+    # they held got worse.
+    kept: int = 0
+    taken_back: int = 0
+
+    @property
+    def any(self) -> bool:
+        return bool(self.applied or self.trials or self.kept or self.taken_back)
+
+
+@dataclass(frozen=True)
 class DigestInput:
     start_ms: int
     end_ms: int
@@ -127,6 +146,8 @@ class DigestInput:
     # The first night Panoptes could change things alone fell in the period, so the message
     # says once what begins and where to turn it off. Like the suggestions, it is not news.
     alone_begins: bool = False
+    # What it then did without the owner in the period, which the message says in a sentence.
+    alone: DigestAlone = DigestAlone()
 
     @property
     def empty(self) -> bool:
@@ -213,6 +234,31 @@ async def _resolved_by_maintenance(conn: AsyncConnection, issue_ids: Sequence[in
 async def _alone_begins(conn: AsyncConnection, start_ms: int, end_ms: int) -> bool:
     since = (await alone_state(conn)).since_ms
     return since is not None and start_ms <= since < end_ms
+
+
+async def _alone(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestAlone:
+    s = suggestions.c
+
+    def within(at: Any) -> Any:
+        return and_(at >= start_ms, at < end_ms)
+
+    def count(*where: Any) -> Any:
+        return func.coalesce(func.sum(case((and_(*where), 1), else_=0)), 0)
+
+    accepted = s.status == SuggestionStatus.ACCEPTED
+    row = (
+        await conn.execute(
+            select(
+                count(accepted, s.trial_until_ms.is_(None), within(s.decided_ms)),
+                # When a trial began is read from its term, since taking one back moves the
+                # time it was decided.
+                count(s.trial_until_ms.is_not(None), within(s.trial_until_ms - TRIAL_MS)),
+                count(s.trial_end.in_(("kept", "clean")), within(s.trial_ended_ms)),
+                count(s.trial_end == "worse", within(s.trial_ended_ms)),
+            ).where(s.decided_by == PANOPTES)
+        )
+    ).one()
+    return DigestAlone(*(int(n) for n in row))
 
 
 async def _new_suggestions(conn: AsyncConnection, start_ms: int, end_ms: int) -> int:
@@ -374,4 +420,5 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         await _new_suggestions(conn, start_ms, end_ms),
         await _upgrades(conn, start_ms, end_ms),
         await _alone_begins(conn, start_ms, end_ms),
+        await _alone(conn, start_ms, end_ms),
     )

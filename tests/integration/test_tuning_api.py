@@ -381,3 +381,72 @@ async def test_the_scorecard_takes_only_its_three_periods(
 
 async def test_the_scorecard_needs_a_session(client: AsyncClient) -> None:
     assert (await client.get("/api/tuning/scorecard")).status_code == 401
+
+
+async def test_the_ledger_of_a_hub_nothing_was_changed_on(signed_in: AsyncClient) -> None:
+    assert await read(signed_in, "/api/tuning/ledger") == {"entries": [], "total": 0}
+
+
+async def test_the_ledger_lists_each_change_with_who_made_it_and_what_it_did(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        stream_id=app,
+        value="cache (hit|miss)",
+        created_ms=now - 2 * DAY,
+        matches=40,
+        last_matched_ms=now - H,
+    )
+    await seed.insert(
+        schema.facts,
+        text="Backups run nightly.",
+        created_ms=now - DAY,
+        origin="suggestion",
+        counted_from_ms=now,
+        uses=3,
+    )
+    body = await read(signed_in, "/api/tuning/ledger")
+    assert body == {
+        "entries": [
+            {
+                "kind": "fact",
+                "at_ms": now - DAY,
+                "by": "accepted",
+                "source": None,
+                "stream": None,
+                "what": {"text": "Backups run nightly."},
+                "since": {"uses": 3, "last_used_ms": None},
+            },
+            {
+                "kind": "rule",
+                "at_ms": now - 2 * DAY,
+                "by": "owner",
+                "source": {"id": nas, "name": "nas"},
+                "stream": {"id": app, "name": "app"},
+                "what": {"rule": "regex", "value": "cache (hit|miss)", "note": None},
+                "since": {"matches": 40, "last_matched_ms": now - H},
+            },
+        ],
+        "total": 2,
+    }
+    page = await read(signed_in, "/api/tuning/ledger", offset=1, limit=1)
+    assert ([e["kind"] for e in page["entries"]], page["total"]) == (["rule"], 2)
+
+
+@pytest.mark.parametrize(
+    "params", [{"offset": "-1"}, {"offset": "x"}, {"limit": "0"}, {"limit": "51"}, {"limit": ""}]
+)
+async def test_the_ledger_takes_only_a_page_it_can_give(
+    signed_in: AsyncClient, params: dict[str, str]
+) -> None:
+    r = await signed_in.get("/api/tuning/ledger", params=params)
+    assert r.status_code == 422
+
+
+async def test_the_ledger_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/tuning/ledger")).status_code == 401

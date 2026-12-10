@@ -23,6 +23,7 @@ from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.store import quiet_hours
+from panoptes.store import quiet_hours as quiet_hours_store
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import set_notification_settings
 from panoptes.store.secrets import put_secret
@@ -234,6 +235,10 @@ async def test_what_stopped_resolves_quietly(world: World) -> None:
     assert (resolved.quiet_hours_id, resolved.quiet_until_ms) == (None, None)
     assert await world.alerts() == []
     assert await world.queued() == set()
+    # Counted on the hours, for the account of what they have done.
+    async with world.engine.connect() as conn:
+        [hours] = await quiet_hours_store.listing(conn)
+    assert (hours.held, hours.stopped) == (1, 1)
 
 
 async def test_what_still_stands_goes_out_as_an_ordinary_alert(world: World) -> None:

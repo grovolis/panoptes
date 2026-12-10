@@ -25,7 +25,12 @@ test("scores the alerts first, then explains the first look and what each night 
   expect(
     within(panel).getByRole("link", { name: "Suggestions" }),
   ).toHaveAttribute("href", "/tuning");
-  const order = ["How well it judged", "How Panoptes learns", "Noise"];
+  const order = [
+    "How well it judged",
+    "What has been changed",
+    "How Panoptes learns",
+    "Noise",
+  ];
   const found = screen
     .getAllByRole("region")
     .map((region) => region.getAttribute("aria-label") ?? "")

@@ -375,3 +375,22 @@ async def test_an_issue_that_got_worse_falls_back_to_other_hours_that_are_no_tri
             conn, issue, alpha, web, opened, hard_rule=False, escalated=True
         )
     assert held == own
+
+
+async def test_each_beginning_the_hours_hold_is_counted_on_them(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    first = await _issue(seed, alpha)
+    second = await _issue(seed, alpha, key="another")
+    hard = await _issue(seed, alpha, key="hard", hard_rule=True)
+    hours = await _hours(engine, source_id=alpha)
+    other = await _hours(engine, source_id=alpha)
+    opened = [Open(hours, alpha, None, NOW + 20), Open(other, alpha, None, NOW + 10)]
+    async with engine.begin() as conn:
+        for issue in (first, second, first):
+            assert await store.link_quiet(conn, issue, alpha, None, opened, hard_rule=False)
+        assert await store.link_quiet(conn, hard, alpha, None, opened, hard_rule=True) is None
+        await store.count_stopped(conn, hours)
+        held = {h.id: (h.held, h.stopped) for h in await store.listing(conn)}
+    # Only the hours that hold it count it, and a hard rule is never held.
+    assert held == {hours: (3, 1), other: (0, 0)}

@@ -762,6 +762,10 @@ quiet_hours = Table(
     Column("minutes", Integer, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("origin", Text, nullable=False),
+    # The beginnings of issues the hours held an alert for, and those of them they resolved
+    # early because the problem had stopped; both count from revision 0036.
+    Column("held", Integer, nullable=False, server_default="0"),
+    Column("stopped", Integer, nullable=False, server_default="0"),
     CheckConstraint("(source_id IS NULL) != (stream_id IS NULL)", name="ck_quiet_hours_one_scope"),
     Index("ix_quiet_hours_source_id", "source_id"),
     Index("ix_quiet_hours_stream_id", "stream_id"),
@@ -785,6 +789,9 @@ facts = Table(
     Column("suggestion_id", Integer, ForeignKey("suggestions.id", ondelete="SET NULL")),
     Column("last_used_ms", BigInteger),
     Column("counted_from_ms", BigInteger, nullable=False),
+    # How many requests it has been sent with; 0 for a fact from before revision 0036 until its
+    # next.
+    Column("uses", Integer, nullable=False, server_default="0"),
     CheckConstraint(
         "stream_id IS NULL OR source_id IS NOT NULL", name="ck_facts_stream_has_source"
     ),

@@ -1,4 +1,5 @@
 import { Link } from "../router";
+import { Ledger } from "./ledger";
 import { NoiseTable } from "./noise";
 import { Scored } from "./scorecard";
 
@@ -10,6 +11,10 @@ export function Learning() {
       <section aria-label="How well it judged">
         <h2>How well it judged</h2>
         <Scored />
+      </section>
+      <section aria-label="What has been changed">
+        <h2>What has been changed</h2>
+        <Ledger />
       </section>
       <section class="tu-prose" aria-label="How Panoptes learns">
         <h2>How Panoptes learns</h2>
