@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { clock } from "../format";
-import { deletedClassesIn, type Reply } from "../test-helpers";
+import { deletedClassesIn, pinClock, type Reply } from "../test-helpers";
 import { HOUR, openAt, toast } from "./test-kit";
 
 type Body = Record<string, unknown>;
@@ -61,6 +61,9 @@ async function card(title: string): Promise<HTMLElement> {
 }
 
 test("lists open suggestions with where each came from, why, and its two buttons", async () => {
+  // Suggested an hour ago, which must be today for the time alone to be
+  // shown: in the first hour after midnight it is not.
+  pinClock();
   open({ "GET /api/suggestions": listing() });
   const rows = await within(await panel()).findAllByRole("listitem");
   expect(rows).toHaveLength(2);

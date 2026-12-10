@@ -1407,6 +1407,8 @@ test("a host out of reach and a stream not read are blocks too, with the way to 
 });
 
 test("the day's lines are a funnel of six stages, each a link, with the day's cost and the month against its cap", async () => {
+  // An hour ago must be today: in the first hour after midnight it is not.
+  pinClockAt(new Date(2026, 11, 3, 15, 30).getTime());
   const sent = Date.now() - H;
   open(dashboard({ next_digest_ms: Date.now() + 5 * H }), {
     "GET /api/handled": handled({
