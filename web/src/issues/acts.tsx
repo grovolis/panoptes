@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { Link } from "../router";
 import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
+import { Seg } from "../ui";
 import { MAX_REASON, reasonOf } from "./reason";
 
 // Every length a mute can have; a day is also the button's own.
@@ -89,6 +90,45 @@ export function ReasonField(props: {
   );
 }
 
+// Why, at one tap: kept with the action beside any words. The last two say
+// the alert was right and is being dealt with, which Panoptes then does not
+// count as noise.
+export const WHYS: [string, string][] = [
+  ["expected", "Expected"],
+  ["noise", "Noise"],
+  ["will_fix", "I know, will fix"],
+  ["not_mine", "Not mine to fix"],
+];
+
+// The same, as the history says them back.
+export const WHY_SAID: Record<string, string> = {
+  expected: "You said it was expected.",
+  noise: "You said it is noise.",
+  will_fix: "You said you know, and will fix it.",
+  not_mine: "You said it is not yours to fix.",
+};
+
+export function WhyField(props: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div class="iss-reason">
+      <span>Why (optional)</span>
+      <Seg
+        label="Why"
+        value={props.value}
+        options={WHYS}
+        again
+        onChange={(value) => {
+          // A second press takes the choice back.
+          props.onChange(value === props.value ? "" : value);
+        }}
+      />
+    </div>
+  );
+}
+
 export function RulesWhere(props: { many: boolean }) {
   return (
     <>
@@ -105,7 +145,7 @@ export function Ask(props: {
   title: string;
   children: ComponentChildren;
   confirm: string;
-  onConfirm: (reason: string | undefined) => void;
+  onConfirm: (reason: string | undefined, why?: string) => void;
   onCancel: () => void;
   // An ignore keeps the owner's reason with its rule.
   reason?: boolean;
@@ -113,6 +153,7 @@ export function Ask(props: {
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [reason, setReason] = useState("");
+  const [why, setWhy] = useState("");
   const headingId = useId();
   useEffect(() => {
     heading.current?.focus();
@@ -135,13 +176,16 @@ export function Ask(props: {
       </h3>
       <p>{props.children}</p>
       {props.reason === true && (
-        <ReasonField value={reason} onInput={setReason} />
+        <>
+          <WhyField value={why} onChange={setWhy} />
+          <ReasonField value={reason} onInput={setReason} />
+        </>
       )}
       <div class="iss-acts">
         <Act
           primary
           onClick={() => {
-            props.onConfirm(reasonOf(reason));
+            props.onConfirm(reasonOf(reason), why === "" ? undefined : why);
           }}
         >
           {props.confirm}
@@ -173,6 +217,7 @@ export function IssueActs(props: {
   const { issue, busy } = props;
   const [open, setOpen] = useState<"mute" | "ignore" | null>(null);
   const [reason, setReason] = useState("");
+  const [why, setWhy] = useState("");
   const more = useRef<HTMLButtonElement>(null);
   const ignore = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -228,6 +273,7 @@ export function IssueActs(props: {
     }
     setOpen(null);
     setReason("");
+    setWhy("");
     props.onAct(action);
   }
 
@@ -314,12 +360,13 @@ export function IssueActs(props: {
                 key={label}
                 small
                 onClick={() => {
-                  const why = reasonOf(reason);
+                  const said = reasonOf(reason);
                   act({
                     kind: "mute",
                     minutes,
                     label: words,
-                    ...(why === undefined ? {} : { reason: why }),
+                    ...(said === undefined ? {} : { reason: said }),
+                    ...(why === "" ? {} : { why }),
                   });
                 }}
               >
@@ -327,6 +374,7 @@ export function IssueActs(props: {
               </Act>
             ))}
           </div>
+          <WhyField value={why} onChange={setWhy} />
           <ReasonField value={reason} onInput={setReason} />
         </div>
       )}
@@ -351,10 +399,11 @@ export function IssueActs(props: {
           title="Ignore this pattern?"
           confirm="Ignore the pattern"
           reason
-          onConfirm={(why) => {
+          onConfirm={(said, tapped) => {
             act({
               kind: "ignore",
-              ...(why === undefined ? {} : { reason: why }),
+              ...(said === undefined ? {} : { reason: said }),
+              ...(tapped === undefined ? {} : { why: tapped }),
             });
           }}
           onCancel={close}

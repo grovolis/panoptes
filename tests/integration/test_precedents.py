@@ -266,3 +266,25 @@ def test_the_usual_length_is_the_median_and_the_lower_of_a_middle_pair(
     minutes: list[int], usual: int
 ) -> None:
     assert summed(Times([episode(minutes=m) for m in minutes], 0)).usual_minutes == usual
+
+
+@pytest.mark.parametrize(
+    ("why", "muted"), [("will_fix", False), ("not_mine", False), ("noise", True)]
+)
+async def test_a_time_the_owner_muted_to_deal_with_it_is_not_one_they_muted_as_noise(
+    engine: AsyncEngine, seed: Seed, issue: int, now: int, why: str, muted: bool
+) -> None:
+    await event(seed, issue, "muted", now - 29 * DAY, by="owner", why=why)
+    await event(seed, issue, "resolved", now - 28 * DAY)
+    await event(seed, issue, "returned", now - H)
+    assert [e.muted for e in await of(engine, issue)] == [muted]
+
+
+async def test_a_plain_mute_in_the_same_time_still_counts(
+    engine: AsyncEngine, seed: Seed, issue: int, now: int
+) -> None:
+    await event(seed, issue, "muted", now - 29 * DAY, by="owner")
+    await event(seed, issue, "muted", now - 29 * DAY + H, by="owner", why="will_fix")
+    await event(seed, issue, "resolved", now - 28 * DAY)
+    await event(seed, issue, "returned", now - H)
+    assert [e.muted for e in await of(engine, issue)] == [True]

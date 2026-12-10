@@ -6,15 +6,39 @@ import type { Problem } from "./problems";
 
 export type ListAction =
   | { kind: "resolve" }
-  | { kind: "mute"; minutes: number | null; label: string; reason?: string }
-  | { kind: "ignore"; reason?: string }
+  | {
+      kind: "mute";
+      minutes: number | null;
+      label: string;
+      reason?: string;
+      // Why, at one tap; see `WHYS`.
+      why?: string;
+    }
+  | { kind: "ignore"; reason?: string; why?: string }
   | { kind: "pin"; pin: Pin; label: string }
   | { kind: "unmute" }
   | { kind: "reopen" };
 
 // The hub's answer to one action on one issue: the row as it is now, with
 // the rule an ignore added, null when the rule was already there.
-export type Answer = IssueRow & { changed?: boolean; rule_id?: number | null };
+export type Answer = IssueRow & {
+  changed?: boolean;
+  rule_id?: number | null;
+  // What the hub asks in return, when this action made it worth asking.
+  offer?: Offer | null;
+};
+
+// The hub's offer to send a service's log issues to the digest from now on,
+// made the moment the owner's own actions say its alerts are noise. It is a
+// suggestion, accepted or dismissed as one.
+export type Offer = {
+  id: number;
+  revision: number;
+  // The hub's sentences, which name the service: shown as text.
+  title: string;
+  why: string;
+  stream: { id: number; name: string };
+};
 
 export type Outcome = {
   done: Answer[];
@@ -59,16 +83,18 @@ export async function runAction(
       continue;
     }
     const why =
-      (action.kind === "mute" || action.kind === "ignore") &&
-      action.reason !== undefined
-        ? { reason: action.reason }
+      action.kind === "mute" || action.kind === "ignore"
+        ? {
+            ...(action.reason !== undefined ? { reason: action.reason } : {}),
+            ...(action.why !== undefined ? { why: action.why } : {}),
+          }
         : {};
     const body =
       action.kind === "mute"
         ? { for_minutes: action.minutes, ...why }
         : action.kind === "pin"
           ? { pin: action.pin }
-          : action.kind === "ignore" && action.reason !== undefined
+          : action.kind === "ignore" && Object.keys(why).length > 0
             ? why
             : undefined;
     try {

@@ -11,7 +11,7 @@ import { Link } from "../router";
 import { statusWord } from "../states";
 import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
-import { Act, IssueActs, Key } from "./acts";
+import { Act, IssueActs, Key, WHY_SAID } from "./acts";
 import { hoursByDay, hoursSince } from "./hours";
 import {
   type Assessment,
@@ -886,6 +886,12 @@ function SeenBefore(props: { before: Before; assessment: Assessment | null }) {
   );
 }
 
+// Why the owner did it, where they said so at one tap.
+function whyWords(event: Happening): string | null {
+  const why = event.detail.why;
+  return typeof why === "string" ? (WHY_SAID[why] ?? null) : null;
+}
+
 function History(props: { events: Happening[] }) {
   return (
     <Section title="History">
@@ -900,6 +906,7 @@ function History(props: { events: Happening[] }) {
               </time>
               <div>
                 {happened(event)}
+                {whyWords(event) !== null && <p>{whyWords(event)}</p>}
                 {typeof event.detail.reason === "string" && (
                   <p>
                     <q>{event.detail.reason}</q>
@@ -1211,6 +1218,9 @@ export function IssuePane(props: {
   refresh: number;
   // How the page asks the pane to read its issue again.
   reloader: { current: (() => Promise<void>) | null };
+  // What the page has to ask beside the issue, such as the hub's offer after
+  // an action.
+  aside?: ComponentChildren;
   // The patterns of its problem, where the list holds it.
   problem: { patterns: PatternRow[]; members: number } | null;
   hrefOf: (id: number) => string;
@@ -1409,6 +1419,7 @@ export function IssuePane(props: {
         </>
       }
     >
+      {props.aside}
       {story !== null && shownMembers(story).length > 1 && (
         <Together
           issue={issue}

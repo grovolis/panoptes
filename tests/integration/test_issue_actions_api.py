@@ -543,3 +543,177 @@ async def test_a_reason_needs_an_action_of_the_owners_to_go_with(
     assert (await act(signed_in, 999, "reason", {"reason": "Why"})).status_code == 404
     empty = await act(signed_in, issue, "reason", {"reason": " "})
     assert empty.status_code == 422
+
+
+async def test_a_one_tap_why_is_kept_with_a_resolve_a_mute_and_an_ignore(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    resolved = await seed.issue(source, stream, "ERROR a", status="open")
+    muted = await seed.issue(source, stream, "ERROR b", status="open")
+    ignored = await seed.issue(source, stream, "ERROR c", status="open")
+    assert (await act(signed_in, resolved, "resolve", {"why": "expected"})).status_code == 200
+    body = {"for_minutes": 60, "why": "will_fix", "reason": "Ordering a disk"}
+    assert (await act(signed_in, muted, "mute", body)).status_code == 200
+    assert (await act(signed_in, ignored, "ignore", {"why": "noise"})).status_code == 200
+    assert (await events(seed.engine, resolved))[0][1]["why"] == "expected"
+    kept = (await events(seed.engine, muted))[0][1]
+    assert (kept["why"], kept["reason"]) == ("will_fix", "Ordering a disk")
+    assert [d.get("why") for t, d in await events(seed.engine, ignored) if t == "ignored"] == [
+        "noise"
+    ]
+
+
+async def test_an_action_without_a_why_keeps_none(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR a", status="open")
+    assert (await act(signed_in, issue, "mute", {"for_minutes": 60})).status_code == 200
+    assert "why" not in (await events(seed.engine, issue))[0][1]
+
+
+@pytest.mark.parametrize("why", ["because", "", 1, ["noise"]])
+async def test_a_why_is_one_of_the_four(signed_in: AsyncClient, seed: Seed, why: object) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR a", status="open")
+    for action, body in (
+        ("mute", {"for_minutes": 60, "why": why}),
+        ("resolve", {"why": why}),
+        ("ignore", {"why": why}),
+        ("reason", {"why": why}),
+    ):
+        assert (await act(signed_in, issue, action, body)).status_code == 422, action
+    assert await events(seed.engine, issue) == []
+
+
+async def test_a_why_can_be_given_after_the_action_with_or_without_words(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR a", status="open")
+    assert (await act(signed_in, issue, "resolve")).status_code == 200
+    assert (await act(signed_in, issue, "reason", {"why": "not_mine"})).status_code == 200
+    assert (await events(seed.engine, issue))[0][1] == {
+        "by": "owner",
+        "from": "open",
+        "why": "not_mine",
+    }
+    r = await act(signed_in, issue, "reason", {"why": "expected", "reason": "Planned work"})
+    assert r.status_code == 200
+    kept = (await events(seed.engine, issue))[0][1]
+    assert (kept["why"], kept["reason"]) == ("expected", "Planned work")
+    assert (await act(signed_in, issue, "reason", {})).status_code == 422
+
+
+async def alerted(seed: Seed, source: int, stream: int, title: str, **values: Any) -> int:
+    """An open log issue that alerted five days ago."""
+    issue = await seed.issue(source, stream, title, status="open", **values)
+    await seed.insert(
+        schema.issue_events,
+        issue_id=issue,
+        at_ms=seed.now_ms - 5 * DAY,
+        type="alert_sent",
+        detail={},
+    )
+    return issue
+
+
+async def test_the_third_quietened_alert_is_answered_with_the_offer(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source("build-1")
+    stream = await seed.stream(source, "runner-1")
+    issues = [await alerted(seed, source, stream, f"cache pruned {n}") for n in range(3)]
+    first = await act(signed_in, issues[0], "mute", {"for_minutes": 60})
+    second = await act(signed_in, issues[1], "ignore")
+    assert "offer" not in first.json() and "offer" not in second.json()
+    third = (await act(signed_in, issues[2], "mute", {"for_minutes": 60, "why": "noise"})).json()
+    offer = third["offer"]
+    assert set(offer) == {"id", "revision", "title", "why", "stream"}
+    assert offer["title"] == "Send the log issues of runner-1 to the digest only"
+    assert offer["why"] == "3 alerts in 30 days; after 3 of them you muted or ignored the issue."
+    assert offer["stream"] == {"id": stream, "name": "runner-1"}
+    # It is the suggestion itself, to be accepted or dismissed as one.
+    [shown] = (await signed_in.get("/api/suggestions")).json()["open"]
+    assert (shown["id"], shown["revision"], shown["kind"]) == (
+        offer["id"],
+        offer["revision"],
+        "calibration",
+    )
+    accepted = await signed_in.post(
+        f"/api/suggestions/{offer['id']}/accept",
+        json={"revision": offer["revision"]},
+        headers=await csrf_headers(signed_in),
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert (accepted.json()["status"], accepted.json()["decided_by"]) == ("accepted", "owner")
+    pinned = await row(seed.engine, issues[0])
+    assert pinned.stream_id == stream
+    async with seed.engine.connect() as conn:
+        found = (
+            await conn.execute(
+                sa.select(schema.streams.c.pin, schema.streams.c.pin_origin).where(
+                    schema.streams.c.id == stream
+                )
+            )
+        ).one()
+    assert (found.pin, found.pin_origin) == ("digest", "suggestion")
+
+
+async def test_a_pin_down_is_answered_with_the_offer_and_a_pin_up_is_not(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await alerted(seed, source, stream, f"noise {n}") for n in range(3)]
+    for issue in issues[:2]:
+        await act(signed_in, issue, "mute", {"for_minutes": 60})
+    assert "offer" not in (await act(signed_in, issues[2], "pin", {"pin": "alert"})).json()
+    assert "offer" in (await act(signed_in, issues[2], "pin", {"pin": "digest"})).json()
+
+
+async def test_a_mute_that_says_the_owner_is_dealing_with_it_brings_no_offer(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await alerted(seed, source, stream, f"real {n}") for n in range(3)]
+    for issue in issues:
+        answer = await act(signed_in, issue, "mute", {"for_minutes": 60, "why": "will_fix"})
+        assert "offer" not in answer.json()
+    assert (await signed_in.get("/api/suggestions")).json()["open"] == []
+
+
+async def test_just_this_once_is_a_dismissal_and_the_offer_does_not_come_back(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await alerted(seed, source, stream, f"noise {n}") for n in range(3)]
+    for issue in issues[:2]:
+        await act(signed_in, issue, "mute", {"for_minutes": 60})
+    offer = (await act(signed_in, issues[2], "mute", {"for_minutes": 60})).json()["offer"]
+    dismissed = await signed_in.post(
+        f"/api/suggestions/{offer['id']}/dismiss",
+        json={"revision": offer["revision"]},
+        headers=await csrf_headers(signed_in),
+    )
+    assert dismissed.status_code == 200
+    # A fourth alert quietened: the condition still holds, and the owner's no still stands.
+    fourth = await alerted(seed, source, stream, "noise 3")
+    assert "offer" not in (await act(signed_in, fourth, "mute", {"for_minutes": 60})).json()
+
+
+async def test_a_hard_rule_or_a_problem_of_the_host_brings_no_offer(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await alerted(seed, source, stream, f"noise {n}")
+        await act(signed_in, n + 1, "mute", {"for_minutes": 60})
+    hard = await alerted(seed, source, stream, "killed", hard_rule=True)
+    host = await seed.observation(source, None, "unreachable", status="open")
+    # The stream's own condition holds, but neither of these says anything of its log issues.
+    assert "offer" not in (await act(signed_in, hard, "mute", {"for_minutes": 60})).json()
+    assert "offer" not in (await act(signed_in, host, "mute", {"for_minutes": 60})).json()

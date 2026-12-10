@@ -10,6 +10,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issue_events, issues, sources, streams, suggestions
+from panoptes.store.actions import ACTING_ON_IT
 from panoptes.store.suggestions import Status
 from panoptes.store.views import Ref
 
@@ -103,14 +104,23 @@ def tunable(stream_ids: Collection[int] | None = None) -> Any:
     return and_(counted, issues.c.stream_id.in_(list(stream_ids)))
 
 
+def _dealing(ev: Any) -> bool:
+    # A mute the owner marked so is no quietening: the alert was right, and they are dealing
+    # with it.
+    return bool(ev.owner) and ev.type == "muted" and ev.why in ACTING_ON_IT
+
+
 def _outcome(alert_ms: int, after: list[Any]) -> tuple[str, str | None]:
     following = [ev for ev in after if ev.at_ms >= alert_ms]
     # Each alert is credited to the first thing the owner did to quieten the issue, whenever that
     # was: one mute answers every alert of the issue before it.
     for ev in following:
-        if ev.owner and (ev.type in _QUIETING or (ev.type == "pinned" and ev.pin in _LOWER)):
+        if not ev.owner or _dealing(ev):
+            continue
+        if ev.type in _QUIETING or (ev.type == "pinned" and ev.pin in _LOWER):
             return QUIETENED, ev.type
-    first = next((ev for ev in following if ev.type in _SETTLING), None)
+    # A mute that says the owner is dealing with it is their touch, as a pin to alert is.
+    first = next((ev for ev in following if ev.type in _SETTLING or _dealing(ev)), None)
     # The pipeline's own resolve says who made it only when a window or quiet hours did.
     if first is not None and first.type == "resolved" and first.by != "owner":
         return CLEARED, None
@@ -160,6 +170,7 @@ async def read_alerts(
             e.at_ms,
             func.json_extract(e.detail, "$.pin").label("pin"),
             func.json_extract(e.detail, "$.by").label("by"),
+            func.json_extract(e.detail, "$.why").label("why"),
             by_owner(e.detail).label("owner"),
         )
         .where(

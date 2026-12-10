@@ -34,11 +34,13 @@ import {
   copyGroupDetails,
   fits,
   type ListAction,
+  type Offer,
   MUTE_DAY,
   outcomeText,
   rowSuggestion,
   runAction,
 } from "./list-actions";
+import { OfferAsk } from "./offer";
 import { ProblemTable } from "./problem-table";
 import {
   everyProblem,
@@ -370,6 +372,8 @@ export function IssuesPage(props: {
   const [allMatching, setAllMatching] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
+  // The hub's offer after an action, until the owner answers it.
+  const [offer, setOffer] = useState<Offer | null>(null);
   const busyNow = useRef(false);
   const [refresh, setRefresh] = useState(0);
   const undos = useRef<Undo[]>([]);
@@ -666,6 +670,9 @@ export function IssuesPage(props: {
     const hubNow = () => Date.now() + (data?.offset ?? 0);
     await locked(async () => {
       const outcome = await runAction(targets, action);
+      // What the hub asks in return for the last of them that it asks for.
+      const asked = outcome.done.findLast((answer) => answer.offer != null);
+      if (asked?.offer != null) setOffer(asked.offer);
       const text = outcomeText(action, outcome);
       const was = new Map(fitting.map((target) => [target.id, target]));
       const backs = outcome.done
@@ -715,6 +722,35 @@ export function IssuesPage(props: {
       const rows = rowLinks();
       rows[Math.min(at, rows.length - 1)]?.focus();
     }
+  }
+
+  // The owner's answer to the hub's offer: its suggestion accepted, for
+  // good, or dismissed, which the hub remembers.
+  function answerOffer(asked: Offer, verb: "accept" | "dismiss") {
+    runLocked(async () => {
+      setOffer(null);
+      await api("POST", `/api/suggestions/${String(asked.id)}/${verb}`, {
+        revision: asked.revision,
+      });
+      return verb === "accept"
+        ? `Log issues from ${asked.stream.name} go to the digest from now on. You can change it under Tuning.`
+        : "Left as it is. Panoptes will not ask this again for 90 days.";
+    });
+  }
+
+  function offerAsk(asked: Offer) {
+    return (
+      <OfferAsk
+        offer={asked}
+        busy={busy}
+        onYes={() => {
+          answerOffer(asked, "accept");
+        }}
+        onOnce={() => {
+          answerOffer(asked, "dismiss");
+        }}
+      />
+    );
   }
 
   async function takeBack(undo: Undo) {
@@ -1110,6 +1146,7 @@ export function IssuesPage(props: {
           />
         </div>
       </header>
+      {offer !== null && id === undefined && offerAsk(offer)}
       <Tabs
         label="What to do"
         tabs={tabs}
@@ -1419,6 +1456,7 @@ export function IssuesPage(props: {
             busy={busy}
             refresh={refresh}
             reloader={paneReload}
+            aside={offer === null ? null : offerAsk(offer)}
             problem={
               paneProblem === undefined
                 ? null

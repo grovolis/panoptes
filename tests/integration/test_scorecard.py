@@ -432,3 +432,42 @@ async def test_only_the_weeks_whose_history_is_kept_are_shown(
     found = await card(engine, now, kept=kept)
     assert found.kept_days == kept
     assert len(found.weeks) == weeks
+
+
+@pytest.mark.parametrize("why", ["will_fix", "not_mine"])
+async def test_a_mute_that_says_the_owner_is_dealing_with_it_is_no_quietening(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int], why: str
+) -> None:
+    issue = await alerted(seed, *app, "disk full")
+    await event(seed, issue, "muted", now - 4 * DAY, by="owner", why=why)
+    # The alert was right, and stays so when the problem then stops.
+    assert (await only(engine, now)).outcome == "needed"
+    await event(seed, issue, "resolved", now - 3 * DAY)
+    assert (await only(engine, now)).outcome == "needed"
+
+
+@pytest.mark.parametrize("why", ["expected", "noise", None])
+async def test_a_mute_for_any_other_reason_is_a_quietening(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int], why: str | None
+) -> None:
+    issue = await alerted(seed, *app, "cache pruned")
+    detail = {} if why is None else {"why": why}
+    await event(seed, issue, "muted", now - 4 * DAY, by="owner", **detail)
+    assert (await only(engine, now)).outcome == "quietened"
+
+
+async def test_a_later_plain_mute_still_quietens_after_one_that_did_not(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int]
+) -> None:
+    issue = await alerted(seed, *app, "cache pruned")
+    await event(seed, issue, "muted", now - 4 * DAY, by="owner", why="will_fix")
+    await event(seed, issue, "muted", now - 3 * DAY, by="owner", why="noise")
+    assert (await only(engine, now)).outcome == "quietened"
+
+
+async def test_an_ignore_is_a_quietening_whatever_it_says(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int]
+) -> None:
+    issue = await alerted(seed, *app, "cache pruned")
+    await event(seed, issue, "ignored", now - 4 * DAY, by="owner", why="not_mine")
+    assert (await only(engine, now)).outcome == "quietened"
