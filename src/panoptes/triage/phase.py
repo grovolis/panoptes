@@ -41,6 +41,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
 from panoptes.store import facts as facts_store
+from panoptes.store import linked as linked_store
 from panoptes.store import precedents
 from panoptes.store import routines as routine_store
 from panoptes.store import triage as store
@@ -61,6 +62,7 @@ from panoptes.triage.request import (
     Before,
     BuiltRequest,
     Change,
+    Nearby,
     Sample,
     StreamRef,
     TriageGroup,
@@ -359,6 +361,7 @@ async def _triage(
         maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
         facts = await facts_store.all_facts(conn)
         before = await precedents.told(conn, [i.id for i in plan.chosen], now_ms)
+        nearby = await linked_store.nearby_changes(conn, [i.id for i in plan.chosen])
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
@@ -378,6 +381,7 @@ async def _triage(
         maintenance,
         facts,
         before,
+        nearby,
     )
     if dry_run:
         for request in requests:
@@ -705,6 +709,7 @@ def _groups(
     samples: dict[int, list[Sample]],
     changes: dict[int, list[Change]],
     before: Mapping[int, Before],
+    nearby: Mapping[int, Sequence[Nearby]],
 ) -> list[TriageGroup]:
     def kept(issue: PendingIssue) -> list[Sample]:
         found = samples.get(issue.id, [])
@@ -731,6 +736,8 @@ def _groups(
             samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
             before=before.get(issue.id),
+            # A lean request keeps to what the problem itself logged.
+            nearby=() if request.lean else nearby.get(issue.id, ()),
         )
         for issue in request.issues
     ]
@@ -764,6 +771,7 @@ async def _build(
     maintenance: Sequence[EventRef],
     facts: Sequence[Fact] = (),
     before: Mapping[int, Before] | None = None,
+    nearby: Mapping[int, Sequence[Nearby]] | None = None,
 ) -> list[_Request]:
     """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
     Strict the private values of each are numbered first, in a transaction of its own, so that
@@ -779,7 +787,7 @@ async def _build(
         build = functools.partial(
             build_request,
             request.stream,
-            _groups(request, samples, changes, before or {}),
+            _groups(request, samples, changes, before or {}, nearby or {}),
             about=settings.about_setup,
             model=model,
             timeout_s=float(settings.timeout_seconds),

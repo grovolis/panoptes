@@ -76,6 +76,19 @@ class Change:
 
 
 @dataclass(frozen=True)
+class Nearby:
+    """A change linked to an issue on another stream of its host or on a host it names, by
+    `pipeline/linked.py`'s rule. Here so that the store can make one without importing it."""
+
+    at_ms: int
+    kind: str
+    relation: Literal["host", "named"]
+    host: str
+    stream: str | None
+    detail: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Before:
     """What happened the earlier times an issue appeared, as counts of those times. Panoptes's
     own record and no text from outside, so nothing in it is redacted or hidden. Here so that
@@ -112,6 +125,7 @@ class TriageGroup:
     changes: Sequence[Change]
     # None for an issue with no earlier time on record.
     before: Before | None = None
+    nearby: Sequence[Nearby] = ()
 
 
 @dataclass(frozen=True)
@@ -262,6 +276,12 @@ def build_request(
     def optional(value: str | None) -> str | None:
         return None if value is None else text(value)
 
+    def host(value: str) -> str:
+        # Hidden whole under Strict, as the source's own name is.
+        if hide_name is None:
+            return text(value)
+        return _cut(hide_name(redacted(value)), SAMPLE_BYTES)
+
     ids = {f"g{number}": group.issue_id for number, group in enumerate(groups, start=1)}
     data: dict[str, Any] = {}
     names = {stream.source, *hide_names}
@@ -299,7 +319,7 @@ def build_request(
         for event in maintenance
     ]
     data["groups"] = [
-        _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
+        _group(label, group, text, lines, host) for label, group in zip(ids, groups, strict=True)
     ]
     sizes = tuple(len(_json(group).encode("utf-8")) for group in data["groups"])
     return BuiltRequest(
@@ -329,10 +349,29 @@ def _group(
     group: TriageGroup,
     text: Callable[[str], str],
     lines: Callable[[Sequence[str]], list[str]],
+    host: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     rate = group.rate_vs_baseline
     # Left out where there is none, so that a request with no history is the bytes it was.
     before = {} if group.before is None else {"before": asdict(group.before)}
+    named = host or text
+    nearby = (
+        {
+            "nearby_changes": [
+                {
+                    "at": _iso(change.at_ms),
+                    "kind": change.kind,
+                    "where": "this host" if change.relation == "host" else "a host it names",
+                    "host": named(change.host),
+                    **({} if change.stream is None else {"stream": text(change.stream)}),
+                    "detail": _detail(change.detail, text),
+                }
+                for change in group.nearby
+            ]
+        }
+        if group.nearby
+        else {}
+    )
     return {
         "id": label,
         "kind": group.kind,
@@ -359,6 +398,7 @@ def _group(
             }
             for change in group.changes
         ],
+        **nearby,
         **before,
     }
 

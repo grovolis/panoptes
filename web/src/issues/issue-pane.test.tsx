@@ -1071,6 +1071,62 @@ test("an issue with nothing kept as it began has no such section", async () => {
   ).toBeNull();
 });
 
+test("what changed just before it began is listed, the most likely first, in plain words", async () => {
+  const began = new Date(2026, 10, 11, 14, 2).getTime();
+  open(
+    detail({
+      linked_changes: [
+        {
+          at_ms: began - 40 * MIN,
+          before_ms: 40 * MIN,
+          kind: "image_changed",
+          relation: "stream",
+          host: { id: 1, name: "nas" },
+          stream: { id: 11, name: "app" },
+          detail: { image: "example/<b>app</b>:2" },
+        },
+        {
+          at_ms: began - 12 * MIN,
+          before_ms: 12 * MIN,
+          kind: "created",
+          relation: "host",
+          host: { id: 1, name: "nas" },
+          stream: { id: 12, name: "db" },
+          detail: {},
+        },
+        {
+          at_ms: began - 3 * MIN,
+          before_ms: 3 * MIN,
+          kind: "host_back",
+          relation: "named",
+          host: { id: 3, name: "gateway" },
+          stream: null,
+          detail: { minutes_out: "25" },
+        },
+      ],
+    }),
+  );
+  await shown();
+  const linked = part("Changed before this began");
+  const items = Array.from(linked.querySelectorAll("li")).map(
+    (li) => li.textContent,
+  );
+  expect(items).toEqual([
+    "40 min before · this serviceImage changedexample/<b>app</b>:2",
+    "12 min before · db on this hostStarted as a new container",
+    "3 min before · gateway, which its lines nameBack after 25 min out of reach",
+  ]);
+  expect(linked.querySelector("b")).toBeNull();
+});
+
+test("an issue with nothing changed before it has no such section", async () => {
+  open(detail());
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Changed before this began" }),
+  ).toBeNull();
+});
+
 test("an issue with no samples says none were kept and offers nothing to copy", async () => {
   open(detail({ samples: [] }));
   await shown();

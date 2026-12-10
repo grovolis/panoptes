@@ -459,6 +459,41 @@ async def test_get_gives_the_newest_window_around_its_trigger_only_with_logs(
     assert all(line["untrusted"]["origin"] == "log" for line in window["lines"])
 
 
+async def test_get_gives_the_changes_linked_to_when_an_issue_began(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    db = await seed.stream(nas, "db")
+    onset = clock.now_ms - H
+    issue = await seed.issue(nas, web, "disk full", onset_ms=onset)
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=db,
+        at_ms=onset - 5 * MIN,
+        kind="image_changed",
+        detail={"image": "example/db:2"},
+    )
+
+    async with connect(mcp_app, await token_for(engine, clock)) as client:
+        structured, _ = await answer(client, "get", kind="issue", id=issue)
+
+    assert structured["changes"] == [
+        {
+            "at_ms": onset - 5 * MIN,
+            "kind": "image_changed",
+            "relation": "host",
+            "untrusted": {
+                "origin": "source",
+                "host": "nas",
+                "stream": "db",
+                "detail": "image: example/db:2",
+            },
+        }
+    ]
+
+
 async def test_get_refuses_what_is_not_there_and_ids_that_do_not_fit(reader: Reader) -> None:
     for kind, wanted in (("issue", 9999), ("story", 9999), ("digest", 9999), ("digest", "latest")):
         result = await reader.call_tool("get", {"kind": kind, "id": wanted})

@@ -255,6 +255,7 @@ async def test_issue_detail_has_24_hours_with_zeros_and_its_changes(
     ]
     assert body["assessment"] is None
     assert body["windows"] == []
+    assert body["linked_changes"] == []
 
 
 async def test_issue_detail_has_the_windows_kept_around_its_beginnings_newest_first(
@@ -292,6 +293,37 @@ async def test_issue_detail_has_the_windows_kept_around_its_beginnings_newest_fi
             "trigger": 1,
             "lines": [{"at_ms": 1, "text": "INFO a"}, {"at_ms": 2, "text": "ERROR x"}],
         },
+    ]
+
+
+async def test_issue_detail_has_the_changes_linked_to_when_it_began(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "db")
+    onset = seed.now_ms - H
+    issue = await seed.issue(source, stream, "ERROR x", onset_ms=onset)
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=other,
+        at_ms=onset - 10 * 60_000,
+        kind="image_changed",
+        detail={"image": "example/db:2"},
+    )
+
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+
+    assert body["linked_changes"] == [
+        {
+            "at_ms": onset - 10 * 60_000,
+            "before_ms": 10 * 60_000,
+            "kind": "image_changed",
+            "relation": "host",
+            "host": {"id": source, "name": "nas"},
+            "stream": {"id": other, "name": "db"},
+            "detail": {"image": "example/db:2"},
+        }
     ]
 
 

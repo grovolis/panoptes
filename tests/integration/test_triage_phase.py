@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -2162,3 +2163,37 @@ async def test_a_verdict_no_model_wrote_records_nothing_given(world: World) -> N
     await world.run(T0 + 5 * MIN)
     killed = await world.issue("obs:oom_killed")
     assert killed.verdict["by"] != "model" and "given" not in killed.verdict
+
+
+async def test_a_request_tells_a_change_to_another_service_on_its_host(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [info("app started")])
+    world.add("db", [info("db started")])
+    await world.run(T0)
+    [db] = await world.rows(schema.streams, schema.streams.c.name == "db")
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_changes).values(
+                stream_id=db.id,
+                at_ms=T0 + MIN,
+                kind="image_changed",
+                detail={"image": "example/db:2"},
+            )
+        )
+    world.log(app, [err("app cannot reach its database")], at_ms=T0 + 2 * MIN)
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+
+    await world.run(T0 + 5 * MIN)
+
+    [group] = world.data(0)["groups"]
+    # The containers' creation in the first pass is a nearby change too.
+    assert {
+        "at": datetime.fromtimestamp((T0 + MIN) / 1000, UTC)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z"),
+        "kind": "image_changed",
+        "where": "this host",
+        "host": "local",
+        "stream": "db",
+        "detail": {"image": "example/db:2"},
+    } in group["nearby_changes"]

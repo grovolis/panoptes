@@ -28,6 +28,7 @@ from panoptes.digest.schedule import digest_zone
 from panoptes.doctor import Check, DoctorSnapshot
 from panoptes.mcp.models import (
     BySeverity,
+    ChangeText,
     CheckText,
     DigestDetail,
     DigestEntry,
@@ -39,6 +40,7 @@ from panoptes.mcp.models import (
     HostLine,
     HostState,
     HubState,
+    IssueChange,
     IssueDetail,
     IssueDetailText,
     IssueEvent,
@@ -85,6 +87,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 25
 MAX_EVENTS = 20
 MAX_SAMPLES = 2
+_CHANGE_KIND = IssueChange.model_fields["kind"].annotation
 # Of the lines kept around the newest beginning, as many either side of the one it began with.
 WINDOW_SIDE = 5
 MAX_MEMBERS = 25
@@ -368,6 +371,21 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         ],
         samples=samples,
         window=window,
+        changes=[
+            IssueChange(
+                at_ms=change.at_ms,
+                kind=kind,
+                relation=change.relation,
+                untrusted=ChangeText(
+                    origin="source",
+                    host=change.host,
+                    stream=change.stream,
+                    detail="; ".join(f"{k}: {v}" for k, v in change.detail.items()) or None,
+                ),
+            )
+            for change in detail.linked
+            if (kind := known(change.kind, _CHANGE_KIND)) is not None
+        ],
         untrusted=IssueDetailText(
             title=row.title,
             topic=_text(row.topic),
