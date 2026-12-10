@@ -19,6 +19,7 @@ from panoptes.api import (
     auth,
     changes,
     consent,
+    conversations,
     dashboard,
     diagnostics,
     digests,
@@ -87,6 +88,7 @@ from panoptes.store.grants import EPOCH_FILE, check_epoch
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.assess import Assessing, Previews
+from panoptes.triage.chat import Asking
 from panoptes.triage.dryrun import DryRunLog
 
 logger = logging.getLogger(__name__)
@@ -262,6 +264,8 @@ def create_app(
     # None while sign-in through a proxy is off, whether it was never set or set up wrongly.
     app.state.proxy, app.state.proxy_problem = proxy_settings(settings)
     app.state.assessing = Assessing()
+    # The conversations with a question in flight.
+    app.state.asking = Asking()
     # Programs' previews of assessments in the last hour, across every grant.
     app.state.previews = Previews()
     app.state.redactor = Redactor()
@@ -334,6 +338,7 @@ def create_app(
     app.include_router(dashboard.router)
     app.include_router(attention.router)
     app.include_router(changes.router)
+    app.include_router(conversations.router)
     app.include_router(diagnostics.router)
     app.include_router(digests.router)
     app.include_router(doctor.router)

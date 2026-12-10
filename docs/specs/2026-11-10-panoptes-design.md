@@ -286,6 +286,10 @@ This section is not in the first design, whose only sense of time in a stream is
 
 As built: each stream and pattern keeps the burst its lines are in, and the bursts a gap closes are kept for `keep_runs_days` (revision 0027). Each night `learning/routines.py` offers a stream whose bursts keep to a schedule as a `routine` suggestion, without a model. The pass judges an accepted routine's slots once the stream is read to now and raises two observations that section 6.4's lifecycle carries like any other: `routine_missed`, decided without the model as the digest or, if the owner chose, an alert, on the silent observation's rung, and not raised while its stream is silent; and `routine_overran`, triaged as any observation and beginning, for stories, at its run's start. The silence check does not run for a stream whose routine runs less often than `silence_after_hours`. Pattern routines are not built.
 
+### 6.11 Conversations (departure, 10 Dec)
+
+This section is not in the first design, in which triage's verdict is the model's only say about an issue. As built: the owner can ask the model about an issue in a short conversation (`triage/chat.py`, `store/conversations.py`, revision 0038). A thread's data is built once from the triage request for that issue alone, with more samples, its held assessment and Panoptes's own record of its history, and kept as it was sent; each question sends it again with the turns before it (`ModelRequest.turns`), to the triage provider under the same gate, cap and privacy level. The model keeps no tools and its answers change nothing: they are plain text, read as hostile input. A thread holds twelve questions; Start again closes it, kept and read-only, and begins afresh. Story and topic-group threads, and offers the owner can accept, follow.
+
 ## 7. The model layer
 
 ### 7.1 Providers

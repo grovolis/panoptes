@@ -220,6 +220,14 @@ class Placeholders:
         self._numbers = dict(numbers)
         self._used: dict[str, tuple[str, str]] = {}
 
+    @classmethod
+    def revealing(cls, used: Mapping[str, tuple[str, str]]) -> Placeholders:
+        """Placeholders that only reveal, for tokens handed out by earlier requests: a
+        conversation's data was hidden when the thread began."""
+        made = cls({})
+        made._used.update(used)
+        return made
+
     def hide(self, text: str) -> str:
         """`text` with each address and hostname in it replaced by its placeholder. A value that
         was not prepared is refused, never sent."""
