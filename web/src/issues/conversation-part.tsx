@@ -224,8 +224,10 @@ function Sent(props: { thread: Thread }) {
 export function ConversationPart(props: {
   subjects: Subject[];
   now: number;
-  // Counts up when the owner asks to talk, so that the box takes the focus.
+  // Counts up when the owner asks to talk, so that the box takes the focus,
+  // on the thread of `about` when it names one of the subjects.
   focus: number;
+  about?: Subject["kind"];
   // After an offer was taken, so that what it changed is read again.
   onChanged?: () => void;
 }) {
@@ -238,6 +240,8 @@ export function ConversationPart(props: {
   // What the last offer taken did, said once.
   const [note, setNote] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  // Whether the box is to take the focus once the chosen thread is read.
+  const pending = useRef(false);
   const showing = useRef<Subject | undefined>(subject);
   showing.current = subject;
   const key = subject === undefined ? "" : JSON.stringify(subject);
@@ -265,8 +269,22 @@ export function ConversationPart(props: {
   }, [key]);
 
   useEffect(() => {
-    if (props.focus > 0) box.current?.focus();
+    if (props.focus === 0) return;
+    const wanted = props.subjects.findIndex((one) => one.kind === props.about);
+    if (wanted >= 0 && wanted !== chosen) {
+      // The box is drawn again for the other thread, and takes the focus then.
+      setChosen(wanted);
+      pending.current = true;
+      return;
+    }
+    box.current?.focus();
   }, [props.focus]);
+  useEffect(() => {
+    if (pending.current && loaded.kind === "read") {
+      pending.current = false;
+      box.current?.focus();
+    }
+  }, [loaded]);
 
   if (subject === undefined) return null;
   const read = loaded.kind === "read" ? loaded.read : null;

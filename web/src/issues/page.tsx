@@ -277,6 +277,7 @@ function Keys(props: { on: boolean; resolved: boolean; onToggle: () => void }) {
         [["Enter"], "open"],
         [["X"], "select"],
         [["E"], "reopen"],
+        [["C"], "ask the model"],
         [["Z"], "undo"],
         [["/"], "search"],
       ]
@@ -288,6 +289,7 @@ function Keys(props: { on: boolean; resolved: boolean; onToggle: () => void }) {
         [["M"], "mute"],
         [["A"], "take the suggestion"],
         [["I"], "ignore"],
+        [["C"], "ask the model"],
         [["Z"], "undo"],
         [["/"], "search"],
       ];
@@ -974,6 +976,17 @@ export function IssuesPage(props: {
       if (focused === null) return;
       event.preventDefault();
       pick([focused], !picked.has(focused));
+      return;
+    }
+    if (name === "c") {
+      // The open pane's conversation, wherever it is in the pane; focusing
+      // it brings it into view.
+      const box = document.querySelector<HTMLTextAreaElement>(
+        '.pane .chat-part textarea[aria-label="Your question"]',
+      );
+      if (box === null) return;
+      event.preventDefault();
+      box.focus();
       return;
     }
     if (!["e", "m", "a", "i"].includes(name) || busyNow.current) return;

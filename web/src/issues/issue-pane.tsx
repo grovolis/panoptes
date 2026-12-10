@@ -381,6 +381,7 @@ function Together(props: {
   busy: boolean;
   hrefOf: (id: number) => string;
   onAct: (issues: IssueRow[], action: ListAction) => void;
+  onAsk: () => void;
 }) {
   const { story, now } = props;
   const members = shownMembers(story).flatMap((member) =>
@@ -445,6 +446,9 @@ function Together(props: {
             }}
           >
             {`Mute all ${count(members.length)} for a day`}
+          </Act>
+          <Act small onClick={props.onAsk}>
+            {`Ask about these ${count(members.length)}`}
           </Act>
         </div>
       )}
@@ -917,6 +921,8 @@ function History(props: { events: Happening[] }) {
               </time>
               <div>
                 {happened(event)}
+                {event.detail.after === "conversation" &&
+                  ", after a conversation"}
                 {whyWords(event) !== null && <p>{whyWords(event)}</p>}
                 {typeof event.detail.reason === "string" && (
                   <p>
@@ -1279,6 +1285,7 @@ export function IssuePane(props: {
   const [askIgnore, setAskIgnore] = useState(0);
   // Counts up each time the owner asks to talk, which focuses the box.
   const [talk, setTalk] = useState(0);
+  const [talkAbout, setTalkAbout] = useState<Subject["kind"]>("issue");
   const live = useRef(true);
   // The issue the pane is on now. A request for another, started before the
   // owner moved on, must not write over it.
@@ -1509,6 +1516,10 @@ export function IssuePane(props: {
           busy={busy}
           hrefOf={props.hrefOf}
           onAct={props.onAct}
+          onAsk={() => {
+            setTalkAbout("story");
+            setTalk((n) => n + 1);
+          }}
         />
       )}
       {issue.maintenance != null && (
@@ -1527,6 +1538,7 @@ export function IssuePane(props: {
         error={refusal}
         onAssess={assess}
         onAsk={() => {
+          setTalkAbout("issue");
           setTalk((n) => n + 1);
         }}
         onSuggested={takeSuggestion}
@@ -1539,6 +1551,7 @@ export function IssuePane(props: {
         subjects={subjectsOf(issue, story, group)}
         now={props.now}
         focus={talk}
+        about={talkAbout}
         onChanged={() => {
           // Through the page, so that the table is read again with the pane.
           props.run(() => Promise.resolve(null));

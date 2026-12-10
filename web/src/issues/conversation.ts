@@ -252,14 +252,19 @@ export async function takeOffer(
     for (const id of offer.issue_ids) {
       const issue = `/api/issues/${String(id)}`;
       const minutes = MUTES[offer.action];
+      // Named on each, so that the issue's history says it came of a conversation.
+      const from = { conversation_turn: turn };
       if (minutes !== undefined) {
-        await api("POST", `${issue}/mute`, { for_minutes: minutes });
+        await api("POST", `${issue}/mute`, { for_minutes: minutes, ...from });
       } else if (offer.action === "resolve") {
-        await api("POST", `${issue}/resolve`);
+        await api("POST", `${issue}/resolve`, from);
       } else if (offer.action === "ignore_pattern") {
-        await api("POST", `${issue}/ignore`);
+        await api("POST", `${issue}/ignore`, from);
       } else if (offer.action.startsWith("pin_")) {
-        await api("POST", `${issue}/pin`, { pin: offer.action.slice(4) });
+        await api("POST", `${issue}/pin`, {
+          pin: offer.action.slice(4),
+          ...from,
+        });
       }
     }
   }

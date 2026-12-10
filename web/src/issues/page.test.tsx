@@ -1816,6 +1816,26 @@ test("a row of one issue opens that issue's own pane", async () => {
   );
 });
 
+test("C takes the focus to the pane's conversation", async () => {
+  open("/issues?tab=ongoing", {
+    "GET /api/issues/2": detail(BILLING),
+    "GET /api/issues/2/conversation": {
+      body: {
+        thread: null,
+        earlier: [],
+        limits: { questions: 12, question_chars: 2000, calls_per_hour: 30 },
+      },
+    },
+  });
+  fireEvent.click(await listed("Upstream timeouts to the billing API"));
+  const box = await screen.findByRole("textbox", { name: "Your question" });
+  fireEvent.keyDown(document.body, { key: "c" });
+  expect(box).toHaveFocus();
+  // In the box the page's keys are words.
+  fireEvent.keyDown(box, { key: "e" });
+  expect(box).toHaveFocus();
+});
+
 test("the group's buttons and keys act on what is left of the group, and its issues' own buttons on each alone", async () => {
   const fetched = open("/issues/3?tab=ongoing&as=group", {
     "GET /api/issues/3/group": jobsGroup(),

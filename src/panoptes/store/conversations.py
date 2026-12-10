@@ -431,3 +431,33 @@ async def newest_sample_ms(conn: AsyncConnection, issue_id: int) -> int | None:
     c = issue_samples.c
     found = await conn.scalar(select(func.max(c.at_ms)).where(c.issue_id == issue_id))
     return None if found is None else int(found)
+
+
+async def offered(conn: AsyncConnection, turn_id: int, issue_id: int, actions: set[str]) -> bool:
+    """Whether the turn offered one of `actions` for the issue, so that the owner's taking it
+    can be told as done after a conversation."""
+    offer = await conn.scalar(
+        select(conversation_turns.c.offer).where(conversation_turns.c.id == turn_id)
+    )
+    if not isinstance(offer, dict) or offer.get("kind") != "action":
+        return False
+    ids = offer.get("issue_ids")
+    return offer.get("action") in actions and isinstance(ids, list) and issue_id in ids
+
+
+async def mark_after(conn: AsyncConnection, issue_id: int, event_type: str) -> None:
+    """Say on the issue's newest event of `event_type`, just written, that the owner took it
+    from a conversation's offer."""
+    e = issue_events.c
+    newest = await conn.scalar(
+        select(e.id)
+        .where(e.issue_id == issue_id, e.type == event_type)
+        .order_by(e.id.desc())
+        .limit(1)
+    )
+    if newest is not None:
+        await conn.execute(
+            update(issue_events)
+            .where(e.id == newest)
+            .values(detail=func.json_set(e.detail, "$.after", "conversation"))
+        )
