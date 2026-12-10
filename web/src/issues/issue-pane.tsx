@@ -12,6 +12,8 @@ import { statusWord } from "../states";
 import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
+import type { Subject } from "./conversation";
+import { ConversationPart } from "./conversation-part";
 import { doneWords, type Group, readTopicGroup } from "./group";
 import { hoursByDay, hoursSince } from "./hours";
 import {
@@ -457,6 +459,7 @@ function AssessLine(props: {
   assessing: boolean;
   error: string | null;
   onAssess: () => void;
+  onAsk: () => void;
 }) {
   const { model } = props.issue;
   const able = canAssess(model);
@@ -467,9 +470,14 @@ function AssessLine(props: {
       : "Assess now";
   return (
     <div class="iss-assess-now">
-      <Act small busy={!able || props.busy} onClick={props.onAssess}>
-        {label}
-      </Act>
+      <div class="iss-acts">
+        <Act small busy={!able || props.busy} onClick={props.onAssess}>
+          {label}
+        </Act>
+        <Act small onClick={props.onAsk}>
+          Ask about this
+        </Act>
+      </div>
       {!able && model?.state === "dry_run" && (
         <p class="iss-w">
           Dry run is on, so Assess now sends nothing to the model. See{" "}
@@ -491,6 +499,7 @@ function AssessmentPart(props: {
   assessing: boolean;
   error: string | null;
   onAssess: () => void;
+  onAsk: () => void;
   onSuggested: () => void;
 }) {
   const { issue } = props;
@@ -503,6 +512,7 @@ function AssessmentPart(props: {
       assessing={props.assessing}
       error={props.error}
       onAssess={props.onAssess}
+      onAsk={props.onAsk}
     />
   );
   if (verdict === null) {
@@ -1205,6 +1215,30 @@ function patternsNear(issue: IssueDetail): PatternRow[] {
 
 // One issue beside the list it was chosen in: everything known of it, and
 // everything that can be done to it.
+// What the owner can ask about from an issue: itself, its story while two or
+// more of it are shown, and its host's issues of its topic while it has
+// company there.
+function subjectsOf(
+  issue: IssueDetail,
+  story: Story | null,
+  group: Group | null,
+): Subject[] {
+  const subjects: Subject[] = [{ kind: "issue", id: issue.id }];
+  const shown = story === null ? 0 : shownMembers(story).length;
+  if (story !== null && shown > 1) {
+    subjects.push({ kind: "story", id: story.id, members: shown });
+  }
+  if (group !== null && group.members.length > 1) {
+    subjects.push({
+      kind: "topic",
+      source: group.source.id,
+      topic: group.topic,
+      members: group.members.length,
+    });
+  }
+  return subjects;
+}
+
 export function IssuePane(props: {
   id: string;
   // The hub's clock.
@@ -1243,6 +1277,8 @@ export function IssuePane(props: {
   const [assessing, setAssessing] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [askIgnore, setAskIgnore] = useState(0);
+  // Counts up each time the owner asks to talk, which focuses the box.
+  const [talk, setTalk] = useState(0);
   const live = useRef(true);
   // The issue the pane is on now. A request for another, started before the
   // owner moved on, must not write over it.
@@ -1490,11 +1526,20 @@ export function IssuePane(props: {
         assessing={assessing}
         error={refusal}
         onAssess={assess}
+        onAsk={() => {
+          setTalk((n) => n + 1);
+        }}
         onSuggested={takeSuggestion}
       />
       {issue.before != null && (
         <SeenBefore before={issue.before} assessment={issue.assessment} />
       )}
+      <ConversationPart
+        key={issue.id}
+        subjects={subjectsOf(issue, story, group)}
+        now={props.now}
+        focus={talk}
+      />
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
       {group === null && (
         <Patterns
