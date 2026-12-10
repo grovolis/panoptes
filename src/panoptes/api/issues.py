@@ -22,6 +22,7 @@ from panoptes.store import actions, conversations
 from panoptes.store.buckets import BUCKETS
 from panoptes.store.groups import as_json as group_json
 from panoptes.store.groups import topic_group
+from panoptes.store.linked import LinkedChange
 from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.precedents import Times, read_times, summed
@@ -353,6 +354,20 @@ async def looked(request: Request) -> JSONResponse:
     return JSONResponse({"since_ms": since_ms})
 
 
+def _linked_body(change: LinkedChange) -> dict[str, Any]:
+    return {
+        "at_ms": change.at_ms,
+        "before_ms": change.before_ms,
+        "kind": change.kind,
+        "relation": change.relation,
+        "host": {"id": change.host_id, "name": change.host},
+        "stream": None
+        if change.stream_id is None
+        else {"id": change.stream_id, "name": change.stream},
+        "detail": change.detail,
+    }
+
+
 async def _detail(request: Request, wanted: int) -> JSONResponse:
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
@@ -388,6 +403,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
             }
             for w in found.windows
         ],
+        linked_changes=[_linked_body(c) for c in found.linked],
     )
     return JSONResponse(body)
 

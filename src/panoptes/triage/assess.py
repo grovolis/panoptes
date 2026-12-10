@@ -30,6 +30,7 @@ from panoptes.model.spend import Gate, spend_state, triage_gate
 from panoptes.model.status import GATE_SENTENCES
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
+from panoptes.store import linked as linked_store
 from panoptes.store import precedents
 from panoptes.store import triage as store
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
@@ -341,6 +342,7 @@ async def _ask(
             await facts_store.all_facts(conn), issue.source_id, issue.stream_id
         )
         before = (await precedents.told(conn, [issue.id], now_ms)).get(issue.id)
+        nearby = (await linked_store.nearby_changes(conn, [issue.id])).get(issue.id, [])
     # Found by its source's first read: there before anyone was watching, so it never alerts, as
     # a pass treats it.
     baseline = _of_baseline(issue)
@@ -361,6 +363,7 @@ async def _ask(
             samples=kept,
             changes=changes,
             before=before,
+            nearby=() if lean else nearby,
         )
 
     if gate.model is None or gate.preset is None or gate.job is None:

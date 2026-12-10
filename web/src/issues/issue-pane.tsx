@@ -30,6 +30,7 @@ import {
   type Pin,
   Redacted,
   type KeptWindow,
+  type LinkedChange,
   type Sample,
   severityWord,
 } from "./issue";
@@ -1214,6 +1215,60 @@ function Related(props: {
   );
 }
 
+// Where a linked change happened, as seen from the issue.
+function linkedWhere(change: LinkedChange): string {
+  if (change.relation === "stream") return "this service";
+  const where =
+    change.relation === "host"
+      ? "this host"
+      : `${change.host.name}, which its lines name`;
+  if (change.stream === null) return where;
+  return change.relation === "host"
+    ? `${change.stream.name} on this host`
+    : `${change.stream.name} on ${where}`;
+}
+
+function linkedWords(change: LinkedChange): string {
+  if (change.kind === "host_back") {
+    const out = Number(change.detail.minutes_out);
+    return Number.isFinite(out)
+      ? `Back after ${forMinutes(out)} out of reach`
+      : "Back after being out of reach";
+  }
+  return changeWords({
+    at_ms: change.at_ms,
+    kind: change.kind,
+    detail: change.detail,
+  });
+}
+
+// What changed in the hours before the problem began, which is often its
+// cause: Panoptes says only that it came first, never that it caused it.
+function Linked(props: { issue: IssueDetail }) {
+  const changes = props.issue.linked_changes ?? [];
+  if (changes.length === 0) return null;
+  return (
+    <Section title="Changed before this began">
+      <ul class="iss-hist">
+        {changes.map((change, index) => (
+          <li key={`${String(change.at_ms)}-${String(index)}`}>
+            <span>
+              {`${forMinutes(Math.round(change.before_ms / 60_000))} before · `}
+              {linkedWhere(change)}
+            </span>
+            <div>
+              {linkedWords(change)}
+              {typeof change.detail.image === "string" && (
+                <p class="iss-mono">{change.detail.image}</p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 function Changes(props: { changes: Change[] }) {
   return (
     <Section title="Changes to this service">
@@ -1600,6 +1655,7 @@ export function IssuePane(props: {
         }}
       />
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
+      <Linked issue={issue} />
       {group === null && (
         <Patterns
           issue={issue}

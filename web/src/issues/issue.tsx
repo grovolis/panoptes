@@ -110,6 +110,18 @@ export type KeptWindow = {
   trigger: number;
   lines: { at_ms: number; text: string }[];
 };
+// A change near when the problem began: on its own service, another of its
+// host's, or a host its lines name.
+export type LinkedChange = {
+  at_ms: number;
+  // How long before the problem last began.
+  before_ms: number;
+  kind: string;
+  relation: "stream" | "host" | "named";
+  host: { id: number; name: string };
+  stream: { id: number; name: string } | null;
+  detail: Record<string, string>;
+};
 export type HourCount = { hour_ms: number; count: number };
 export type Happening = {
   at_ms: number;
@@ -141,6 +153,8 @@ export type IssueDetail = IssueRow & {
   before?: Before | null;
   // Newest first; none for an issue whose beginnings kept no lines.
   windows?: KeptWindow[];
+  // In the two hours before it last began, the most likely first.
+  linked_changes?: LinkedChange[];
 };
 
 export const LEVELS: Record<number, string> = {

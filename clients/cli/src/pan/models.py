@@ -321,6 +321,21 @@ class IssueSample(Part):
     untrusted: SampleText
 
 
+class ChangeText(Untrusted):
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    # What changed as recorded, such as an image or a version, as `name: value` pairs.
+    detail: str | None = Field(default=None, exclude_if=_unset)
+
+
+class IssueChange(Part):
+    at_ms: int
+    kind: Literal["image_changed", "updated", "created", "host_back"]
+    # On the issue's own stream, another of its host's, or a host its lines name.
+    relation: Literal["stream", "host", "named"]
+    untrusted: ChangeText
+
+
 class IssueWindow(Part):
     # When the problem began, and where in `lines` the line it began with is.
     onset_ms: int
@@ -355,6 +370,8 @@ class IssueDetail(Result):
     samples: list[IssueSample] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The lines kept around its newest beginning, for a grant with `logs` only.
     window: IssueWindow | None = Field(default=None, exclude_if=_unset)
+    # The changes in the hours before it last began, the most likely first.
+    changes: list[IssueChange] = Field(default_factory=list, exclude_if=lambda value: not value)
     untrusted: IssueDetailText
 
     def summary(self) -> str:

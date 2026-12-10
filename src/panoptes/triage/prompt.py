@@ -44,6 +44,11 @@ they are available.
 - "changes": recent changes to the same stream, such as an image that changed or a container that \
 was recreated, each with its time. Upgrades and restarts are the commonest cause of breakage, so \
 compare the time of a change with the time the problem began, and say so when they are close.
+- "nearby_changes": changes in the two hours before the problem began to other services on \
+the same host ("this host") or on a host its lines name ("a host it names"), the nearest first, \
+such as another container recreated or a host that came back after it could not be read \
+("host_back", with how many minutes it was out). Present only when there are some. One that \
+came just before the problem began may be its cause; say so when it fits the problem.
 - "before": what happened the earlier times this same problem appeared and was resolved, counted \
 by Panoptes from its own record. "episodes" is how many earlier times there were. Of those, \
 "alerted" is how many the owner was alerted to, "muted" and "ignored" how many the owner then \

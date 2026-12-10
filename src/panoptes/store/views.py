@@ -56,6 +56,7 @@ from panoptes.store.lanes import (
     mark_hours,
     outage_spans,
 )
+from panoptes.store.linked import LinkedChange, linked_changes
 from panoptes.store.maintenance import unsettled_windows
 from panoptes.store.model import unpriced_call
 from panoptes.store.needs import (
@@ -428,6 +429,8 @@ class IssueDetail:
     related: list[IssueRow]
     # The lines kept around its newest beginnings, newest first.
     windows: list[Window] = field(default_factory=list)
+    # The changes in the hours before it last began, by `pipeline/linked.py`'s rule.
+    linked: list[LinkedChange] = field(default_factory=list)
 
 
 def source_label(kind: str, name: str) -> str:
@@ -2940,6 +2943,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         image=row.image,
         related=related,
         windows=await windows_for(conn, issue_id),
+        linked=(await linked_changes(conn, [issue_id])).get(issue_id, []),
     )
 
 

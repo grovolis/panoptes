@@ -19,6 +19,7 @@ from panoptes.triage.request import (
     Before,
     BuiltRequest,
     Change,
+    Nearby,
     Sample,
     StreamRef,
     TriageGroup,
@@ -725,3 +726,45 @@ def test_fixed_no_longer_says_a_return_matters_when_it_comes_and_goes() -> None:
 def test_fixed_says_how_long_this_time_has_lasted_is_what_shows_it_running_long() -> None:
     assert '"this_time_minutes" how long it has been going on this time' in FIXED
     assert 'lasting well beyond "usual_minutes", which "this_time_minutes" shows' in FIXED
+
+
+NEARBY = (
+    Nearby(MS - 600_000, "created", "host", "docker-host", "db", {"image": "example/db:2"}),
+    Nearby(MS - 300_000, "host_back", "named", "nas-a", None, {"minutes_out": "12"}),
+)
+
+
+def test_a_group_tells_the_changes_near_it_after_its_own() -> None:
+    [sent] = data_of(group(nearby=NEARBY))["groups"]
+
+    assert list(sent)[-2:] == ["changes", "nearby_changes"]
+    assert sent["nearby_changes"] == [
+        {
+            "at": "2023-11-14T22:03:20.000Z",
+            "kind": "created",
+            "where": "this host",
+            "host": "docker-host",
+            "stream": "db",
+            "detail": {"image": "example/db:2"},
+        },
+        {
+            "at": "2023-11-14T22:08:20.000Z",
+            "kind": "host_back",
+            "where": "a host it names",
+            "host": "nas-a",
+            "detail": {"minutes_out": "12"},
+        },
+    ]
+
+
+def test_strict_hides_the_hosts_of_nearby_changes_whole() -> None:
+    sent = strict_build(group(nearby=NEARBY), hide_names={"nas-a"})
+
+    hosts = [change["host"] for change in sent["groups"][0]["nearby_changes"]]
+    assert all(h.startswith("host-") for h in hosts)
+    assert "nas-a" not in json.dumps(sent).lower()
+
+
+def test_fixed_tells_the_model_what_nearby_changes_are() -> None:
+    assert '"nearby_changes"' in FIXED
+    assert "a host it names" in FIXED
