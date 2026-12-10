@@ -198,7 +198,10 @@ async def test_it_answers_for_the_profiles_grant_and_reads_nothing_else(hub: Hub
     assert files_under(pan.config_dir) == before
 
 
-async def test_the_version_is_checked_before_anything_is_served(tmp_path: Path) -> None:
+async def test_the_version_is_checked_before_anything_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pan_hub, "pan_version", lambda: "0.1.0")
     async with standing_in(StandIn("0.2.0", {})) as transport:
         pan = pan_for(tmp_path, transport)
         opened: list[bool] = []
@@ -429,7 +432,7 @@ async def test_an_answer_that_comes_late_is_still_passed_on(
 ) -> None:
     # Scaled down: connecting and writing stay short, reading is longer than the call takes.
     monkeypatch.setattr(pan_hub, "TIMEOUT", httpx2.Timeout(0.2, read=2.0))
-    stand_in = _Late("0.1.0", {"answered": True})
+    stand_in = _Late(pan_hub.pan_version(), {"answered": True})
     async with (
         standing_in(stand_in) as transport,
         through_pan(pan_for(tmp_path, transport)) as local,

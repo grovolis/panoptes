@@ -15,6 +15,7 @@ import keyring.backend
 import pytest
 from keyring.errors import KeyringError
 
+from pan import hub as pan_hub
 from pan import main as pan_main
 from pan import profiles as pan_profiles
 from pan.profiles import Credentials, FileVault, KeyringVault, Profiles
@@ -26,7 +27,8 @@ TOKEN = "pno_" + "S" * 43
 INIT = {
     "protocolVersion": "2025-11-25",
     "capabilities": {"tools": {}},
-    "serverInfo": {"name": "panoptes", "version": "0.1.0"},
+    # The version pan itself carries, so that pan, also run as a program, takes the hub as its own.
+    "serverInfo": {"name": "panoptes", "version": pan_hub.pan_version()},
 }
 
 
