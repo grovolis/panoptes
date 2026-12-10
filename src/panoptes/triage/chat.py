@@ -19,7 +19,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -31,28 +31,18 @@ from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import conversations as store
-from panoptes.store import facts as facts_store
-from panoptes.store import precedents
 from panoptes.store import triage as triage_store
-from panoptes.store.conversations import IssueSubject, Subject
-from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
-from panoptes.triage.actions import Action
+from panoptes.store.conversations import IssueSubject, StorySubject, Subject, TopicSubject
 from panoptes.triage.assess import REFUSED, UNUSABLE, provider_refused
+from panoptes.triage.chat_data import TOO_LARGE, build_data, members_of
 from panoptes.triage.chat_prompt import FIXED, REPLY_LIMIT, SCHEMA
-from panoptes.triage.phase import _rate
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.request import (
     REQUEST_BYTES,
-    SAMPLE_BYTES,
-    Sample,
-    StreamRef,
-    TriageGroup,
-    build_request,
     hidden_with_names,
-    iso_utc,
     redact_for_model,
 )
-from panoptes.triage.response import CAUSE_LIMIT, NEXT_STEP_LIMIT, SUMMARY_LIMIT, too_deep
+from panoptes.triage.response import too_deep
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +61,13 @@ _MAX_ANSWER = 64 * 1024
 _TURN_BYTES = 1_000_000
 
 NO_SUCH_ISSUE = "No such issue."
+NO_SUCH_STORY = "No such story."
+NO_SUCH_TOPIC = "No issue of this host has this topic."
+NOTHING_TO_ASK: dict[type, str] = {
+    IssueSubject: NO_SUCH_ISSUE,
+    StorySubject: NO_SUCH_STORY,
+    TopicSubject: NO_SUCH_TOPIC,
+}
 EMPTY = "Write a question first."
 TOO_LONG = f"A question can be at most {QUESTION_CHARS:,} characters."
 ANSWERING = "A question about this is already being answered."
@@ -84,7 +81,6 @@ STRICT_SINCE = (
     "Strict privacy was turned on after this conversation began. Start again, so that nothing "
     "it hides is sent."
 )
-TOO_LARGE = "This issue's data is too large to send, even with one sample."
 TOO_MANY_PLACEHOLDERS = (
     "Strict privacy has numbered as many private values as it keeps, so nothing was sent."
 )
@@ -127,10 +123,10 @@ def question_problem(text: str) -> str | None:
     return None
 
 
-async def ask_about_issue(
+async def ask(
     engine: AsyncEngine,
     box: SecretBox,
-    issue_id: int,
+    subject: Subject,
     text: str,
     now_ms: int,
     *,
@@ -140,7 +136,6 @@ async def ask_about_issue(
     problem = question_problem(text)
     if problem is not None:
         return Asked(problem, "invalid")
-    subject = IssueSubject(issue_id)
     if not asking.claim(subject):
         return Asked(ANSWERING, "busy")
     try:
@@ -169,15 +164,15 @@ class _Data:
 async def _ask(
     engine: AsyncEngine,
     box: SecretBox,
-    subject: IssueSubject,
+    subject: Subject,
     question_typed: str,
     now_ms: int,
     redactor: Redactor,
 ) -> Asked:
     async with engine.connect() as conn:
-        hour_ms = now_ms - now_ms % 3_600_000
-        if await triage_store.issue_for_triage(conn, subject.issue_id, hour_ms) is None:
-            return Asked(NO_SUCH_ISSUE, "no_subject")
+        found = await members_of(conn, subject, now_ms)
+        if found is None:
+            return Asked(NOTHING_TO_ASK[type(subject)], "no_subject")
         gate = await triage_gate(conn, box, now_ms)
         thread = await store.open_thread(conn, subject)
         before = [] if thread is None else await store.turns(conn, thread.id)
@@ -198,10 +193,10 @@ async def _ask(
     question = redact_for_model(question_typed.strip(), redactor)
     try:
         if thread is None:
-            made = await _issue_data(engine, gate, subject.issue_id, now_ms, redactor, strict)
+            made = await build_data(engine, gate, subject, found, now_ms, redactor, strict=strict)
             if isinstance(made, str):
                 return Asked(made, "refused")
-            data = made
+            data = _Data(made.text, tuple(m.issue_id for m in found.members), made.hidden)
         else:
             data = _Data(thread.data, thread.member_ids, thread.hidden)
         texts = [turn.text for turn in before] + [question]
@@ -291,124 +286,6 @@ async def _turns(
         return build(), Placeholders.revealing({})
     sent, placeholders = await build_hidden(engine, build, now_ms=now_ms)
     return sent, Placeholders.revealing({**hidden, **placeholders.used})
-
-
-async def _issue_data(
-    engine: AsyncEngine,
-    gate: Gate,
-    issue_id: int,
-    now_ms: int,
-    redactor: Redactor,
-    strict: bool,
-) -> _Data | str:
-    hour_ms = now_ms - now_ms % 3_600_000
-    async with engine.connect() as conn:
-        issue = await triage_store.issue_for_triage(conn, issue_id, hour_ms)
-        if issue is None:
-            return NO_SUCH_ISSUE
-        samples = (await triage_store.recent_samples(conn, [issue.id], CHAT_SAMPLES)).get(
-            issue.id, []
-        )
-        changes = []
-        if issue.stream_id is not None:
-            found = await triage_store.recent_changes(conn, {issue.stream_id}, 10)
-            changes = found.get(issue.stream_id, [])
-        topics = await triage_store.open_topics(conn)
-        names = await triage_store.source_names(conn)
-        maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
-        carried = facts_store.chosen(
-            await facts_store.all_facts(conn), issue.source_id, issue.stream_id
-        )
-        before = (await precedents.told(conn, [issue.id], now_ms)).get(issue.id)
-        verdict = await store.held(conn, issue.id)
-        happened = await store.history(conn, issue.id)
-    stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
-    every_name = {issue.source_name, *names}
-
-    def build(
-        lean: bool,
-        hide: Callable[[str], str] = lambda value: value,
-        hide_name: Callable[[str], str] | None = None,
-    ) -> str:
-        kept = [Sample(s.at_ms, s.text) for s in samples[-1:]] if lean else list(samples)
-        group = TriageGroup(
-            issue_id=issue.id,
-            kind=issue.kind,
-            title=issue.title,
-            level=issue.level,
-            count=issue.count,
-            first_seen_ms=issue.first_seen_ms,
-            last_seen_ms=issue.last_seen_ms,
-            rate_vs_baseline=_rate(issue),
-            reason="asked",
-            samples=kept,
-            changes=changes,
-            before=before,
-        )
-        built = build_request(
-            stream,
-            [group],
-            about=gate.settings.about_setup,
-            model=str(gate.model),
-            timeout_s=float(gate.settings.timeout_seconds),
-            redactor=redactor,
-            hide=hide,
-            hide_name=hide_name,
-            topics=topics,
-            hide_names=names,
-            maintenance=maintenance,
-            facts=[fact.text for fact in carried],
-        )
-        document: dict[str, Any] = json.loads(built.request.data)
-
-        def words(value: str, limit: int) -> str:
-            return hidden_with_names(
-                value,
-                every_name,
-                lambda text: redact_for_model(text, redactor),
-                hide,
-                hide_name,
-                min(limit * 4, SAMPLE_BYTES),
-            )
-
-        if verdict is not None:
-            document["verdict"] = {
-                "severity": verdict.severity,
-                "action": verdict.action if verdict.action in set(Action) else None,
-                "summary": words(verdict.summary, SUMMARY_LIMIT),
-                "cause": words(verdict.cause, CAUSE_LIMIT),
-                "next_step": words(verdict.next_step, NEXT_STEP_LIMIT),
-            }
-        document["history"] = [_happened(event) for event in happened]
-        return json.dumps(document, ensure_ascii=False, allow_nan=False)
-
-    async def made(lean: bool) -> tuple[str, Mapping[str, tuple[str, str]]]:
-        if not strict:
-            return build(lean), {}
-        text, placeholders = await build_hidden(
-            engine,
-            lambda **kw: build(lean, **kw),
-            now_ms=now_ms,
-        )
-        return text, placeholders.used
-
-    text, hidden = await made(lean=False)
-    if len(text.encode()) > REQUEST_BYTES:
-        text, hidden = await made(lean=True)
-    if len(text.encode()) > REQUEST_BYTES:
-        return TOO_LARGE
-    return _Data(text, (issue.id,), hidden)
-
-
-def _happened(event: store.Happened) -> dict[str, Any]:
-    told: dict[str, Any] = {"what": event.type, "at": iso_utc(event.at_ms)}
-    if event.by is not None:
-        told["by"] = event.by
-    if event.severity is not None:
-        told["severity"] = event.severity
-    if event.gave_reason:
-        told["the_owner_gave_a_reason"] = True
-    return told
 
 
 @dataclass(frozen=True)

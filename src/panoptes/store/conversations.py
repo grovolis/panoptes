@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, insert, select, update
+from sqlalchemy import ColumnElement, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
@@ -333,3 +333,32 @@ async def held(conn: AsyncConnection, issue_id: int) -> Held | None:
         cause=words("cause"),
         next_step=words("next_step"),
     )
+
+
+async def topic_key(conn: AsyncConnection, topic: str) -> str:
+    """A topic as a thread is keyed by it: in lower case as SQLite folds it, which is how the
+    Issues table groups topics, and not as Python folds it."""
+    return str(await conn.scalar(select(func.lower(literal(topic.strip())))))
+
+
+async def follow_merge(conn: AsyncConnection, merged: str, into: str) -> None:
+    """Move every topic group's thread on `merged` to `into`, both keyed as `topic_key` keys
+    them, as the tidy-up merges the topics; a thread that meets an open one on the same host's
+    `into` is closed, kept and listed under it, as Start again would leave it."""
+    c = conversations.c
+    rows = (
+        await conn.execute(
+            select(c.id, c.source_id, c.closed_ms, c.updated_ms).where(c.topic_key == merged)
+        )
+    ).all()
+    for row in rows:
+        values: dict[str, Any] = {"topic_key": into}
+        if row.closed_ms is None:
+            other = await conn.scalar(
+                select(c.id).where(
+                    c.source_id == row.source_id, c.topic_key == into, c.closed_ms.is_(None)
+                )
+            )
+            if other is not None:
+                values["closed_ms"] = row.updated_ms
+        await conn.execute(update(conversations).where(c.id == row.id).values(**values))
