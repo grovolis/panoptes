@@ -24,6 +24,7 @@ from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
 from panoptes.store.buckets import source_wide
+from panoptes.store.conversations import follow_merge, topic_key
 from panoptes.store.maintenance import mark_alert_held
 from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample, TidyTopic
@@ -232,6 +233,9 @@ async def merge_topics(conn: AsyncConnection, merges: Mapping[str, str]) -> int:
             .values(topic=topic_text(target))
         )
         changed += result.rowcount
+        await follow_merge(
+            conn, await topic_key(conn, source), await topic_key(conn, topic_text(target))
+        )
     return changed
 
 

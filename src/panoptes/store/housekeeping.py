@@ -70,6 +70,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
     bursts,
+    conversations,
     deliveries,
     digests,
     facts,
@@ -412,6 +413,28 @@ async def housekeep(
 
     pruned_stories = await prune(
         delete(stories).where(_by_id(stories.c.id, over_before(resolved_before)))
+    )
+    # A thread goes with its issue's history, its story, or, for a topic group, once no issue of
+    # its host holds the topic but one resolved before the cutoff; its turns go with it.
+    t = conversations.c
+    topic_held = (
+        select(i.id)
+        .where(
+            i.source_id == t.source_id,
+            func.lower(i.topic) == t.topic_key,
+            or_(i.status != Status.RESOLVED, i.resolved_ms >= resolved_before),
+        )
+        .exists()
+    )
+    await prune(
+        delete(conversations).where(
+            _by_id(
+                t.id,
+                select(t.id).where(
+                    or_(t.issue_id.in_(resolved), t.source_id.is_not(None) & ~topic_held)
+                ),
+            )
+        )
     )
 
     a = mcp_audit.c

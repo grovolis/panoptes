@@ -19,16 +19,17 @@ from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import conversations as store
-from panoptes.store.conversations import IssueSubject
+from panoptes.store.conversations import IssueSubject, StorySubject, Subject, TopicSubject
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
-from panoptes.store.triage import Verdict, write_verdict
+from panoptes.store.triage import Verdict, merge_topics, write_verdict
 from panoptes.triage import chat
 from panoptes.triage.assess import REFUSED, UNUSABLE, provider_refused
-from panoptes.triage.chat import Asked, Asking, ask_about_issue
+from panoptes.triage.chat import Asked, Asking, ask
 from panoptes.triage.chat_prompt import FIXED, REPLY_LIMIT
 from panoptes.triage.severity import Severity
-from seed import MIN, Seed
+from seed import DAY, MIN, Seed
 
 KEY = "synthetic-provider-key-0123456789abcdef"
 
@@ -66,10 +67,13 @@ class Hub:
         return issue
 
     async def ask(self, issue_id: int, text: str = "Why does this keep coming back?") -> Asked:
-        return await ask_about_issue(
+        return await self.ask_about(IssueSubject(issue_id), text)
+
+    async def ask_about(self, subject: Subject, text: str = "What is going on?") -> Asked:
+        return await ask(
             self.engine,
             self.box,
-            issue_id,
+            subject,
             text,
             self.seed.now_ms,
             redactor=Redactor(),
@@ -133,9 +137,9 @@ async def test_a_first_question_starts_a_thread_from_the_issues_data(hub: Hub) -
     data = json.loads(hub.model.data_of(body))
     [group] = data["groups"]
     assert (group["title"], group["reason"]) == ("ERROR db down", "asked")
-    assert data["verdict"]["severity"] == "digest"
-    assert data["verdict"]["summary"] == "The database is down."
-    assert [event["what"] for event in data["history"]][-1] == "verdict"
+    assert group["verdict"]["severity"] == "digest"
+    assert group["verdict"]["summary"] == "The database is down."
+    assert [event["what"] for event in group["history"]][-1] == "verdict"
     assert hub.model.turns_of(body) == [("owner", "Why does this keep coming back?")]
     assert await hub.turns(issue) == [
         ("owner", "Why does this keep coming back?"),
@@ -388,3 +392,185 @@ async def test_the_routes_ask_read_and_start_again(
 async def test_the_routes_need_a_session(hub: Hub, client: AsyncClient) -> None:
     issue = await hub.issue()
     assert (await client.get(f"/api/issues/{issue}/conversation")).status_code == 401
+
+
+async def story_of(seed: Seed, *issue_ids: int) -> int:
+    story = await seed.insert(
+        schema.stories, began_ms=seed.now_ms - 10 * MIN, created_ms=seed.now_ms - 10 * MIN
+    )
+    async with seed.engine.connect() as conn:
+        c = schema.issues.c
+        onsets = (await conn.execute(sa.select(c.id, c.onset_ms).where(c.id.in_(issue_ids)))).all()
+    for issue, onset in onsets:
+        await seed.put(
+            schema.story_members,
+            story_id=story,
+            issue_id=issue,
+            onset_ms=onset,
+            joined_by="together",
+        )
+    return story
+
+
+async def placed(hub: Hub, issue_id: int) -> tuple[int, int]:
+    """The issue's source and stream."""
+    async with hub.engine.connect() as conn:
+        c = schema.issues.c
+        row = (
+            await conn.execute(sa.select(c.source_id, c.stream_id).where(c.id == issue_id))
+        ).one()
+    return int(row.source_id), int(row.stream_id)
+
+
+async def set_topic(hub: Hub, topic: str, *issue_ids: int) -> None:
+    async with hub.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id.in_(issue_ids)).values(topic=topic)
+        )
+
+
+async def test_a_story_thread_reads_every_member_on_its_own_host(hub: Hub) -> None:
+    await hub.configure()
+    first = await hub.issue("ERROR db down", host="nas")
+    second = await hub.issue("ERROR upstream refused", host="web")
+    story = await story_of(hub.seed, first, second)
+    hub.model.script(reply())
+
+    assert await hub.ask_about(StorySubject(story)) == Asked()
+
+    data = json.loads(hub.model.data_of(hub.sent()))
+    assert [g["id"] for g in data["groups"]] == ["g1", "g2"]
+    assert {g["where"]["source"] for g in data["groups"]} == {"nas", "web"}
+    assert all("role" not in g for g in data["groups"])
+    assert data["story"]["issues"] == 2
+    async with hub.engine.connect() as conn:
+        thread = await store.open_thread(conn, StorySubject(story))
+    assert thread is not None and set(thread.member_ids) == {first, second}
+
+
+async def test_an_issue_thread_shows_its_storys_other_members_as_context(hub: Hub) -> None:
+    await hub.configure()
+    first = await hub.issue("ERROR db down", host="nas")
+    second = await hub.issue("ERROR upstream refused", host="web")
+    await story_of(hub.seed, first, second)
+    hub.model.script(reply())
+
+    await hub.ask(first)
+
+    groups = json.loads(hub.model.data_of(hub.sent()))["groups"]
+    assert [(g["title"], g.get("role")) for g in groups] == [
+        ("ERROR db down", None),
+        ("ERROR upstream refused", "context"),
+    ]
+    # Only what is asked about carries its assessment and history.
+    assert "history" in groups[0] and "history" not in groups[1]
+
+
+async def test_a_topic_thread_reads_the_hosts_issues_with_the_topic_in_any_case(
+    hub: Hub,
+) -> None:
+    await hub.configure()
+    first = await hub.issue("ERROR db down", host="nas")
+    source, stream = await placed(hub, first)
+    second = await hub.seed.issue(source, stream, "ERROR db locked", status="open")
+    elsewhere = await hub.issue("ERROR db down", host="web")
+    await set_topic(hub, "Database down", first)
+    await set_topic(hub, "database DOWN", second, elsewhere)
+    hub.model.script(reply())
+
+    assert await hub.ask_about(TopicSubject(source, "database down")) == Asked()
+
+    data = json.loads(hub.model.data_of(hub.sent()))
+    assert {g["title"] for g in data["groups"]} == {"ERROR db down", "ERROR db locked"}
+    assert data["topic"] == {"name": "database down", "issues": 2, "sent": 2}
+    assert (await hub.ask_about(TopicSubject(source, "nothing"))).code == "no_subject"
+
+
+async def test_a_topic_thread_follows_a_merge_and_meets_an_open_one(hub: Hub) -> None:
+    await hub.configure()
+    first = await hub.issue("ERROR db down", host="nas")
+    source, stream = await placed(hub, first)
+    second = await hub.seed.issue(source, stream, "ERROR db locked", status="open")
+    await set_topic(hub, "Database down", first)
+    await set_topic(hub, "Database stopped", second)
+    hub.model.script(reply(), reply())
+    await hub.ask_about(TopicSubject(source, "database down"))
+    await hub.ask_about(TopicSubject(source, "database stopped"))
+
+    async with hub.engine.begin() as conn:
+        await merge_topics(conn, {"Database stopped": "Database down"})
+    async with hub.engine.connect() as conn:
+        kept = await store.open_thread(conn, TopicSubject(source, "database down"))
+        closed = await store.closed_threads(conn, TopicSubject(source, "database down"))
+        gone = await store.open_thread(conn, TopicSubject(source, "database stopped"))
+    assert kept is not None and kept.member_ids == (first,)
+    assert [t.member_ids for t in closed] == [(second,)]
+    assert gone is None
+
+
+async def test_housekeeping_prunes_threads_with_their_issues_history(hub: Hub) -> None:
+    await hub.configure()
+    issue = await hub.issue()
+    source, _ = await placed(hub, issue)
+    await set_topic(hub, "Database down", issue)
+    hub.model.script(reply(), reply())
+    await hub.ask(issue)
+    await hub.ask_about(TopicSubject(source, "database down"))
+    assert len(await hub_rows(hub, schema.conversations)) == 2
+
+    # Resolved long ago: its history goes, and so do both threads.
+    async with hub.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).values(
+                status="resolved", resolved_ms=hub.seed.now_ms - 400 * DAY
+            )
+        )
+    await housekeep(hub.engine, hub.seed.now_ms)
+    assert await hub_rows(hub, schema.conversations) == []
+    assert await hub_rows(hub, schema.conversation_turns) == []
+
+
+async def test_strict_hides_every_hosts_name_in_a_story_thread(hub: Hub) -> None:
+    await hub.configure(privacy="strict")
+    first = await hub.issue("ERROR db down", host="nas")
+    second = await hub.issue("ERROR upstream refused", host="web")
+    story = await story_of(hub.seed, first, second)
+    hub.model.script(reply())
+    await hub.ask_about(StorySubject(story), "Do nas and web share a cause?")
+    sent = json.dumps(hub.sent())
+    assert '"nas"' not in sent and '"web"' not in sent
+    assert "nas.example.org" not in sent and "web.example.org" not in sent
+    assert "Do nas and web" not in sent
+
+
+async def test_the_story_and_topic_routes(hub: Hub, account: Owner, client: AsyncClient) -> None:
+    await hub.configure()
+    first = await hub.issue("ERROR db down", host="nas")
+    second = await hub.issue("ERROR upstream refused", host="web")
+    story = await story_of(hub.seed, first, second)
+    await set_topic(hub, "Database down", first)
+    source, _ = await placed(hub, first)
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    hub.model.script(reply(), reply())
+
+    story_path = f"/api/stories/{story}/conversation"
+    asked = await client.post(story_path, json={"text": "Why?"}, headers=headers)
+    assert asked.status_code == 200, asked.text
+    assert set(asked.json()["thread"]["member_ids"]) == {first, second}
+    assert (await client.post(f"{story_path}/restart", headers=headers)).status_code == 200
+
+    query = {"source": str(source), "topic": "DATABASE down"}
+    topic = await client.post(
+        "/api/topics/conversation", params=query, json={"text": "Why?"}, headers=headers
+    )
+    assert topic.status_code == 200, topic.text
+    read = await client.get("/api/topics/conversation", params=query)
+    assert read.json()["thread"]["member_ids"] == [first]
+
+    for path, params in (
+        ("/api/stories/9999/conversation", None),
+        ("/api/topics/conversation", {"source": str(source), "topic": "nothing"}),
+        ("/api/topics/conversation", {"source": "x", "topic": "Database down"}),
+    ):
+        assert (await client.get(path, params=params)).status_code == 404
