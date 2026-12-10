@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
 from panoptes.db.schema import issues as issues_table
@@ -17,7 +18,7 @@ from panoptes.errors import log_unexpected
 from panoptes.learning.calibration import offer_now
 from panoptes.model.status import model_status
 from panoptes.pipeline.types import Level
-from panoptes.store import actions
+from panoptes.store import actions, conversations
 from panoptes.store.buckets import BUCKETS
 from panoptes.store.groups import as_json as group_json
 from panoptes.store.groups import topic_group
@@ -594,6 +595,11 @@ class Reason(_Body):
     reason: StrictStr | None = None
     # Why, at one tap, beside or in place of the words.
     why: Literal["expected", "noise", "will_fix", "not_mine"] | None = None
+    # The conversation's turn whose offer the owner is taking, which the event then tells.
+    conversation_turn: StrictInt | None = None
+
+
+_MUTE_OFFERS = ("mute_hour", "mute_day", "mute_week")
 
 
 class Mute(Reason):
@@ -615,6 +621,20 @@ def _reason(body: Reason | None) -> str | None:
 
 class Pin(_Body):
     pin: Literal["alert", "digest", "ignore"] | None
+    conversation_turn: StrictInt | None = None
+
+
+async def _after(
+    conn: AsyncConnection,
+    turn: int | None,
+    issue_id: int,
+    offers: set[str],
+    event_type: str,
+) -> None:
+    """Tell the event just written as taken from a conversation, when the turn offered it for
+    this issue; a turn that did not is passed over, and the action stands as the owner's own."""
+    if turn is not None and await conversations.offered(conn, turn, issue_id, offers):
+        await conversations.mark_after(conn, issue_id, event_type)
 
 
 async def _row_body(request: Request, issue_id: int) -> dict[str, Any]:
@@ -681,6 +701,7 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
         _found(
             await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason, why=body.why)
         )
+        await _after(conn, body.conversation_turn, wanted, set(_MUTE_OFFERS), "muted")
     # A mute that says the owner is dealing with it is no sign of noise.
     offer = {} if body.why in actions.ACTING_ON_IT else await _offer(request, wanted)
     return JSONResponse(await _row_body(request, wanted) | offer)
@@ -699,6 +720,8 @@ async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
         _found(await actions.set_pin(conn, wanted, body.pin, request.app.state.clock()))
+        if body.pin is not None:
+            await _after(conn, body.conversation_turn, wanted, {f"pin_{body.pin}"}, "pinned")
     offer = await _offer(request, wanted) if body.pin in ("digest", "ignore") else {}
     return JSONResponse(await _row_body(request, wanted) | offer)
 
@@ -718,6 +741,8 @@ async def resolve(request: Request, issue_id: str, body: Reason | None = None) -
                 why=None if body is None else body.why,
             )
         )
+        if body is not None:
+            await _after(conn, body.conversation_turn, wanted, {"resolve"}, "resolved")
     # Whether this request resolved it, so that a list acting on many does not count one a pass
     # or another tab resolved first.
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
@@ -762,6 +787,8 @@ async def ignore(request: Request, issue_id: str, body: Reason | None = None) ->
             reason=reason,
             why=None if body is None else body.why,
         )
+        if body is not None and outcome is actions.Ignored.DONE:
+            await _after(conn, body.conversation_turn, wanted, {"ignore_pattern"}, "ignored")
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)

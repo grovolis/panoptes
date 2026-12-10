@@ -773,3 +773,39 @@ async def test_the_logs_around_it_go_with_the_next_question_once(
     thread = await hub.thread(issue)
     # The lines are not a question.
     assert thread is not None and thread.turns_used == 2
+
+
+async def test_an_action_taken_from_an_offer_is_told_so_in_the_issues_history(
+    hub: Hub, account: Owner, client: AsyncClient
+) -> None:
+    await hub.configure()
+    issue = await hub.issue()
+    other = await hub.issue("ERROR other", host="web")
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    hub.model.script(offering(an_offer(kind="action", group="g1", action="mute_hour")))
+    asked = await client.post(
+        f"/api/issues/{issue}/conversation", json={"text": "Mute?"}, headers=headers
+    )
+    turn = asked.json()["thread"]["turns"][-1]["id"]
+
+    for target in (issue, other):
+        muted = await client.post(
+            f"/api/issues/{target}/mute",
+            json={"for_minutes": 60, "conversation_turn": turn},
+            headers=headers,
+        )
+        assert muted.status_code == 200
+
+    async with hub.engine.connect() as conn:
+        e = schema.issue_events.c
+        rows = (
+            await conn.execute(
+                sa.select(e.issue_id, e.detail).where(e.type == "muted").order_by(e.id)
+            )
+        ).all()
+    # Only the issue the turn offered it for is told as taken from it.
+    assert [(row.issue_id, row.detail.get("after")) for row in rows] == [
+        (issue, "conversation"),
+        (other, None),
+    ]

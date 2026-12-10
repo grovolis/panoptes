@@ -282,6 +282,7 @@ test("an action offered for all is taken on each through its own route", async (
   await screen.findByText("Done.");
   expect(fetched.to("POST /api/issues/7/mute")[0]?.body).toEqual({
     for_minutes: 1440,
+    conversation_turn: 2,
   });
   expect(fetched.to("POST /api/issues/8/mute")).toHaveLength(1);
 });
@@ -348,4 +349,54 @@ test("the logs around it are sent once, and shown as Panoptes's own line", async
       name: "Send it the 10 minutes of logs around this",
     }),
   ).toBeNull();
+});
+
+test("asking about the story switches to its thread and focuses the box", async () => {
+  stubApi({
+    [`GET ${PATH}`]: { body: read(thread()) },
+    "GET /api/stories/3/conversation": { body: read(null) },
+  });
+  const drawn = render(
+    <ConversationPart subjects={[ISSUE, STORY]} now={NOW} focus={0} />,
+  );
+  await screen.findByText("Probably the backup.");
+  drawn.rerender(
+    <ConversationPart
+      subjects={[ISSUE, STORY]}
+      now={NOW}
+      focus={1}
+      about="story"
+    />,
+  );
+  await screen.findByText(/these issues together/);
+  expect(
+    screen.getByRole("button", { name: "The 3 that began together" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => {
+    expect(
+      screen.getByRole("textbox", { name: "Your question" }),
+    ).toHaveFocus();
+  });
+});
+
+test("an action taken from an offer names its turn to each route", async () => {
+  const offer = {
+    kind: "action" as const,
+    action: "resolve",
+    issue_ids: [7],
+    why: "It stopped.",
+    state: "open" as const,
+    stale: null,
+  };
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(offered(offer)) },
+    "POST /api/issues/7/resolve": { body: {} },
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
+  await screen.findByText("Done.");
+  expect(fetched.to("POST /api/issues/7/resolve")[0]?.body).toEqual({
+    conversation_turn: 2,
+  });
 });
