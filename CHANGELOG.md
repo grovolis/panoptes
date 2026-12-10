@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+Assistants and programs can now ask Panoptes what is wrong, through an MCP server and `pan`, its command-line client. The web app is redesigned in six pages, and Panoptes learns from what you do with its alerts, making the safest changes by itself and the quieter ones on trial.
+
+To upgrade from 0.1, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.1` to `:0.2` and run `docker compose up -d`; `docker compose pull` alone stays within 0.1. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)). An agent of 0.1.0 still speaks this hub's protocol, but update its image to `0.2.0` with the hub.
+
 ### Added
 
 - A weekly spot check. An alert you quieten is counted where it is sent, but a problem Panoptes never told you of is counted nowhere unless someone looks. Once a week it now shows three things the model judged noise in the last seven days, from different containers where there are enough, on the Learning tab under Kept from you and in the first digest of the week that is sent anyway; it never causes a digest by itself. For each you say That was right, or Should have reached me, which also pins that issue to the digest as your own pin, and the tab says how many of the silences you have checked in the last 90 days should have reached you. Which three are drawn is fixed for the week and cannot be chosen by anything in a log, and nothing of it is sent to a model.
@@ -135,5 +141,6 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/grovolis/panoptes/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/grovolis/panoptes/releases/tag/v0.1.0
