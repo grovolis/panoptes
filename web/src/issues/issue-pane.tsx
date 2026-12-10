@@ -29,6 +29,7 @@ import {
   linesOf,
   type Pin,
   Redacted,
+  type KeptWindow,
   type Sample,
   severityWord,
 } from "./issue";
@@ -842,6 +843,47 @@ function Lines(props: { issue: IssueDetail }) {
   );
 }
 
+// What Panoptes kept of the stream as each beginning happened, which still
+// reads once the service's own logs are gone. The newest opens by itself.
+function Kept(props: { windows: KeptWindow[] }) {
+  if (props.windows.length === 0) return null;
+  return (
+    <Section title="Lines kept as it began">
+      <p class="iss-w">
+        Redacted on the hub and kept with the issue, so they can be read after
+        the service&rsquo;s own logs are gone.
+      </p>
+      {props.windows.map((window, index) => (
+        <details
+          key={`${String(window.onset_ms)}-${String(index)}`}
+          class="iss-kept"
+          open={index === 0}
+        >
+          <summary>
+            {`Began ${clock(window.onset_ms)} · ${plural(window.lines.length, "line")}`}
+          </summary>
+          <div class="iss-lines">
+            <pre>
+              {window.lines.map((line, at) => (
+                <span
+                  key={at}
+                  {...(at === window.trigger ? { "data-began": "" } : {})}
+                >
+                  <time dateTime={new Date(line.at_ms).toISOString()}>
+                    {clock(line.at_ms)}
+                  </time>{" "}
+                  <Redacted text={line.text} />
+                  {"\n"}
+                </span>
+              ))}
+            </pre>
+          </div>
+        </details>
+      ))}
+    </Section>
+  );
+}
+
 // A length of time, from its minutes.
 function forMinutes(minutes: number): string {
   return lasting(0, minutes * 60_000);
@@ -1567,6 +1609,7 @@ export function IssuePane(props: {
         />
       )}
       <Lines issue={issue} />
+      <Kept windows={issue.windows ?? []} />
       <History events={issue.events} />
       <Details
         issue={issue}

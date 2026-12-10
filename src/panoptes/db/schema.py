@@ -296,6 +296,29 @@ issue_samples = Table(
     sqlite_autoincrement=True,
 )
 
+# The redacted lines of a stream kept around the first line of a log issue that began, one row
+# for each of its newest beginnings (`pipeline/windows.py`). `lines` is a list of `[at_ms, text]`,
+# `before` and `after` how many come before and after the line it began with; `last_ms` is the
+# time of the last, and `open_until_ms`, null once it may take no more, how long later batches may
+# add lines after.
+issue_windows = Table(
+    "issue_windows",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("onset_ms", BigInteger, nullable=False),
+    Column("lines", JSON, nullable=False),
+    Column("before", Integer, nullable=False),
+    Column("after", Integer, nullable=False),
+    Column("last_ms", BigInteger, nullable=False),
+    Column("open_until_ms", BigInteger),
+    Column("created_ms", BigInteger, nullable=False),
+    Index("ix_issue_windows_issue_id", "issue_id"),
+    Index("ix_issue_windows_stream_id_open_until_ms", "stream_id", "open_until_ms"),
+    sqlite_autoincrement=True,
+)
+
 issue_events = Table(
     "issue_events",
     metadata,

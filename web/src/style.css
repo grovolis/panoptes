@@ -3891,6 +3891,27 @@ button.iss-chip[aria-disabled="true"] {
   margin-top: 8px;
 }
 
+.iss-kept + .iss-kept {
+  margin-top: 8px;
+}
+
+.iss-kept summary {
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.iss-kept time {
+  color: var(--ink-3);
+}
+
+/* The line the problem began with. */
+.iss-kept [data-began] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .iss-redacted {
   color: var(--ink-3);
 }

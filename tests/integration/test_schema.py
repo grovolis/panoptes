@@ -27,6 +27,7 @@ TABLES = [
     "issues",
     "issue_hours",
     "issue_samples",
+    "issue_windows",
     "issue_events",
     "runs",
     "ignore_rules",
@@ -621,6 +622,18 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     )
     await _insert(engine, schema.issue_hours, issue_id=issue, hour_ms=3_600_000, count=1)
     await _insert(engine, schema.issue_samples, issue_id=issue, at_ms=1, slot="first", text="x")
+    await _insert(
+        engine,
+        schema.issue_windows,
+        issue_id=issue,
+        stream_id=stream,
+        onset_ms=1,
+        lines=[[1, "x"]],
+        before=0,
+        after=0,
+        last_ms=1,
+        created_ms=1,
+    )
     await _insert(engine, schema.issue_events, issue_id=issue, at_ms=1, type="opened", detail={})
     await _insert(
         engine, schema.stream_hours, stream_id=stream, hour_ms=3_600_000, events=1, candidates=1
@@ -1014,7 +1027,12 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
     assert remaining == [source_level]
     assert {
         await _count(engine, t)
-        for t in (schema.issue_hours, schema.issue_samples, schema.issue_events)
+        for t in (
+            schema.issue_hours,
+            schema.issue_samples,
+            schema.issue_windows,
+            schema.issue_events,
+        )
     } == {0}
 
 
@@ -1033,6 +1051,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "stream_changes",
         "issues",
         "issue_samples",
+        "issue_windows",
         "issue_events",
         "runs",
         "ignore_rules",

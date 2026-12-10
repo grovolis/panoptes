@@ -1021,6 +1021,56 @@ test("a page that cannot copy says so, and one line is not plural", async () => 
   });
 });
 
+test("the lines kept as it began are shown for each beginning, the line it began with marked", async () => {
+  const began = new Date(2026, 10, 11, 14, 2).getTime();
+  const earlier = new Date(2026, 10, 9, 8, 30).getTime();
+  open(
+    detail({
+      windows: [
+        {
+          onset_ms: began,
+          trigger: 1,
+          lines: [
+            { at_ms: began - 1_000, text: "info: pool full, token [redacted]" },
+            { at_ms: began, text: "error: <b>db</b> down" },
+            { at_ms: began + 1_000, text: "info: exit" },
+          ],
+        },
+        {
+          onset_ms: earlier,
+          trigger: 0,
+          lines: [{ at_ms: earlier, text: "error: db down" }],
+        },
+      ],
+    }),
+  );
+  await shown();
+  const kept = part("Lines kept as it began");
+  const summaries = Array.from(kept.querySelectorAll("summary")).map(
+    (s) => s.textContent,
+  );
+  expect(summaries).toEqual([
+    `Began ${clock(began)} · 3 lines`,
+    `Began ${clock(earlier)} · 1 line`,
+  ]);
+  const first = kept.querySelector("details");
+  expect(first?.open).toBe(true);
+  expect(kept.querySelectorAll("details")[1]?.open).toBe(false);
+  // Log text is text, and the line it began with is marked.
+  const marked = within(kept).getByText("error: <b>db</b> down");
+  expect(marked.closest("[data-began]")).not.toBeNull();
+  expect(kept.querySelector("b")).toBeNull();
+  expect(within(kept).getByText("[redacted]")).toHaveClass("iss-redacted");
+});
+
+test("an issue with nothing kept as it began has no such section", async () => {
+  open(detail());
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Lines kept as it began" }),
+  ).toBeNull();
+});
+
 test("an issue with no samples says none were kept and offers nothing to copy", async () => {
   open(detail({ samples: [] }));
   await shown();

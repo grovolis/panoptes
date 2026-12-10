@@ -254,6 +254,45 @@ async def test_issue_detail_has_24_hours_with_zeros_and_its_changes(
         }
     ]
     assert body["assessment"] is None
+    assert body["windows"] == []
+
+
+async def test_issue_detail_has_the_windows_kept_around_its_beginnings_newest_first(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    for onset, lines in (
+        (seed.now_ms - DAY, [[1, "INFO a"], [2, "ERROR x"]]),
+        (seed.now_ms - H, [[3, "ERROR x"], [4, "INFO b"]]),
+    ):
+        await seed.insert(
+            schema.issue_windows,
+            issue_id=issue,
+            stream_id=stream,
+            onset_ms=onset,
+            lines=lines,
+            before=1 if onset == seed.now_ms - DAY else 0,
+            after=0 if onset == seed.now_ms - DAY else 1,
+            last_ms=lines[-1][0],
+            created_ms=onset,
+        )
+
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+
+    assert body["windows"] == [
+        {
+            "onset_ms": seed.now_ms - H,
+            "trigger": 0,
+            "lines": [{"at_ms": 3, "text": "ERROR x"}, {"at_ms": 4, "text": "INFO b"}],
+        },
+        {
+            "onset_ms": seed.now_ms - DAY,
+            "trigger": 1,
+            "lines": [{"at_ms": 1, "text": "INFO a"}, {"at_ms": 2, "text": "ERROR x"}],
+        },
+    ]
 
 
 async def test_detail_says_when_the_problem_was_logged_beside_when_it_was_seen(

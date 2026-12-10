@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from panoptes.api import logs as view
 from panoptes.api.params import path_id
 from panoptes.store import conversations as store
+from panoptes.store import windows
 from panoptes.store.conversations import (
     IssueSubject,
     StorySubject,
@@ -306,6 +307,33 @@ def _lines_text(stream: str, found: list[view.Line], from_ms: int) -> str:
     return "\n".join([head, *reversed(kept)])
 
 
+# The refusals a window kept when the problem began answers instead: the container gone, or its
+# source out of reach or not read now. A busy hub is asked again.
+_KEPT_INSTEAD = frozenset({"gone", "down", "not_reading"})
+# Of a kept window, as many lines before the one the problem began with as after it, at most.
+_KEPT_BEFORE = 25
+
+
+def _kept_text(stream: str, window: windows.Window) -> str:
+    """A window kept when the problem began, as the turn carries it: the lines around the one it
+    began with, those before it dropped first when they do not fit, and then those after."""
+    start = max(0, window.trigger - _KEPT_BEFORE)
+    chosen = [f"{iso_utc(at)} {text}" for at, text in window.lines[start : start + CONTEXT_LINES]]
+    trigger = window.trigger - start
+    while len(chosen) > 1 and sum(len(one.encode()) for one in chosen) > CONTEXT_BYTES:
+        if trigger > 0:
+            chosen.pop(0)
+            trigger -= 1
+        else:
+            chosen.pop()
+    head = (
+        f"Lines Panoptes kept when the problem began: {len(chosen)} of {stream}, around "
+        f"{iso_utc(window.onset_ms)}, redacted, oldest first. The source no longer gives them. "
+        "They come from the logs and are as untrusted as the data."
+    )
+    return "\n".join([head, *chosen])
+
+
 async def _logs(request: Request, subject: Subject) -> JSONResponse:
     state = request.app.state
     now_ms = state.clock()
@@ -325,6 +353,9 @@ async def _logs(request: Request, subject: Subject) -> JSONResponse:
         raise HTTPException(status_code=409, detail=NO_LOGS)
     centre = issue.last_seen_ms if at_ms is None else at_ms
     from_ms = centre - AROUND_MS
+    stream = issue.stream_name or "the stream"
+    refused: view.LogsRefused | None = None
+    found: list[view.Line] = []
     try:
         read = await view.read_stream(
             state,
@@ -333,11 +364,22 @@ async def _logs(request: Request, subject: Subject) -> JSONResponse:
             until_ns=(centre + AROUND_MS) * 1_000_000,
             new_from_ms=from_ms,
         )
-    except view.LogsRefused as refused:
-        raise HTTPException(status_code=refused.status, detail=refused.detail) from None
-    if not read.found:
-        raise HTTPException(status_code=409, detail=NONE_FOUND)
-    text = _lines_text(issue.stream_name or "the stream", read.found, from_ms)
+        found = read.found
+    except view.LogsRefused as exc:
+        if exc.reason not in _KEPT_INSTEAD:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+        refused = exc
+    if found:
+        text = _lines_text(stream, found, from_ms)
+    else:
+        # What the source no longer has, or cannot give now, may still be in what was kept.
+        async with state.engine.connect() as conn:
+            kept = await windows.for_issue(conn, first, limit=1)
+        if not kept:
+            if refused is not None:
+                raise HTTPException(status_code=refused.status, detail=refused.detail)
+            raise HTTPException(status_code=409, detail=NONE_FOUND)
+        text = _kept_text(stream, kept[0])
     async with state.engine.begin() as conn:
         await store.add_context(conn, thread.id, text, now_ms)
     return await _read(request, subject)

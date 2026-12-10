@@ -424,6 +424,41 @@ async def test_get_gives_an_issue_with_its_history_and_samples_only_with_logs(
     assert all(s["untrusted"]["origin"] == "log" for s in structured["samples"])
 
 
+async def test_get_gives_the_newest_window_around_its_trigger_only_with_logs(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    issue = await an_issue_with_history(seed, nas, web)
+    for onset, word in ((clock.now_ms - DAY, "older"), (clock.now_ms - H, "newer")):
+        lines = [[onset + n, f"{word} line {n}"] for n in range(30)]
+        await seed.insert(
+            schema.issue_windows,
+            issue_id=issue,
+            stream_id=web,
+            onset_ms=onset,
+            lines=lines,
+            before=20,
+            after=9,
+            last_ms=onset + 29,
+            created_ms=onset,
+        )
+    async with connect(mcp_app, await token_for(engine, clock)) as client:
+        structured, _ = await answer(client, "get", kind="issue", id=issue)
+    assert "window" not in structured
+
+    async with connect(mcp_app, await token_for(engine, clock, Scope.LOGS)) as client:
+        structured, _ = await answer(client, "get", kind="issue", id=issue)
+
+    window = structured["window"]
+    assert window["onset_ms"] == clock.now_ms - H
+    texts = [line["untrusted"]["text"] for line in window["lines"]]
+    assert texts == [f"newer line {n}" for n in range(15, 26)]
+    assert texts[window["trigger"]] == "newer line 20"
+    assert all(line["untrusted"]["origin"] == "log" for line in window["lines"])
+
+
 async def test_get_refuses_what_is_not_there_and_ids_that_do_not_fit(reader: Reader) -> None:
     for kind, wanted in (("issue", 9999), ("story", 9999), ("digest", 9999), ("digest", "latest")):
         result = await reader.call_tool("get", {"kind": kind, "id": wanted})

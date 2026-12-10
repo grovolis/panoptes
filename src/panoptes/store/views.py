@@ -77,6 +77,8 @@ from panoptes.store.read import (
 )
 from panoptes.store.stories import StoryRef, story_refs
 from panoptes.store.suggestions import open_count
+from panoptes.store.windows import Window
+from panoptes.store.windows import for_issue as windows_for
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
 
@@ -424,6 +426,8 @@ class IssueDetail:
     image: str | None
     # The other issues with its topic on any source, not resolved, at most `MAX_RELATED`.
     related: list[IssueRow]
+    # The lines kept around its newest beginnings, newest first.
+    windows: list[Window] = field(default_factory=list)
 
 
 def source_label(kind: str, name: str) -> str:
@@ -2935,6 +2939,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         network=row.network,
         image=row.image,
         related=related,
+        windows=await windows_for(conn, issue_id),
     )
 
 

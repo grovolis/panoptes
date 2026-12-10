@@ -380,6 +380,14 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         agent_details=_agent_details(found),
         related_issues=[issue_body(row) for row in found.related],
         before=_before_body(times),
+        windows=[
+            {
+                "onset_ms": w.onset_ms,
+                "trigger": w.trigger,
+                "lines": [{"at_ms": at, "text": text} for at, text in w.lines],
+            }
+            for w in found.windows
+        ],
     )
     return JSONResponse(body)
 
