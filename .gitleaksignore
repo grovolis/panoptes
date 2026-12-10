@@ -12,3 +12,6 @@ df926c49539cc9e326e3e3fb96a0c646879c0b1c:tests/integration/test_access_api.py:ge
 # history; the tests now build it in parts.
 c4d80ae3949f2f6e6dc05811ebc764702bd1a580:web/src/push.test.ts:generic-api-key:12
 c4d80ae3949f2f6e6dc05811ebc764702bd1a580:web/src/settings/device.test.tsx:generic-api-key:9
+# A synthetic password in a test of what a conversation may offer, already in the history of a
+# pull request; the test now words it as the other tests do.
+ce77f2e64bf5e575651ae747e1436a5e7812bfb2:tests/integration/test_chat.py:generic-api-key:619
