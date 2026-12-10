@@ -7,6 +7,7 @@ import { Pane } from "../pane";
 import { Link } from "../router";
 import { messageOf, State } from "../ui";
 import { Act, IssueActs } from "./acts";
+import { ConversationPart } from "./conversation-part";
 import {
   doneWords,
   type Group,
@@ -252,6 +253,19 @@ export function GroupPane(props: {
           }}
         />
       )}
+      <ConversationPart
+        key={`${String(group.source.id)} ${group.topic}`}
+        subjects={[
+          {
+            kind: "topic",
+            source: group.source.id,
+            topic: group.topic,
+            members: group.members.length,
+          },
+        ]}
+        now={props.now}
+        focus={0}
+      />
     </Pane>
   );
 }

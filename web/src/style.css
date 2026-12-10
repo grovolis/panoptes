@@ -3624,6 +3624,174 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--green);
 }
 
+/* A conversation with the model: which thread, what was sent, the turns, the
+   owner's on the right in a sunk bubble, and the box to ask in. */
+.chat {
+  display: grid;
+  gap: 14px;
+}
+
+.chat-scope {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.chat-scope button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.chat-scope button[aria-pressed="true"] {
+  background: var(--bg-raise);
+  color: var(--ink);
+  box-shadow: var(--shadow-low);
+}
+
+.chat-sent {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.chat-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--rim);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.chat-link:hover {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+
+.chat-data {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-turn {
+  display: grid;
+  gap: 4px;
+  max-width: 62ch;
+}
+
+.chat-turn .chat-who {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.chat-turn .chat-said {
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-turn.owner {
+  justify-self: end;
+  justify-items: end;
+}
+
+.chat-turn.owner .chat-said {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px 12px 4px;
+  background: var(--bg-sunk);
+}
+
+.chat-turn.model .chat-said {
+  white-space: normal;
+}
+
+.chat-turn.model .chat-said p {
+  margin: 0;
+}
+
+.chat-turn.model .chat-said p + p {
+  margin-top: 8px;
+}
+
+.chat-waiting {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.chat-compose {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-compose .chat-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.chat-compose textarea {
+  flex: 1;
+  min-height: 40px;
+  padding: 9px 10px;
+  line-height: 1.4;
+  field-sizing: content;
+  max-height: 200px;
+  resize: none;
+}
+
+.chat-compose .chat-row .iss-btn {
+  height: 40px;
+}
+
+.chat-foot {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.chat-earlier summary {
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.chat-earlier > .chat {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
 .iss-members + .iss-acts {
   margin-top: 10px;
 }

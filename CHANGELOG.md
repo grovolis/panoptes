@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Ask the model about an issue. Under its assessment, Ask about this opens a short conversation with the model that assessed it, kept with the issue so you can come back to it. A switch asks instead about the issues that began with it, or about its host's issues that share its topic, each a thread of its own; a topic group's pane holds its own. The first question sends what triage sends about the issue, with more of its lines, its assessment and its history, and the thread keeps that as it was sent, which See exactly what was sent shows. Each question goes to the model triage uses, under the same spending cap, dry-run switch and privacy level, with your words redacted and, under Strict, hidden as the rest is. The model has no tools and its answers change nothing; they are shown as plain text. A thread holds twelve questions, and the pane says how many are left and what it has cost; Start again begins afresh and keeps the old one below. At most thirty questions are sent across the hub in an hour.
+
 ### Changed
 
 - A row of the Issues table that holds several issues of one topic now opens as that group. Its pane names the topic, shows how many of the group are resolved, and its buttons act on what is left and say so: Resolve the other 3, Mute all 3 for a day, Ignore these patterns. E, M and I over the pane do what those buttons say. Below, each issue is listed by its own pattern, with its own Resolve and mute lengths, and one you or Panoptes resolved stays in the list, struck through, with when and by whom, and Reopen. Opening one shows it alone, named by its pattern, with buttons that say this one and a way back to the group, which Escape takes first. Before, the pane was the first issue's, and its Resolve took that one alone while the row stayed. The row also says how many of its group were resolved this time.

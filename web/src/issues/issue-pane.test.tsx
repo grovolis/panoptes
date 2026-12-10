@@ -261,6 +261,7 @@ test("the pane's head is the state, the name, where it is and since when, and wh
       .map((r) => r.querySelector("h3")?.textContent),
   ).toEqual([
     "Assessment",
+    "Conversation",
     "Activity, last 24 hours",
     "Lines, redacted on the hub",
     "History",
