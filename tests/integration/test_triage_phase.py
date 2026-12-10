@@ -399,6 +399,9 @@ async def test_provider_down_runs_without_the_model(
     assert last_error.value == {"kind": "unreachable", "at_ms": T0}
 
 
+# Four requests must all be sent within the failure's 0.2 s, which a runner
+# busy with other tests did not always manage.
+@pytest.mark.alone
 async def test_requests_in_flight_finish_and_no_more_are_sent_after_a_failure(
     world: World,
 ) -> None:
