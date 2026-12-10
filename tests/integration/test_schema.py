@@ -56,6 +56,8 @@ TABLES = [
     "facts",
     "outages",
     "spot_checks",
+    "conversations",
+    "conversation_turns",
     "stories",
     "story_members",
     "bursts",
@@ -656,6 +658,26 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         rule_id=rule,
     )
     await _insert(engine, schema.spot_checks, week="2027-01-11", issue_id=issue, created_ms=1)
+    conversation = await _insert(
+        engine,
+        schema.conversations,
+        issue_id=issue,
+        member_ids=[issue],
+        data="{}",
+        privacy="standard",
+        hidden={},
+        model="synthetic-model",
+        created_ms=1,
+        updated_ms=1,
+    )
+    await _insert(
+        engine,
+        schema.conversation_turns,
+        conversation_id=conversation,
+        role="owner",
+        text="Why?",
+        at_ms=1,
+    )
     await _insert(engine, schema.pending_streams, source_id=source, key="later", rules=[])
     await _insert(
         engine,
@@ -1023,6 +1045,8 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "facts",
         "outages",
         "spot_checks",
+        "conversations",
+        "conversation_turns",
         "stories",
         "bursts",
         "routines",

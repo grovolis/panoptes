@@ -1040,3 +1040,63 @@ spot_checks = Table(
     Index("ix_spot_checks_issue_id", "issue_id"),
     sqlite_autoincrement=True,
 )
+
+# A short conversation the owner had with the model about one issue, one story, or the issues of
+# one source that share a topic (`source_id` with `topic_key`, the topic in lower case). Exactly
+# one of the three is set. One open thread for each; Start again closes it (`closed_ms`) and keeps
+# it, read-only.
+conversations = Table(
+    "conversations",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id")),
+    Column("story_id", Integer, _fk("stories.id")),
+    Column("source_id", Integer, _fk("sources.id")),
+    Column("topic_key", Text),
+    # The issues it was started about, as sent: a list of ids.
+    Column("member_ids", JSON, nullable=False),
+    # The data section as it was sent, redacted, and hidden under Strict.
+    Column("data", Text, nullable=False),
+    # `standard` or `strict`, as it was when the thread began.
+    Column("privacy", Text, nullable=False),
+    # Under Strict, each placeholder the data handed out, token to [kind, value], so that a reply
+    # naming one reads as it was meant.
+    Column("hidden", JSON, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("updated_ms", BigInteger, nullable=False),
+    Column("closed_ms", BigInteger),
+    # The owner's questions asked, and what the model calls of the thread cost.
+    Column("turns_used", Integer, nullable=False, server_default="0"),
+    Column("cost_micro", Integer, nullable=False, server_default="0"),
+    CheckConstraint(
+        "(issue_id IS NOT NULL) + (story_id IS NOT NULL) + (source_id IS NOT NULL) = 1"
+        " AND (source_id IS NULL) = (topic_key IS NULL)",
+        name="ck_conversations_one_subject",
+    ),
+    Index("ix_conversations_issue_id", "issue_id"),
+    Index("ix_conversations_story_id", "story_id"),
+    Index("ix_conversations_source_topic", "source_id", "topic_key"),
+    sqlite_autoincrement=True,
+)
+
+conversation_turns = Table(
+    "conversation_turns",
+    metadata,
+    _id(),
+    Column("conversation_id", Integer, _fk("conversations.id"), nullable=False),
+    # `owner`, `model` or `context`.
+    Column("role", Text, nullable=False),
+    # Redacted; a model's with Strict's placeholders put back.
+    Column("text", Text, nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    # The model call that answered, for a model's turn; the call's row may be pruned first.
+    Column("call_id", Integer),
+    # What a model's turn offered the owner, as parsed and checked, and what became of it:
+    # `open`, `accepted`, `declined` or `stale`.
+    Column("offer", JSON(none_as_null=True)),
+    Column("offer_state", Text),
+    Column("decided_ms", BigInteger),
+    Index("ix_conversation_turns_conversation_id", "conversation_id"),
+    sqlite_autoincrement=True,
+)

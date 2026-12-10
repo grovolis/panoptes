@@ -126,6 +126,17 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
     held.story = await story_of(seed, issue, resolved_ms=seed.now_ms - 9 * DAY)
     await seed.suggestion("about_an_issue", f"issue:{issue}", source_id=source, issue_id=issue)
     await seed.insert(schema.spot_checks, week="2026-11-30", issue_id=issue, created_ms=hour)
+    await seed.insert(
+        schema.conversations,
+        issue_id=issue,
+        member_ids=[issue],
+        data="{}",
+        privacy="standard",
+        hidden={},
+        model="synthetic-model",
+        created_ms=hour,
+        updated_ms=hour,
+    )
 
     await seed.hours(stream, hour, 12, 2)
     await seed.put(schema.stream_read_hours, stream_id=stream, hour_ms=hour)
