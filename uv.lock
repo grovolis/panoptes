@@ -1069,7 +1069,7 @@ wheels = [
 
 [[package]]
 name = "panoptes"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -1160,7 +1160,7 @@ screenshots = [{ name = "playwright", specifier = ">=1.65.3" }]
 
 [[package]]
 name = "panoptes-cli"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "clients/cli" }
 dependencies = [
     { name = "httpx2" },
