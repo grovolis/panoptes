@@ -19,6 +19,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.digest import make
 from panoptes.digest.content import (
+    DigestAlone,
     DigestInput,
     DigestItem,
     DigestUpgrade,
@@ -1854,3 +1855,115 @@ def test_a_digest_that_only_says_panoptes_now_acts_alone_is_not_an_all_clear_tex
     content = DigestInput(START, T, (), {}, 0, 0, alone_begins=True)
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert [section.text for section in m.sections] == [ALONE_BEGINS]
+
+
+async def made_alone(seed: Seed, key: str, at_ms: int, **values: Any) -> int:
+    row = {"status": "accepted", "decided_ms": at_ms, "decided_by": "panoptes"} | values
+    return await seed.suggestion("calibration", key, **row)
+
+
+async def test_digest_input_counts_what_panoptes_did_alone_in_the_period(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    trial = 14 * DAY
+    await made_alone(seed, "applied", T - H)
+    await made_alone(seed, "applied at the start", START)
+    await made_alone(seed, "began", T - H, trial_until_ms=T - H + trial)
+    # Begun in the period and already taken back by the owner: it still began.
+    await made_alone(
+        seed,
+        "began, undone",
+        T - 1,
+        status="dismissed",
+        trial_until_ms=START + H + trial,
+        trial_ended_ms=T - 1,
+        trial_end="undone",
+    )
+    await made_alone(
+        seed,
+        "kept by the owner",
+        START - 5 * DAY,
+        trial_until_ms=START + 9 * DAY,
+        trial_ended_ms=T - H,
+        trial_end="kept",
+    )
+    await made_alone(
+        seed,
+        "kept at its term",
+        START - 14 * DAY,
+        trial_until_ms=START + H,
+        trial_ended_ms=START + H,
+        trial_end="clean",
+    )
+    await made_alone(
+        seed,
+        "worse",
+        T - H,
+        status="dismissed",
+        trial_until_ms=START + 9 * DAY,
+        trial_ended_ms=T - H,
+        trial_end="worse",
+    )
+    # Outside the period, the owner's own, or ended by the owner's hand: none counts.
+    await made_alone(seed, "before", START - 1)
+    await made_alone(seed, "at the end", T)
+    await seed.suggestion(key="owners", status="accepted", decided_ms=T - H, decided_by="owner")
+    await seed.suggestion(key="from before", status="accepted", decided_ms=T - H)
+    await made_alone(
+        seed,
+        "changed",
+        START - 5 * DAY,
+        trial_until_ms=START + 9 * DAY,
+        trial_ended_ms=T - H,
+        trial_end="changed",
+    )
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.alone == DigestAlone(applied=2, trials=2, kept=2, taken_back=1)
+    # Not news about the watched systems, so it makes no digest by itself.
+    assert content.empty
+
+
+async def test_digest_input_of_a_hub_that_did_nothing_alone(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.alone == DigestAlone()
+
+
+@pytest.mark.parametrize(
+    ("alone", "sentence"),
+    [
+        (DigestAlone(applied=1), "Without you, Panoptes made 1 change."),
+        (DigestAlone(applied=3), "Without you, Panoptes made 3 changes."),
+        (DigestAlone(trials=1), "Without you, Panoptes began 1 trial."),
+        (
+            DigestAlone(applied=2, trials=1),
+            "Without you, Panoptes made 2 changes and began 1 trial.",
+        ),
+        (DigestAlone(kept=2), "Without you, Panoptes kept 2 trials."),
+        (
+            DigestAlone(taken_back=1),
+            "Without you, Panoptes took 1 trial back because the service got worse.",
+        ),
+        (
+            DigestAlone(applied=1, trials=2, kept=1, taken_back=1),
+            "Without you, Panoptes made 1 change, began 2 trials, kept 1 trial and took 1 trial"
+            " back because the service got worse.",
+        ),
+    ],
+)
+def test_the_digest_says_what_was_done_without_the_owner(alone: DigestAlone, sentence: str) -> None:
+    content = DigestInput(START, T, (), {}, 0, 0, suggestions=1, alone=alone)
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert [section.text for section in m.sections[-2:]] == [
+        "1 new suggestion on the Tuning page.",
+        f"{sentence} Each is on the Tuning page, where you can undo it.",
+    ]
+    # Panoptes's own words and counts, with no name from a host in them.
+    assert m.sections[-1].untrusted is False
+
+
+def test_a_digest_of_a_period_in_which_nothing_was_done_alone_says_nothing_of_it() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0, suggestions=1)
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert not any("Without you" in section.text for section in m.sections)

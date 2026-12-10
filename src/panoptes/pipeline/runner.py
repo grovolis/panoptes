@@ -1660,6 +1660,8 @@ async def _quiet(
         # Only a resolve that the full wait would not have made is the window's or the hours'.
         if transitions:
             detail = {"by": early_by}
+            if early_by == "quiet_hours" and issue.quiet_hours_id is not None:
+                await quiet_hours.count_stopped(conn, issue.quiet_hours_id)
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)
     await store.add_transitions(conn, issue.id, run.now_ms, transitions, detail)

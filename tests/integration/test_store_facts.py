@@ -129,7 +129,10 @@ async def test_edit_makes_the_fact_the_owners_and_keeps_when_it_was_used(
         assert await store.edit(conn, fact_id, " After\nit. ") is True
         assert await store.edit(conn, fact_id + 1, "Nothing there.") is False
     changed = await _row(engine, fact_id)
-    assert changed == Fact(fact_id, None, None, "After it.", NOW, "owner", suggestion, NOW + 5, NOW)
+    # Used once before the edit, which keeps both when and how often.
+    assert changed == Fact(
+        fact_id, None, None, "After it.", NOW, "owner", suggestion, NOW + 5, NOW, uses=1
+    )
     async with engine.begin() as conn:
         with raises(ValueError, match=EMPTY):
             await store.edit(conn, fact_id, "  ")
@@ -269,6 +272,19 @@ async def test_mark_used_stamps_only_the_ids_given(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         used = {f.id: f.last_used_ms for f in await store.all_facts(conn)}
     assert used == {first: NOW + 9, second: None, third: NOW + 9}
+
+
+async def test_mark_used_counts_each_request_a_fact_was_sent_with(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        first = await store.add(conn, text="1", now_ms=NOW)
+        second = await store.add(conn, text="2", now_ms=NOW)
+    async with engine.begin() as conn:
+        await store.mark_used(conn, [first], NOW + 1)
+        await store.mark_used(conn, [first, second], NOW + 2)
+        await store.mark_used(conn, [first], NOW + 3)
+    async with engine.connect() as conn:
+        uses = {f.id: f.uses for f in await store.all_facts(conn)}
+    assert uses == {first: 3, second: 1}
 
 
 def test_chosen_gives_the_stream_then_the_source_then_the_hub_within_the_budget() -> None:

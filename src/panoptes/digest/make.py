@@ -664,6 +664,33 @@ ALONE_BEGINS = (
 )
 
 
+def _plural(n: int, one: str) -> str:
+    return f"{n:,} {one}" if n == 1 else f"{n:,} {one}s"
+
+
+def _alone_line(content: DigestInput) -> list[Section]:
+    """What Panoptes did without the owner in the period, in counts and its own words."""
+    done = content.alone
+    parts = [
+        words
+        for n, words in (
+            (done.applied, f"made {_plural(done.applied, 'change')}"),
+            (done.trials, f"began {_plural(done.trials, 'trial')}"),
+            (done.kept, f"kept {_plural(done.kept, 'trial')}"),
+            (
+                done.taken_back,
+                f"took {_plural(done.taken_back, 'trial')} back because the service got worse",
+            ),
+        )
+        if n
+    ]
+    if not parts:
+        return []
+    said = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    text = f"Without you, Panoptes {said}. Each is on the Tuning page, where you can undo it."
+    return [Section(None, text, False)]
+
+
 def _suggestions_line(content: DigestInput) -> list[Section]:
     n = content.suggestions
     if content.upgrades:
@@ -735,6 +762,7 @@ def digest_message(
     sections.extend(_suggestions_line(content))
     if content.alone_begins:
         sections.append(Section(None, ALONE_BEGINS, False))
+    sections.extend(_alone_line(content))
     notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))

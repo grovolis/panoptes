@@ -59,6 +59,7 @@ export function openAt(path: string, routes: Routes = {}) {
       "GET /api/tuning": summary(),
       "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
       "GET /api/tuning/scorecard": scorecard(),
+      "GET /api/tuning/ledger": { body: { entries: [], total: 0 } },
       ...routes,
     }),
   );
