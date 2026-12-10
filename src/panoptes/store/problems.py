@@ -4,6 +4,7 @@ own. Grouped, sorted, counted and paged in SQL over every issue that matches, so
 page and a tab's count are true of them all."""
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,6 +37,8 @@ MAX_PATTERNS = 20
 MAX_PROBLEM_IDS = 1_000
 
 _RESOLVED = str(Status.RESOLVED)
+# With nothing of a topic group open, what was resolved in the last day is its time just ended.
+DAY_MS = 86_400_000
 # After every rank a need has, for an issue that is not one.
 _NO_RANK = 99
 _TODO_ORDER = {"needs": 0, "live": 1, "wait": 2, "stopped": 3, "aside": 4}
@@ -64,6 +67,9 @@ class Problem:
     baseline_per_hour: float | None
     first_seen_ms: int
     last_seen_ms: int
+    # How many of its host's issues of its topic, under any tab, were resolved since the earliest
+    # open one began: what the owner has done of the group so far.
+    resolved: int = 0
 
 
 @dataclass(frozen=True)
@@ -275,6 +281,11 @@ async def problem_page(
         for row in await _with_activity(conn, [rows[i] for i in lead_ids], now_ms, HOURS)
     }
     issues_of, hours_of = await _shared(conn, m, tab, found, now_ms)
+    done = await resolved_counts(
+        conn,
+        {(row.source_id, row.topic_key) for row in found if row.topic_key is not None},
+        now_ms=now_ms,
+    )
     problems = []
     for row in found:
         lead = leads[row.id]
@@ -290,6 +301,40 @@ async def problem_page(
                 baseline_per_hour=row.usual,
                 first_seen_ms=row.began,
                 last_seen_ms=row.last,
+                resolved=0
+                if row.topic_key is None
+                else done.get((row.source_id, row.topic_key), 0),
             )
         )
     return ProblemPage(problems, tabs[tab], tabs)
+
+
+async def resolved_counts(
+    conn: AsyncConnection, keys: Collection[tuple[int, str]], *, now_ms: int
+) -> dict[tuple[int, str], int]:
+    """For each (source, topic in lower case), how many of its issues were resolved this time of
+    the group, as `groups.topic_group` counts them."""
+    if not keys:
+        return {}
+    c = issues.c
+    topic_key = func.lower(c.topic)
+    wanted = tuple_(c.source_id, topic_key).in_(list(keys))
+    began = (
+        select(
+            c.source_id,
+            topic_key.label("topic_key"),
+            func.min(c.episode_started_ms).label("began"),
+        )
+        .where(wanted, c.status != _RESOLVED)
+        .group_by(c.source_id, topic_key)
+        .subquery()
+    )
+    since = func.coalesce(began.c.began, now_ms - DAY_MS)
+    rows = await conn.execute(
+        select(c.source_id, topic_key.label("topic_key"), func.count().label("n"))
+        .select_from(issues)
+        .outerjoin(began, and_(began.c.source_id == c.source_id, began.c.topic_key == topic_key))
+        .where(wanted, c.status == _RESOLVED, c.resolved_ms >= since)
+        .group_by(c.source_id, topic_key)
+    )
+    return {(row.source_id, row.topic_key): int(row.n) for row in rows}

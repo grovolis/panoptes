@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { Link } from "../router";
+import { type GroupScope, ignoreWords, muteWords, resolveWords } from "./group";
 import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
 import { Seg } from "../ui";
@@ -198,6 +199,10 @@ export function Ask(props: {
   );
 }
 
+// Whom the buttons act on: one issue alone, one issue of a group, which they
+// call "this one", or the open issues of a group, which they count.
+export type ActScope = { kind: "alone" } | { kind: "one" } | GroupScope;
+
 // What can be done to one issue: Resolve or Reopen, Mute for a day at once or
 // for another length with a reason, Unmute, and Ignore this pattern, which
 // asks first. Each menu comes straight after its button, so that it is next
@@ -212,9 +217,14 @@ export function IssueActs(props: {
   suggested?: string | null;
   // Counts up each time something else asks for the ignore question.
   askIgnore?: number;
+  // One issue alone unless said.
+  scope?: ActScope;
   children?: ComponentChildren;
 }) {
   const { issue, busy } = props;
+  const scope = props.scope ?? { kind: "alone" };
+  const group = scope.kind === "group" ? scope : null;
+  const one = scope.kind === "one";
   const [open, setOpen] = useState<"mute" | "ignore" | null>(null);
   const [reason, setReason] = useState("");
   const [why, setWhy] = useState("");
@@ -228,8 +238,10 @@ export function IssueActs(props: {
   const sent = useRef<"idle" | "sent" | "running">("idle");
   const menuId = useId();
   const askId = useId();
-  const resolved = issue.status === "resolved";
-  const ignorable = fits(issue, { kind: "ignore" });
+  const resolved = group === null && issue.status === "resolved";
+  const ignorable =
+    group === null ? fits(issue, { kind: "ignore" }) : group.ignorable > 0;
+  const muted = group === null ? issue.muted : group.muted;
   const suggested = props.suggested ?? null;
 
   useEffect(() => {
@@ -305,10 +317,15 @@ export function IssueActs(props: {
             act({ kind: "resolve" });
           }}
         >
-          Resolve<Key shown={props.keys}>E</Key>
+          {group !== null
+            ? resolveWords(group)
+            : one
+              ? "Resolve this one"
+              : "Resolve"}
+          <Key shown={props.keys}>E</Key>
         </Act>
       )}
-      {!resolved && issue.muted && (
+      {!resolved && muted && (
         <Act
           button={rest}
           busy={busy}
@@ -316,10 +333,10 @@ export function IssueActs(props: {
             act({ kind: "unmute" });
           }}
         >
-          Unmute
+          {group === null ? "Unmute" : "Unmute all"}
         </Act>
       )}
-      {!resolved && !issue.muted && (
+      {!resolved && !muted && (
         <span class="iss-pair">
           <Act
             button={rest}
@@ -329,7 +346,12 @@ export function IssueActs(props: {
               act(MUTE_DAY);
             }}
           >
-            Mute for a day<Key shown={props.keys}>M</Key>
+            {group !== null
+              ? muteWords(group)
+              : one
+                ? "Mute this one for a day"
+                : "Mute for a day"}
+            <Key shown={props.keys}>M</Key>
           </Act>
           <Act
             button={more}
@@ -390,14 +412,22 @@ export function IssueActs(props: {
             else setOpen("ignore");
           }}
         >
-          Ignore this pattern…
+          {group === null ? "Ignore this pattern…" : ignoreWords(group)}
         </Act>
       )}
       {open === "ignore" && (
         <Ask
           id={askId}
-          title="Ignore this pattern?"
-          confirm="Ignore the pattern"
+          title={
+            group !== null && group.ignorable > 1
+              ? "Ignore these patterns?"
+              : "Ignore this pattern?"
+          }
+          confirm={
+            group !== null && group.ignorable > 1
+              ? "Ignore the patterns"
+              : "Ignore the pattern"
+          }
           reason
           onConfirm={(said, tapped) => {
             act({
@@ -408,7 +438,11 @@ export function IssueActs(props: {
           }}
           onCancel={close}
         >
-          {`Panoptes stops raising this pattern on ${issue.stream?.name ?? ""} and resolves this issue. `}
+          {group !== null
+            ? group.ignorable > 1
+              ? "Panoptes stops raising each pattern on its service and resolves its issue. "
+              : "Panoptes stops raising the group's one log pattern on its service and resolves its issue. "
+            : `Panoptes stops raising this pattern on ${issue.stream?.name ?? ""} and resolves this issue. `}
           <RulesWhere many={false} />
         </Ask>
       )}

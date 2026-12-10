@@ -261,6 +261,8 @@ export function ProblemTable(props: {
           <span class="iss-w">
             {placeOf(lead)}
             {problem.members > 1 && `, ${count(problem.members)} patterns`}
+            {(problem.resolved ?? 0) > 0 &&
+              `, ${count(problem.resolved ?? 0)} resolved`}
           </span>
           {phone && MIXED.has(tab) && <span class="iss-st">{state}</span>}
         </td>

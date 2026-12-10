@@ -15,6 +15,8 @@ export function Pane(props: {
   title: string;
   onClose: () => void;
   state?: ComponentChildren;
+  // Over the title, such as the way back to what the pane was opened from.
+  above?: ComponentChildren;
   head?: ComponentChildren;
   children: ComponentChildren;
 }) {
@@ -60,6 +62,7 @@ export function Pane(props: {
             </span>
           </button>
         </div>
+        {props.above}
         <h2 class="title">{props.title}</h2>
         {props.head}
       </header>

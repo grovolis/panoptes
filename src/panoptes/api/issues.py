@@ -19,6 +19,8 @@ from panoptes.model.status import model_status
 from panoptes.pipeline.types import Level
 from panoptes.store import actions
 from panoptes.store.buckets import BUCKETS
+from panoptes.store.groups import as_json as group_json
+from panoptes.store.groups import topic_group
 from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.precedents import Times, read_times, summed
@@ -43,6 +45,7 @@ from panoptes.triage.assess import ALREADY_ASSESSING, assess_issue
 
 NO_SUCH_ISSUE = "No such issue."
 NO_SUCH_RULE = "No such rule."
+NOT_IN_A_GROUP = "This issue is not one of a group."
 NO_SUCH_STREAM = "No such stream."
 CHOOSE_STREAM = actions.CHOOSE_STREAM
 MUTE_RANGE = "Mute for 1 minute to 365 days, or until you unmute it."
@@ -538,6 +541,21 @@ async def group_agent_details(request: Request, body: GroupIds) -> JSONResponse:
 @router.get("/api/issues/{issue_id}")
 async def issue(request: Request, issue_id: str) -> JSONResponse:
     return await _detail(request, parse_issue_id(issue_id))
+
+
+@router.get("/api/issues/{issue_id}/group")
+async def issue_group(request: Request, issue_id: str) -> JSONResponse:
+    """The issue's topic group, whole: its host's issues of its topic under every tab, with those
+    resolved this time, for the group's pane."""
+    wanted = parse_issue_id(issue_id)
+    async with request.app.state.engine.connect() as conn:
+        try:
+            found = await topic_group(conn, wanted, now_ms=request.app.state.clock())
+        except LookupError:
+            raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE) from None
+    if found is None:
+        raise HTTPException(status_code=404, detail=NOT_IN_A_GROUP)
+    return JSONResponse(group_json(found))
 
 
 @router.post("/api/issues/{issue_id}/assess")

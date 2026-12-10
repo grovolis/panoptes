@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- A row of the Issues table that holds several issues of one topic now opens as that group. Its pane names the topic, shows how many of the group are resolved, and its buttons act on what is left and say so: Resolve the other 3, Mute all 3 for a day, Ignore these patterns. E, M and I over the pane do what those buttons say. Below, each issue is listed by its own pattern, with its own Resolve and mute lengths, and one you or Panoptes resolved stays in the list, struck through, with when and by whom, and Reopen. Opening one shows it alone, named by its pattern, with buttons that say this one and a way back to the group, which Escape takes first. Before, the pane was the first issue's, and its Resolve took that one alone while the row stayed. The row also says how many of its group were resolved this time.
+
 ## [0.2.0] - 2026-12-10
 
 Assistants and programs can now ask Panoptes what is wrong, through an MCP server and `pan`, its command-line client. The web app is redesigned in six pages, and Panoptes learns from what you do with its alerts, making the safest changes by itself and the quieter ones on trial.
