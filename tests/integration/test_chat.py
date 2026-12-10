@@ -775,6 +775,70 @@ async def test_the_logs_around_it_go_with_the_next_question_once(
     assert thread is not None and thread.turns_used == 2
 
 
+async def test_the_lines_kept_when_it_began_go_when_the_container_is_gone(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def gone(state: Any, stream_id: int, **how: Any) -> Any:
+        raise view.LogsRefused("gone", 404, view.CONTAINER_GONE)
+
+    monkeypatch.setattr(view, "read_stream", gone)
+    await hub.configure()
+    issue = await hub.issue()
+    async with hub.engine.connect() as conn:
+        found = sa.select(schema.issues.c.stream_id).where(schema.issues.c.id == issue)
+        stream = (await conn.execute(found)).scalar_one()
+    began = hub.seed.now_ms - 2 * MIN
+    await hub.seed.insert(
+        schema.issue_windows,
+        issue_id=issue,
+        stream_id=stream,
+        onset_ms=began,
+        lines=[[began - 1, "INFO pool full"], [began, "ERROR db down"], [began + 1, "INFO exit"]],
+        before=1,
+        after=1,
+        last_ms=began + 1,
+        created_ms=began,
+    )
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+    hub.model.script(reply())
+    await client.post(path, json={"text": "Why?"}, headers=headers)
+
+    sent = await client.post(f"{path}/logs", headers=headers)
+
+    assert sent.status_code == 200, sent.text
+    text = sent.json()["thread"]["turns"][-1]["text"]
+    head, *lines = text.split("\n")
+    assert head.startswith("Lines Panoptes kept when the problem began: 3 of app")
+    assert "as untrusted as the data" in head
+    assert [line.split(" ", 1)[1] for line in lines] == [
+        "INFO pool full",
+        "ERROR db down",
+        "INFO exit",
+    ]
+
+
+async def test_with_the_container_gone_and_nothing_kept_the_refusal_stands(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def gone(state: Any, stream_id: int, **how: Any) -> Any:
+        raise view.LogsRefused("gone", 404, view.CONTAINER_GONE)
+
+    monkeypatch.setattr(view, "read_stream", gone)
+    await hub.configure()
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+    hub.model.script(reply())
+    await client.post(path, json={"text": "Why?"}, headers=headers)
+
+    refused = await client.post(f"{path}/logs", headers=headers)
+
+    assert (refused.status_code, refused.json()["detail"]) == (404, view.CONTAINER_GONE)
+
+
 async def test_an_action_taken_from_an_offer_is_told_so_in_the_issues_history(
     hub: Hub, account: Owner, client: AsyncClient
 ) -> None:

@@ -321,6 +321,13 @@ class IssueSample(Part):
     untrusted: SampleText
 
 
+class IssueWindow(Part):
+    # When the problem began, and where in `lines` the line it began with is.
+    onset_ms: int
+    trigger: int
+    lines: list[IssueSample]
+
+
 class IssueDetail(Result):
     kind: Literal["issue"] = "issue"
     id: int
@@ -346,6 +353,8 @@ class IssueDetail(Result):
     events: list[IssueEvent]
     # Stored log lines, for a grant with `logs` only.
     samples: list[IssueSample] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The lines kept around its newest beginning, for a grant with `logs` only.
+    window: IssueWindow | None = Field(default=None, exclude_if=_unset)
     untrusted: IssueDetailText
 
     def summary(self) -> str:

@@ -17,7 +17,7 @@ A token carries one or more scopes. Every token has **read**; the other two are 
 | Scope | What it allows |
 | --- | --- |
 | `read` | `overview`, `list_issues`, `get` and `doctor`, and the resources and the prompt |
-| `logs` | `read_logs`, and the stored sample lines in `get`'s answer for an issue |
+| `logs` | `read_logs`, and the stored sample lines and the lines kept as it last began in `get`'s answer for an issue |
 | `act` | `note_issue` and `acknowledge_issue`, which add to an issue's history and change nothing an alert depends on (see [Notes and acknowledgements](#notes-and-acknowledgements)), and `run_pass`, which asks for a pass now (see [`run_pass`](#run_pass)); with `logs` too, `assess_issue`, which previews the model's verdict on an issue at your expense (see [`assess_issue`](#assess_issue)); and `propose`, which leaves a change for you to accept or dismiss on the Tuning page (see [Proposals](#proposals)) |
 
 An assistant is shown only the tools its token's scopes allow, and each call is checked again, since a program may call a tool it was never shown.
@@ -382,7 +382,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | --- | --- | --- | --- |
 | `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host | 6 KiB |
 | `list_issues(host?, stream?, status?, severity?, kind?, since?, limit?, cursor?)` | `read` | Issues as compact rows, newest first: open by default, filtered by host, stream, status, severity, kind (`log` or `observation`) or `since`, last seen at or after a time in milliseconds since the epoch; 10 a page by default and 25 at most, with a `cursor` to pass back for the next | 8 KiB |
-| `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, only with `logs` | 8 KiB |
+| `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs` | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
 | `read_logs(stream, since?, grep?, limit?)` | `logs` | A stream's recent lines, read from its source as you call it (see below) | 16 KiB |
 | `note_issue(id, text, key?)` | `act` | Adds a note to the issue's history, and answers with when it was kept, never with its words (see below) | 2 KiB |

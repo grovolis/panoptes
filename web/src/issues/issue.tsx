@@ -103,6 +103,13 @@ export type Before = {
 };
 
 export type Sample = { at_ms: number; slot: string; text: string };
+// The lines kept around one beginning of the problem; `trigger` is where in
+// them the line it began with is.
+export type KeptWindow = {
+  onset_ms: number;
+  trigger: number;
+  lines: { at_ms: number; text: string }[];
+};
 export type HourCount = { hour_ms: number; count: number };
 export type Happening = {
   at_ms: number;
@@ -132,6 +139,8 @@ export type IssueDetail = IssueRow & {
   related_issues?: IssueRow[];
   // Nothing for an issue seen once.
   before?: Before | null;
+  // Newest first; none for an issue whose beginnings kept no lines.
+  windows?: KeptWindow[];
 };
 
 export const LEVELS: Record<number, string> = {

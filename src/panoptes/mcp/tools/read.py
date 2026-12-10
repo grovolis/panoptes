@@ -47,6 +47,7 @@ from panoptes.mcp.models import (
     IssueSample,
     IssueStatus,
     IssueText,
+    IssueWindow,
     MemberText,
     Named,
     NeedLine,
@@ -75,6 +76,7 @@ from panoptes.store.views import (
     list_issues,
     read_hub_summary,
 )
+from panoptes.store.windows import Window
 
 __all__ = ["READ_TOOLS", "Id", "digest", "known"]
 
@@ -83,6 +85,8 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 25
 MAX_EVENTS = 20
 MAX_SAMPLES = 2
+# Of the lines kept around the newest beginning, as many either side of the one it began with.
+WINDOW_SIDE = 5
 MAX_MEMBERS = 25
 MAX_STORY_HOSTS = 10
 MAX_DIGEST_ITEMS = 200
@@ -311,6 +315,19 @@ def _newest(events: Sequence[Any]) -> list[Any]:
     return kept
 
 
+def _window(kept: Window) -> IssueWindow:
+    """The lines either side of the one the problem began with, at most `WINDOW_SIDE` each."""
+    start = max(0, kept.trigger - WINDOW_SIDE)
+    return IssueWindow(
+        onset_ms=kept.onset_ms,
+        trigger=kept.trigger - start,
+        lines=[
+            IssueSample(at_ms=at, untrusted=SampleText(origin="log", text=text))
+            for at, text in kept.lines[start : kept.trigger + WINDOW_SIDE + 1]
+        ],
+    )
+
+
 async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result:
     detail = await issue_detail(conn, issue_id, now_ms=call.now_ms)
     if detail is None:
@@ -318,11 +335,14 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
     row = detail.issue
     verdict = detail.verdict if isinstance(detail.verdict, dict) else {}
     samples: list[IssueSample] = []
+    window: IssueWindow | None = None
     if Scope.LOGS in call.grant.scopes:
         samples = [
             IssueSample(at_ms=sample.at_ms, untrusted=SampleText(origin="log", text=sample.text))
             for sample in detail.samples[-MAX_SAMPLES:]
         ]
+        if detail.windows:
+            window = _window(detail.windows[0])
     severities = IssueDetail.model_fields["pin"].annotation
     return IssueDetail(
         id=row.id,
@@ -347,6 +367,7 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
             if (event_type := known(event.type, EventType)) is not None
         ],
         samples=samples,
+        window=window,
         untrusted=IssueDetailText(
             title=row.title,
             topic=_text(row.topic),

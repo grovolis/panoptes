@@ -14,8 +14,8 @@ What is kept, each period a pipeline setting:
   `spend_months`, in the same transaction, so that the spend of earlier months stays listed;
 - a notification with a dedupe key for good, since without it the notice would be raised again;
 - a digest, with its own notifications and deliveries, for `keep_digests_days`;
-- a resolved issue's samples, events and hours for `keep_resolved_days` after it was resolved,
-  and its row for as long as its stream; the latest cutoff ever applied is kept in
+- a resolved issue's samples, windows, events and hours for `keep_resolved_days` after it was
+  resolved, and its row for as long as its stream; the latest cutoff ever applied is kept in
   `RESOLVED_PRUNED_BEFORE`, so that a reader of past events can tell whether a span of them may
   be incomplete;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
@@ -79,6 +79,7 @@ from panoptes.db.schema import (
     issue_events,
     issue_hours,
     issue_samples,
+    issue_windows,
     issues,
     maintenance_windows,
     mcp_audit,
@@ -348,7 +349,7 @@ async def housekeep(
     await _record_resolved_cutoff(engine, resolved_before)
     resolved = select(i.id).where(i.status == Status.RESOLVED, i.resolved_ms < resolved_before)
     details = 0
-    for table in (issue_samples, issue_events):
+    for table in (issue_samples, issue_windows, issue_events):
         details += await prune(
             delete(table).where(
                 _by_id(table.c.id, select(table.c.id).where(table.c.issue_id.in_(resolved)))

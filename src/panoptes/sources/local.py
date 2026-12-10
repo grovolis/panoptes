@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import PassFunction, RunSummary, run_once
+from panoptes.pipeline.windows import Tails
 from panoptes.sources.agent_client import connect_agent
 from panoptes.sources.base import LogBatch, LogRead, Source, SourceUnreachable, StreamInfo
 from panoptes.sources.docker import DockerSource
@@ -163,6 +164,8 @@ class LocalRuns:
         self._box = box
         self._dry_run_sink = dry_run_sink
         self._dry_run = dry_run
+        # Kept for the hub's life, so that a window's lines before may come from the pass before.
+        self._tails = Tails()
 
     async def __call__(
         self, engine: AsyncEngine, sources: Mapping[int, Source], *, requested: bool = False
@@ -183,6 +186,7 @@ class LocalRuns:
             dry_run_sink=self._dry_run_sink,
             dry_run=self._dry_run,
             requested=requested,
+            tails=self._tails,
         )
 
 

@@ -59,6 +59,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.routines import overrun_after_ms
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
+from panoptes.pipeline.windows import AFTER, BEFORE, Tails, cut
 from panoptes.sources.base import (
     ChecksUnreadable,
     ConnectionLost,
@@ -75,6 +76,7 @@ from panoptes.store import bursts as burst_store
 from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
+from panoptes.store import windows as window_store
 from panoptes.store.model import link_calls
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.pipeline import (
@@ -255,6 +257,8 @@ class _Run:
     rule_use: RuleUse = field(default_factory=RuleUse, compare=False)
     # For each source, filled as its streams are committed.
     seen: dict[int, _Seen] = field(default_factory=dict, compare=False)
+    # The tail of each stream's last batch, which the hub keeps from pass to pass.
+    tails: Tails = field(default_factory=Tails, compare=False)
 
 
 @dataclass(frozen=True)
@@ -290,6 +294,11 @@ class _Group:
     hours: Counter[int] = field(default_factory=Counter)
     # The context lines of the kept samples, by their place in the batch.
     context: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    # Its first event in the batch, raw, with those before and after it, for the window kept if
+    # its issue begins now.
+    trigger: LogEvent | None = None
+    before: tuple[LogEvent, ...] = ()
+    after: list[LogEvent] = field(default_factory=list)
 
     def add(self, pick: _Pick, level: Level | None, keep_first: int) -> None:
         self.count += 1
@@ -332,13 +341,15 @@ async def run_once(
     dry_run_sink: DryRunSink | None = None,
     dry_run: bool = False,
     requested: bool = False,
+    tails: Tails | None = None,
 ) -> RunSummary:
     """One pass. `on_listed` runs for each source whose streams it listed, inside the pass's
     guard: whatever it raises is one of the pass's errors. `box` opens the provider's key,
     `dry_run_sink` is handed each request a dry run would have sent, and `dry_run` makes this pass
     one whatever the stored setting says. `requested` marks a pass asked for between the
     schedule's, which opens, worsens and escalates issues as any pass does but never counts a
-    check clear, so that it cannot resolve one, and drop the alert held for it, early."""
+    check clear, so that it cannot resolve one, and drop the alert held for it, early. `tails` is
+    what the hub keeps of each stream's last batch for the windows of issues that begin."""
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
     lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
@@ -358,7 +369,9 @@ async def run_once(
     try:
         run = None
         try:
-            run = await _run_sources(engine, sources, lease, tally, on_listed, box, requested)
+            run = await _run_sources(
+                engine, sources, lease, tally, on_listed, box, requested, tails
+            )
         except _TakenOver:
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
@@ -543,6 +556,7 @@ async def _run_sources(
     on_listed: ListedHook | None,
     box: SecretBox,
     requested: bool = False,
+    tails: Tails | None = None,
 ) -> _Run:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
@@ -566,6 +580,7 @@ async def _run_sources(
         requested,
         quiet_open=quiet_open,
         zone=zone,
+        tails=Tails() if tails is None else tails,
     )
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
@@ -870,13 +885,24 @@ async def _run_stream(
         sorted_ = (
             None
             if batch is None
-            else await asyncio.to_thread(_sort, run, source.id, info.key, batch, rules, known)
+            else await asyncio.to_thread(
+                _sort,
+                run,
+                source.id,
+                info.key,
+                batch,
+                rules,
+                known,
+                run.tails.of((source.id, info.key)),
+            )
         )
         noted = _Seen()
         async with run.engine.begin() as conn:
             counted = await _record_stream(
                 conn, run, source, info, stored, batch, sorted_, reset, noted
             )
+        if sorted_ is not None and sorted_.tail:
+            run.tails.keep((source.id, info.key), sorted_.tail)
         # Only once committed: a stream written again next pass would otherwise say it twice.
         if (seen := run.seen.get(source.id)) is not None:
             seen.started.extend(noted.started)
@@ -1262,6 +1288,10 @@ class _Sorted:
     # Regex rules that ran out of time in this batch, to be marked in the stream's transaction.
     timed_out: list[int] = field(default_factory=list)
     unusable: list[int] = field(default_factory=list)
+    # The batch's first and last events, raw: what open windows take after their last line, and
+    # what the next batch's windows take before their first.
+    head: list[LogEvent] = field(default_factory=list)
+    tail: Sequence[LogEvent] = ()
 
 
 def _sort(
@@ -1271,15 +1301,30 @@ def _sort(
     batch: LogBatch,
     rules: IgnoreRules,
     known: frozenset[str] | None = None,
+    tail: Sequence[LogEvent] = (),
 ) -> _Sorted:
     """Count a batch's events and group its candidates. `known` is the stream's pattern index
-    when an event of a pattern it never held is to be a candidate too."""
+    when an event of a pattern it never held is to be a candidate too, and `tail` the end of the
+    stream's batch before, which the first group's window may reach back into."""
     settings = run.settings
     out = _Sorted()
     read: Iterable[LogEvent] = batch_events(batch.lines, settings.max_line_bytes)
     # Held whole only when the lines around a sample are wanted.
     in_order = list(read) if settings.triage_context_lines else []
+    behind: deque[LogEvent] = deque(tail, maxlen=BEFORE)
+    # The groups whose window still takes the events after its first: those that began within
+    # the last AFTER events, so never more than AFTER of them.
+    collecting: list[_Group] = []
+    previous: LogEvent | None = None
     for position, event in enumerate(in_order or read):
+        if previous is not None:
+            behind.append(previous)
+        previous = event
+        if len(out.head) < AFTER:
+            out.head.append(event)
+        for waiting in collecting:
+            waiting.after.append(event)
+        collecting = [g for g in collecting if len(g.after) < AFTER]
         text = run.redactor.redact(event.text)
         at_ms = event.ts_ns // 1_000_000
         shape = template(text)
@@ -1306,8 +1351,18 @@ def _sort(
             continue
         group = out.groups.get(fp)
         if group is None:
-            group = out.groups[fp] = _Group(title, [], deque(maxlen=settings.samples_recent))
+            group = out.groups[fp] = _Group(
+                title,
+                [],
+                deque(maxlen=settings.samples_recent),
+                trigger=event,
+                before=tuple(behind),
+            )
+            collecting.append(group)
         group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
+    if previous is not None:
+        behind.append(previous)
+    out.tail = behind
     # Marked in the stream's transaction, so taken from the run's tally of them here.
     out.timed_out, run.rule_use.timed_out = run.rule_use.timed_out, []
     out.unusable, run.rule_use.unusable = run.rule_use.unusable, []
@@ -1436,6 +1491,8 @@ async def _record_logs(
             tally.known_events += group.count
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
+    # After the windows of what began in this batch are written, which take nothing from its head.
+    await window_store.extend(conn, stream_id, sorted_.head, run.redactor, run.now_ms)
     open_issues = await store.unresolved_issues(conn, source.id, stream_id, "log")
     # A read cut short stops hours before now, so what it did not reach says nothing about how
     # long the issue has been quiet.
@@ -1553,6 +1610,11 @@ async def _observe_issue(
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
     if stored is None or observed.began_ms != stored.state.began_ms:
         tally.began.append(issue_id)
+        if group.trigger is not None and key.stream_id is not None:
+            window = cut(run.redactor, group.before, group.trigger, group.after)
+            await window_store.add(
+                conn, issue_id, key.stream_id, observed.began_ms, window, run.now_ms
+            )
     if _BEGAN.intersection(transitions):
         window_id = await maintenance.link_issue(
             conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule

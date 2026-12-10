@@ -120,6 +120,17 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
     hour = seed.now_ms - seed.now_ms % H - 9 * DAY
     held.issue = issue = await resolved(seed, source, stream, title)
     await seed.insert(schema.issue_samples, issue_id=issue, at_ms=hour, slot="first", text="a line")
+    await seed.insert(
+        schema.issue_windows,
+        issue_id=issue,
+        stream_id=stream,
+        onset_ms=hour,
+        lines=[[hour, "a line"]],
+        before=0,
+        after=0,
+        last_ms=hour,
+        created_ms=hour,
+    )
     await seed.insert(schema.issue_events, issue_id=issue, at_ms=hour, type="resolved", detail={})
     await seed.put(schema.issue_hours, issue_id=issue, hour_ms=hour, count=3)
     await seed.put(schema.alert_queue, issue_id=issue, queued_ms=hour)
