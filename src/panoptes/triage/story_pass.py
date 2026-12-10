@@ -5,7 +5,6 @@ kept on the story and shown as text on the Issues page; no notification carries 
 
 import contextlib
 import functools
-import json
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -241,9 +240,7 @@ async def _ask(
     count: _Count,
 ) -> None:
     sent = one.built.request
-    request_bytes = (
-        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
-    )
+    request_bytes = sent.size_bytes
     try:
         async with engine.connect() as conn:
             call_id = await budget.reserve(

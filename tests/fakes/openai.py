@@ -13,9 +13,21 @@ class FakeOpenAI(FakeProvider):
         return f"http://127.0.0.1:{port}/v1"
 
     def data_of(self, body: Any) -> str:
-        return "".join(
-            message["content"] for message in body["messages"] if message["role"] == "user"
-        )
+        return self._said(body)[0][1]
+
+    def turns_of(self, body: Any) -> list[tuple[str, str]]:
+        """The conversation after the data section, as (owner or model, text)."""
+        return self._said(body)[1:]
+
+    def _said(self, body: Any) -> list[tuple[str, str]]:
+        said: list[tuple[str, str]] = []
+        for message in body["messages"]:
+            if message["role"] == "system":
+                continue
+            content = message["content"]
+            parts = [content] if isinstance(content, str) else [p["text"] for p in content]
+            said += [("owner" if message["role"] == "user" else "model", p) for p in parts]
+        return said
 
     def render(self, answer: Answer, body: Any) -> bytes:
         usage: dict[str, Any] = {"prompt_tokens": 120, "completion_tokens": 40, "total_tokens": 160}

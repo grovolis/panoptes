@@ -22,6 +22,7 @@ from panoptes.model.base import (
     Stop,
     Usage,
     billed_for_status,
+    conversation,
     kind_for_status,
     token_count,
 )
@@ -56,7 +57,6 @@ class AnthropicProvider:
             "text": request.fixed,
             "cache_control": {"type": "ephemeral"},
         }
-        user: MessageParam = {"role": "user", "content": request.data}
         output: OutputConfigParam = {
             "format": {"type": "json_schema", "schema": dict(request.schema)},
             "effort": request.effort,
@@ -70,7 +70,7 @@ class AnthropicProvider:
                     model=request.model,
                     max_tokens=request.max_tokens,
                     system=[system],
-                    messages=[user],
+                    messages=_messages(request),
                     output_config=output,
                     timeout=request.timeout_s,
                     extra_headers=self._headers,
@@ -115,6 +115,30 @@ class AnthropicProvider:
 
     async def aclose(self) -> None:
         await self._client.close()
+
+
+def _messages(request: ModelRequest) -> list[MessageParam]:
+    if not request.turns:
+        return [{"role": "user", "content": request.data}]
+    talk = conversation(request)
+    # The data stays the same for the whole conversation and each turn adds to the end, so
+    # with a breakpoint after the data and one after the newest question, each turn after the
+    # first reads all before it from the cache: with the system block's, three of the four the
+    # API allows.
+    marked = {(0, 0), (len(talk) - 1, len(talk[-1][1]) - 1)}
+    messages: list[MessageParam] = []
+    for at, (role, parts) in enumerate(talk):
+        blocks: list[TextBlockParam] = []
+        for place, part in enumerate(parts):
+            block: TextBlockParam = {"type": "text", "text": part}
+            if (at, place) in marked:
+                block["cache_control"] = {"type": "ephemeral"}
+            blocks.append(block)
+        if role == "user":
+            messages.append({"role": "user", "content": blocks})
+        else:
+            messages.append({"role": "assistant", "content": blocks})
+    return messages
 
 
 def _reply(message: object) -> ModelReply:

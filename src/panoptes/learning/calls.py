@@ -3,7 +3,6 @@ send it, settle what it cost, and ask one key after another while the night has 
 inbox has room."""
 
 import asyncio
-import json
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -195,11 +194,7 @@ class ModelCalls:
         """What `parse` makes of the answer, or None for an answer that cannot be read, and the
         call's id. Raises `Stop` when nothing more is to be sent, and `Skip` when this request
         failed in a way that may be its own."""
-        request_bytes = (
-            len(request.fixed.encode())
-            + len(request.data.encode())
-            + len(json.dumps(request.schema).encode())
-        )
+        request_bytes = request.size_bytes
         gate = self.gate
         try:
             async with self.engine.connect() as conn:
