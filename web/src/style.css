@@ -1922,15 +1922,29 @@ svg.bars .mk-text {
     padding-left: 10px;
   }
 
+  /* Laid over the whole screen, the pane alone scrolls. On iOS a swipe that
+     reached its end passed to the page behind, which then kept the swipes
+     after it, and the pane seemed stuck. */
   .page.split > .pane {
     width: 100vw;
     border-left: 0;
+    overscroll-behavior: contain;
+  }
+
+  :root:has(.page.split > .pane) {
+    overflow: hidden;
   }
 
   .pane > header.top,
   .pane > .body {
     padding-right: 16px;
     padding-left: 16px;
+  }
+
+  /* Where an installed app still draws under the status bar, Close stays
+     clear of the clock. */
+  .pane > header.top {
+    padding-top: calc(18px + env(safe-area-inset-top, 0px));
   }
 
   .pane > .body {
