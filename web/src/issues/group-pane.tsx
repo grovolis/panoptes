@@ -265,6 +265,9 @@ export function GroupPane(props: {
         ]}
         now={props.now}
         focus={0}
+        onChanged={() => {
+          void load(true);
+        }}
       />
     </Pane>
   );

@@ -139,6 +139,8 @@ class _Gathered:
 class Built:
     text: str
     hidden: dict[str, tuple[str, str]]
+    # The issues labelled g1 onwards, in that order.
+    members: tuple[int, ...] = ()
 
 
 TOO_LARGE = "This data is too large to send, even with one sample of each issue."
@@ -304,13 +306,15 @@ async def build_data(
         document["groups"] = groups
         return json.dumps(document, ensure_ascii=False, allow_nan=False)
 
+    labelled = tuple(one.issue.id for one in gathered)
+
     async def made(lean: bool) -> Built:
         if not strict:
-            return Built(build(lean), {})
+            return Built(build(lean), {}, labelled)
         text, placeholders = await build_hidden(
             engine, lambda **kw: build(lean, **kw), now_ms=now_ms
         )
-        return Built(text, dict(placeholders.used))
+        return Built(text, dict(placeholders.used), labelled)
 
     result = await made(lean=False)
     if len(result.text.encode()) > REQUEST_BYTES:

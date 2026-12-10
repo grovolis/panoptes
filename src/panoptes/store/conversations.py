@@ -61,6 +61,8 @@ class TurnRow:
     role: Role
     text: str
     at_ms: int
+    offer: Mapping[str, Any] | None = None
+    offer_state: str | None = None
 
 
 def _where(subject: Subject) -> ColumnElement[bool]:
@@ -165,11 +167,43 @@ async def start(
 async def turns(conn: AsyncConnection, conversation_id: int) -> list[TurnRow]:
     c = conversation_turns.c
     rows = await conn.execute(
-        select(c.id, c.role, c.text, c.at_ms)
+        select(c.id, c.role, c.text, c.at_ms, c.offer, c.offer_state)
         .where(c.conversation_id == conversation_id)
         .order_by(c.id)
     )
-    return [TurnRow(row.id, row.role, row.text, row.at_ms) for row in rows]
+    return [
+        TurnRow(
+            row.id,
+            row.role,
+            row.text,
+            row.at_ms,
+            row.offer if isinstance(row.offer, dict) else None,
+            row.offer_state,
+        )
+        for row in rows
+    ]
+
+
+OfferState = Literal["accepted", "declined"]
+
+
+async def decide(
+    conn: AsyncConnection, turn_id: int, state: OfferState, now_ms: int
+) -> bool | None:
+    """Mark an open offer accepted or declined; None when there is no such turn with an offer,
+    False when it was decided already."""
+    c = conversation_turns.c
+    found = await conn.scalar(select(c.offer_state).where(c.id == turn_id, c.offer.is_not(None)))
+    if found is None:
+        return None
+    if found != "open":
+        return False
+    await conn.execute(
+        update(conversation_turns)
+        .where(c.id == turn_id)
+        .values(offer_state=state, decided_ms=now_ms)
+    )
+    return True
 
 
 async def add_exchange(
@@ -180,6 +214,7 @@ async def add_exchange(
     answer: str,
     call_id: int,
     now_ms: int,
+    offer: Mapping[str, Any] | None = None,
 ) -> None:
     """The owner's question and the model's answer, kept together: a question that got no answer
     is not kept, so the owner can ask it again as it was."""
@@ -191,6 +226,10 @@ async def add_exchange(
                 "role": "owner",
                 "text": question,
                 "at_ms": now_ms,
+                # Every row names every column, since a batch takes its columns from the first.
+                "call_id": None,
+                "offer": None,
+                "offer_state": None,
             },
             {
                 "conversation_id": conversation_id,
@@ -198,6 +237,8 @@ async def add_exchange(
                 "text": answer,
                 "at_ms": now_ms,
                 "call_id": call_id,
+                "offer": None if offer is None else dict(offer),
+                "offer_state": None if offer is None else "open",
             },
         ],
     )

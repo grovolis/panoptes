@@ -8,11 +8,28 @@ export type Subject =
   | { kind: "story"; id: number; members: number }
   | { kind: "topic"; source: number; topic: string; members: number };
 
+type OfferState = {
+  state: "open" | "accepted" | "declined" | "stale";
+  // Why a stale offer can no longer be taken, in the hub's words.
+  stale: string | null;
+  why: string;
+};
+
+export type Offer =
+  | (OfferState & {
+      kind: "fact";
+      text: string;
+      source_id: number;
+      stream_id: number | null;
+    })
+  | (OfferState & { kind: "action"; action: string; issue_ids: number[] });
+
 export type Turn = {
   id: number;
   role: "owner" | "model" | "context";
   text: string;
   at_ms: number;
+  offer?: Offer | null;
 };
 
 export type Thread = {
@@ -173,9 +190,80 @@ export function leftWords(thread: Thread | null, questions: number): string {
 }
 
 export const NO_TOOLS =
-  "The model has no tools: it reads only what Panoptes sent it, and nothing it says changes anything.";
+  "The model has no tools: it reads only what Panoptes sent it, and changes nothing unless you take what it offers.";
 
 // A reply's paragraphs, which the hub keeps separated by a blank line.
 export function paragraphs(text: string): string[] {
   return text.split(/\n\s*\n/).filter((part) => part.trim() !== "");
+}
+
+const MUTES: Record<string, number> = {
+  mute_hour: 60,
+  mute_day: 24 * 60,
+  mute_week: 7 * 24 * 60,
+};
+
+// The button an action offer is taken with, as the issue's page words it.
+export function actionWords(action: string, issues: number): string {
+  const all = issues > 1 ? ` all ${count(issues)}` : "";
+  switch (action) {
+    case "mute_hour":
+      return `Mute${all} for an hour`;
+    case "mute_day":
+      return `Mute${all} for a day`;
+    case "mute_week":
+      return `Mute${all} for a week`;
+    case "resolve":
+      return issues > 1 ? `Resolve all ${count(issues)}` : "Resolve";
+    case "pin_digest":
+      return "Pin to digest only";
+    case "pin_alert":
+      return "Pin to always alert";
+    case "pin_ignore":
+      return "Pin as noise";
+    case "ignore_pattern":
+      return "Ignore this pattern";
+    default:
+      return action;
+  }
+}
+
+// Takes an offer through the owner's own routes, as the page's buttons do,
+// then records it with the turn.
+export async function takeOffer(
+  turn: number,
+  offer: Offer,
+  text: string,
+): Promise<void> {
+  if (offer.kind === "fact") {
+    await api("POST", "/api/facts", {
+      text,
+      source_id: offer.source_id,
+      stream_id: offer.stream_id,
+    });
+  } else {
+    for (const id of offer.issue_ids) {
+      const issue = `/api/issues/${String(id)}`;
+      const minutes = MUTES[offer.action];
+      if (minutes !== undefined) {
+        await api("POST", `${issue}/mute`, { for_minutes: minutes });
+      } else if (offer.action === "resolve") {
+        await api("POST", `${issue}/resolve`);
+      } else if (offer.action === "ignore_pattern") {
+        await api("POST", `${issue}/ignore`);
+      } else if (offer.action.startsWith("pin_")) {
+        await api("POST", `${issue}/pin`, { pin: offer.action.slice(4) });
+      }
+    }
+  }
+  await decideOffer(turn, "accepted");
+}
+
+export function decideOffer(
+  turn: number,
+  state: "accepted" | "declined",
+): Promise<unknown> {
+  return api("POST", `/api/conversations/turns/${String(turn)}/decide`, {
+    state,
+  });
 }

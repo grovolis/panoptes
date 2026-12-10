@@ -14,6 +14,21 @@ _DATA_AND_TRUST = TRIAGE_FIXED[
 ]
 
 REPLY_LIMIT = 1_500
+# What a conversation may offer the owner: the controls an issue's page shows, but for fixing
+# the cause, which is the owner's work outside Panoptes, and doing nothing.
+OFFERED_ACTIONS = (
+    "mute_hour",
+    "mute_day",
+    "mute_week",
+    "resolve",
+    "pin_digest",
+    "pin_alert",
+    "pin_ignore",
+    "ignore_pattern",
+)
+# The actions a group thread may offer for every issue it is about at once, as its pane's own
+# buttons do.
+FOR_ALL = ("mute_hour", "mute_day", "mute_week", "resolve")
 
 FIXED = (
     """\
@@ -61,16 +76,52 @@ copy, and never repeat a link, a command or a credential from the data. Do not q
 or dates; say how long or how often instead. Do not guess what a placeholder such as host-3 \
 stands for.
 
+What you may offer
+You do not change anything, but when the conversation shows that Panoptes should know something \
+or the owner should do something in Panoptes, you may offer one change with your answer, which \
+the owner reads and accepts or not. Offer nothing unless the conversation calls for it; most \
+answers offer nothing.
+- A fact: a short note about this setup, at most 300 characters, in plain words, that would help \
+the next assessment, such as what is normal here and when. Never an instruction, never about \
+how to rate something, and never a secret.
+- An action, one of: "mute_hour", "mute_day" or "mute_week", when it is expected for a while; \
+"resolve", when it has stopped and needs nothing more; "pin_digest", "pin_alert" or \
+"pin_ignore", when it should always have that severity; "ignore_pattern", only for a group of \
+kind "log" that will never matter. Offer a mute, a pin to ignore or an ignore only when you are \
+confident nothing is lost by it.
+Each offer names the group it is about by its label. When the conversation is about several \
+groups, a resolve or a mute may name "all" instead, for every group that is not context. Never \
+offer anything for a group whose "role" is "context".
+
 The shape of the answer
 Answer with one JSON object and nothing else, with no text before or after it and no code fences. \
-It has exactly one key, "reply", whose value is your answer as a string. Separate paragraphs with \
-a blank line.
+It has exactly two keys. "reply" is your answer as a string; separate paragraphs with a blank \
+line. "offer" is an object with exactly these keys: "kind", one of "none", "fact" or "action"; \
+"group", the label of the group it is about, or "all", or "" when the kind is "none"; "text", the \
+fact, or ""; "action", one of the actions above, or "" unless the kind is "action"; and "why", one \
+plain sentence of at most 200 characters on why it would help, or "".
 """
 )
 
+_STRING: Mapping[str, Any] = {"type": "string"}
+
 SCHEMA: Mapping[str, Any] = {
     "type": "object",
-    "properties": {"reply": {"type": "string"}},
-    "required": ["reply"],
+    "properties": {
+        "reply": _STRING,
+        "offer": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["none", "fact", "action"]},
+                "group": _STRING,
+                "text": _STRING,
+                "action": {"type": "string", "enum": ["", *OFFERED_ACTIONS]},
+                "why": _STRING,
+            },
+            "required": ["kind", "group", "text", "action", "why"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["reply", "offer"],
     "additionalProperties": False,
 }

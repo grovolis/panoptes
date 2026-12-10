@@ -8,7 +8,7 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { stubApi } from "../test-helpers";
-import type { Conversation, Subject, Thread } from "./conversation";
+import type { Conversation, Subject, Thread, Turn } from "./conversation";
 import { leftWords, paragraphs, sentWords, subjectWords } from "./conversation";
 import { ConversationPart } from "./conversation-part";
 
@@ -199,4 +199,122 @@ test("asking to talk focuses the box", async () => {
   const box = await screen.findByRole("textbox", { name: "Your question" });
   drawn.rerender(<ConversationPart subjects={[ISSUE]} now={NOW} focus={1} />);
   expect(box).toHaveFocus();
+});
+
+function offered(offer: Turn["offer"]): Thread {
+  const base = thread();
+  return {
+    ...base,
+    turns: base.turns.map((turn) =>
+      turn.role === "model" ? { ...turn, offer } : turn,
+    ),
+  };
+}
+
+const FACT = {
+  kind: "fact" as const,
+  text: "The monthly backup fills the disk.",
+  why: "So the next assessment knows.",
+  source_id: 2,
+  stream_id: 11,
+  state: "open" as const,
+  stale: null,
+};
+
+test("a fact offered can be edited and added through the facts route", async () => {
+  const fetched = stubApi({
+    [`GET ${PATH}`]: [
+      { body: read(offered(FACT)) },
+      { body: read(offered({ ...FACT, state: "accepted" })) },
+    ],
+    "POST /api/facts": { status: 201, body: { id: 5 } },
+    "POST /api/conversations/turns/2/decide": {
+      body: { id: 2, state: "accepted" },
+    },
+  });
+  const changed = vi.fn();
+  render(
+    <ConversationPart
+      subjects={[ISSUE]}
+      now={NOW}
+      focus={0}
+      onChanged={changed}
+    />,
+  );
+  const fact = await screen.findByRole("textbox", { name: "The fact" });
+  expect(
+    screen.getByText(/assessment of this service from now on/),
+  ).toBeInTheDocument();
+  fireEvent.input(fact, { target: { value: "The monthly backup fills it." } });
+  fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
+  await screen.findByText("Fact added.");
+  expect(fetched.to("POST /api/facts")[0]?.body).toEqual({
+    text: "The monthly backup fills it.",
+    source_id: 2,
+    stream_id: 11,
+  });
+  expect(fetched.to("POST /api/conversations/turns/2/decide")[0]?.body).toEqual(
+    { state: "accepted" },
+  );
+  expect(changed).toHaveBeenCalled();
+  await screen.findByText(/Offered: Add this fact\. You took it\./);
+});
+
+test("an action offered for all is taken on each through its own route", async () => {
+  const offer = {
+    kind: "action" as const,
+    action: "mute_day",
+    issue_ids: [7, 8],
+    why: "Expected until the backup ends.",
+    state: "open" as const,
+    stale: null,
+  };
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(offered(offer)) },
+    "POST /api/issues/7/mute": { body: {} },
+    "POST /api/issues/8/mute": { body: {} },
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  draw();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mute all 2 for a day" }),
+  );
+  await screen.findByText("Done.");
+  expect(fetched.to("POST /api/issues/7/mute")[0]?.body).toEqual({
+    for_minutes: 1440,
+  });
+  expect(fetched.to("POST /api/issues/8/mute")).toHaveLength(1);
+});
+
+test("Not now declines, and a stale offer says why with no button", async () => {
+  const offer = {
+    kind: "action" as const,
+    action: "resolve",
+    issue_ids: [7],
+    why: "It stopped.",
+    state: "open" as const,
+    stale: null,
+  };
+  const fetched = stubApi({
+    [`GET ${PATH}`]: [
+      { body: read(offered(offer)) },
+      {
+        body: read(
+          offered({
+            ...offer,
+            state: "stale",
+            stale: "It has been resolved since.",
+          }),
+        ),
+      },
+    ],
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  await screen.findByText("Offered: Resolve. It has been resolved since.");
+  expect(fetched.to("POST /api/conversations/turns/2/decide")[0]?.body).toEqual(
+    { state: "declined" },
+  );
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });

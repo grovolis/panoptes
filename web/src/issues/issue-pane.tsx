@@ -1539,6 +1539,10 @@ export function IssuePane(props: {
         subjects={subjectsOf(issue, story, group)}
         now={props.now}
         focus={talk}
+        onChanged={() => {
+          // Through the page, so that the table is read again with the pane.
+          props.run(() => Promise.resolve(null));
+        }}
       />
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
       {group === null && (
