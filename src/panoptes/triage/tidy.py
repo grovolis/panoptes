@@ -600,9 +600,7 @@ async def _ask(
     """One request's merges, or None when its answer cannot be read. Raises `_Stop` when nothing
     more is to be sent."""
     sent = built.request
-    request_bytes = (
-        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
-    )
+    request_bytes = sent.size_bytes
     try:
         async with engine.connect() as conn:
             call_id = await budget.reserve(

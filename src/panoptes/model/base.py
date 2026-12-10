@@ -1,6 +1,7 @@
 """The contract every model provider adapter keeps, whatever API is behind it."""
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal, Protocol
@@ -17,6 +18,18 @@ ErrorKind = Literal[
 ]
 
 
+Speaker = Literal["owner", "model"]
+Role = Literal["user", "assistant"]
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One message of a conversation that follows a request's data section."""
+
+    role: Speaker
+    text: str
+
+
 @dataclass(frozen=True)
 class ModelRequest:
     model: str
@@ -30,6 +43,39 @@ class ModelRequest:
     # Anthropic adapter sends it, since OpenAI-compatible servers refuse a reasoning effort for a
     # model that does not reason.
     effort: Effort = "low"
+    # A conversation after the data section, oldest first; empty for a job that asks once.
+    turns: Sequence[Turn] = ()
+
+    def __post_init__(self) -> None:
+        if any(not turn.text for turn in self.turns):
+            raise ValueError("A turn cannot be empty.")
+        # A reply begun for the model would be a prefill, which structured output refuses.
+        if self.turns and self.turns[-1].role != "owner":
+            raise ValueError("A conversation ends with the owner's turn.")
+
+    @property
+    def size_bytes(self) -> int:
+        """What the request carries in words, as the spend gate and the caps count it."""
+        return (
+            len(self.fixed.encode())
+            + len(self.data.encode())
+            + len(json.dumps(self.schema).encode())
+            + sum(len(turn.text.encode()) for turn in self.turns)
+        )
+
+
+def conversation(request: ModelRequest) -> list[tuple[Role, list[str]]]:
+    """The data section and the turns as messages that alternate, starting with the user's, as
+    the providers' APIs take them: turns of one speaker in a row share a message, each its own
+    part, and the first owner turn shares the data's."""
+    messages: list[tuple[Role, list[str]]] = [("user", [request.data])]
+    for turn in request.turns:
+        role: Role = "user" if turn.role == "owner" else "assistant"
+        if messages[-1][0] == role:
+            messages[-1][1].append(turn.text)
+        else:
+            messages.append((role, [turn.text]))
+    return messages
 
 
 @dataclass(frozen=True)

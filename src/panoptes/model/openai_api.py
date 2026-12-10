@@ -8,7 +8,7 @@ from typing import Any
 
 import openai
 from openai import Omit
-from openai.types.chat import ChatCompletion
+from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 
 from panoptes.model.base import (
     CHECK_TIMEOUT_S,
@@ -19,6 +19,7 @@ from panoptes.model.base import (
     Stop,
     Usage,
     billed_for_status,
+    conversation,
     kind_for_status,
     token_count,
 )
@@ -71,10 +72,7 @@ class OpenAIProvider:
             async with asyncio.timeout(request.timeout_s):
                 completion = await self._client.chat.completions.create(
                     model=request.model,
-                    messages=[
-                        {"role": "system", "content": request.fixed},
-                        {"role": "user", "content": request.data},
-                    ],
+                    messages=_messages(request),
                     max_completion_tokens=request.max_tokens,
                     timeout=request.timeout_s,
                     extra_headers=self._headers,
@@ -116,6 +114,22 @@ class OpenAIProvider:
 
     async def aclose(self) -> None:
         await self._client.close()
+
+
+def _messages(request: ModelRequest) -> list[ChatCompletionMessageParam]:
+    messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": request.fixed}]
+    for role, parts in conversation(request):
+        if role == "assistant":
+            messages.append({"role": "assistant", "content": "\n\n".join(parts)})
+        elif len(parts) == 1:
+            messages.append({"role": "user", "content": parts[0]})
+        else:
+            # Parts rather than one joined text, so that a server which caches prefixes keeps
+            # the data's part from one turn to the next.
+            messages.append(
+                {"role": "user", "content": [{"type": "text", "text": part} for part in parts]}
+            )
+    return messages
 
 
 def _cost(value: object) -> Decimal | None:

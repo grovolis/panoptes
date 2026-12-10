@@ -21,12 +21,24 @@ _ERRORS = {
 }
 
 
+def _parts(content: Any) -> list[str]:
+    if isinstance(content, str):
+        return [content]
+    return [block.get("text", "") for block in content]
+
+
 class FakeAnthropic(FakeProvider):
     def data_of(self, body: Any) -> str:
-        content = body["messages"][0]["content"]
-        if isinstance(content, str):
-            return content
-        return "".join(block.get("text", "") for block in content)
+        return _parts(body["messages"][0]["content"])[0]
+
+    def turns_of(self, body: Any) -> list[tuple[str, str]]:
+        """The conversation after the data section, as (owner or model, text)."""
+        turns = [
+            ("owner" if message["role"] == "user" else "model", part)
+            for message in body["messages"]
+            for part in _parts(message["content"])
+        ]
+        return turns[1:]
 
     def render(self, answer: Answer, body: Any) -> bytes:
         usage = {

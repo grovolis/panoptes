@@ -20,7 +20,6 @@ sentences are Panoptes's own, never a provider's message, a key or text from a l
 import asyncio
 import dataclasses
 import functools
-import json
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1013,9 +1012,7 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
     if built is None:
         raise ValueError("The request was not built.")
     sent = built.request
-    request_bytes = (
-        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
-    )
+    request_bytes = sent.size_bytes
     gate = sender.gate
     stream_id = request.issues[0].stream_id
     try:

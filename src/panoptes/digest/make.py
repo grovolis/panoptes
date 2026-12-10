@@ -13,7 +13,6 @@ the failure has lasted an hour or three attempts, so that a passing hitch tells 
 
 import dataclasses
 import functools
-import json
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -408,9 +407,7 @@ async def _summarise(
 
 def _request_bytes(built: BuiltRequest) -> int:
     sent = built.request
-    return (
-        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
-    )
+    return sent.size_bytes
 
 
 async def _ask(

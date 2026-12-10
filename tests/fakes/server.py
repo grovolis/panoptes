@@ -210,6 +210,9 @@ class FakeProvider:
     def data_of(self, body: Any) -> str:
         raise NotImplementedError
 
+    def turns_of(self, body: Any) -> list[tuple[str, str]]:
+        raise NotImplementedError
+
     def render(self, answer: Answer, body: Any) -> bytes:
         raise NotImplementedError
 
