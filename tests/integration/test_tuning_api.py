@@ -322,6 +322,7 @@ async def test_the_scorecard_of_a_hub_that_sent_nothing(signed_in: AsyncClient, 
         "needed": 0,
         "quietened": 0,
         "cleared": 0,
+        "looked_into": 0,
         "raised": 0,
         "services": [],
     }

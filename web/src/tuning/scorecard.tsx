@@ -31,6 +31,8 @@ export type Scorecard = {
   needed: number;
   quietened: number;
   cleared: number;
+  // Of the alerts, those asked about in a conversation after they were sent.
+  looked_into?: number;
   raised: number;
   weeks: Week[];
   services: Service[];
@@ -223,7 +225,13 @@ function Figures(props: { card: Scorecard }) {
       card.alerts === 1 ? "alert sent" : "alerts sent",
       `${plural(card.raised, "issue")} raised in the period`,
     ],
-    [card.needed, "needed you", "resolved by you, or still open"],
+    [
+      card.needed,
+      "needed you",
+      (card.looked_into ?? 0) > 0
+        ? `resolved by you, or still open; ${count(card.looked_into ?? 0)} you asked the model about`
+        : "resolved by you, or still open",
+    ],
     [card.quietened, "you quietened", "muted, ignored or pinned down"],
     [card.cleared, "cleared alone", "stopped with nothing from you"],
   ];

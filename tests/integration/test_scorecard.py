@@ -471,3 +471,33 @@ async def test_an_ignore_is_a_quietening_whatever_it_says(
     issue = await alerted(seed, *app, "cache pruned")
     await event(seed, issue, "ignored", now - 4 * DAY, by="owner", why="not_mine")
     assert (await only(engine, now)).outcome == "quietened"
+
+
+async def test_an_alert_asked_about_afterwards_is_looked_into_and_keeps_its_outcome(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int]
+) -> None:
+    source, stream = app
+    asked = await alerted(seed, source, stream, "disk full")
+    before = await alerted(seed, source, stream, "disk slow")
+    for issue_id, at_ms in ((asked, now - 4 * DAY), (before, now - 6 * DAY)):
+        thread = await seed.insert(
+            schema.conversations,
+            issue_id=issue_id,
+            member_ids=[issue_id],
+            data="{}",
+            privacy="standard",
+            hidden={},
+            model="synthetic-model",
+            created_ms=at_ms,
+            updated_ms=at_ms,
+        )
+        await seed.insert(
+            schema.conversation_turns,
+            conversation_id=thread,
+            role="owner",
+            text="Why?",
+            at_ms=at_ms,
+        )
+    found = await card(engine, now)
+    # Asked before its alert was sent, the other was not looked into after it.
+    assert (found.alerts, found.looked_into, found.needed) == (2, 1, 2)

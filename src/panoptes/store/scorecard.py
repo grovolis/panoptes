@@ -9,7 +9,15 @@ from typing import Any
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issues, sources, streams, suggestions
+from panoptes.db.schema import (
+    conversation_turns,
+    conversations,
+    issue_events,
+    issues,
+    sources,
+    streams,
+    suggestions,
+)
 from panoptes.store.actions import ACTING_ON_IT
 from panoptes.store.suggestions import Status
 from panoptes.store.views import Ref
@@ -78,6 +86,8 @@ class Scorecard:
     needed: int
     quietened: int
     cleared: int
+    # Of the alerts, those whose issue the owner asked the model about after it was sent.
+    looked_into: int
     # The issues first seen in the period, alerted on or not.
     raised: int
     weeks: list[Week]
@@ -320,6 +330,22 @@ async def _services(conn: AsyncConnection, found: list[Alert]) -> list[Service]:
     return services
 
 
+async def _looked_into(conn: AsyncConnection, found: list[Alert]) -> int:
+    """How many of the alerts the owner asked the model about afterwards, in the issue's own
+    thread: their touch, as acknowledging is, but it decides no alert's outcome."""
+    if not found:
+        return 0
+    t, c = conversation_turns.c, conversations.c
+    rows = await conn.execute(
+        select(c.issue_id, func.max(t.at_ms).label("last_ms"))
+        .join(conversations, c.id == t.conversation_id)
+        .where(t.role == "owner", c.issue_id.in_({alert.issue_id for alert in found}))
+        .group_by(c.issue_id)
+    )
+    asked = {row.issue_id: row.last_ms for row in rows}
+    return sum(asked.get(alert.issue_id, -1) >= alert.at_ms for alert in found)
+
+
 async def read_scorecard(
     conn: AsyncConnection, *, now_ms: int, days: int, keep_resolved_days: int
 ) -> Scorecard:
@@ -339,6 +365,7 @@ async def read_scorecard(
         needed=sum(alert.outcome == NEEDED for alert in found),
         quietened=sum(alert.outcome == QUIETENED for alert in found),
         cleared=sum(alert.outcome == CLEARED for alert in found),
+        looked_into=await _looked_into(conn, found),
         raised=int(raised or 0),
         weeks=_weeks(read, now_ms, keep_resolved_days),
         services=await _services(conn, found),

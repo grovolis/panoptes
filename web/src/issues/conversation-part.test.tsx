@@ -318,3 +318,34 @@ test("Not now declines, and a stale offer says why with no button", async () => 
   );
   expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });
+
+test("the logs around it are sent once, and shown as Panoptes's own line", async () => {
+  const lines =
+    "Lines Panoptes sent on the owner's word: 2 of app.\n2026-12-10T20:58:00Z one\n2026-12-10T20:59:00Z two";
+  const sent = thread();
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(sent) },
+    [`POST ${PATH}/logs`]: {
+      body: read({
+        ...sent,
+        turns: [
+          ...sent.turns,
+          { id: 3, role: "context", text: lines, at_ms: NOW },
+        ],
+      }),
+    },
+  });
+  draw();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Send it the 10 minutes of logs around this",
+    }),
+  );
+  await screen.findByText(/Panoptes sent 2 lines of the logs around this/);
+  expect(fetched.to(`POST ${PATH}/logs`)).toHaveLength(1);
+  expect(
+    screen.queryByRole("button", {
+      name: "Send it the 10 minutes of logs around this",
+    }),
+  ).toBeNull();
+});

@@ -3778,6 +3778,16 @@ button.iss-chip[aria-disabled="true"] {
   resize: vertical;
 }
 
+.chat-context summary {
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-context .chat-data {
+  margin-top: 8px;
+}
+
 .chat-waiting {
   color: var(--ink-3);
   font-size: 13px;
