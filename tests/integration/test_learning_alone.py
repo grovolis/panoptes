@@ -468,3 +468,29 @@ async def test_a_whole_night_offers_and_then_applies_what_its_producers_stored(
         "stale_fact": ("open", None),
     }
     assert (await found(engine, left)).status is Status.OPEN
+
+
+async def test_each_night_draws_the_weeks_spot_check_if_it_is_not_drawn_yet(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source("nas")
+    for n in range(4):
+        await seed.issue(
+            source,
+            None,
+            f"chatter {n}",
+            severity="ignore",
+            verdict={"by": "model", "base": "ignore"},
+            triaged_ms=now - H,
+        )
+    # Whatever the switch for changes says: looking changes nothing.
+    async with engine.begin() as conn:
+        await alone.set_on(conn, False)
+    await alone.run_night(engine, now, [])
+    async with engine.connect() as conn:
+        first = (await conn.execute(sa.select(schema.spot_checks))).all()
+    assert len(first) == 3 and {row.created_ms for row in first} == {now}
+    await alone.run_night(engine, now + DAY, [])
+    async with engine.connect() as conn:
+        again = (await conn.execute(sa.select(schema.spot_checks))).all()
+    assert again == first

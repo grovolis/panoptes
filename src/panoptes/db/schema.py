@@ -1020,3 +1020,23 @@ oauth_codes = Table(
     Index("ix_oauth_codes_expires_ms", "expires_ms"),
     Index("ix_oauth_codes_grant_id", "grant_id"),
 )
+
+# The weekly sample of what a model judged noise, drawn so that the owner can say whether each
+# silence was right: an alert they quieten is counted already, a problem never told of is not.
+# `week` is the ISO date of the Monday it was drawn in, in the digest's time zone. A check goes
+# with its issue, as everything of a source does. `told_ms` is when a digest carried it; `answer`
+# is `right` or `missed`.
+spot_checks = Table(
+    "spot_checks",
+    metadata,
+    _id(),
+    Column("week", Text, nullable=False),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("told_ms", BigInteger),
+    Column("answer", Text),
+    Column("answered_ms", BigInteger),
+    Index("ix_spot_checks_week", "week"),
+    Index("ix_spot_checks_issue_id", "issue_id"),
+    sqlite_autoincrement=True,
+)

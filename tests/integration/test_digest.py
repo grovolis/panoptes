@@ -4,6 +4,7 @@ to, the all-clear, and how it is stored and sent."""
 import asyncio
 import json
 import logging
+from datetime import UTC
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ from panoptes.digest.content import (
     digest_input,
 )
 from panoptes.digest.make import (
+    ALL_CLEAR_TEXT,
     FOOTER,
     DigestGlance,
     DigestState,
@@ -40,6 +42,7 @@ from panoptes.notify.email_html import DARK
 from panoptes.notify.message import Item, LaneRow, Message, Section, render
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import digests as digests_store
+from panoptes.store import spot_checks
 from panoptes.store.folds import fold_label
 from panoptes.store.lanes import lane_cells
 from panoptes.store.maintenance import EventRef
@@ -47,6 +50,7 @@ from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel, set_notification_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
+from panoptes.store.spot_checks import SpotCheck
 from panoptes.store.views import Need, Ref, read_lanes, read_needs
 from panoptes.triage.request import BuiltRequest, StreamRef, TriageGroup, build_request
 from seed import DAY, MIN, H, Seed
@@ -1967,3 +1971,110 @@ def test_a_digest_of_a_period_in_which_nothing_was_done_alone_says_nothing_of_it
     content = DigestInput(START, T, (), {}, 0, 0, suggestions=1)
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert not any("Without you" in section.text for section in m.sections)
+
+
+def spot(check_id: int, title: str, stream: str | None = "app") -> SpotCheck:
+    return SpotCheck(check_id, "2027-01-11", check_id, title, "nas", stream, T, None, None, None)
+
+
+def test_the_digest_carries_the_weeks_spot_check_as_its_last_section() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0, suggestions=1)
+    spots = [spot(1, "cache volume nearly full"), spot(2, "host said hello", None)]
+    m = digest_message(
+        "all_clear", "15 January 2027", content, QUIET, None, None, None, spots=spots
+    )
+    assert m.sections[-1] == Section(
+        "To check",
+        "Kept from you as noise this week: cache volume nearly full (app on nas); host said hello"
+        " (nas). Say whether each was right on the Tuning page, under Learning.",
+        True,
+    )
+    assert m.sections[-2].text == "1 new suggestion on the Tuning page."
+
+
+def test_a_spot_check_does_not_stand_in_for_the_all_clear() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0)
+    m = digest_message(
+        "all_clear", "15 January 2027", content, QUIET, None, None, None, spots=[spot(1, "x")]
+    )
+    assert [section.label for section in m.sections] == [None, "To check"]
+    assert m.sections[0].text == ALL_CLEAR_TEXT
+
+
+def test_a_spot_checks_title_is_cut_and_escaped_in_every_format() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0)
+    hostile = [spot(1, "<script>x</script>" + "y" * 500, "<b>app</b>")]
+    m = digest_message(
+        "all_clear", "15 January 2027", content, QUIET, None, None, None, spots=hostile
+    )
+    assert len(m.sections[-1].text) < 400
+    for fmt in ("html", "markdown"):
+        body = render(m, fmt)[1]
+        assert "<script>" not in body and "<b>app" not in body
+    assert "&lt;script&gt;" in render(m, "html")[1]
+
+
+async def noise_checked(engine: AsyncEngine, seed: Seed) -> list[SpotCheck]:
+    """Three things a model judged noise this week, drawn as the night draws them."""
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await seed.issue(
+            source,
+            stream,
+            f"chatter {n}",
+            severity="ignore",
+            verdict={"by": "model", "base": "ignore"},
+            triaged_ms=T - H,
+        )
+    async with engine.begin() as conn:
+        return await spot_checks.draw(conn, spot_checks.week_of(NOW, UTC), NOW - H)
+
+
+async def test_the_first_digest_of_the_week_that_is_sent_tells_the_spot_check_once(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    drawn = await noise_checked(engine, seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+    message = await message_of(engine)
+    last = message.sections[-1]
+    assert (last.label, last.untrusted) == ("To check", True)
+    for check in drawn:
+        assert f"{check.title} (app on nas)" in last.text
+    week = spot_checks.week_of(NOW, UTC)
+    async with engine.connect() as conn:
+        assert await spot_checks.untold(conn, week) == []
+        assert {c.told_ms for c in await spot_checks.this_week(conn, week)} == {NOW}
+    # The next day's digest has nothing left of it to tell.
+    later = await make_digest(engine, box, NOW + DAY, redactor=REDACTOR)
+    assert later is not None
+    [_, second] = await rows(engine, schema.notifications)
+    assert "To check" not in [s.label for s in Message.from_json(second.message).sections]
+
+
+async def test_a_digest_that_is_not_sent_leaves_the_spot_check_for_one_that_is(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine, all_clear=False)
+    await channel(engine, box)
+    await noise_checked(engine, seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.notification_id is None
+    async with engine.connect() as conn:
+        assert len(await spot_checks.untold(conn, spot_checks.week_of(NOW, UTC))) == 3
+
+
+async def test_an_answered_check_is_not_told(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    drawn = await noise_checked(engine, seed)
+    async with engine.begin() as conn:
+        for check in drawn:
+            await spot_checks.answer(conn, check.id, "right", NOW - 1)
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert "To check" not in [s.label for s in (await message_of(engine)).sections]

@@ -1,15 +1,20 @@
 """What the Tuning page reads of its own: how much each of its tabs holds with what the rules
 took today, the pins behind its Severity tab, every host's routines in one answer, and the
-scorecard and the ledger of its Learning tab."""
+scorecard, the ledger and the week's spot check of its Learning tab."""
 
 import dataclasses
+from datetime import date, datetime
+from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
-from panoptes.api.params import choice, whole_number
+from panoptes.api.params import choice, path_id, whole_number
 from panoptes.api.routines import from_param, routines_of
-from panoptes.store import ledger, scorecard, tuning
+from panoptes.notify.alerts import digest_zone_or_utc
+from panoptes.store import ledger, scorecard, spot_checks, tuning
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import get_pipeline_settings
 
 DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
@@ -18,8 +23,12 @@ DEFAULT_SCORECARD_DAYS = 30
 LEDGER_OFFSET = "offset must be a whole number from 0 to 100000."
 LEDGER_LIMIT = f"limit must be a whole number from 1 to {ledger.MAX_PAGE}."
 _MAX_LEDGER_OFFSET = 100_000
+NO_SUCH_CHECK = "No such check."
+ALREADY_ANSWERED = "This check has already been answered."
 _DAY_MS = 86_400_000
 _LOOK_BACK_MS = 2 * _DAY_MS
+# How far back the tally of answered checks looks.
+_TALLY_MS = 90 * _DAY_MS
 
 router = APIRouter()
 
@@ -82,3 +91,56 @@ async def read_ledger(request: Request) -> JSONResponse:
             conn, offset=offset or 0, limit=ledger.MAX_PAGE if limit is None else limit
         )
     return JSONResponse(dataclasses.asdict(found))
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: Literal["right", "missed"]
+
+
+def _check_body(check: spot_checks.SpotCheck) -> dict[str, object]:
+    # The title and the names are text from a log, which the page shows as text.
+    return {
+        "id": check.id,
+        "issue_id": check.issue_id,
+        "title": check.title,
+        "source": check.source,
+        "stream": check.stream,
+        "answer": check.answer,
+        "answered_ms": check.answered_ms,
+    }
+
+
+@router.get("/api/tuning/spot-checks")
+async def read_spot_checks(request: Request) -> JSONResponse:
+    """The week's spot check, as the night drew it, and how the answered ones have gone."""
+    now_ms: int = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        zone = digest_zone_or_utc(await get_notification_settings(conn))
+        week = spot_checks.week_of(now_ms, zone)
+        checks = await spot_checks.this_week(conn, week)
+        tally = await spot_checks.tally(conn, now_ms - _TALLY_MS)
+    monday = datetime.combine(date.fromisoformat(week), datetime.min.time(), tzinfo=zone)
+    return JSONResponse(
+        {
+            "week_start_ms": round(monday.timestamp() * 1000),
+            "checks": [_check_body(check) for check in checks],
+            "checked": tally.checked,
+            "missed": tally.missed,
+        }
+    )
+
+
+@router.post("/api/tuning/spot-checks/{check_id}")
+async def answer_spot_check(request: Request, check_id: str, body: Answer) -> JSONResponse:
+    """Say whether a silence was right. "Should have reached me" also pins the issue to the
+    digest, as the owner's own pin."""
+    wanted = path_id(check_id, NO_SUCH_CHECK)
+    async with request.app.state.engine.begin() as conn:
+        kept = await spot_checks.answer(conn, wanted, body.answer, request.app.state.clock())
+    if kept is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHECK)
+    if isinstance(kept, bool):
+        raise HTTPException(status_code=409, detail=ALREADY_ANSWERED)
+    return JSONResponse(_check_body(kept))

@@ -48,10 +48,12 @@ from panoptes.model.base import (
 )
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, digest_gate
+from panoptes.notify.alerts import digest_zone_or_utc
 from panoptes.notify.message import Item, LaneRow, Message, Section
 from panoptes.notify.notices import digest_failed
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import spot_checks
 from panoptes.store.digests import DigestKind, insert_digest, last_period_end
 from panoptes.store.folds import fold_label
 from panoptes.store.lanes import HOUR_MS, MAX_LANE_HOURS, lane_cells
@@ -61,6 +63,7 @@ from panoptes.store.notify import (
     create_notification,
     get_notification_settings,
 )
+from panoptes.store.spot_checks import SpotCheck
 from panoptes.store.views import (
     Need,
     can_wait_issue_ids,
@@ -544,7 +547,14 @@ async def _store(
         if notify:
             link = None if settings.base_url is None else f"{settings.base_url}/digests/{digest_id}"
             date = date_text(content.end_ms, settings.digest_timezone)
-            message = digest_message(kind, date, content, glance, reason, link, settings.base_url)
+            # The week's spot check rides the first digest of the week that is sent anyway, and
+            # is marked as told in the digest's own transaction, so that it is told once.
+            week = spot_checks.week_of(now_ms, digest_zone_or_utc(settings))
+            spots = await spot_checks.untold(conn, week)
+            await spot_checks.mark_told(conn, [spot.id for spot in spots], now_ms)
+            message = digest_message(
+                kind, date, content, glance, reason, link, settings.base_url, spots=spots
+            )
             notification_id = await create_notification(
                 conn,
                 "digest",
@@ -706,6 +716,26 @@ def _suggestions_line(content: DigestInput) -> list[Section]:
     return [Section(None, f"{what} on the Tuning page.", False)]
 
 
+SPOTS_LABEL = "To check"
+
+
+def _spots_section(spots: Sequence[SpotCheck]) -> list[Section]:
+    """The week's spot check: what Panoptes kept from the owner as noise, named so that they can
+    say whether each silence was right. The titles and names are from logs, so the whole section
+    is untrusted text."""
+    if not spots:
+        return []
+    named = "; ".join(
+        f"{_cut(spot.title)} ({spot.stream + ' on ' if spot.stream else ''}{spot.source})"
+        for spot in spots
+    )
+    text = (
+        f"Kept from you as noise this week: {named}. Say whether each was right on the Tuning"
+        " page, under Learning."
+    )
+    return [Section(SPOTS_LABEL, text, True)]
+
+
 def digest_message(
     kind: DigestKind,
     date: str,
@@ -714,6 +744,8 @@ def digest_message(
     reason: str | None,
     link: str | None,
     base_url: str | None,
+    *,
+    spots: Sequence[SpotCheck] = (),
 ) -> Message:
     """The digest as a notification: what needs the owner as the dashboard had it at the period's
     end, under each source's strip of hours, then a line for what can wait and a count of what
@@ -766,6 +798,8 @@ def digest_message(
     notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))
+    # Last, and after the all-clear is decided: a check is no news of the watched systems.
+    sections.extend(_spots_section(spots))
     return Message(
         title,
         tuple(sections),

@@ -27,6 +27,7 @@ test("scores the alerts first, then explains the first look and what each night 
   ).toHaveAttribute("href", "/tuning");
   const order = [
     "How well it judged",
+    "Kept from you",
     "What has been changed",
     "How Panoptes learns",
     "Noise",

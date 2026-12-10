@@ -8,6 +8,7 @@ import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, State, useTitle } from "../ui";
 import { Delivered, KINDS, type DigestRow } from "./digests";
+import { SpotChecks } from "../tuning/spot-checks";
 import { itemState } from "./states";
 
 type Item = {
@@ -314,6 +315,8 @@ function Loaded(props: { digest: DigestBody }) {
           );
         })}
         {hasCounts && <CountsTable counts={digest.counts} left={digest} />}
+        {/* The week's spot check, on a digest of the week it was drawn in. */}
+        <SpotChecks through={digest.period_end_ms} />
       </div>
     </>
   );
