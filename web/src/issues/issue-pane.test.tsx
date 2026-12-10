@@ -1127,6 +1127,46 @@ test("an issue with nothing changed before it has no such section", async () => 
   ).toBeNull();
 });
 
+test("an issue that began during a spike says how far beyond usual and what grew, as text", async () => {
+  const start = new Date(2026, 10, 11, 13, 0).getTime();
+  open(
+    detail({
+      spike: {
+        start_ms: start,
+        end_ms: null,
+        lines: 4000,
+        usual: 40,
+        times_usual: 100,
+        top: [
+          { count: 3500, times_usual: 90, example: "warn: <b>retry</b>" },
+          { count: 400, times_usual: null, example: "error: new thing" },
+        ],
+      },
+    }),
+  );
+  await shown();
+  const spike = part("Began during a spike");
+  expect(spike).toHaveTextContent(
+    `app was logging 100 times its usual hour: 4,000 lines against about 40, from ${clock(start)}, and still is.`,
+  );
+  const rows = Array.from(spike.querySelectorAll("li")).map(
+    (li) => li.textContent,
+  );
+  expect(rows).toEqual([
+    "3,500 · 90 times its usualwarn: <b>retry</b>",
+    "400 · newerror: new thing",
+  ]);
+  expect(spike.querySelector("b")).toBeNull();
+});
+
+test("an issue that began outside a spike has no such section", async () => {
+  open(detail({ spike: null }));
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "Began during a spike" }),
+  ).toBeNull();
+});
+
 test("an issue with no samples says none were kept and offers nothing to copy", async () => {
   open(detail({ samples: [] }));
   await shown();

@@ -336,6 +336,18 @@ class IssueChange(Part):
     untrusted: ChangeText
 
 
+class IssueSpike(Part):
+    """The spike its stream was in when it last began: Panoptes's own counts, no text."""
+
+    start_ms: int
+    # None while it lasts.
+    end_ms: int | None = Field(default=None, exclude_if=_unset)
+    # Its busiest hour's lines, the usual hour's, and how many times as many.
+    lines: int
+    usual: int
+    times_usual: int
+
+
 class IssueWindow(Part):
     # When the problem began, and where in `lines` the line it began with is.
     onset_ms: int
@@ -372,6 +384,7 @@ class IssueDetail(Result):
     window: IssueWindow | None = Field(default=None, exclude_if=_unset)
     # The changes in the hours before it last began, the most likely first.
     changes: list[IssueChange] = Field(default_factory=list, exclude_if=lambda value: not value)
+    spike: IssueSpike | None = Field(default=None, exclude_if=_unset)
     untrusted: IssueDetailText
 
     def summary(self) -> str:

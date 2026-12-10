@@ -122,6 +122,16 @@ export type LinkedChange = {
   stream: { id: number; name: string } | null;
   detail: Record<string, string>;
 };
+// A stream logging far more than usual: its busiest hour against its usual
+// one, and the patterns most counted in it.
+export type Spike = {
+  start_ms: number;
+  end_ms: number | null;
+  lines: number;
+  usual: number;
+  times_usual: number;
+  top: { count: number; times_usual: number | null; example: string }[];
+};
 export type HourCount = { hour_ms: number; count: number };
 export type Happening = {
   at_ms: number;
@@ -155,6 +165,8 @@ export type IssueDetail = IssueRow & {
   windows?: KeptWindow[];
   // In the two hours before it last began, the most likely first.
   linked_changes?: LinkedChange[];
+  // The spike its stream was in when it last began.
+  spike?: Spike | null;
 };
 
 export const LEVELS: Record<number, string> = {

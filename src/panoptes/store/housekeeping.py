@@ -22,7 +22,7 @@ What is kept, each period a pipeline setting:
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
   good;
-- a stream's bursts and a routine's judged slots for `keep_runs_days`;
+- a stream's bursts, a spike after it ended and a routine's judged slots for `keep_runs_days`;
 - a story for `keep_resolved_days` after its last member resolved, with its memberships, as long
   as its members' samples and hours, which are what it speaks of, and one still open for good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
@@ -94,6 +94,7 @@ from panoptes.db.schema import (
     runs,
     settings,
     spend_months,
+    spikes,
     stories,
     stream_hours,
     stream_read_hours,
@@ -139,6 +140,7 @@ class Pruned:
     # With their memberships, which go with them.
     stories: int = 0
     bursts: int = 0
+    spikes: int = 0
     routine_runs: int = 0
     mcp_audit: int = 0
     # Programs' tokens past their expiry, an access token's being an hour; a spent refresh
@@ -405,6 +407,12 @@ async def housekeep(
     pruned_bursts = await prune(
         delete(bursts).where(_by_id(b.id, select(b.id).where(b.start_ms < runs_before)))
     )
+    sp = spikes.c
+    pruned_spikes = await prune(
+        delete(spikes).where(
+            _by_id(sp.id, select(sp.id).where(sp.end_ms.is_not(None), sp.end_ms < runs_before))
+        )
+    )
     runs_rowid = _rowid("routine_runs")
     pruned_routine_runs = await prune(
         delete(routine_runs).where(
@@ -472,6 +480,7 @@ async def housekeep(
         outages=pruned_outages,
         stories=pruned_stories,
         bursts=pruned_bursts,
+        spikes=pruned_spikes,
         routine_runs=pruned_routine_runs,
         mcp_audit=pruned_audit,
         grant_tokens=pruned_tokens,
@@ -483,9 +492,9 @@ async def housekeep(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
-        "%d stories, %d bursts, %d judged slots of routines, %d calls by programs, %d expired "
-        "tokens of programs, %d authorisation codes, %d unused registrations of clients and "
-        "%d streams whose container had gone.",
+        "%d stories, %d bursts, %d spikes, %d judged slots of routines, %d calls by programs, "
+        "%d expired tokens of programs, %d authorisation codes, %d unused registrations of "
+        "clients and %d streams whose container had gone.",
         *astuple(result),
     )
     return result

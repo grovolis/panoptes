@@ -880,6 +880,30 @@ bursts = Table(
     sqlite_autoincrement=True,
 )
 
+# A stream logging far more than it usually does (`pipeline/spikes.py`): from the hour it was
+# first found in (`start_ms`) to the last pass that found it so (`last_ms`), and `end_ms` once a
+# pass an hour later found it back under the bar. `lines` is the most one hour of it held, against
+# `usual`, the median hour of the week before; `top` the patterns most counted, as a list of
+# `{fingerprint, count, times_usual, example}`, the example a redacted line. Shown only.
+spikes = Table(
+    "spikes",
+    metadata,
+    _id(),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("last_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger),
+    Column("lines", Integer, nullable=False),
+    Column("usual", Integer, nullable=False),
+    Column("times_usual", Integer, nullable=False),
+    Column("top", JSON, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Index("ix_spikes_stream_id_start_ms", "stream_id", "start_ms"),
+    Index("ix_spikes_start_ms", "start_ms"),
+    Index("ux_spikes_open", "stream_id", unique=True, sqlite_where=text("end_ms IS NULL")),
+    sqlite_autoincrement=True,
+)
+
 # A job that logs on a schedule, watched once the owner accepted it. Slots fall at `phase_minute`
 # minutes after midnight by the clock `frame` names (the digest's time zone or UTC), and every
 # `period_minutes` after that within the day when the period is under a day, on the days

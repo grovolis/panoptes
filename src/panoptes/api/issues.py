@@ -27,6 +27,7 @@ from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.precedents import Times, read_times, summed
 from panoptes.store.problems import PROBLEM_SORTS, TABS, problem_page
+from panoptes.store.spikes import Spike
 from panoptes.store.suggestions import names as suggestion_names
 from panoptes.store.views import (
     MAX_LIST,
@@ -368,6 +369,20 @@ def _linked_body(change: LinkedChange) -> dict[str, Any]:
     }
 
 
+def _spike_body(spike: Spike) -> dict[str, Any]:
+    return {
+        "start_ms": spike.start_ms,
+        "end_ms": spike.end_ms,
+        "lines": spike.lines,
+        "usual": spike.usual,
+        "times_usual": spike.times_usual,
+        "top": [
+            {"count": g.count, "times_usual": g.times_usual, "example": g.example}
+            for g in spike.top
+        ],
+    }
+
+
 async def _detail(request: Request, wanted: int) -> JSONResponse:
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
@@ -404,6 +419,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
             for w in found.windows
         ],
         linked_changes=[_linked_body(c) for c in found.linked],
+        spike=None if found.spike is None else _spike_body(found.spike),
     )
     return JSONResponse(body)
 

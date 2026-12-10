@@ -52,6 +52,7 @@ from panoptes.notify.message import Item, LaneRow, Message, Section
 from panoptes.notify.notices import digest_failed
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import spikes as spike_store
 from panoptes.store import spot_checks
 from panoptes.store.digests import DigestKind, insert_digest, last_period_end
 from panoptes.store.folds import fold_label
@@ -62,6 +63,7 @@ from panoptes.store.notify import (
     create_notification,
     get_notification_settings,
 )
+from panoptes.store.spikes import NamedSpike
 from panoptes.store.spot_checks import SpotCheck
 from panoptes.store.views import (
     Need,
@@ -549,8 +551,17 @@ async def _store(
             week = spot_checks.week_of(now_ms, digest_zone_or_utc(settings))
             spots = await spot_checks.untold(conn, week)
             await spot_checks.mark_told(conn, [spot.id for spot in spots], now_ms)
+            busier = await spike_store.in_period(conn, content.start_ms, content.end_ms)
             message = digest_message(
-                kind, date, content, glance, reason, link, settings.base_url, spots=spots
+                kind,
+                date,
+                content,
+                glance,
+                reason,
+                link,
+                settings.base_url,
+                spots=spots,
+                spikes=busier,
             )
             notification_id = await create_notification(
                 conn,
@@ -713,6 +724,35 @@ def _suggestions_line(content: DigestInput) -> list[Section]:
     return [Section(None, f"{what} on the Tuning page.", False)]
 
 
+SPIKES_LABEL = "Busier than usual"
+# The busiest named, the rest counted.
+MAX_SPIKES = 5
+
+
+def _spikes_section(found: Sequence[NamedSpike]) -> list[Section]:
+    """The streams that logged far more than usual in the period, the busiest first. Their names
+    are the watched systems', so the section is untrusted text."""
+    if not found:
+        return []
+    said = []
+    for named in found[:MAX_SPIKES]:
+        spike, where = named.spike, f"{named.stream} on {named.source}"
+        if spike.usual > 0:
+            said.append(
+                f"{where} logged {spike.times_usual:,} times its usual hour "
+                f"({spike.lines:,} lines against about {spike.usual:,})"
+            )
+        else:
+            said.append(
+                f"{where} logged {spike.lines:,} lines in an hour, where it usually logs next to "
+                "none"
+            )
+    text = "; ".join(said)
+    more = len(found) - MAX_SPIKES
+    text += f", and {more:,} more." if more > 0 else "."
+    return [Section(SPIKES_LABEL, text, True)]
+
+
 SPOTS_LABEL = "To check"
 
 
@@ -743,6 +783,7 @@ def digest_message(
     base_url: str | None,
     *,
     spots: Sequence[SpotCheck] = (),
+    spikes: Sequence[NamedSpike] = (),
 ) -> Message:
     """The digest as a notification: what needs the owner as the dashboard had it at the period's
     end, under each source's strip of hours, then a line for what can wait and a count of what
@@ -792,6 +833,7 @@ def digest_message(
     if content.alone_begins:
         sections.append(Section(None, ALONE_BEGINS, False))
     sections.extend(_alone_line(content))
+    sections.extend(_spikes_section(spikes))
     notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))

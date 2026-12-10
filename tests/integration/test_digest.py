@@ -50,6 +50,7 @@ from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel, set_notification_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
+from panoptes.store.spikes import NamedSpike, Spike
 from panoptes.store.spot_checks import SpotCheck
 from panoptes.store.views import Need, Ref, read_lanes, read_needs
 from panoptes.triage.request import BuiltRequest, StreamRef, TriageGroup, build_request
@@ -2078,3 +2079,43 @@ async def test_an_answered_check_is_not_told(
             await spot_checks.answer(conn, check.id, "right", NOW - 1)
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     assert "To check" not in [s.label for s in (await message_of(engine)).sections]
+
+
+def spiked(stream: str, source: str, lines: int, usual: int) -> NamedSpike:
+    found = Spike(1, 1, T - H, T, None, lines, usual, lines // max(1, usual), [])
+    return NamedSpike(found, stream, source)
+
+
+def test_the_digest_says_which_streams_were_busier_than_usual() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0)
+    m = digest_message(
+        "all_clear",
+        "15 January 2027",
+        content,
+        QUIET,
+        None,
+        None,
+        None,
+        spikes=[spiked("app", "nas", 6_000, 100), spiked("db", "nas", 900, 0)],
+    )
+    assert (
+        Section(
+            "Busier than usual",
+            "app on nas logged 60 times its usual hour (6,000 lines against about 100); db on nas "
+            "logged 900 lines in an hour, where it usually logs next to none.",
+            True,
+        )
+        in m.sections
+    )
+    # A spike is news of the watched systems, so it is no all-clear.
+    assert ALL_CLEAR_TEXT not in [section.text for section in m.sections]
+
+
+def test_a_long_list_of_spikes_is_cut_and_counted() -> None:
+    content = DigestInput(START, T, (), {}, 0, 0)
+    many = [spiked(f"s{n}", "nas", 900, 10) for n in range(8)]
+    m = digest_message(
+        "all_clear", "15 January 2027", content, QUIET, None, None, None, spikes=many
+    )
+    [section] = [s for s in m.sections if s.label == "Busier than usual"]
+    assert section.text.endswith("and 3 more.")
