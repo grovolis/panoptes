@@ -181,6 +181,44 @@ const NOISE_2 = row({
 });
 const DONE = row({ id: 11, topic: "Done", status: "resolved", bucket: null });
 
+// The topic group of the jobs' row, whole: its three open issues and one the
+// owner resolved this time.
+const JOBS_LOST = row({
+  id: 33,
+  topic: "Failed jobs",
+  title: "worker <n> lost",
+  status: "resolved",
+  bucket: null,
+});
+function member(issue: Body, resolved: number | null = null): Body {
+  return {
+    ...issue,
+    resolved_ms: resolved,
+    resolved_by: resolved === null ? null : "owner",
+  };
+}
+function jobsGroup(left: Body[] = [JOBS, JOBS_2, JOBS_3]): Reply {
+  const resolved = [JOBS, JOBS_2, JOBS_3]
+    .filter((issue) => !left.includes(issue))
+    .map((issue) =>
+      member({ ...issue, status: "resolved", bucket: null }, Date.now() - MIN),
+    );
+  return {
+    body: {
+      source: { id: 1, name: "web-1" },
+      topic: "Failed jobs",
+      began_ms: Date.now() - 3 * H,
+      open: left.length,
+      resolved: resolved.length + 1,
+      members: [
+        ...left.map((issue) => member(issue)),
+        ...resolved,
+        member(JOBS_LOST, Date.now() - H),
+      ],
+    },
+  };
+}
+
 const BY_TAB: Record<string, Body[]> = {
   needs: [problem(DISK)],
   ongoing: [
@@ -194,6 +232,7 @@ const BY_TAB: Record<string, Body[]> = {
         { id: 32, title: "queue <str> is stuck", count: 5, level: null },
       ],
       count: 50,
+      resolved: 1,
     }),
   ],
   quiet: STOPPED.map((lead) => problem(lead)),
@@ -447,7 +486,9 @@ test("a row is the problem's name and place, its state, since when, its rate, it
     within(billing).getByRole("button", { name: "Mute for a week" }),
   ).toHaveAttribute("title", "It has gone on for days at the same rate.");
   // Several patterns of one host under one name are one row.
-  expect(rowOf("Failed jobs")).toHaveTextContent("worker on web-1, 3 patterns");
+  expect(rowOf("Failed jobs")).toHaveTextContent(
+    "worker on web-1, 3 patterns, 1 resolved",
+  );
   expect(
     screen.getByText(
       "Seen today and carrying on. The digest at 08:00 covers them.",
@@ -1655,10 +1696,12 @@ test("an old address that opened a row opens its issue's pane, and one that open
   expect(window.location.pathname).toBe("/issues/1");
 });
 
-test("a row opens its issue's pane beside the list, which stays as it was, and Close returns to it", async () => {
+test("a row of several opens its group's pane beside the list, whose issues each open in place, and Close goes back to the group and then to the list", async () => {
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
   const fetched = open("/issues?tab=ongoing&q=jobs", {
+    "GET /api/issues/3/group": jobsGroup(),
+    "GET /api/issues/31/group": jobsGroup(),
     "GET /api/issues/3": detail(JOBS),
     "GET /api/issues/31": detail(JOBS_2),
   });
@@ -1669,11 +1712,17 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   const told = document.querySelector(".issues .list p.sr[aria-live]");
   expect(told).toHaveTextContent("");
   const reads = problemReads(fetched).length;
+  // The row's link names the group's pane, so that a new tab opens it too.
+  expect(screen.getByRole("link", { name: "Failed jobs" })).toHaveAttribute(
+    "href",
+    "/issues/3?tab=ongoing&q=jobs&as=group",
+  );
   fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
   const pane = await screen.findByRole("heading", {
     level: 2,
     name: "Failed jobs",
   });
+  const aside = pane.closest("aside") as HTMLElement;
   expect(document.querySelector(".page.issues")).not.toHaveClass("alone");
   // A screen reader hears that the pane opened, where the focus did not go.
   expect(told).toHaveTextContent(
@@ -1682,25 +1731,32 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   // The list narrows, and the chosen row is kept in view.
   expect(scrolled.mock.contexts).toContain(rowOf("Failed jobs"));
   expect(window.location.pathname + window.location.search).toBe(
-    "/issues/3?tab=ongoing&q=jobs",
+    "/issues/3?tab=ongoing&q=jobs&as=group",
   );
   // The list is not read again for the pane, and marks the row it is of.
   expect(problemReads(fetched)).toHaveLength(reads);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
-  expect(names()).toContain("Upstream timeouts to the billing API");
-  // The patterns of the problem, each of which opens that one.
-  const patterns = within(pane.closest("aside") as HTMLElement).getByRole(
-    "region",
-    { name: "Patterns in this problem" },
-  );
+  // How much of the group is done, and each of its issues by its pattern.
+  expect(aside).toHaveTextContent("1 of 4 resolved");
+  const members = await within(aside).findByRole("region", {
+    name: "In this group",
+  });
   expect(
-    within(patterns)
-      .getAllByRole("link")
-      .map((a) => a.textContent),
-  ).toEqual(["job <n> failed", "retry <n> gave up", "queue <str> is stuck"]);
+    [...members.querySelectorAll(".grp-pat")].map((p) => p.textContent),
+  ).toEqual([
+    "job <n> failed",
+    "retry <n> gave up",
+    "queue <str> is stuck",
+    "worker <n> lost",
+  ]);
+  expect(members).toHaveTextContent("Resolved");
   const depth = window.history.length;
   fireEvent.click(
-    within(patterns).getByRole("link", { name: "retry <n> gave up" }),
+    within(members)
+      .getAllByRole("link")
+      .find((a) =>
+        a.textContent.startsWith("retry <n> gave up"),
+      ) as HTMLElement,
   );
   await waitFor(() => {
     expect(window.location.pathname).toBe("/issues/31");
@@ -1708,6 +1764,29 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   // The pane moved in place, so that Close is still one step back.
   expect(window.history.length).toBe(depth);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
+  // One issue of the group says so, and the way back counts what is left.
+  const back = await screen.findByRole("link", {
+    name: /Failed jobs · 1 of 4 resolved/,
+  });
+  expect(back).toHaveAttribute(
+    "href",
+    "/issues/31?tab=ongoing&q=jobs&as=group",
+  );
+  expect(
+    screen.getByRole("button", { name: /^Resolve this one/ }),
+  ).toBeInTheDocument();
+  // It shares the group's name, so it goes by its own pattern.
+  expect(
+    screen.getByRole("heading", { level: 2, name: "retry <n> gave up" }),
+  ).toBeInTheDocument();
+  // Escape goes back to the group first, then to the list.
+  key("Escape");
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe(
+      "/issues/3?tab=ongoing&q=jobs&as=group",
+    );
+  });
+  await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
   scrolled.mockClear();
   key("Escape");
   await waitFor(() => {
@@ -1724,10 +1803,110 @@ test("a row opens its issue's pane beside the list, which stays as it was, and C
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
 
+test("a row of one issue opens that issue's own pane", async () => {
+  open("/issues?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  fireEvent.click(await listed("Upstream timeouts to the billing API"));
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  expect(window.location.search).toBe("?tab=ongoing");
+  expect(screen.getByRole("button", { name: /^Resolve/ })).toHaveTextContent(
+    /^Resolve( E)?$/,
+  );
+});
+
+test("the group's buttons and keys act on what is left of the group, and its issues' own buttons on each alone", async () => {
+  const fetched = open("/issues/3?tab=ongoing&as=group", {
+    "GET /api/issues/3/group": jobsGroup(),
+    "GET /api/issues/3": detail(JOBS),
+    "POST /api/issues/3/resolve": { body: { ...JOBS, status: "resolved" } },
+    "POST /api/issues/31/resolve": { body: { ...JOBS_2, status: "resolved" } },
+    "POST /api/issues/32/resolve": { body: { ...JOBS_3, status: "resolved" } },
+  });
+  await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
+  const all = await screen.findByRole("button", {
+    name: /^Resolve the other 3/,
+  });
+  expect(
+    screen.getByRole("button", { name: /^Mute all 3 for a day/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Ignore these patterns…" }),
+  ).toBeInTheDocument();
+  // An issue's own Resolve takes that one alone.
+  fireEvent.click(
+    screen.getByRole("button", { name: "Resolve retry <n> gave up" }),
+  );
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/31/resolve"]);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".page.issues")).not.toHaveAttribute(
+      "aria-busy",
+    );
+  });
+  // The header's takes every one still open.
+  fireEvent.click(all);
+  await waitFor(() => {
+    expect(posts(fetched).slice(1).sort()).toEqual([
+      "POST /api/issues/3/resolve",
+      "POST /api/issues/31/resolve",
+      "POST /api/issues/32/resolve",
+    ]);
+  });
+});
+
+test("E over a group's pane resolves what is left of the group, as its button says", async () => {
+  const fetched = open("/issues/3?tab=ongoing&as=group", {
+    "GET /api/issues/3/group": jobsGroup([JOBS, JOBS_3]),
+    "GET /api/issues/3": detail(JOBS),
+    "POST /api/issues/3/resolve": { body: { ...JOBS, status: "resolved" } },
+    "POST /api/issues/32/resolve": { body: { ...JOBS_3, status: "resolved" } },
+  });
+  await screen.findByRole("button", { name: /^Resolve the other 2/ });
+  key("e");
+  await waitFor(() => {
+    expect(posts(fetched).sort()).toEqual([
+      "POST /api/issues/3/resolve",
+      "POST /api/issues/32/resolve",
+    ]);
+  });
+});
+
+test("a group wholly resolved says so, and offers the next row", async () => {
+  open("/issues/3?tab=ongoing&as=group", {
+    "GET /api/issues/3/group": jobsGroup([]),
+    "GET /api/issues/3": detail(JOBS),
+    "GET /api/issues/2": detail(BILLING),
+  });
+  await screen.findByText("All 4 resolved.");
+  expect(screen.queryByRole("button", { name: /^Resolve the/ })).toBeNull();
+  expect(document.querySelector(".pane")).toHaveTextContent("4 of 4 resolved");
+});
+
+test("a group read as one issue alone opens that issue's own pane", async () => {
+  open("/issues/2?tab=ongoing&as=group", {
+    "GET /api/issues/2/group": {
+      status: 404,
+      body: { detail: "This issue is not one of a group." },
+    },
+    "GET /api/issues/2": detail(BILLING),
+  });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  await waitFor(() => {
+    expect(window.location.search).toBe("?tab=ongoing");
+  });
+});
+
 test("with the pane open, J and K take it from row to row", async () => {
   open("/issues?tab=ongoing", {
     "GET /api/issues/2": detail(BILLING),
     "GET /api/issues/3": detail(JOBS),
+    "GET /api/issues/3/group": jobsGroup(),
   });
   await listed("Failed jobs");
   fireEvent.click(
@@ -1740,7 +1919,9 @@ test("with the pane open, J and K take it from row to row", async () => {
   const depth = window.history.length;
   key("j");
   await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
-  expect(window.location.pathname).toBe("/issues/3");
+  expect(window.location.pathname + window.location.search).toBe(
+    "/issues/3?tab=ongoing&as=group",
+  );
   // The pane moved in place: Close still goes back to the list in one step.
   expect(window.history.length).toBe(depth);
 });
@@ -1841,6 +2022,7 @@ test("on a phone a row opens the pane over the list, and the list is there again
   phone();
   const fetched = open("/issues?tab=ongoing", {
     "GET /api/issues/3": detail(JOBS),
+    "GET /api/issues/3/group": jobsGroup(),
   });
   await listed("Failed jobs");
   const reads = problemReads(fetched).length;

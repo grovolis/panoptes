@@ -12,6 +12,7 @@ import { statusWord } from "../states";
 import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
+import { doneWords, type Group, readTopicGroup } from "./group";
 import { hoursByDay, hoursSince } from "./hours";
 import {
   type Assessment,
@@ -1224,6 +1225,10 @@ export function IssuePane(props: {
   // The patterns of its problem, where the list holds it.
   problem: { patterns: PatternRow[]; members: number } | null;
   hrefOf: (id: number) => string;
+  // Opens the pane of the issue's topic group, where the page has one, whose
+  // address is `groupHrefOf`'s.
+  onGroup?: (id: number) => void;
+  groupHrefOf?: (id: number) => string;
   onClose: () => void;
   onAct: (issues: IssueRow[], action: ListAction) => void;
   // Work under the page's own lock: the sentence it answers is raised as a
@@ -1234,6 +1239,7 @@ export function IssuePane(props: {
 }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [story, setStory] = useState<Story | null>(null);
+  const [group, setGroup] = useState<Group | null>(null);
   const [assessing, setAssessing] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [askIgnore, setAskIgnore] = useState(0);
@@ -1290,6 +1296,25 @@ export function IssuePane(props: {
   );
 
   const issue = shown.kind === "shown" ? shown.issue : null;
+  // The issue's topic group, read again whenever the page changed something,
+  // so that the way back to it counts what is left.
+  const topic = issue?.topic ?? "";
+  useEffect(() => {
+    setGroup(null);
+    if (topic === "" || props.onGroup === undefined) return;
+    const controller = new AbortController();
+    readTopicGroup(id, controller.signal).then(
+      (found) => {
+        setGroup(found);
+      },
+      // A 404 is an issue alone in its topic, and anything else leaves the
+      // issue whole without the way back.
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [id, topic, props.refresh]);
   const storyId = issue?.story?.id ?? null;
   useEffect(() => {
     if (storyId === null) {
@@ -1393,9 +1418,28 @@ export function IssuePane(props: {
   return (
     <Pane
       label="The chosen issue"
-      title={issueName(issue)}
+      // One of a group shares its name, so it goes by its own pattern.
+      title={group === null ? issueName(issue) : issue.title}
       onClose={props.onClose}
       state={<State kind={kind}>{word}</State>}
+      above={
+        group !== null && (
+          <Link
+            class="grp-back"
+            href={props.groupHrefOf?.(issue.id) ?? props.hrefOf(issue.id)}
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey) {
+                return;
+              }
+              event.preventDefault();
+              props.onGroup?.(issue.id);
+            }}
+          >
+            <span aria-hidden="true">←</span> {group.topic}{" "}
+            <span class="iss-w">{`· ${doneWords(group)}`}</span>
+          </Link>
+        )
+      }
       head={
         <>
           <p class="iss-w">{firstLine(issue)}</p>
@@ -1406,6 +1450,7 @@ export function IssuePane(props: {
             keys={props.keys}
             suggested={issue.assessment?.action ?? null}
             askIgnore={askIgnore}
+            scope={group === null ? { kind: "alone" } : { kind: "one" }}
             onAct={(action) => {
               props.onAct([issue], action);
             }}
@@ -1451,12 +1496,14 @@ export function IssuePane(props: {
         <SeenBefore before={issue.before} assessment={issue.assessment} />
       )}
       <Activity issue={issue} now={props.now} refresh={props.refresh} />
-      <Patterns
-        issue={issue}
-        patterns={props.problem?.patterns ?? patternsNear(issue)}
-        members={props.problem?.members ?? 0}
-        hrefOf={props.hrefOf}
-      />
+      {group === null && (
+        <Patterns
+          issue={issue}
+          patterns={props.problem?.patterns ?? patternsNear(issue)}
+          members={props.problem?.members ?? 0}
+          hrefOf={props.hrefOf}
+        />
+      )}
       <Lines issue={issue} />
       <History events={issue.events} />
       <Details

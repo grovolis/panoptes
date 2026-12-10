@@ -3477,6 +3477,153 @@ button.iss-chip[aria-disabled="true"] {
   text-underline-offset: 3px;
 }
 
+/* A topic group's pane: how much of it is resolved, then each of its issues
+   with its own controls, a resolved one struck through but still listed. */
+.grp-prog {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.grp-prog b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.grp-segs {
+  display: flex;
+  gap: 3px;
+}
+
+.grp-segs i,
+.grp-meter {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--d1);
+}
+
+.grp-segs i {
+  width: 22px;
+}
+
+.grp-segs i.on,
+.grp-meter i {
+  background: var(--green);
+}
+
+.grp-meter {
+  display: block;
+  overflow: hidden;
+  width: 120px;
+}
+
+.grp-meter i {
+  display: block;
+  height: 100%;
+}
+
+.grp-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grp-m {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.grp-m:first-child {
+  border-top: 0;
+}
+
+/* Over the issues' rule that underlines a list's links, since the pattern
+   underlines itself on hover. */
+.issues .grp-m > .grp-who {
+  display: grid;
+  gap: 3px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.grp-pat {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.grp-who:hover .grp-pat {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.grp-m.done .grp-pat {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-2);
+}
+
+.grp-m.done .iss-w b {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.grp-ctl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* On a phone the pattern needs the room, and the tab already says the state. */
+@media (max-width: 600px) {
+  .grp-ctl .state {
+    display: none;
+  }
+}
+
+.grp-m .cellstrip,
+.grp-menu {
+  grid-column: 1 / -1;
+}
+
+.grp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.grp-back:hover {
+  color: var(--ink);
+}
+
+.grp-done {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--green-wash);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.grp-done b {
+  color: var(--green);
+}
+
 .iss-members + .iss-acts {
   margin-top: 10px;
 }

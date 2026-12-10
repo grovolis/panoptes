@@ -25,6 +25,9 @@ export type Problem = {
   baseline_per_hour: number | null;
   first_seen_ms: number;
   last_seen_ms: number;
+  // How many of its host's issues of its topic, under any tab, were resolved
+  // since the earliest open one began.
+  resolved?: number;
 };
 
 export type ProblemsBody = {

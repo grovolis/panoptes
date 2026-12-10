@@ -17,6 +17,7 @@ import {
   type Filters,
   filtersOf,
   firstDir,
+  groupPane,
   narrowed,
   nextSort,
   openedBefore,
@@ -25,6 +26,9 @@ import {
   type TabName,
   TABS,
 } from "./address";
+import type { Group } from "./group";
+import { openOf } from "./group";
+import { GroupPane } from "./group-pane";
 import type { IssueDetail, IssueRow } from "./issue";
 import { OpenIssue } from "./issue-link";
 import { IssuePane } from "./issue-pane";
@@ -384,6 +388,11 @@ export function IssuesPage(props: {
   const stale = useRef(false);
   const search = useRef<HTMLInputElement | null>(null);
   const paneIssue = useRef<IssueDetail | null>(null);
+  // The group in the pane, when the pane is a group's, for the keys.
+  const paneGroup = useRef<Group | null>(null);
+  // The pane is the one issue opened from its group's pane, which Close and
+  // Escape go back to.
+  const [fromGroup, setFromGroup] = useState<string | null>(null);
   const paneReload = useRef<(() => Promise<void>) | null>(null);
   const scrollAt = useRef(0);
   const fine = useFinePointer();
@@ -392,6 +401,9 @@ export function IssuesPage(props: {
   const id = props.id;
   const idNow = useRef(id);
   idNow.current = id;
+  const asGroup = id !== undefined && groupPane(query);
+  const asGroupNow = useRef(asGroup);
+  asGroupNow.current = asGroup;
 
   // A move that keeps the reader's place in the list, which a change of path
   // would otherwise send to the top.
@@ -406,24 +418,44 @@ export function IssuesPage(props: {
     const next = { ...was, ...change };
     // Another tab, filter or sort is another table, read from its first page.
     if (change.page === undefined) next.page = 1;
-    go(address(next, idNow.current), { replace: true });
+    go(address(next, idNow.current, asGroupNow.current), { replace: true });
   }
 
-  function open(issue: number) {
+  // An issue's pane, or its topic group's: by default the group's when it
+  // leads a row of several in the table, so that a row opens as what it is.
+  function open(issue: number, as: "auto" | "group" | "one" = "auto") {
     const now = current();
+    const group =
+      as === "group" ||
+      (as === "auto" &&
+        shownNow.current.kind === "shown" &&
+        shownNow.current.data.body.problems.some(
+          (p) => p.lead.id === issue && p.members > 1,
+        ));
+    if (as !== "one") setFromGroup(null);
     if (idNow.current === undefined) {
       scrollAt.current = window.scrollY;
       // The list's own address, which Close goes back to.
-      go(address(now, issue), { state: { pane: address(now) } });
+      go(address(now, issue, group), { state: { pane: address(now) } });
     } else {
-      go(address(now, issue), {
+      go(address(now, issue, group), {
         replace: true,
         state: window.history.state,
       });
     }
   }
 
+  // The table's link of a row: to its group's pane when it holds several.
+  function rowHref(issue: number): string {
+    const group = problems.some((p) => p.lead.id === issue && p.members > 1);
+    return address(current(), issue, group);
+  }
+
   function close() {
+    if (fromGroup !== null && !asGroupNow.current) {
+      open(Number(fromGroup), "group");
+      return;
+    }
     const now = current();
     const state = window.history.state as { pane?: unknown } | null;
     if (state !== null && state.pane === address(now)) window.history.back();
@@ -803,7 +835,16 @@ export function IssuesPage(props: {
     void withIssues(chosenProblems(), (rows) => act(rows, action));
   }
 
-  function askIgnore(from: Promise<Problem[]> | Problem[]) {
+  // The ignore question over the problems' issues, or over `rows` given.
+  function askIgnore(from: Promise<Problem[]> | Problem[], given?: IssueRow[]) {
+    if (given !== undefined) {
+      if (given.some((row) => fits(row, { kind: "ignore" }))) {
+        setAsking({ what: "ignore", rows: given });
+      } else {
+        toast("None of these is a log pattern, so there is no rule to add.");
+      }
+      return;
+    }
     void withIssues(from, (rows) => {
       if (rows.some((row) => fits(row, { kind: "ignore" }))) {
         setAsking({ what: "ignore", rows });
@@ -858,12 +899,28 @@ export function IssuesPage(props: {
 
   // What a key acts on: the ticked rows, else the row that holds the focus,
   // since the keys move it, else the pane's issue.
-  function keyTargets(): { problems: Problem[]; issue: IssueRow | null } {
-    if (picked.size > 0) return { problems: pickedProblems, issue: null };
+  // What the keys act on: the ticked rows, the focused row, else what the
+  // pane shows, which is what its own buttons say they act on.
+  function keyTargets(): {
+    problems: Problem[];
+    issue: IssueRow | null;
+    group: IssueRow[] | null;
+  } {
+    if (picked.size > 0) {
+      return { problems: pickedProblems, issue: null, group: null };
+    }
     const focused = focusedRow();
     const row = problems.find((p) => p.lead.id === focused);
-    if (row !== undefined) return { problems: [row], issue: null };
-    return { problems: [], issue: paneIssue.current };
+    if (row !== undefined) return { problems: [row], issue: null, group: null };
+    if (asGroupNow.current) {
+      const group = paneGroup.current;
+      return {
+        problems: [],
+        issue: null,
+        group: group === null ? null : openOf(group),
+      };
+    }
+    return { problems: [], issue: paneIssue.current, group: null };
   }
 
   // The page's keys, on one listener while they are on.
@@ -921,6 +978,15 @@ export function IssuesPage(props: {
     }
     if (!["e", "m", "a", "i"].includes(name) || busyNow.current) return;
     const target = keyTargets();
+    if (target.group !== null) {
+      const open = target.group;
+      if (open.length === 0 || name === "a") return;
+      event.preventDefault();
+      if (name === "e") void act(open, { kind: "resolve" });
+      else if (name === "m") void act(open, MUTE_DAY);
+      else if (name === "i") askIgnore([], open);
+      return;
+    }
     if (target.problems.length === 0 && target.issue === null) return;
     event.preventDefault();
     const rows = target.issue === null ? target.problems : Promise.resolve([]);
@@ -1002,6 +1068,29 @@ export function IssuesPage(props: {
   const filtered = narrowed(filters) || filters.q !== "" || filters.type !== "";
   const down = totals?.down ?? 0;
   const unread = totals?.unread ?? 0;
+  // The page's last action, which the group's pane offers to take back once
+  // the whole group is resolved.
+  function lastUndo(): (() => void) | null {
+    const last = undos.current.at(-1);
+    return last === undefined
+      ? null
+      : () => {
+          void takeBack(last);
+        };
+  }
+
+  // The row after the pane's in the table, which the group's pane moves to
+  // once the group is done.
+  function nextRow(): (() => void) | null {
+    if (id === undefined) return null;
+    const at = problems.findIndex((p) => p.ids.includes(Number(id)));
+    const next = at < 0 ? problems[0] : problems[at + 1];
+    if (next === undefined || next.ids.includes(Number(id))) return null;
+    return () => {
+      open(next.lead.id);
+    };
+  }
+
   const suggestedIgnores = totals?.suggested_ignores ?? 0;
   const pageTicked =
     problems.length > 0 && problems.every((p) => picked.has(p.lead.id));
@@ -1341,7 +1430,7 @@ export function IssuesPage(props: {
           picked={picked}
           onPick={pick}
           chosen={id === undefined ? null : Number(id)}
-          hrefOf={(issue) => address(filters, issue)}
+          hrefOf={rowHref}
           onOpen={open}
           onSuggested={takeSuggestion}
           onCopyGroup={(problem) => {
@@ -1448,7 +1537,35 @@ export function IssuesPage(props: {
     >
       <OpenIssue.Provider value={open}>
         {!covered && list}
-        {id !== undefined && (
+        {id !== undefined && asGroup && (
+          <GroupPane
+            id={id}
+            now={now}
+            keys={keys}
+            busy={busy}
+            refresh={refresh}
+            reloader={paneReload}
+            hrefOf={(issue) => address(filters, issue)}
+            onOpenOne={(issue) => {
+              setFromGroup(id);
+              open(issue, "one");
+            }}
+            onClose={close}
+            onAct={(issues, action) => {
+              void act(issues, action);
+            }}
+            onGroup={(group) => {
+              paneGroup.current = group;
+              setPaneName(group === null ? null : group.topic);
+            }}
+            onAlone={() => {
+              open(Number(id), "one");
+            }}
+            onUndo={lastUndo()}
+            onNext={nextRow()}
+          />
+        )}
+        {id !== undefined && !asGroup && (
           <IssuePane
             id={id}
             now={now}
@@ -1466,6 +1583,10 @@ export function IssuesPage(props: {
                   }
             }
             hrefOf={(issue) => address(filters, issue)}
+            onGroup={(issue) => {
+              open(issue, "group");
+            }}
+            groupHrefOf={(issue) => address(filters, issue, true)}
             onClose={close}
             onAct={(issues, action) => {
               void act(issues, action);

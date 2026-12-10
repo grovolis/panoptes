@@ -78,7 +78,8 @@ export function nextSort(sort: Sort, key: SortKey): Sort {
 
 // Anything in the address the hub would refuse is read as no filter at all.
 // The parts of an address of the page before it (`view`, `group`, `range`)
-// say nothing here and are passed over.
+// say nothing here and are passed over, and so does `as`, which says which
+// pane is open (`groupPane`).
 export function filtersOf(query: URLSearchParams): Filters {
   const source = query.get("source") ?? "";
   const stream = query.get("stream") ?? "";
@@ -108,6 +109,11 @@ export function filtersOf(query: URLSearchParams): Filters {
   };
 }
 
+// Whether the address opens the pane of an issue's topic group.
+export function groupPane(query: URLSearchParams): boolean {
+  return query.get("as") === "group";
+}
+
 // What an address of the page before this one opened in place: a row of its
 // list or its table, which was an issue, or a story.
 export function openedBefore(
@@ -126,8 +132,12 @@ export function openedBefore(
 }
 
 // The list's address, or with `issue` the address of that issue's pane over
-// the same list.
-export function address(filters: Filters, issue?: number | string): string {
+// the same list, or with `group` too of the pane of its topic group.
+export function address(
+  filters: Filters,
+  issue?: number | string,
+  group = false,
+): string {
   const query = new URLSearchParams();
   if (filters.tab !== null) query.set("tab", filters.tab);
   if (filters.source !== "") query.set("source", filters.source);
@@ -144,6 +154,7 @@ export function address(filters: Filters, issue?: number | string): string {
     query.set("dir", filters.sort.dir);
   }
   if (filters.page > 1) query.set("page", String(filters.page));
+  if (issue !== undefined && group) query.set("as", "group");
   const search = query.toString();
   const path = issue === undefined ? "/issues" : `/issues/${String(issue)}`;
   return search === "" ? path : `${path}?${search}`;
