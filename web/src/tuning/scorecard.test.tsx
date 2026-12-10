@@ -252,6 +252,9 @@ test("words every reading", () => {
   expect(words({ reading: "pinned", pin: "ignore", origin: "owner" })).toBe(
     "Treated as noise, pinned by you",
   );
+  expect(words({ reading: "pinned", pin: "digest", origin: "trial" })).toBe(
+    "In the digest only, on trial by Panoptes",
+  );
   // A reading from a later hub is not guessed at.
   expect(words({ reading: "on_trial" })).toBe("");
 });

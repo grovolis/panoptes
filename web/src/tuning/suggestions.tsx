@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { ago, clock, count } from "../format";
+import { ago, clock, count, dateOf } from "../format";
 import { useToast } from "../toast";
-import { ErrorAlert, messageOf } from "../ui";
+import { ErrorAlert, messageOf, Seg } from "../ui";
 import {
   evidenceOf,
   inTitle,
@@ -16,12 +16,26 @@ import { Act, Empty, Failed, Reading } from "./parts";
 import { useRead } from "./read";
 import type { Rule } from "./rule";
 
+// Whether Panoptes makes changes by itself, since when, and whether the
+// owner has put away the notice that says so.
+type Acting = { on: boolean; since_ms: number | null; noticed: boolean };
+
 type Listing = {
   open: Suggestion[];
   open_total: number;
   recent: Suggestion[];
   notes: string[];
+  // What Panoptes changed by itself in the last week, and every trial still
+  // going.
+  alone?: Suggestion[];
+  acting?: Acting;
 };
+
+// A hub that says nothing of it is one before its first night.
+const NOT_BEGUN: Acting = { on: true, since_ms: null, noticed: false };
+
+const RULE =
+  "Panoptes makes a change by itself only when it makes it louder, or quieter in a way that ends by itself: a trial of 14 days, taken back at once if the service gets worse. Anything that could hide a problem for good, and anything a model wrote, waits for you above.";
 
 type Decision = "accept" | "dismiss";
 
@@ -132,6 +146,99 @@ function applied(view: Suggestion): string | null {
   return null;
 }
 
+function onTrial(view: Suggestion): boolean {
+  return (
+    view.status === "accepted" &&
+    typeof view.trial_until_ms === "number" &&
+    (view.trial_ended_ms ?? null) === null
+  );
+}
+
+// What became of a change Panoptes made by itself: when it was made and, for
+// a trial, how it ends or ended.
+export function aloneWords(view: Suggestion, now: number = Date.now()): string {
+  const where = scope(view) ?? "it";
+  const ended = view.trial_ended_ms ?? view.decided_ms;
+  const at = ended === null ? "" : ` ${clock(ended, now)}`;
+  if (view.status === "dismissed") {
+    return view.trial_end === "worse"
+      ? `Taken back${at}: ${where} got worse during its trial.`
+      : `You took it back${at}.`;
+  }
+  switch (view.trial_end ?? null) {
+    case "kept":
+      return `You kept it for good${at}.`;
+    case "clean":
+      return `Kept${at}: its trial ended with nothing against it.`;
+    case "changed":
+      return `You changed it yourself, so its trial ended${at} and what you set stands.`;
+  }
+  const made =
+    view.decided_ms === null ? "" : `Made ${clock(view.decided_ms, now)}.`;
+  if (!onTrial(view) || typeof view.trial_until_ms !== "number") return made;
+  return `${made} It is taken back by itself if ${where} gets worse, and kept on ${dateOf(view.trial_until_ms, now)} if not.`.trim();
+}
+
+// The changes Panoptes made by itself: each with why, what became of it and
+// what the owner can still do about it.
+function Done(props: {
+  alone: Suggestion[];
+  busy: boolean;
+  onKeep: (view: Suggestion) => void;
+  onUndo: (view: Suggestion) => void;
+}) {
+  return (
+    <ul class="tu-done" aria-label="Done without you">
+      {props.alone.map((view) => (
+        <li key={view.id}>
+          <div>
+            <h3>
+              {view.title}
+              {onTrial(view) && typeof view.trial_until_ms === "number" && (
+                <span class="tu-chip">
+                  On trial until {dateOf(view.trial_until_ms)}
+                </span>
+              )}
+            </h3>
+            <p>{view.why}</p>
+            <p class="tu-quiet">{aloneWords(view)}</p>
+          </div>
+          <div class="tu-acts">
+            {onTrial(view) && (
+              <Act
+                label={`Keep ${view.title} for good`}
+                busy={props.busy}
+                onClick={() => {
+                  props.onKeep(view);
+                }}
+              >
+                Keep for good
+              </Act>
+            )}
+            {view.undoable && view.trial_end !== "changed" && (
+              <Act
+                label={`Undo ${view.title}`}
+                busy={props.busy}
+                onClick={() => {
+                  props.onUndo(view);
+                }}
+              >
+                Undo
+              </Act>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// A fact a model proposed from the owner's reasons, which several of at
+// once share one card.
+function foldable(view: Suggestion): boolean {
+  return view.kind === "fact" && typeof view.proposal?.text === "string";
+}
+
 function ProposedLine(props: { by: ProposedBy | null; short?: boolean }) {
   const by = props.by;
   if (by === null) return null;
@@ -231,9 +338,45 @@ export function Suggestions(props: {
 
   function undo(view: Suggestion) {
     void post(path(view.id, "undo"), view).then((undone) => {
-      if (undone !== null) toast(undone.said ?? "Undone.");
+      if (undone !== null) {
+        toast(
+          undone.said ??
+            (view.decided_by === "panoptes"
+              ? "Taken back. Panoptes will not make this change again for 90 days."
+              : "Undone."),
+        );
+      }
       settle(undone !== null);
     });
+  }
+
+  function keep(view: Suggestion) {
+    void post(path(view.id, "keep"), view).then((kept) => {
+      if (kept !== null) toast("Kept for good.");
+      settle(kept !== null);
+    });
+  }
+
+  // The switch and the notice are one setting on the hub, read back with
+  // the list.
+  function act(body: { on: boolean } | { noticed: true }) {
+    if (live.current) {
+      setBusy(true);
+      setError(null);
+    }
+    api<Acting>("PUT", "/api/suggestions/alone", body)
+      .then(
+        (acting) => {
+          if (live.current) change((was) => ({ ...was, acting }));
+        },
+        (caught: unknown) => {
+          if (live.current) setError(messageOf(caught));
+        },
+      )
+      .finally(() => {
+        if (live.current) setBusy(false);
+        settle(false);
+      });
   }
 
   function decide(view: Suggestion, decision: Decision) {
@@ -267,9 +410,45 @@ export function Suggestions(props: {
 
   const waiting =
     listing === null ? 0 : listing.open_total - listing.open.length;
+  const acting = listing?.acting ?? NOT_BEGUN;
+  const alone = listing?.alone ?? [];
+  // Several facts a model proposed share one card; one keeps its own.
+  const facts = (listing?.open ?? []).filter(foldable);
+  const folded = facts.length > 1 ? facts : [];
+  const cards = (listing?.open ?? []).filter((v) => !folded.includes(v));
 
   return (
     <section class="tuning" aria-label="Suggestions">
+      {listing !== null &&
+        acting.on &&
+        acting.since_ms !== null &&
+        !acting.noticed && (
+          <div class="tu-told" role="note">
+            <p>
+              <b>Panoptes now makes some changes by itself.</b> Those that are
+              safe to make are made each night and listed under Done without
+              you, where you can undo any of them or turn this off.
+            </p>
+            <Act
+              busy={busy}
+              onClick={() => {
+                act({ noticed: true });
+              }}
+            >
+              Got it
+            </Act>
+          </div>
+        )}
+      {listing !== null && (
+        <div class="tu-head">
+          <h2>Needs you</h2>
+          {acting.on && (
+            <span>
+              What could hide a problem for good, or what a model wrote.
+            </span>
+          )}
+        </div>
+      )}
       {shown.kind === "loading" && <Reading>Reading the suggestions.</Reading>}
       {shown.kind === "failed" && (
         <Failed
@@ -287,7 +466,7 @@ export function Suggestions(props: {
       )}
       {listing !== null && listing.open.length > 0 && (
         <ul class="tu-suggs">
-          {listing.open.map((view) => {
+          {cards.map((view) => {
             const evidence = evidenceOf(view, rules);
             return (
               <li
@@ -341,6 +520,56 @@ export function Suggestions(props: {
               </li>
             );
           })}
+          {folded.length > 0 && (
+            <li class="tu-sugg tu-whole">
+              <div class="tu-txt">
+                <span class="tu-tag">From your reasons</span>
+                <h2>Remember {count(folded.length)} facts</h2>
+                <p>
+                  A model wrote these from the reasons you gave, so each waits
+                  for you. Triage is given a fact with every problem it assesses
+                  where the fact applies.
+                </p>
+                <ul class="tu-facts" aria-label="Proposed facts">
+                  {folded.map((view) => {
+                    const said = String(view.proposal?.text);
+                    return (
+                      <li key={view.id}>
+                        <div>
+                          <q>{said}</q>
+                          <span>About {scope(view) ?? "the whole hub"}</span>
+                        </div>
+                        <div class="tu-acts">
+                          <Act
+                            label={`Keep the fact: ${said}`}
+                            busy={busy}
+                            at={(el) => {
+                              if (el === null) accepts.current.delete(view.id);
+                              else accepts.current.set(view.id, el);
+                            }}
+                            onClick={() => {
+                              decide(view, "accept");
+                            }}
+                          >
+                            Keep
+                          </Act>
+                          <Act
+                            label={`Drop the fact: ${said}`}
+                            busy={busy}
+                            onClick={() => {
+                              decide(view, "dismiss");
+                            }}
+                          >
+                            Drop
+                          </Act>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </li>
+          )}
         </ul>
       )}
       <ErrorAlert message={error} />
@@ -355,10 +584,60 @@ export function Suggestions(props: {
             <p key={note}>{note}</p>
           ))}
           <p>
-            Nothing is applied until you accept it. What you decide is kept for
-            a week under Decided recently, where an acceptance can be undone.
+            Nothing in this list is applied until you accept it. What you decide
+            is kept for a week under Decided recently, where an acceptance can
+            be undone.
           </p>
         </div>
+      )}
+      {listing !== null && (
+        <>
+          <div class="tu-head">
+            <h2>Done without you</h2>
+            {alone.length > 0 && (
+              <span>The last week, and every trial still going.</span>
+            )}
+          </div>
+          <div class="tu-bar">
+            <p>
+              {acting.on
+                ? RULE
+                : "Panoptes asks before every change. A trial already going still runs to its end."}
+            </p>
+            <Seg
+              label="Changes without asking"
+              value={acting.on ? "on" : "off"}
+              options={[
+                ["on", "On"],
+                ["off", "Off"],
+              ]}
+              onChange={(value) => {
+                if (!busy) act({ on: value === "on" });
+              }}
+            />
+          </div>
+          {acting.on && acting.since_ms === null && (
+            <p class="tu-note">
+              It begins with its next night, which only says so in the digest;
+              the first changes come the night after.
+            </p>
+          )}
+          {acting.on && acting.since_ms !== null && alone.length === 0 && (
+            <p class="tu-note">It has changed nothing in the last week.</p>
+          )}
+          {alone.length > 0 && (
+            <Done
+              alone={alone}
+              busy={busy}
+              onKeep={(view) => {
+                if (!busy) keep(view);
+              }}
+              onUndo={(view) => {
+                if (!busy) undo(view);
+              }}
+            />
+          )}
+        </>
       )}
       {listing !== null && listing.recent.length > 0 && (
         <Recent

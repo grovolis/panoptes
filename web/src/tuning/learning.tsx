@@ -26,11 +26,15 @@ export function Learning() {
         <h3>Every night</h3>
         <p>
           Each night Panoptes looks back at what it saw and at what you did with
-          its verdicts, and proposes changes: ignore rules that no longer match,
-          quieter or louder streams, quiet hours, routines, and facts that help
-          the model judge. Nothing changes until you accept it on the{" "}
-          <Link href="/tuning">Suggestions</Link> tab, and you can take any of
-          it back.
+          its verdicts, and finds changes worth making: ignore rules that no
+          longer match, quieter or louder streams, quiet hours, routines, and
+          facts that help the model judge. Those that make it louder it makes
+          itself; those that make it quieter in a way that ends by itself it
+          makes on trial for 14 days, and takes back at once if the service gets
+          worse. Anything that could hide a problem for good, and anything a
+          model wrote, waits for you. Both are on the{" "}
+          <Link href="/tuning">Suggestions</Link> tab, where you can take any of
+          it back or turn it off.
         </p>
       </section>
       <section aria-label="Noise">

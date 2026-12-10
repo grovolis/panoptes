@@ -365,3 +365,35 @@ async def test_open_topics_keeps_to_its_cap(seed: Seed) -> None:
         await seed.issue(source, app, f"ERROR {n}", topic=f"Topic {n}")
     async with seed.engine.connect() as conn:
         assert len(await open_topics(conn)) == MAX_TOPICS
+
+
+async def test_a_digest_pin_on_trial_holds_a_log_issue_until_it_gets_worse(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest", pin_origin="trial")
+    plain = await seed.issue(source, stream, "ERROR a", status="new")
+    worse = await seed.issue(
+        source, stream, "ERROR b", status="worse", escalated_ms=seed.now_ms - MIN
+    )
+    hard = await seed.issue(source, stream, "obs:oom_killed", status="new", hard_rule=True)
+    exited = await seed.observation(source, stream, "exited", status="new")
+    assert await write(seed.engine, plain, "new", verdict()) == Written(Severity.DIGEST, False)
+    # Written as the pass that saw it get worse writes it: it alerts there and then.
+    assert await write(seed.engine, worse, "worse", verdict()) == Written(Severity.ALERT, True)
+    assert await write(seed.engine, hard, "new", verdict()) == Written(Severity.ALERT, True)
+    assert await write(seed.engine, exited, "new", verdict()) == Written(Severity.ALERT, True)
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [plain, worse, hard, exited])
+    found = [(await row(seed.engine, issue)).severity for issue in (plain, worse, hard, exited)]
+    assert found == ["digest", "alert", "alert", "alert"]
+
+
+@pytest.mark.parametrize("origin", ["owner", "suggestion"])
+async def test_a_pin_that_is_no_trial_holds_an_issue_that_got_worse_too(
+    seed: Seed, origin: str
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest", pin_origin=origin)
+    worse = await seed.issue(
+        source, stream, "ERROR b", status="worse", escalated_ms=seed.now_ms - MIN
+    )
+    assert await write(seed.engine, worse, "worse", verdict()) == Written(Severity.DIGEST, False)

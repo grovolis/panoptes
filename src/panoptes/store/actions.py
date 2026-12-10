@@ -174,11 +174,11 @@ async def set_stream_pin(
     pin: str | None,
     now_ms: int,
     *,
-    origin: Literal["owner", "suggestion"] = "owner",
+    origin: Literal["owner", "suggestion", "trial"] = "owner",
 ) -> StreamPinned | None:
     """Pin every issue of a stream, unless the issue has a pin of its own; None when there is no
-    such stream. A pin the owner sets by hand takes the place of a suggested one, so that what the
-    owner chose is never taken for the hub's."""
+    such stream. A pin the owner sets by hand takes the place of a suggested one, or of one
+    Panoptes set alone on trial, so that what the owner chose is never taken for the hub's."""
     # The write lock first, as `_lock` takes it, so that a commit between the read and the write
     # cannot fail this one.
     locked = await conn.execute(
@@ -213,6 +213,24 @@ async def set_stream_pin(
     )
     await refresh_severity(conn, list(triaged.scalars()))
     return StreamPinned(change_id)
+
+
+async def keep_stream_pin(conn: AsyncConnection, stream_id: int) -> bool:
+    """Make a stream's pin on trial a suggestion the owner accepted; whether there was one. The
+    pin itself does not change, so no change of the stream is recorded, but it now binds an
+    issue that got worse, which a trial does not."""
+    kept = await conn.execute(
+        update(streams)
+        .where(streams.c.id == stream_id, streams.c.pin_origin == "trial")
+        .values(pin_origin="suggestion")
+    )
+    if kept.rowcount == 0:
+        return False
+    triaged = await conn.execute(
+        select(issues.c.id).where(issues.c.stream_id == stream_id, issues.c.verdict.is_not(None))
+    )
+    await refresh_severity(conn, list(triaged.scalars()))
+    return True
 
 
 async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> Status | None:

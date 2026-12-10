@@ -70,6 +70,9 @@ export function pinName(pin: string): string {
 const SUGGESTED_PIN_NOTE =
   "Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.";
 
+const TRIAL_PIN_NOTE =
+  "Set by Panoptes on trial: it applies to log issues only, lets go of one that gets worse, and is taken back if the service does. You can keep or undo it under Tuning.";
+
 const AGENT_NOTE =
   "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.";
 
@@ -1058,7 +1061,9 @@ function Details(props: {
             hint={
               issue.stream_pin_origin === "suggestion"
                 ? `The issue's own choice wins over the service's. ${SUGGESTED_PIN_NOTE}`
-                : "The issue's own choice wins over the service's."
+                : issue.stream_pin_origin === "trial"
+                  ? `The issue's own choice wins over the service's. ${TRIAL_PIN_NOTE}`
+                  : "The issue's own choice wins over the service's."
             }
             onChange={props.onStreamPin}
           />

@@ -1559,7 +1559,13 @@ async def _observe_issue(
         )
         if window_id is None:
             await quiet_hours.link_quiet(
-                conn, issue_id, source.id, key.stream_id, run.quiet_open, hard_rule=hard_rule
+                conn,
+                issue_id,
+                source.id,
+                key.stream_id,
+                run.quiet_open,
+                hard_rule=hard_rule,
+                escalated=Transition.ESCALATED in transitions,
             )
         else:
             await quiet_hours.unlink_quiet(conn, issue_id)

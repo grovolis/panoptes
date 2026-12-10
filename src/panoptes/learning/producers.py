@@ -80,13 +80,16 @@ async def run_producers(
     *,
     between: Callable[[], Awaitable[None]] | None = None,
     clock: Callable[[], float] = time.monotonic,
-) -> None:
+) -> frozenset[str]:
+    """Run the night's producers and say which kinds were stored: those of the producers that
+    ran to their end and were not skipped."""
     night = Night(clock, clock())
     async with engine.begin() as conn:
         await tidy(conn, now_ms)
     if between is not None:
         await between()
     skipped: dict[str, str] = {}
+    stored: set[str] = set()
     for producer in producers:
         if isinstance(producer, Stamping):
             producer.night = night
@@ -97,6 +100,7 @@ async def run_producers(
                 skipped[producer.name] = produced.skipped
             else:
                 await _store(engine, producer, produced, now_ms)
+                stored.add(producer.kind)
         except Exception as exc:
             # One producer's bad data, or one that hangs, must not cost the others their night.
             # Only its name is logged, since the error may quote what it read.
@@ -105,6 +109,7 @@ async def run_producers(
             await between()
     async with engine.begin() as conn:
         await set_setting(conn, NOTES, skipped)
+    return frozenset(stored)
 
 
 async def read_notes(conn: AsyncConnection) -> list[str]:

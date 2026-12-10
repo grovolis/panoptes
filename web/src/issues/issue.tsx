@@ -4,7 +4,8 @@ import type { MaintenanceRef } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 
 export type Pin = "alert" | "digest" | "ignore";
-export type PinOrigin = "owner" | "suggestion";
+// `trial` is a pin Panoptes set by itself and has not yet kept.
+export type PinOrigin = "owner" | "suggestion" | "trial";
 
 // A host or a service by its id and the name the owner knows it by.
 export type Ref = { id: number; name: string };

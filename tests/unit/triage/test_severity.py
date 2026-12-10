@@ -118,3 +118,27 @@ def test_a_missed_run_takes_the_owners_choice_on_the_silent_rung(chosen: Severit
     assert base_severity(**(base | {"hard_rule": True, "missed": DIGEST})) is ALERT
     # The issue's and the stream's pins still win over it.
     assert pinned("ignore", None, base_severity(**(base | {"missed": chosen}))) is IGNORE
+
+
+@pytest.mark.parametrize(
+    ("kind", "hard_rule", "escalated", "expected"),
+    [
+        ("log", False, False, "digest"),
+        # A trial is Panoptes's own guess, so it lets go of an issue that got worse.
+        ("log", False, True, None),
+        ("log", True, False, None),
+        ("observation", False, False, None),
+        ("observation", True, True, None),
+    ],
+)
+def test_a_pin_on_trial_spares_what_a_suggested_one_does_and_an_issue_that_got_worse(
+    kind: str, hard_rule: bool, escalated: bool, expected: str | None
+) -> None:
+    found = stream_pin_over("digest", "trial", kind=kind, hard_rule=hard_rule, escalated=escalated)
+    assert found == expected
+
+
+@pytest.mark.parametrize("origin", ["owner", "suggestion"])
+def test_only_a_trial_lets_go_of_an_issue_that_got_worse(origin: str) -> None:
+    found = stream_pin_over("digest", origin, kind="log", hard_rule=False, escalated=True)
+    assert found == "digest"

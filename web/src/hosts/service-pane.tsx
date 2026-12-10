@@ -398,6 +398,8 @@ const ORIGINS: Record<PinOrigin, string> = {
   owner: "Set by you.",
   suggestion:
     "Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.",
+  trial:
+    "Set by Panoptes on trial: it applies to log issues only, lets go of one that gets worse, and is taken back if the service does. You can keep or undo it under Tuning.",
 };
 
 function Severity(props: { stream: StreamView; context: ServiceContext }) {

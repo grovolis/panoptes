@@ -28,6 +28,7 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
+from panoptes.learning.alone import state as alone_state
 from panoptes.learning.calls import int_or_none
 from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
@@ -123,6 +124,9 @@ class DigestInput:
     # the watched systems, so they neither make a digest non-empty nor reach the model.
     suggestions: int = 0
     upgrades: Sequence[DigestUpgrade] = ()
+    # The first night Panoptes could change things alone fell in the period, so the message
+    # says once what begins and where to turn it off. Like the suggestions, it is not news.
+    alone_begins: bool = False
 
     @property
     def empty(self) -> bool:
@@ -204,6 +208,11 @@ async def _resolved_by_maintenance(conn: AsyncConnection, issue_ids: Sequence[in
         for row in rows
         if isinstance(row.detail, dict) and row.detail.get("by") == "maintenance"
     }
+
+
+async def _alone_begins(conn: AsyncConnection, start_ms: int, end_ms: int) -> bool:
+    since = (await alone_state(conn)).since_ms
+    return since is not None and start_ms <= since < end_ms
 
 
 async def _new_suggestions(conn: AsyncConnection, start_ms: int, end_ms: int) -> int:
@@ -364,4 +373,5 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         tuple(await source_names(conn)) if windows else (),
         await _new_suggestions(conn, start_ms, end_ms),
         await _upgrades(conn, start_ms, end_ms),
+        await _alone_begins(conn, start_ms, end_ms),
     )

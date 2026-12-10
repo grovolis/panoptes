@@ -579,6 +579,7 @@ def _verdict(
                 issue.stream_pin_origin,
                 kind=issue.kind,
                 hard_rule=issue.hard_rule,
+                escalated=issue.escalated_ms is not None,
             ),
             base,
         ),

@@ -113,6 +113,7 @@ export function readingWords(service: Service): string {
   if (service.reading === "pinned") {
     const pinned = PINNED[service.pin ?? ""];
     if (pinned === undefined) return "";
+    if (service.origin === "trial") return `${pinned}, on trial by Panoptes`;
     return service.origin === "suggestion"
       ? `${pinned}, by a suggestion you accepted`
       : `${pinned}, pinned by you`;

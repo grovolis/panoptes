@@ -9,7 +9,8 @@ base is everything below the pins, and is kept with the verdict.
 A stream pin that came from a suggestion rather than the owner applies only to the stream's log
 issues that are not hard rules, since what was learnt from the noise of its logs says nothing about
 a container that exits, restarts in a loop or is killed for memory, which the owner would not want
-hidden by a pin they never chose."""
+hidden by a pin they never chose. A pin on trial is one Panoptes set alone: it binds what a
+suggested one binds, less any issue that has got worse since it began."""
 
 from enum import StrEnum
 
@@ -56,11 +57,20 @@ def pinned(issue_pin: str | None, stream_pin: str | None, base: Severity) -> Sev
 
 
 def stream_pin_over(
-    stream_pin: str | None, origin: str | None, *, kind: str, hard_rule: bool
+    stream_pin: str | None,
+    origin: str | None,
+    *,
+    kind: str,
+    hard_rule: bool,
+    escalated: bool = False,
 ) -> str | None:
     """The stream's pin as it applies to an issue: a suggested one binds only log issues that are
-    not hard rules."""
-    if origin == "suggestion" and (kind != "log" or hard_rule):
+    not hard rules, and one on trial, which Panoptes set alone, also lets go of an issue that got
+    worse in this episode, so that it alerts in the pass that sees it."""
+    spared = kind != "log" or hard_rule
+    if origin == "suggestion" and spared:
+        return None
+    if origin == "trial" and (spared or escalated):
         return None
     return stream_pin
 

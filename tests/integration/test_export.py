@@ -21,6 +21,7 @@ from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.learning import alone
 from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import DocumentRefused, FactEntry, QuietEntry, read_document
 from panoptes.rebuild.export import (
@@ -741,3 +742,57 @@ def test_export_config_without_a_database_is_one_plain_sentence(
     out = capsys.readouterr()
     assert out.out == ""
     assert "There is no database" in out.err
+
+
+async def test_what_is_on_trial_is_left_out_of_the_export(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    """A pin or hours Panoptes set alone and has not yet kept are not the owner's configuration:
+    in the file they would come back as the owner's own, which bind a hard rule and an issue
+    that got worse, and with no trial left to end them."""
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
+    seed = Seed(engine, NOW)
+    await seed.stream(source_id, "owned", pin="alert")
+    await seed.stream(source_id, "tried", pin="digest", pin_origin="trial")
+    # Named by its own hours, so it is in the file, but without the pin on trial.
+    both = await seed.stream(source_id, "both", pin="digest", pin_origin="trial")
+    hushed = await seed.stream(source_id, "hushed")
+    night = {"weekdays": 1 << 6, "start_minute": 90, "minutes": 120, "created_ms": NOW}
+    await seed.insert(schema.quiet_hours, stream_id=both, origin="owner", **night)
+    await seed.insert(
+        schema.quiet_hours, stream_id=both, origin="trial", **(night | {"minutes": 60})
+    )
+    await seed.insert(schema.quiet_hours, stream_id=hushed, origin="trial", **night)
+    await seed.insert(schema.quiet_hours, source_id=source_id, origin="trial", **night)
+    text, _ = await exported(engine)
+    document = read_document(text)
+    assert sorted((s.key, s.pin, s.quiet_hours) for s in document.streams) == [
+        ("name:both", None, (QuietEntry(("sun",), "01:30", 120),)),
+        ("name:owned", "alert", ()),
+    ]
+    [host] = document.hosts
+    assert host.quiet_hours == ()
+    assert "trial" not in text
+
+
+async def test_only_a_pin_the_owner_set_is_exported(engine: AsyncEngine, box: SecretBox) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW)
+    seed = Seed(engine, NOW)
+    await seed.stream(source_id, "owned", pin="alert")
+    # An origin a later version might write is not taken for the owner's either.
+    await seed.stream(source_id, "other", pin="ignore", pin_origin="something_new")
+    text, _ = await exported(engine)
+    assert [(s.key, s.pin) for s in read_document(text).streams] == [("name:owned", "alert")]
+
+
+async def test_the_export_says_when_changes_made_alone_are_turned_off(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    text, _ = await exported(engine)
+    assert "changes_alone" not in text and read_document(text).changes_alone is True
+    async with engine.begin() as conn:
+        await alone.set_on(conn, False)
+    text, _ = await exported(engine)
+    assert "changes_alone: false" in text and read_document(text).changes_alone is False

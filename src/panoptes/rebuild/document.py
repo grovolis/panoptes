@@ -122,6 +122,7 @@ _TOP = (
     "channels",
     "ignore_rules",
     "facts",
+    "changes_alone",
     "heartbeat",
 )
 _SETTINGS = ("pipeline", "model", "notifications")
@@ -248,6 +249,8 @@ class Document:
     rules: tuple[RuleEntry, ...]
     heartbeat: bool
     facts: tuple[FactEntry, ...] = ()
+    # Whether Panoptes makes the changes that are safe to make by itself, as a new hub does.
+    changes_alone: bool = True
 
 
 def _quiet_out(hours: tuple[QuietEntry, ...]) -> list[dict[str, object]]:
@@ -306,6 +309,9 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
         body["facts"] = [
             {"host": fact.host, "stream": fact.stream, "text": fact.text} for fact in document.facts
         ]
+    # Left out while it is as a new hub has it, for the same reason.
+    if not document.changes_alone:
+        body["changes_alone"] = False
     body["heartbeat"] = document.heartbeat
     header = _HEADER.format(exported=exported.isoformat(), version=version)
     return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True)
@@ -444,9 +450,22 @@ def read_document(text: str) -> Document:
     if not isinstance(heartbeat, bool):
         problems.add("heartbeat", SWITCH)
         heartbeat = False
+    changes_alone = loaded.get("changes_alone", True)
+    if not isinstance(changes_alone, bool):
+        problems.add("changes_alone", SWITCH)
+        changes_alone = True
     problems.raise_if_any()
     return Document(
-        pipeline, model, notifications, hosts, streams, channels, rules, heartbeat, facts
+        pipeline,
+        model,
+        notifications,
+        hosts,
+        streams,
+        channels,
+        rules,
+        heartbeat,
+        facts,
+        changes_alone,
     )
 
 

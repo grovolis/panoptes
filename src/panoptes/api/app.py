@@ -64,6 +64,7 @@ from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
 from panoptes.doctor import DoctorSnapshot, run_checks
 from panoptes.learning import registry
+from panoptes.learning.alone import run_night
 from panoptes.learning.task import Learning
 
 # Imported for what it registers: the appliers of assistants' proposals, which the owner can
@@ -197,7 +198,7 @@ def create_app(
             # once.
             dry_run_log = DryRunLog()
             digest_state = DigestState()
-            learner = Learning(engine, registry.producers(box))
+            learner = Learning(engine, registry.producers(box), run=run_night)
             notifier = hub_notifier(
                 engine,
                 box,

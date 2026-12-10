@@ -658,6 +658,12 @@ def _upgrade_sentence(upgrades: Sequence[DigestUpgrade]) -> str:
     return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Tuning page."
 
 
+ALONE_BEGINS = (
+    "From tonight Panoptes makes the changes that are safe to make by itself and lists each on"
+    " the Tuning page, where you can undo any of them or turn this off."
+)
+
+
 def _suggestions_line(content: DigestInput) -> list[Section]:
     n = content.suggestions
     if content.upgrades:
@@ -727,6 +733,8 @@ def digest_message(
     if kind == "list" and (sentence := reason_sentence(reason)):
         sections.append(Section(None, sentence, False))
     sections.extend(_suggestions_line(content))
+    if content.alone_begins:
+        sections.append(Section(None, ALONE_BEGINS, False))
     notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))

@@ -161,6 +161,7 @@ export function Table(props: {
 }
 
 export function originWords(origin: string | null): string {
+  if (origin === "trial") return "Panoptes, on trial";
   return origin === "suggestion" ? "A suggestion you accepted" : "You";
 }
 

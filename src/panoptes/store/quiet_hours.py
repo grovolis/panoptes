@@ -47,7 +47,7 @@ class QuietHours:
     start_minute: int
     minutes: int
     created_ms: int
-    # `owner` or `suggestion`.
+    # `owner`, `suggestion`, or `trial` for hours Panoptes set alone and has not yet kept.
     origin: str
 
 
@@ -66,6 +66,7 @@ class Open:
     source_id: int | None
     stream_id: int | None
     until_ms: int
+    origin: str = "owner"
 
 
 def occurrence_at(hours: QuietHours, now_ms: int, zone: tzinfo) -> int | None:
@@ -164,6 +165,24 @@ async def remove(conn: AsyncConnection, quiet_hours_id: int) -> bool:
     return result.rowcount > 0
 
 
+async def origin_of(conn: AsyncConnection, quiet_hours_id: int) -> str | None:
+    """Who set the hours, or None when they are gone."""
+    found: str | None = await conn.scalar(
+        select(quiet_hours.c.origin).where(quiet_hours.c.id == quiet_hours_id)
+    )
+    return found
+
+
+async def keep_trial(conn: AsyncConnection, quiet_hours_id: int) -> bool:
+    """Make hours on trial a suggestion the owner accepted; whether there were such hours."""
+    kept = await conn.execute(
+        update(quiet_hours)
+        .where(quiet_hours.c.id == quiet_hours_id, quiet_hours.c.origin == "trial")
+        .values(origin="suggestion")
+    )
+    return kept.rowcount > 0
+
+
 async def listing(conn: AsyncConnection) -> list[QuietHours]:
     rows = await conn.execute(select(quiet_hours).order_by(quiet_hours.c.id))
     return [QuietHours(**row._mapping) for row in rows]
@@ -211,7 +230,7 @@ async def open_now(conn: AsyncConnection, now_ms: int, zone: tzinfo) -> list[Ope
     for hours in await listing(conn):
         until_ms = occurrence_at(hours, now_ms, zone)
         if until_ms is not None:
-            found.append(Open(hours.id, hours.source_id, hours.stream_id, until_ms))
+            found.append(Open(hours.id, hours.source_id, hours.stream_id, until_ms, hours.origin))
     return found
 
 
@@ -223,16 +242,19 @@ async def link_quiet(
     opened: Sequence[Open],
     *,
     hard_rule: bool,
+    escalated: bool = False,
 ) -> int | None:
     """Link the issue to the open quiet hours of its stream or source that end latest, or end its
-    link when none are open, so that a beginning outside them is not held by hours long over."""
+    link when none are open, so that a beginning outside them is not held by hours long over.
+    Hours on trial, which Panoptes set alone, never hold an issue that got worse."""
     if hard_rule:
         return None
     matching = sorted(
         (
             o
             for o in opened
-            if o.source_id == source_id or (stream_id is not None and o.stream_id == stream_id)
+            if (o.source_id == source_id or (stream_id is not None and o.stream_id == stream_id))
+            and not (escalated and o.origin == "trial")
         ),
         key=lambda o: (-o.until_ms, o.quiet_hours_id),
     )

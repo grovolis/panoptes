@@ -18,6 +18,10 @@ test("scores the alerts first, then explains the first look and what each night 
     "When Panoptes first reads a host, what it finds was there before it was watching. It is assessed straight away and never alerts on its own; instead one message, the first look, tells you what was already wrong, the serious first, and what can wait.",
   );
   expect(panel).toHaveTextContent("Every night");
+  expect(panel).toHaveTextContent(
+    "Those that make it louder it makes itself; those that make it quieter in a way that ends by itself it makes on trial for 14 days, and takes back at once if the service gets worse. Anything that could hide a problem for good, and anything a model wrote, waits for you.",
+  );
+  expect(panel).not.toHaveTextContent("Nothing changes until you accept it");
   expect(
     within(panel).getByRole("link", { name: "Suggestions" }),
   ).toHaveAttribute("href", "/tuning");

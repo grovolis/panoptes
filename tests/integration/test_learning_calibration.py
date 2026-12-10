@@ -14,7 +14,20 @@ from panoptes.learning.calibration import CALIBRATION, KIND, _tally
 from panoptes.store import actions
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import set_pipeline_settings
-from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
+from panoptes.store.suggestions import (
+    APPLIERS,
+    PANOPTES,
+    Outcome,
+    Proposed,
+    Status,
+    TrialApplier,
+    TrialEnd,
+    accept,
+    end_trial,
+    get,
+    keep,
+    undo,
+)
 from seed import DAY, MIN, H, Seed
 
 STALE = (
@@ -771,3 +784,144 @@ async def test_accept_refuses_an_alert_pin_when_an_issue_pin_was_cleared(
 def test_registered() -> None:
     assert CALIBRATION in registry.producers(BOX)
     assert KIND in APPLIERS
+
+
+async def on_trial(engine: AsyncEngine, seed: Seed, now: int) -> tuple[int, int]:
+    """A stream Panoptes sent to the digest alone, on trial for two weeks."""
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    decided = await accept(
+        engine, suggestion_id, 0, now, by=PANOPTES, trial_until_ms=now + 14 * DAY
+    )
+    assert decided.outcome is Outcome.DONE
+    return stream, suggestion_id
+
+
+async def standing(engine: AsyncEngine, suggestion_id: int) -> bool:
+    applier = APPLIERS[KIND]
+    assert isinstance(applier, TrialApplier)
+    async with engine.connect() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None and found.applied is not None
+        return await applier.standing(conn, found, found.applied)
+
+
+async def test_a_pin_panoptes_set_alone_on_trial_is_marked_as_one(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    assert await stream_pin(engine, stream) == ("digest", "trial")
+    assert await standing(engine, suggestion_id)
+
+
+async def test_the_owners_acceptance_is_no_trial(engine: AsyncEngine, seed: Seed, now: int) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    assert (await accept(engine, suggestion_id, 0, now)).outcome is Outcome.DONE
+    assert await stream_pin(engine, stream) == ("digest", "suggestion")
+
+
+async def test_keeping_a_trial_makes_its_pin_a_suggestion_the_owner_accepted(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    kept = await keep(engine, suggestion_id, await revision(engine, suggestion_id), now + DAY)
+    assert kept.outcome is Outcome.DONE
+    assert await stream_pin(engine, stream) == ("digest", "suggestion")
+    # Still the same change, so Undo takes it back.
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 2 * DAY)
+    assert undone.outcome is Outcome.DONE
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+async def test_keeping_a_trial_binds_an_issue_that_had_got_worse_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    async with engine.connect() as conn:
+        source_id = await conn.scalar(
+            sa.select(schema.streams.c.source_id).where(schema.streams.c.id == stream)
+        )
+    assert source_id is not None
+    worse = await seed.issue(
+        source_id,
+        stream,
+        "worse",
+        status="open",
+        escalated_ms=now - H,
+        severity="alert",
+        verdict={"base": "alert"},
+    )
+    await keep(engine, suggestion_id, await revision(engine, suggestion_id), now + DAY)
+    async with engine.connect() as conn:
+        severity = await conn.scalar(
+            sa.select(schema.issues.c.severity).where(schema.issues.c.id == worse)
+        )
+    assert severity == "digest"
+
+
+async def test_undoing_a_trial_takes_the_pin_back(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + DAY)
+    assert undone.outcome is Outcome.DONE
+    assert undone.suggestion is not None and undone.suggestion.status is Status.DISMISSED
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+async def test_a_trial_that_got_worse_takes_the_pin_back(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    async with engine.begin() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None
+        ended = await end_trial(conn, found, TrialEnd.WORSE, now + DAY)
+    assert ended.outcome is Outcome.DONE
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+@pytest.mark.parametrize("pin", ["alert", "digest", None])
+async def test_a_pin_the_owner_set_by_hand_is_no_longer_the_trials(
+    engine: AsyncEngine, seed: Seed, now: int, pin: str | None
+) -> None:
+    stream, suggestion_id = await on_trial(engine, seed, now)
+    async with engine.begin() as conn:
+        await actions.set_stream_pin(conn, stream, pin, now + H)
+    assert not await standing(engine, suggestion_id)
+    async with engine.begin() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None
+        ended = await end_trial(conn, found, TrialEnd.WORSE, now + DAY)
+    assert ended.suggestion is not None and ended.suggestion.trial_end == "changed"
+    # What the owner chose stands.
+    assert await stream_pin(engine, stream) == (pin, None if pin is None else "owner")
+
+
+async def test_a_stream_on_trial_is_not_proposed_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    await on_trial(engine, seed, now)
+    assert await proposed(engine, now + DAY) == []
+
+
+async def test_undo_never_puts_back_a_pin_whose_trial_the_change_ended(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    stream, trial = await on_trial(engine, seed, now)
+    louder = await seed.suggestion(
+        KIND,
+        f"stream:{stream}:alert",
+        proposal={"pin": "alert"},
+        evidence={"stream_id": stream, "pin_before": "digest", "origin_before": "trial"},
+        stream_id=stream,
+    )
+    async with engine.begin() as conn:
+        found = await get(conn, louder)
+        assert found is not None
+        pinned = await actions.set_stream_pin(conn, stream, "alert", now + H, origin="suggestion")
+        assert pinned is not None
+        applied = {"pin": "digest", "origin": "trial", "change_id": pinned.change_id}
+        await APPLIERS[KIND].undo(conn, found, applied, now + 2 * H)
+    # The trial ended when its pin was replaced, so nothing is left to end a pin put back.
+    assert await stream_pin(engine, stream) == (None, None)
+    assert not await standing(engine, trial)

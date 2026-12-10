@@ -16,7 +16,20 @@ from panoptes.learning.rhythms import KIND, RHYTHMS, _Rhythm
 from panoptes.store import quiet_hours
 from panoptes.store.notify import set_notification_settings
 from panoptes.store.settings import set_pipeline_settings
-from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, accept, get, undo
+from panoptes.store.suggestions import (
+    APPLIERS,
+    PANOPTES,
+    Outcome,
+    Proposed,
+    Status,
+    TrialApplier,
+    TrialEnd,
+    accept,
+    end_trial,
+    get,
+    keep,
+    undo,
+)
 from seed import DAY, H, Seed
 
 SKIPPED = (
@@ -734,3 +747,91 @@ def test_registered() -> None:
     assert RHYTHMS.name == "rhythms"
     assert KIND == "quiet_hours"
     assert KIND in APPLIERS
+
+
+async def on_trial(engine: AsyncEngine, seed: Seed, now: int) -> tuple[int, int]:
+    """A nightly job's quiet hours, set by Panoptes alone on trial."""
+    source, stream = await rhythm(seed, now, [at(now, days, 2) for days in range(1, 8)])
+    [only] = await proposed(engine, now)
+    suggestion_id = await seed.suggestion(
+        KIND,
+        only.dedupe_key,
+        title=only.title,
+        why=only.why,
+        proposal=only.proposal,
+        evidence=only.evidence,
+        source_id=source,
+        stream_id=stream,
+    )
+    decided = await accept(
+        engine, suggestion_id, 0, now, by=PANOPTES, trial_until_ms=now + 14 * DAY
+    )
+    assert decided.outcome is Outcome.DONE
+    return stream, suggestion_id
+
+
+async def trial_standing(engine: AsyncEngine, suggestion_id: int) -> bool:
+    applier = APPLIERS[KIND]
+    assert isinstance(applier, TrialApplier)
+    async with engine.connect() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None and found.applied is not None
+        return await applier.standing(conn, found, found.applied)
+
+
+async def test_hours_panoptes_set_alone_on_trial_are_marked_as_such(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, suggestion_id = await on_trial(engine, seed, now)
+    [made] = await rows(engine)
+    assert made.origin == "trial"
+    assert await trial_standing(engine, suggestion_id)
+
+
+async def test_keeping_the_trial_makes_the_hours_a_suggestion_the_owner_accepted(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, suggestion_id = await on_trial(engine, seed, now)
+    kept = await keep(engine, suggestion_id, await revision(engine, suggestion_id), now + DAY)
+    assert kept.outcome is Outcome.DONE
+    [made] = await rows(engine)
+    assert made.origin == "suggestion"
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 2 * DAY)
+    assert undone.outcome is Outcome.DONE
+    assert await rows(engine) == []
+
+
+async def test_undoing_the_trial_removes_the_hours(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, suggestion_id = await on_trial(engine, seed, now)
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + DAY)
+    assert undone.suggestion is not None and undone.suggestion.status is Status.DISMISSED
+    assert await rows(engine) == []
+
+
+async def test_hours_the_owner_removed_end_the_trial_as_changed(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, suggestion_id = await on_trial(engine, seed, now)
+    [made] = await rows(engine)
+    async with engine.begin() as conn:
+        assert await quiet_hours.remove(conn, made.id)
+    assert not await trial_standing(engine, suggestion_id)
+    async with engine.begin() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None
+        ended = await end_trial(conn, found, TrialEnd.WORSE, now + DAY)
+    assert ended.suggestion is not None and ended.suggestion.trial_end == "changed"
+
+
+async def test_a_trial_that_got_worse_removes_the_hours(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, suggestion_id = await on_trial(engine, seed, now)
+    async with engine.begin() as conn:
+        found = await get(conn, suggestion_id)
+        assert found is not None
+        ended = await end_trial(conn, found, TrialEnd.WORSE, now + DAY)
+    assert ended.outcome is Outcome.DONE
+    assert await rows(engine) == []

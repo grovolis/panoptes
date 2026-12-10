@@ -9,11 +9,13 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.auth.grants import Scope
 from panoptes.db import schema
 from panoptes.learning.producers import NOTES
+from panoptes.store import suggestions as suggestion_store
 from panoptes.store.grants import create_token_grant
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
     NO_APPLIER,
+    NOT_ON_TRIAL,
     NOT_REOPENED,
     NOTHING_LEFT,
     WRONG_STATE_ACCEPT,
@@ -63,7 +65,7 @@ async def test_lists_open_recent_and_notes(
 
     body = (await signed_in.get("/api/suggestions")).json()
 
-    assert set(body) == {"open", "open_total", "recent", "notes"}
+    assert set(body) == {"open", "open_total", "recent", "notes", "alone", "acting"}
     assert [s["id"] for s in body["open"]] == [second, first]
     assert body["open_total"] == 2
     assert [s["id"] for s in body["recent"]] == [done]
@@ -104,6 +106,10 @@ async def test_view_names_source_and_stream_and_hides_applied(
         "proposed_by": None,
         "source": {"id": nas, "name": "nas"},
         "stream": {"id": app, "name": "app"},
+        "decided_by": None,
+        "trial_until_ms": None,
+        "trial_ended_ms": None,
+        "trial_end": None,
     }
     assert open_[bare]["source"] is None
     assert open_[bare]["stream"] is None
@@ -320,3 +326,144 @@ async def test_an_undo_that_reverted_nothing_says_so(
     assert "said" not in r.json()
     r = await act(signed_in, proposed, "undo", r.json()["revision"])
     assert (r.json()["status"], r.json()["said"]) == ("undone", NOTHING_LEFT)
+
+
+async def alone(engine: AsyncEngine, seed: Seed, key: str, *, trial: bool, ago: int = 0) -> int:
+    """A change Panoptes made alone `ago` ms before now."""
+    suggestion_id = await seed.suggestion(key=key)
+    at = seed.now_ms - ago
+    decided = await suggestion_store.accept(
+        engine,
+        suggestion_id,
+        0,
+        at,
+        by=suggestion_store.PANOPTES,
+        trial_until_ms=at + 14 * DAY if trial else None,
+    )
+    assert decided.outcome is suggestion_store.Outcome.DONE
+    return suggestion_id
+
+
+async def listed(client: AsyncClient) -> dict[str, Any]:
+    body: dict[str, Any] = (await client.get("/api/suggestions")).json()
+    return body
+
+
+async def test_a_hub_that_has_not_begun_says_so(signed_in: AsyncClient) -> None:
+    body = await listed(signed_in)
+    assert body["alone"] == []
+    assert body["acting"] == {"on": True, "since_ms": None, "noticed": False}
+
+
+async def test_what_panoptes_did_alone_is_listed_apart_with_who_decided_and_its_trial(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine, fake: FakeApplier
+) -> None:
+    owners = await seed.suggestion(key="mine")
+    assert (await act(signed_in, owners, "accept")).status_code == 200
+    applied = await alone(engine, seed, "applied", trial=False, ago=2 * DAY)
+    trial = await alone(engine, seed, "trial", trial=True, ago=DAY)
+    body = await listed(signed_in)
+    assert [s["id"] for s in body["recent"]] == [owners]
+    assert body["recent"][0]["decided_by"] == "owner"
+    assert [s["id"] for s in body["alone"]] == [trial, applied]
+    on_trial, plain = body["alone"]
+    assert (on_trial["decided_by"], on_trial["status"], on_trial["undoable"]) == (
+        "panoptes",
+        "accepted",
+        True,
+    )
+    assert (on_trial["trial_until_ms"], on_trial["trial_ended_ms"], on_trial["trial_end"]) == (
+        seed.now_ms + 13 * DAY,
+        None,
+        None,
+    )
+    assert (plain["decided_by"], plain["trial_until_ms"]) == ("panoptes", None)
+    # What asks is all the tab counts.
+    assert body["open_total"] == 0
+    assert (await signed_in.get("/api/tuning")).json()["counts"]["suggestions"] == 0
+
+
+async def test_keep_ends_a_trial_as_kept(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine, fake: FakeApplier
+) -> None:
+    trial = await alone(engine, seed, "trial", trial=True, ago=DAY)
+    r = await act(signed_in, trial, "keep", 1)
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert (view["status"], view["trial_end"], view["trial_ended_ms"], view["revision"]) == (
+        "accepted",
+        "kept",
+        seed.now_ms,
+        2,
+    )
+    assert fake.kept == 1
+    [shown] = (await listed(signed_in))["alone"]
+    assert shown["trial_end"] == "kept"
+
+
+async def test_keep_refuses_what_is_no_trial_or_was_seen_before_a_later_change(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine, fake: FakeApplier
+) -> None:
+    assert (await act(signed_in, 999, "keep")).status_code == 404
+    assert (await act(signed_in, "nine", "keep")).status_code == 404
+    plain = await alone(engine, seed, "plain", trial=False)
+    trial = await alone(engine, seed, "trial", trial=True)
+    for suggestion_id, revision in ((plain, 1), (trial, 0)):
+        r = await act(signed_in, suggestion_id, "keep", revision)
+        assert (r.status_code, r.json()["detail"]) == (409, NOT_ON_TRIAL)
+    assert fake.kept == 0
+
+
+async def test_undo_of_a_change_made_alone_closes_it_for_good(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine, fake: FakeApplier
+) -> None:
+    trial = await alone(engine, seed, "trial", trial=True, ago=DAY)
+    r = await act(signed_in, trial, "undo", 1)
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert (view["status"], view["trial_end"], view["undoable"]) == ("dismissed", "undone", False)
+    assert not await written(engine)
+    body = await listed(signed_in)
+    # Still told for a week as taken back, and never among what asks or what the owner decided.
+    assert [s["id"] for s in body["alone"]] == [trial]
+    assert body["open"] == [] and body["recent"] == []
+    again = await act(signed_in, trial, "undo", view["revision"])
+    assert (again.status_code, again.json()["detail"]) == (409, WRONG_STATE_UNDO)
+
+
+async def put_alone(client: AsyncClient, body: dict[str, Any]) -> Response:
+    return await client.put("/api/suggestions/alone", json=body, headers=await csrf_headers(client))
+
+
+async def test_the_owner_turns_acting_alone_off_and_on(signed_in: AsyncClient) -> None:
+    r = await put_alone(signed_in, {"on": False})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"on": False, "since_ms": None, "noticed": False}
+    assert (await listed(signed_in))["acting"]["on"] is False
+    assert (await put_alone(signed_in, {"on": True})).json()["on"] is True
+
+
+async def test_the_owner_puts_the_notice_away(signed_in: AsyncClient) -> None:
+    r = await put_alone(signed_in, {"noticed": True})
+    assert r.json() == {"on": True, "since_ms": None, "noticed": True}
+    # Putting it away leaves the switch as it was.
+    await put_alone(signed_in, {"on": False})
+    assert (await put_alone(signed_in, {"noticed": True})).json()["on"] is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"on": "yes"}, {"on": 1}, {"noticed": False}, {"on": True, "since_ms": 5}, {"other": 1}],
+)
+async def test_the_switch_takes_only_its_own_two_values(
+    signed_in: AsyncClient, body: dict[str, Any]
+) -> None:
+    assert (await put_alone(signed_in, body)).status_code == 422
+    assert (await listed(signed_in))["acting"] == {"on": True, "since_ms": None, "noticed": False}
+
+
+async def test_the_switch_needs_a_session_and_a_token(client: AsyncClient) -> None:
+    assert (await client.put("/api/suggestions/alone", json={"on": False})).status_code in (
+        401,
+        403,
+    )
