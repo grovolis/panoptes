@@ -11,6 +11,7 @@ from accounts import Clock, Owner, sign_in
 from panoptes.db import schema
 from panoptes.pipeline.routines import Schedule
 from panoptes.store import routines as routine_store
+from panoptes.store.settings import set_pipeline_settings
 from seed import DAY, MIN, H, Seed
 
 EVERY_EVENING = Schedule(1440, 127, 19 * 60 + 10, 20)
@@ -294,3 +295,89 @@ async def test_routines_answers_every_hosts_routines_and_those_offered(
 async def test_the_tuning_reads_need_a_session(client: AsyncClient) -> None:
     for path in ("/api/tuning", "/api/tuning/severity", "/api/tuning/routines"):
         assert (await client.get(path)).status_code == 401
+
+
+async def alerted(seed: Seed, source: int, stream: int, title: str, did: str | None) -> int:
+    """An issue that alerted five days ago, and what the owner did the day after."""
+    issue = await seed.issue(source, stream, title)
+    at = seed.now_ms - 5 * DAY
+    await seed.insert(schema.issue_events, issue_id=issue, at_ms=at, type="alert_sent", detail={})
+    if did is not None:
+        await seed.insert(
+            schema.issue_events, issue_id=issue, at_ms=at + DAY, type=did, detail={"by": "owner"}
+        )
+    return issue
+
+
+async def test_the_scorecard_of_a_hub_that_sent_nothing(signed_in: AsyncClient, seed: Seed) -> None:
+    body = await read(signed_in, "/api/tuning/scorecard")
+    weeks = body.pop("weeks")
+    assert body == {
+        "days": 30,
+        "kept_days": 90,
+        "alerts": 0,
+        "needed": 0,
+        "quietened": 0,
+        "cleared": 0,
+        "raised": 0,
+        "services": [],
+    }
+    assert [(w["alerts"], w["quietened"]) for w in weeks] == [(0, 0)] * 8
+    assert weeks[-1]["from_ms"] == seed.now_ms - 7 * DAY
+
+
+async def test_the_scorecard_says_what_became_of_each_alert(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    for n in range(3):
+        await alerted(seed, nas, app, f"cache pruned {n}", "muted")
+    await alerted(seed, nas, app, "disk full", None)
+    await seed.suggestion("calibration", f"stream:{app}", stream_id=app, proposal={"pin": "digest"})
+    body = await read(signed_in, "/api/tuning/scorecard", days=7)
+    assert (body["days"], body["alerts"], body["needed"], body["quietened"], body["cleared"]) == (
+        7,
+        4,
+        1,
+        3,
+        0,
+    )
+    assert body["raised"] == 4
+    assert body["weeks"][-1] == {"from_ms": seed.now_ms - 7 * DAY, "alerts": 4, "quietened": 3}
+    assert body["services"] == [
+        {
+            "source": {"id": nas, "name": "nas"},
+            "stream": {"id": app, "name": "app"},
+            "alerts": 4,
+            "needed": 1,
+            "quietened": 3,
+            "cleared": 0,
+            "fixed": 0,
+            "reading": "suggested_digest",
+            "pin": None,
+            "origin": None,
+        }
+    ]
+
+
+async def test_the_scorecard_reads_no_further_back_than_history_is_kept(
+    signed_in: AsyncClient, engine: AsyncEngine
+) -> None:
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": 14})
+    body = await read(signed_in, "/api/tuning/scorecard", days=90)
+    assert (body["days"], body["kept_days"], len(body["weeks"])) == (90, 14, 2)
+
+
+@pytest.mark.parametrize("days", ["0", "14", "thirty", ""])
+async def test_the_scorecard_takes_only_its_three_periods(
+    signed_in: AsyncClient, days: str
+) -> None:
+    r = await signed_in.get("/api/tuning/scorecard", params={"days": days})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "days must be 7, 30 or 90."
+
+
+async def test_the_scorecard_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/tuning/scorecard")).status_code == 401

@@ -33,12 +33,32 @@ export function summary(
   };
 }
 
+// What the Learning tab reads of how well Panoptes judged, for a hub that
+// has sent no alert.
+export function scorecard(overrides: Record<string, unknown> = {}): Reply {
+  return {
+    body: {
+      days: 30,
+      kept_days: 90,
+      alerts: 0,
+      needed: 0,
+      quietened: 0,
+      cleared: 0,
+      raised: 0,
+      weeks: [],
+      services: [],
+      ...overrides,
+    },
+  };
+}
+
 // The whole app, signed in, at one of the page's addresses.
 export function openAt(path: string, routes: Routes = {}) {
   const fetched = stubApi(
     signedInRoutes({
       "GET /api/tuning": summary(),
       "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+      "GET /api/tuning/scorecard": scorecard(),
       ...routes,
     }),
   );

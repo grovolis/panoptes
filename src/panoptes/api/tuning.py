@@ -1,16 +1,20 @@
 """What the Tuning page reads of its own: how much each of its tabs holds with what the rules
-took today, the pins behind its Severity tab, and every host's routines in one answer."""
+took today, the pins behind its Severity tab, every host's routines in one answer, and the
+scorecard of its Learning tab."""
 
 import dataclasses
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from panoptes.api.params import whole_number
+from panoptes.api.params import choice, whole_number
 from panoptes.api.routines import from_param, routines_of
-from panoptes.store import tuning
+from panoptes.store import scorecard, tuning
+from panoptes.store.settings import get_pipeline_settings
 
 DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
+SCORECARD_DAYS = "days must be 7, 30 or 90."
+DEFAULT_SCORECARD_DAYS = 30
 _DAY_MS = 86_400_000
 _LOOK_BACK_MS = 2 * _DAY_MS
 
@@ -50,3 +54,16 @@ async def routines(request: Request) -> JSONResponse:
             for host in await tuning.routine_hosts(conn)
         ]
     return JSONResponse({"from_ms": from_ms, "now_ms": now_ms, "hosts": hosts})
+
+
+@router.get("/api/tuning/scorecard")
+async def read_scorecard(request: Request) -> JSONResponse:
+    """Every alert delivered in the period and what became of it."""
+    asked = choice(request, "days", tuple(str(p) for p in scorecard.PERIODS), SCORECARD_DAYS)
+    days = DEFAULT_SCORECARD_DAYS if asked is None else int(asked)
+    async with request.app.state.engine.connect() as conn:
+        kept = (await get_pipeline_settings(conn)).keep_resolved_days
+        found = await scorecard.read_scorecard(
+            conn, now_ms=request.app.state.clock(), days=days, keep_resolved_days=kept
+        )
+    return JSONResponse(dataclasses.asdict(found))
