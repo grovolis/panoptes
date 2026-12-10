@@ -71,6 +71,34 @@ export type Assessment = {
   // One the page can act on, else null; never applied by the page.
   action: string | null;
   action_reason: string | null;
+  // What a model was given to go by beyond the problem itself, as its
+  // request held them; nothing for a verdict no model wrote, or an older one.
+  given?: { episodes: number; facts: number } | null;
+};
+
+// One of the earlier times an issue appeared, and what happened in it.
+export type EarlierTime = {
+  began_ms: number;
+  ended_ms: number;
+  alerted: boolean;
+  muted: boolean;
+  ignored: boolean;
+  // The owner's resolve ended it, not the hub's.
+  by_owner: boolean;
+};
+
+// The earlier times as triage is told them, in counts, and the latest of
+// them, oldest first.
+export type Before = {
+  episodes: number;
+  alerted: number;
+  muted: number;
+  ignored: number;
+  resolved_by_owner: number;
+  cleared_alone: number;
+  usual_minutes: number;
+  this_time_minutes: number;
+  latest: EarlierTime[];
 };
 
 export type Sample = { at_ms: number; slot: string; text: string };
@@ -101,6 +129,8 @@ export type IssueDetail = IssueRow & {
   agent_details?: string | null;
   // The other issues on the hub with its topic, not resolved.
   related_issues?: IssueRow[];
+  // Nothing for an issue seen once.
+  before?: Before | null;
 };
 
 export const LEVELS: Record<number, string> = {

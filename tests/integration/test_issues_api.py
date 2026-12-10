@@ -330,6 +330,7 @@ VERDICT = {
     "base": "alert",
     "action": "fix",
     "action_reason": "The disk will fill again.",
+    "given": {"episodes": 3, "facts": 1},
 }
 
 
@@ -1246,3 +1247,71 @@ async def test_a_group_report_needs_the_csrf_token(signed_in: AsyncClient, seed:
     one = await seed.issue(source, None, "ERROR one")
     r = await signed_in.post("/api/issues/agent-details", json={"ids": [one]})
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["3", [3, 1], {"episodes": "3", "facts": 1}, {"episodes": 3}, {"episodes": True, "facts": 1}],
+)
+async def test_what_a_verdict_says_it_was_given_is_read_only_as_two_counts(
+    signed_in: AsyncClient, seed: Seed, given: object
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(
+        source, None, "ERROR x", status="open", verdict=VERDICT | {"given": given}
+    )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["assessment"]["given"] is None
+
+
+async def test_detail_of_an_issue_seen_once_has_no_earlier_time(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x", status="open")
+    assert (await signed_in.get(f"/api/issues/{issue}")).json()["before"] is None
+
+
+async def test_detail_lists_the_earlier_times_and_their_counts(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    source = await seed.source()
+    issue = await seed.issue(
+        source, None, "ERROR x", status="returned", first_seen_ms=now - 20 * DAY
+    )
+    began = [now - 20 * DAY]
+    for n in range(7):
+        ended = began[-1] + (n + 1) * H
+        for kind, at_ms, detail in (
+            ("alert_sent", began[-1] + MIN, {}),
+            ("muted", began[-1] + 2 * MIN, {"by": "owner"}),
+            ("resolved", ended, {}),
+            ("returned", ended + DAY, {}),
+        ):
+            await seed.insert(
+                schema.issue_events, issue_id=issue, at_ms=at_ms, type=kind, detail=detail
+            )
+        began.append(ended + DAY)
+    before = (await signed_in.get(f"/api/issues/{issue}")).json()["before"]
+    latest = before.pop("latest")
+    assert before == {
+        "episodes": 7,
+        "alerted": 7,
+        "muted": 7,
+        "ignored": 0,
+        "resolved_by_owner": 0,
+        "cleared_alone": 7,
+        "usual_minutes": 240,
+        "this_time_minutes": (now - began[7]) // MIN,
+    }
+    # The latest five, oldest first.
+    assert [one["began_ms"] for one in latest] == began[2:7]
+    assert latest[-1] == {
+        "began_ms": began[6],
+        "ended_ms": began[6] + 7 * H,
+        "alerted": True,
+        "muted": True,
+        "ignored": False,
+        "by_owner": False,
+    }

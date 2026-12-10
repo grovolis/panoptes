@@ -15,7 +15,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -76,6 +76,26 @@ class Change:
 
 
 @dataclass(frozen=True)
+class Before:
+    """What happened the earlier times an issue appeared, as counts of those times. Panoptes's
+    own record and no text from outside, so nothing in it is redacted or hidden. Here so that
+    the store can make one without importing it."""
+
+    episodes: int
+    # Of the earlier times: those an alert was delivered in, and those the owner muted or ignored.
+    alerted: int
+    muted: int
+    ignored: int
+    # How they ended: by the owner's resolve, or by themselves.
+    resolved_by_owner: int
+    cleared_alone: int
+    # How long one usually lasted before it was resolved, the median.
+    usual_minutes: int
+    # How long the time going on now has lasted, to set against the usual.
+    this_time_minutes: int
+
+
+@dataclass(frozen=True)
 class TriageGroup:
     issue_id: int
     kind: str
@@ -90,6 +110,8 @@ class TriageGroup:
     ]
     samples: Sequence[Sample]
     changes: Sequence[Change]
+    # None for an issue with no earlier time on record.
+    before: Before | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +139,9 @@ class BuiltRequest:
     group_bytes: Sequence[int] = ()
     # The facts it carries, by id, which are marked as used once a provider has answered it.
     fact_ids: tuple[int, ...] = ()
+    # Issue id to how many earlier times its group told of, kept with the verdict so that the
+    # owner is shown what the model was given and not what there is by then.
+    episodes: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def data_bytes(self) -> int:
@@ -289,6 +314,9 @@ def build_request(
         ),
         ids,
         sizes,
+        episodes={
+            group.issue_id: group.before.episodes for group in groups if group.before is not None
+        },
     )
 
 
@@ -303,6 +331,8 @@ def _group(
     lines: Callable[[Sequence[str]], list[str]],
 ) -> dict[str, Any]:
     rate = group.rate_vs_baseline
+    # Left out where there is none, so that a request with no history is the bytes it was.
+    before = {} if group.before is None else {"before": asdict(group.before)}
     return {
         "id": label,
         "kind": group.kind,
@@ -329,6 +359,7 @@ def _group(
             }
             for change in group.changes
         ],
+        **before,
     }
 
 

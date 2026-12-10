@@ -30,6 +30,7 @@ from panoptes.model.spend import Gate, spend_state, triage_gate
 from panoptes.model.status import GATE_SENTENCES
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
+from panoptes.store import precedents
 from panoptes.store import triage as store
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
@@ -48,6 +49,7 @@ from panoptes.triage.phase import (
     _Sender,
     _Unusable,
     _verdict,
+    given_by,
 )
 from panoptes.triage.privacy import (
     Placeholders,
@@ -338,6 +340,7 @@ async def _ask(
         carried = facts_store.chosen(
             await facts_store.all_facts(conn), issue.source_id, issue.stream_id
         )
+        before = (await precedents.told(conn, [issue.id], now_ms)).get(issue.id)
     # Found by its source's first read: there before anyone was watching, so it never alerts, as
     # a pass treats it.
     baseline = _of_baseline(issue)
@@ -357,6 +360,7 @@ async def _ask(
             reason=reason,
             samples=kept,
             changes=changes,
+            before=before,
         )
 
     if gate.model is None or gate.preset is None or gate.job is None:
@@ -457,7 +461,9 @@ async def _send(
     if not preview:
         await _clear_error(engine)
     kept = _revealed(answer[issue.id], placeholders)
-    verdict = _verdict(issue, "model", answer=kept, model=gate.model)
+    verdict = _verdict(
+        issue, "model", answer=kept, model=gate.model, given=given_by(request.built, issue.id)
+    )
     return _Answer(issue, verdict, reason, baseline)
 
 

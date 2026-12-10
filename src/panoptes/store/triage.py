@@ -413,6 +413,9 @@ class Verdict:
     topic: str | None = None
     # A fallback written after the one retry, which no pass sends again.
     retried: bool = False
+    # What a model was given to go by beyond the problem itself: how many earlier times of the
+    # issue and how many facts its request told of. None for a verdict no model wrote.
+    given: Mapping[str, int] | None = None
 
 
 def topic_text(topic: str) -> str:
@@ -494,6 +497,7 @@ async def write_verdict(
         "action": None if verdict.action is None else str(verdict.action),
         "action_reason": verdict.action_reason,
         **({"retried": True} if verdict.retried else {}),
+        **({} if verdict.given is None else {"given": dict(verdict.given)}),
     }
     # The pins are read in the same statement, so that one set meanwhile is not written over.
     result = await conn.execute(
