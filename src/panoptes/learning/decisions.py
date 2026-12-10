@@ -16,12 +16,14 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from sqlalchemy import ColumnElement, Text, and_, cast, delete, exists, func, select
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, exists, func, literal, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
+    conversation_turns,
+    conversations,
     facts,
     ignore_rules,
     issue_events,
@@ -46,6 +48,7 @@ from panoptes.learning.calls import (
     write_locked,
 )
 from panoptes.learning.decisions_request import (
+    ASKED,
     MAX_FACTS_PER_REPLY,
     MAX_REASONS,
     BuiltDecisions,
@@ -223,7 +226,9 @@ async def _reasons(
         .order_by(e.at_ms.desc(), e.id.desc())
     )
     found: dict[int, list[Reason]] = {}
-    for row in rows:
+    said = await _said(conn, floor, now_ms)
+    # Newest first across both, so that the cap keeps the newest of either.
+    for row in sorted([*rows, *said], key=lambda r: (r.at_ms, r.id), reverse=True):
         if row.at_ms <= max(floor, markers.get(row.source_id, floor)):
             continue
         if not isinstance(row.reason, str) or not row.reason.strip():
@@ -243,6 +248,32 @@ async def _reasons(
                 )
             )
     return found
+
+
+async def _said(conn: AsyncConnection, floor: int, now_ms: int) -> list[Any]:
+    """What the owner wrote in conversations, as rows shaped as `_reasons` reads an event's: each
+    on the issue the thread is about, or for a story or a topic its first issue. Only the owner's
+    turns: a model's were written after reading untrusted text, and none feeds a producer."""
+    t, c, i = conversation_turns.c, conversations.c, issues.c
+    first = func.json_extract(c.member_ids, "$[0]")
+    issue_id = func.coalesce(c.issue_id, first)
+    rows = await conn.execute(
+        select(
+            t.id,
+            t.at_ms,
+            literal(ASKED).label("type"),
+            t.text.label("reason"),
+            i.source_id,
+            i.stream_id,
+            i.title,
+            i.topic,
+            func.json_extract(i.verdict, "$.summary").label("summary"),
+        )
+        .join(conversations, c.id == t.conversation_id)
+        .join(issues, i.id == issue_id)
+        .where(t.role == "owner", t.at_ms > floor, t.at_ms <= now_ms)
+    )
+    return list(rows)
 
 
 async def _waiting_scopes(conn: AsyncConnection) -> set[tuple[int | None, int | None]]:
@@ -483,7 +514,16 @@ class _Night:
                     continue
                 seen.add(same)
                 proposed.append(
-                    _proposed(text, source_id, host, stream_id, listed, built.event_ids, call_id)
+                    _proposed(
+                        text,
+                        source_id,
+                        host,
+                        stream_id,
+                        listed,
+                        built.event_ids,
+                        call_id,
+                        built.turn_ids,
+                    )
                 )
             outcome = await offer_counted(conn, KIND, proposed, self.at())
             # The oldest marker goes first, so the hosts offered tonight do not crowd out one left
@@ -505,6 +545,7 @@ def _proposed(
     listed: dict[int, RequestStream],
     event_ids: Sequence[int],
     call_id: int,
+    turn_ids: Sequence[int] = (),
 ) -> Proposed:
     digest = hashlib.sha256(normalised(text).encode()).hexdigest()[:16]
     if stream_id is None:
@@ -514,7 +555,7 @@ def _proposed(
     return Proposed(
         dedupe_key=f"{scope_key}:{digest}",
         title=f"Remember a fact about {_cut(name)}",
-        why=WHY.format(count=_count(len(event_ids)), host=_cut(host)),
+        why=WHY.format(count=_count(len(event_ids) + len(turn_ids)), host=_cut(host)),
         # The fact is only ever in the proposal; the title and why are Panoptes's own words.
         proposal={"text": text, "source_id": source_id, "stream_id": stream_id},
         evidence={
@@ -522,7 +563,8 @@ def _proposed(
             "stream_id": stream_id,
             "event_ids": list(event_ids),
             "call_id": call_id,
-        },
+        }
+        | ({"turn_ids": list(turn_ids)} if turn_ids else {}),
         strength=0,
         source_id=source_id,
         stream_id=stream_id,

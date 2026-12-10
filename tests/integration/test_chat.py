@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock, Owner, csrf_headers, sign_in
 from fakes.anthropic import FakeAnthropic
 from fakes.server import RawText, Refusal, Status
+from panoptes.api import logs as view
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
@@ -711,3 +712,64 @@ def test_labels_pair_groups_with_members_one_for_one_or_not_at_all() -> None:
     assert labels(data, (5,)) == {}
     assert labels(data, (5, 6, 7)) == {}
     assert labels("not json", (5,)) == {}
+
+
+async def test_the_logs_around_it_go_with_the_next_question_once(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked_for: list[tuple[int, int | None]] = []
+
+    async def stub(state: Any, stream_id: int, **how: Any) -> Any:
+        asked_for.append((how["since_ns"], how["until_ns"]))
+        line = view.Line(
+            ts_ns=hub.seed.now_ms * 1_000_000,
+            stderr=False,
+            level=None,
+            text="ERROR db down at token=[redacted]",
+            shape=None,  # type: ignore[arg-type]
+            shown="",
+        )
+        return view.StreamRead(
+            source_id=1,
+            found=[line],
+            made=[],
+            stored=None,  # type: ignore[arg-type]
+            position=0,
+            cut=False,
+            skipped=False,
+            rules_cut_short=False,
+        )
+
+    monkeypatch.setattr(view, "read_stream", stub)
+    await hub.configure()
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+
+    first = await client.post(f"{path}/logs", headers=headers)
+    assert (first.status_code, first.json()["detail"]) == (
+        409,
+        "Ask a question first; the lines go with the next one.",
+    )
+
+    hub.model.script(reply(), reply("The lines show the database refusing."))
+    await client.post(path, json={"text": "Why?"}, headers=headers)
+    sent = await client.post(f"{path}/logs", headers=headers)
+    assert sent.status_code == 200, sent.text
+    turns = sent.json()["thread"]["turns"]
+    assert turns[-1]["role"] == "context"
+    assert turns[-1]["text"].startswith("Lines Panoptes sent on the owner's word: 1 of app")
+    # Five minutes either side of the newest sample.
+    [(since, until)] = asked_for
+    assert until is not None and until - since == 10 * MIN * 1_000_000
+    again = await client.post(f"{path}/logs", headers=headers)
+    assert again.status_code == 409
+
+    await client.post(path, json={"text": "And?"}, headers=headers)
+    said = hub.model.turns_of(hub.sent())
+    assert [who for who, _ in said] == ["owner", "model", "owner", "owner"]
+    assert said[2][1].startswith("Lines Panoptes sent")
+    thread = await hub.thread(issue)
+    # The lines are not a question.
+    assert thread is not None and thread.turns_used == 2

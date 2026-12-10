@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
-import { clock } from "../format";
+import { clock, plural } from "../format";
 import { messageOf } from "../ui";
 import { Act } from "./acts";
 import {
   actionWords,
   askAbout,
+  contextLines,
+  sendLogs,
   decideOffer,
   type Offer,
   takeOffer,
@@ -163,6 +165,15 @@ function Turns(props: {
               />
             )}
           </div>
+        ) : turn.role === "context" ? (
+          <details key={turn.id} class="chat-context">
+            <summary>
+              {`Panoptes sent ${plural(contextLines(turn.text), "line")} of the logs around this, ${clock(turn.at_ms, props.now)}`}
+            </summary>
+            <pre class="chat-data" tabIndex={0}>
+              {turn.text}
+            </pre>
+          </details>
         ) : (
           <div key={turn.id} class="chat-turn owner">
             <span class="chat-who">{`You, ${clock(turn.at_ms, props.now)}`}</span>
@@ -287,6 +298,21 @@ export function ConversationPart(props: {
     }
   }
 
+  async function logs() {
+    if (asking || subject === undefined) return;
+    const asked = subject;
+    setAsking(true);
+    setRefusal(null);
+    try {
+      const read = await sendLogs(asked);
+      if (here(asked)) setLoaded({ kind: "read", read });
+    } catch (caught) {
+      if (here(asked)) setRefusal(messageOf(caught));
+    } finally {
+      setAsking(false);
+    }
+  }
+
   async function again() {
     if (subject === undefined) return;
     const asked = subject;
@@ -373,6 +399,22 @@ export function ConversationPart(props: {
                 {refusal}
               </p>
             )}
+            {thread !== null &&
+              !spent &&
+              !thread.turns.some((turn) => turn.role === "context") && (
+                <div class="iss-acts">
+                  <Act
+                    small
+                    quiet
+                    busy={asking}
+                    onClick={() => {
+                      void logs();
+                    }}
+                  >
+                    Send it the 10 minutes of logs around this
+                  </Act>
+                </div>
+              )}
             {spent ? (
               <p class="iss-w">
                 This conversation has had its questions. Start again to ask

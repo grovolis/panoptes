@@ -101,6 +101,16 @@ test("shows the four figures, each with what it counts", async () => {
   expect(deletedClassesIn()).toEqual([]);
 });
 
+test("says how many alerts that needed you were asked about", async () => {
+  open(card({ looked_into: 1 }));
+  const figures = await within(await panel()).findByRole("list", {
+    name: "Alerts in the period",
+  });
+  expect(within(figures).getAllByRole("listitem")[1]).toHaveTextContent(
+    "2needed youresolved by you, or still open; 1 you asked the model about",
+  );
+});
+
 test("says how many alerts were worth sending and where the rest came from", async () => {
   open();
   expect(

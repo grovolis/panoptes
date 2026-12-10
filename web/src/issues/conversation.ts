@@ -95,6 +95,13 @@ export function askAbout(
   });
 }
 
+export function sendLogs(subject: Subject): Promise<Conversation> {
+  return api<Conversation>(
+    "POST",
+    withQuery(subject, `${pathOf(subject)}/logs`),
+  );
+}
+
 export function startAgain(subject: Subject): Promise<Conversation> {
   return api<Conversation>(
     "POST",
@@ -266,4 +273,9 @@ export function decideOffer(
   return api("POST", `/api/conversations/turns/${String(turn)}/decide`, {
     state,
   });
+}
+
+// The lines a context turn carries, after its first line of Panoptes's words.
+export function contextLines(text: string): number {
+  return Math.max(text.split("\n").length - 1, 0);
 }

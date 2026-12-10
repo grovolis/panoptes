@@ -67,7 +67,8 @@ The data section is a JSON document about one host. "source" is the host's name.
 lists the streams the reasons are about, each with a label ("id"), its name and its image. \
 "known" holds the facts about this setup that are already known, which you must not repeat. \
 "reasons" holds the owner's reasons, newest first, each with "action" (what the owner did: \
-"resolved", "muted" or "ignored"), "stream" (the label of the stream, or an empty string for \
+"resolved", "muted" or "ignored", or "asked" for what the owner wrote while asking a model about \
+the problem), "stream" (the label of the stream, or an empty string for \
 the host as a whole), "reason" (the owner's words), and the problem it was given for: its \
 "title" (a log pattern with the parts that vary masked, or an observation's name), its "topic" \
 (a short label of the underlying problem, written by a model) and its "summary" (a model's one \
@@ -131,11 +132,16 @@ class InvalidFacts(ValueError):
     """The reply is not a valid list of facts. The message never quotes it."""
 
 
+ASKED = "asked"
+
+
 @dataclass(frozen=True)
 class Reason:
+    # The issue event the reason was given with, or for `asked` the conversation's turn.
     event_id: int
     at_ms: int
-    # `resolved`, `muted` or `ignored`.
+    # `resolved`, `muted` or `ignored`, or `asked` for what the owner wrote in a conversation
+    # with a model about the problem.
     action: str
     stream_id: int | None
     reason: str
@@ -156,8 +162,9 @@ class BuiltDecisions:
     request: ModelRequest
     # Each label to the stream it stands for, and `WHOLE` to None for the source as a whole.
     streams: Mapping[str, int | None]
-    # The events whose reasons it carries, newest first.
+    # The events whose reasons it carries, newest first, and the conversations' turns.
     event_ids: tuple[int, ...]
+    turn_ids: tuple[int, ...]
     # When the newest of them was given, to which the source's marker moves once it is answered,
     # unless the day's room for suggestions leaves some of the answer's facts out.
     newest_ms: int
@@ -234,7 +241,8 @@ def build_decisions_request(
             timeout_s=timeout_s,
         ),
         {label: stream_id for stream_id, label in labels.items()} | {WHOLE: None},
-        tuple(r.event_id for r in kept),
+        tuple(r.event_id for r in kept if r.action != ASKED),
+        tuple(r.event_id for r in kept if r.action == ASKED),
         max(r.at_ms for r in kept),
     )
 

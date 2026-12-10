@@ -12,6 +12,7 @@ from panoptes.db.schema import (
     conversation_turns,
     conversations,
     issue_events,
+    issue_samples,
     issues,
     model_calls,
 )
@@ -403,3 +404,30 @@ async def follow_merge(conn: AsyncConnection, merged: str, into: str) -> None:
             if other is not None:
                 values["closed_ms"] = row.updated_ms
         await conn.execute(update(conversations).where(c.id == row.id).values(**values))
+
+
+async def has_context(conn: AsyncConnection, conversation_id: int) -> bool:
+    c = conversation_turns.c
+    found = await conn.scalar(
+        select(c.id).where(c.conversation_id == conversation_id, c.role == "context").limit(1)
+    )
+    return found is not None
+
+
+async def add_context(conn: AsyncConnection, conversation_id: int, text: str, now_ms: int) -> None:
+    """Lines Panoptes sends on the owner's word, which go with the next question and every one
+    after it. A question is not counted for them."""
+    await conn.execute(
+        insert(conversation_turns).values(
+            conversation_id=conversation_id, role="context", text=text, at_ms=now_ms
+        )
+    )
+    await conn.execute(
+        update(conversations).where(conversations.c.id == conversation_id).values(updated_ms=now_ms)
+    )
+
+
+async def newest_sample_ms(conn: AsyncConnection, issue_id: int) -> int | None:
+    c = issue_samples.c
+    found = await conn.scalar(select(func.max(c.at_ms)).where(c.issue_id == issue_id))
+    return None if found is None else int(found)
