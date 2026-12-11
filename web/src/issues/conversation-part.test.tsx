@@ -7,7 +7,8 @@ import {
 } from "@testing-library/preact";
 import { beforeEach, expect, test, vi } from "vitest";
 
-import { stubApi } from "../test-helpers";
+import { held, stubApi } from "../test-helpers";
+import type { ListAction } from "./list-actions";
 import type { Conversation, Subject, Thread, Turn } from "./conversation";
 import { leftWords, paragraphs, sentWords, subjectWords } from "./conversation";
 import { ConversationPart } from "./conversation-part";
@@ -248,6 +249,9 @@ test("a fact offered can be edited and added through the facts route", async () 
   fireEvent.input(fact, { target: { value: "The monthly backup fills it." } });
   fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
   await screen.findByText("Fact added.");
+  await waitFor(() => {
+    expect(changed).toHaveBeenCalled();
+  });
   expect(fetched.to("POST /api/facts")[0]?.body).toEqual({
     text: "The monthly backup fills it.",
     source_id: 2,
@@ -280,6 +284,9 @@ test("an action offered for all is taken on each through its own route", async (
     await screen.findByRole("button", { name: "Mute all 2 for a day" }),
   );
   await screen.findByText("Done.");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/8/mute")).toHaveLength(1);
+  });
   expect(fetched.to("POST /api/issues/7/mute")[0]?.body).toEqual({
     for_minutes: 1440,
     conversation_turn: 2,
@@ -396,7 +403,115 @@ test("an action taken from an offer names its turn to each route", async () => {
   draw();
   fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
   await screen.findByText("Done.");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/7/resolve")).toHaveLength(1);
+  });
   expect(fetched.to("POST /api/issues/7/resolve")[0]?.body).toEqual({
     conversation_turn: 2,
+  });
+});
+
+const MUTE_BOTH = {
+  kind: "action" as const,
+  action: "mute_day",
+  issue_ids: [7, 8],
+  why: "Expected until the backup ends.",
+  state: "open" as const,
+  stale: null,
+};
+
+test("an offer taken shows as taken at once, before the hub answers", async () => {
+  const mute = held({ body: {} });
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(offered(MUTE_BOTH)) },
+    "POST /api/issues/7/mute": mute.reply,
+    "POST /api/issues/8/mute": { body: {} },
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  draw();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mute all 2 for a day" }),
+  );
+  expect(
+    screen.getByText("Offered: Mute all 2 for a day. You took it."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Done.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
+  mute.release();
+  await waitFor(() => {
+    expect(fetched.to("POST /api/conversations/turns/2/decide")).toHaveLength(
+      1,
+    );
+  });
+});
+
+test("an offer the hub refuses comes back with the hub's sentence", async () => {
+  stubApi({
+    [`GET ${PATH}`]: { body: read(offered(MUTE_BOTH)) },
+    "POST /api/issues/7/mute": {
+      status: 409,
+      body: { detail: "The issue changed while you looked." },
+    },
+  });
+  draw();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mute all 2 for a day" }),
+  );
+  expect(screen.getByText("Done.")).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The issue changed while you looked.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Mute all 2 for a day" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Done.")).toBeNull();
+});
+
+test("Not now shows as left at once, before the hub answers", async () => {
+  const decide = held({ body: {} });
+  stubApi({
+    [`GET ${PATH}`]: { body: read(offered(MUTE_BOTH)) },
+    "POST /api/conversations/turns/2/decide": decide.reply,
+  });
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  expect(
+    screen.getByText("Offered: Mute all 2 for a day. You left it."),
+  ).toBeInTheDocument();
+  decide.release();
+});
+
+test("an action offered is drawn through the page, which is given its issues and action", async () => {
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(offered(MUTE_BOTH)) },
+    "POST /api/issues/7/mute": { body: { id: 7 } },
+    "POST /api/issues/8/mute": { body: { id: 8 } },
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  const onOffer = vi.fn(
+    (_ids: number[], _action: ListAction, work: () => Promise<unknown>) =>
+      work(),
+  );
+  render(
+    <ConversationPart
+      subjects={[ISSUE]}
+      now={NOW}
+      focus={0}
+      onOffer={onOffer}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mute all 2 for a day" }),
+  );
+  expect(onOffer).toHaveBeenCalledTimes(1);
+  expect(onOffer.mock.calls[0]?.[0]).toEqual([7, 8]);
+  expect(onOffer.mock.calls[0]?.[1]).toMatchObject({
+    kind: "mute",
+    minutes: 1440,
+  });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/conversations/turns/2/decide")).toHaveLength(
+      1,
+    );
   });
 });

@@ -12,6 +12,7 @@ import { App } from "../app";
 import { forgetKept, kept } from "../kept";
 import { clock } from "../format";
 import {
+  held as holding,
   pickerSources,
   pinClock,
   signedInRoutes,
@@ -1356,33 +1357,23 @@ test("a stream's severity set from a suggestion says so, and one the model sugge
   ).toHaveAccessibleDescription("Panoptes suggests a choice here.");
 });
 
-test("a severity the hub refuses says why, and a choice made while another is sent is not taken", async () => {
-  let answer: (reply: unknown) => void = () => {};
-  const fetched = open(detail(), {
-    "POST /api/issues/42/pin": {
-      after: new Promise((resolve) => {
-        answer = resolve;
-      }),
-      status: 422,
-      body: { detail: "A hard rule cannot be set to Noise." },
-    },
+test("a severity the hub refuses goes back and says why", async () => {
+  const refused = holding({
+    status: 422,
+    body: { detail: "A hard rule cannot be set to Noise." },
   });
+  const fetched = open(detail(), { "POST /api/issues/42/pin": refused.reply });
   await shown();
   const own = within(pane()).getByLabelText<HTMLSelectElement>(
     "Severity for this issue",
   );
   fireEvent.change(own, { target: { value: "ignore" } });
-  await waitFor(() => {
-    expect(own).toHaveAttribute("aria-disabled", "true");
-  });
-  // Left enabled so that it keeps the focus; the second choice goes back.
-  fireEvent.change(own, { target: { value: "digest" } });
-  expect(own.value).toBe("");
-  expect(button(/^Resolve/)).toHaveAttribute("aria-disabled", "true");
-  answer(null);
+  expect(own.value).toBe("ignore");
+  refused.release();
   await waitFor(() => {
     expect(toast()).toHaveTextContent("A hard rule cannot be set to Noise.");
   });
+  expect(own.value).toBe("");
   expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
 });
 
@@ -2238,4 +2229,127 @@ test("moving to an issue read before names the page after it at once", async () 
   await shown("The nightly backup failed");
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(document.title).toBe("The nightly backup failed · Panoptes");
+});
+
+test("Assess now shows at once that it is under way, in the assessment's place, and leaves the pane's other actions free", async () => {
+  const assess = holding({ body: detail({ assessment: VERDICT }) });
+  const resolve = holding({ body: row({ status: "resolved", bucket: null }) });
+  const fetched = open(detail({ severity: null }), {
+    "POST /api/issues/42/assess": assess.reply,
+    "POST /api/issues/42/resolve": resolve.reply,
+  });
+  await shown();
+  fireEvent.click(button("Assess now"));
+  // In the same frame as the click.
+  const assessment = part("Assessment");
+  expect(
+    within(assessment).getByRole("button", { name: "Assessing…" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(assessment.querySelector(".iss-wait-assessment")).not.toBeNull();
+  expect(within(assessment).getByRole("status")).toHaveTextContent(
+    "Assessing the issue.",
+  );
+  expect(document.querySelector(".issues")).not.toHaveAttribute("aria-busy");
+  const resolveButton = button(/^Resolve/);
+  expect(resolveButton).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(resolveButton);
+  expect(button("Reopen")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/42/assess",
+      "POST /api/issues/42/resolve",
+    ]);
+  });
+  resolve.release();
+  assess.release();
+  await waitFor(() => {
+    expect(part("Assessment")).toHaveTextContent(
+      "The hallway sensor stopped answering.",
+    );
+  });
+  expect(part("Assessment").querySelector(".iss-wait-assessment")).toBeNull();
+});
+
+test("a severity chosen shows at once, before the hub answers, and leaves the pane's actions free", async () => {
+  const pin = holding({ body: row({ pin: "alert" }) });
+  const stream = holding({ body: {} });
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": pin.reply,
+    "POST /api/streams/11/pin": stream.reply,
+  });
+  await shown();
+  const own = within(pane()).getByLabelText<HTMLSelectElement>(
+    "Severity for this issue",
+  );
+  const streamPin = within(pane()).getByLabelText<HTMLSelectElement>(
+    "Severity for everything on app",
+  );
+  fireEvent.change(own, { target: { value: "alert" } });
+  expect(own.value).toBe("alert");
+  expect(own).not.toHaveAttribute("aria-disabled");
+  expect(toast()).toHaveTextContent("Pinned to Always alert.");
+  fireEvent.change(streamPin, { target: { value: "ignore" } });
+  expect(streamPin.value).toBe("ignore");
+  expect(button(/^Resolve/)).not.toHaveAttribute("aria-disabled");
+  pin.release();
+  stream.release();
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/42/pin",
+      "POST /api/streams/11/pin",
+    ]);
+  });
+  expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
+    pin: "ignore",
+  });
+});
+
+test("an offer taken in the conversation shows on the pane's head at once", async () => {
+  const resolve = holding({ body: row({ status: "resolved", bucket: null }) });
+  open(detail(), {
+    "GET /api/issues/42/conversation": {
+      body: {
+        ...CONVERSATION,
+        thread: {
+          id: 1,
+          model: "synthetic-model",
+          privacy: "standard",
+          member_ids: [42],
+          created_ms: Date.now() - MIN,
+          updated_ms: Date.now() - MIN,
+          closed_ms: null,
+          questions_used: 1,
+          questions_left: 11,
+          cost_micro: 0,
+          sent: "{}",
+          turns: [
+            {
+              id: 2,
+              role: "model",
+              text: "It stopped.",
+              at_ms: Date.now() - MIN,
+              offer: {
+                kind: "action",
+                action: "resolve",
+                issue_ids: [42],
+                why: "It stopped.",
+                state: "open",
+                stale: null,
+              },
+            },
+          ],
+        },
+      },
+    },
+    "POST /api/issues/42/resolve": resolve.reply,
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  await shown();
+  const offer = await within(pane()).findByRole("group", { name: "Offered" });
+  fireEvent.click(within(offer).getByRole("button", { name: "Resolve" }));
+  expect(button("Reopen")).toBeInTheDocument();
+  expect(part("Conversation")).toHaveTextContent(
+    "Offered: Resolve. You took it.",
+  );
+  resolve.release();
 });

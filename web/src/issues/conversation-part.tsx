@@ -4,6 +4,8 @@ import { clock, plural } from "../format";
 import { kept } from "../kept";
 import { messageOf } from "../ui";
 import { Act } from "./acts";
+import type { IssueRow } from "./issue";
+import type { ListAction } from "./list-actions";
 import {
   actionWords,
   askAbout,
@@ -12,6 +14,7 @@ import {
   sendLogs,
   decideOffer,
   type Offer,
+  offerAction,
   takeOffer,
   type Conversation as Read,
   keptWords,
@@ -35,54 +38,84 @@ type Loaded =
 const FACT_NOTE =
   "The model's words. Change them as you like: the fact goes with every assessment";
 
+// How the page draws an action offered, as it draws its own: at once, over
+// `ids`, with `work` making the requests after any of its own still out.
+export type DrawOffer = (
+  ids: number[],
+  action: ListAction,
+  work: () => Promise<IssueRow[]>,
+) => Promise<unknown>;
+
+type Taken = {
+  // Said at once, as the owner's choice is drawn.
+  onTaken: (sentence: string) => void;
+  // Once the hub has it.
+  onDone: () => void;
+  // Once the hub refuses it, and the offer is open again.
+  onRefused: () => void;
+  onOffer?: DrawOffer;
+};
+
 function OfferCard(props: {
   turn: number;
   offer: Offer;
   // Absent for a closed thread, whose offers are only told.
-  onTaken?: (sentence: string) => void;
+  taken?: Taken;
 }) {
   const { offer } = props;
   const [text, setText] = useState(offer.kind === "fact" ? offer.text : "");
-  const [working, setWorking] = useState(false);
+  // The owner's choice, drawn before the hub has it; the offer as read again
+  // then stands for it.
+  const [chose, setChose] = useState<"accepted" | "declined" | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const label =
     offer.kind === "fact"
       ? "Add this fact"
       : actionWords(offer.action, offer.issue_ids.length);
-  if (offer.state !== "open" || props.onTaken === undefined) {
+  const state = offer.state === "open" && chose !== null ? chose : offer.state;
+  if (state !== "open" || props.taken === undefined) {
     const said =
-      offer.state === "accepted"
+      state === "accepted"
         ? "You took it."
-        : offer.state === "declined"
+        : state === "declined"
           ? "You left it."
           : (offer.stale ?? "It can no longer be taken.");
     return <p class="chat-sent">{`Offered: ${label}. ${said}`}</p>;
   }
-  const taken = props.onTaken;
+  const taken = props.taken;
 
-  async function take() {
-    setWorking(true);
-    setRefusal(null);
-    try {
-      await takeOffer(props.turn, offer, text.trim());
-      taken(offer.kind === "fact" ? "Fact added." : "Done.");
-    } catch (caught) {
-      setRefusal(messageOf(caught));
-    } finally {
-      setWorking(false);
-    }
+  function settle(sent: Promise<unknown>) {
+    sent.then(
+      () => {
+        taken.onDone();
+      },
+      (caught: unknown) => {
+        setChose(null);
+        setRefusal(messageOf(caught));
+        taken.onRefused();
+      },
+    );
   }
 
-  async function leave() {
-    setWorking(true);
-    try {
-      await decideOffer(props.turn, "declined");
-      taken("Left.");
-    } catch (caught) {
-      setRefusal(messageOf(caught));
-    } finally {
-      setWorking(false);
-    }
+  function take() {
+    const fact = text.trim();
+    setChose("accepted");
+    setRefusal(null);
+    taken.onTaken(offer.kind === "fact" ? "Fact added." : "Done.");
+    const work = () => takeOffer(props.turn, offer, fact);
+    const action = offer.kind === "action" ? offerAction(offer.action) : null;
+    settle(
+      offer.kind === "action" && action !== null && taken.onOffer !== undefined
+        ? taken.onOffer(offer.issue_ids, action, work)
+        : work(),
+    );
+  }
+
+  function leave() {
+    setChose("declined");
+    setRefusal(null);
+    taken.onTaken("Left.");
+    settle(decideOffer(props.turn, "declined"));
   }
 
   return (
@@ -120,20 +153,12 @@ function OfferCard(props: {
         <Act
           small
           primary
-          busy={working || (offer.kind === "fact" && text.trim() === "")}
-          onClick={() => {
-            void take();
-          }}
+          busy={offer.kind === "fact" && text.trim() === ""}
+          onClick={take}
         >
           {offer.kind === "fact" ? "Add fact" : label}
         </Act>
-        <Act
-          small
-          busy={working}
-          onClick={() => {
-            void leave();
-          }}
-        >
+        <Act small onClick={leave}>
           Not now
         </Act>
       </div>
@@ -141,11 +166,7 @@ function OfferCard(props: {
   );
 }
 
-function Turns(props: {
-  thread: Thread;
-  now: number;
-  onTaken?: (sentence: string) => void;
-}) {
+function Turns(props: { thread: Thread; now: number; taken?: Taken }) {
   return (
     <>
       {props.thread.turns.map((turn) =>
@@ -161,9 +182,7 @@ function Turns(props: {
               <OfferCard
                 turn={turn.id}
                 offer={turn.offer}
-                {...(props.onTaken === undefined
-                  ? {}
-                  : { onTaken: props.onTaken })}
+                {...(props.taken === undefined ? {} : { taken: props.taken })}
               />
             )}
           </div>
@@ -239,6 +258,8 @@ export function ConversationPart(props: {
   about?: Subject["kind"];
   // After an offer was taken, so that what it changed is read again.
   onChanged?: () => void;
+  // Where the page draws an action offered as its own, at once.
+  onOffer?: DrawOffer;
 }) {
   const [chosen, setChosen] = useState(0);
   const subject = props.subjects[Math.min(chosen, props.subjects.length - 1)];
@@ -402,16 +423,26 @@ export function ConversationPart(props: {
           <Turns
             thread={thread}
             now={props.now}
-            onTaken={(sentence) => {
-              setNote(sentence);
-              props.onChanged?.();
-              const asked = subject;
-              readConversation(asked, true).then(
-                (found) => {
-                  if (here(asked)) setLoaded({ kind: "read", read: found });
-                },
-                () => undefined,
-              );
+            taken={{
+              onTaken: (sentence) => {
+                setNote(sentence);
+              },
+              onDone: () => {
+                props.onChanged?.();
+                const asked = subject;
+                readConversation(asked, true).then(
+                  (found) => {
+                    if (here(asked)) setLoaded({ kind: "read", read: found });
+                  },
+                  () => undefined,
+                );
+              },
+              onRefused: () => {
+                setNote(null);
+              },
+              ...(props.onOffer === undefined
+                ? {}
+                : { onOffer: props.onOffer }),
             }}
           />
         )}

@@ -14,6 +14,15 @@ export type Reply = {
   text?: string;
   headers?: Record<string, string>;
 };
+// A reply that waits until the test lets it go.
+export function held(reply: Reply): { reply: Reply; release: () => void } {
+  let release: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { reply: { ...reply, after }, release };
+}
+
 export type Call = {
   method: string;
   path: string;

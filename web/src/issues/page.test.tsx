@@ -12,6 +12,7 @@ import { App } from "../app";
 import {
   AFTERNOON,
   deletedClassesIn,
+  held,
   pickerSources,
   pinClock,
   signedInRoutes,
@@ -2293,15 +2294,6 @@ test("what the list is narrowed to is one line, cut before the way back to every
     within(narrowed).getByRole("link", { name: "Show every open issue" }),
   ).toBeInTheDocument();
 });
-
-// A reply that waits until the test lets it go.
-function held(reply: Reply): { reply: Reply; release: () => void } {
-  let release: () => void = () => undefined;
-  const after = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { reply: { ...reply, after }, release };
-}
 
 const BILLING_NAME = "Upstream timeouts to the billing API";
 

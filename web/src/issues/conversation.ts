@@ -1,5 +1,7 @@
 import { api } from "../api";
 import { count, plural, usd } from "../format";
+import type { IssueRow, Pin } from "./issue";
+import type { ListAction } from "./list-actions";
 import { share } from "./shared";
 
 // What a conversation is about: the issue, the issues that began with it, or
@@ -238,13 +240,44 @@ export function actionWords(action: string, issues: number): string {
   }
 }
 
+// The page's own action an offered one is, so that the page can draw it as
+// it draws its own; null for one it has no words for.
+export function offerAction(action: string): ListAction | null {
+  const minutes = MUTES[action];
+  if (minutes !== undefined) {
+    return { kind: "mute", minutes, label: muteLabels[action] ?? "" };
+  }
+  if (action === "resolve") return { kind: "resolve" };
+  if (action === "ignore_pattern") return { kind: "ignore" };
+  if (action.startsWith("pin_")) {
+    const pin = action.slice(4);
+    if (pin === "alert" || pin === "digest" || pin === "ignore") {
+      return { kind: "pin", pin, label: pinLabels[pin] };
+    }
+  }
+  return null;
+}
+
+const muteLabels: Record<string, string> = {
+  mute_hour: "an hour",
+  mute_day: "a day",
+  mute_week: "a week",
+};
+
+const pinLabels: Record<Pin, string> = {
+  alert: "Always alert",
+  digest: "Digest only",
+  ignore: "Noise",
+};
+
 // Takes an offer through the owner's own routes, as the page's buttons do,
-// then records it with the turn.
+// then records it with the turn. Answers the issues as the hub left them.
 export async function takeOffer(
   turn: number,
   offer: Offer,
   text: string,
-): Promise<void> {
+): Promise<IssueRow[]> {
+  const rows: IssueRow[] = [];
   if (offer.kind === "fact") {
     await api("POST", "/api/facts", {
       text,
@@ -257,21 +290,27 @@ export async function takeOffer(
       const minutes = MUTES[offer.action];
       // Named on each, so that the issue's history says it came of a conversation.
       const from = { conversation_turn: turn };
+      let row: IssueRow | null = null;
       if (minutes !== undefined) {
-        await api("POST", `${issue}/mute`, { for_minutes: minutes, ...from });
+        row = await api("POST", `${issue}/mute`, {
+          for_minutes: minutes,
+          ...from,
+        });
       } else if (offer.action === "resolve") {
-        await api("POST", `${issue}/resolve`, from);
+        row = await api("POST", `${issue}/resolve`, from);
       } else if (offer.action === "ignore_pattern") {
-        await api("POST", `${issue}/ignore`, from);
+        row = await api("POST", `${issue}/ignore`, from);
       } else if (offer.action.startsWith("pin_")) {
-        await api("POST", `${issue}/pin`, {
+        row = await api("POST", `${issue}/pin`, {
           pin: offer.action.slice(4),
           ...from,
         });
       }
+      if (row !== null) rows.push(row);
     }
   }
   await decideOffer(turn, "accepted");
+  return rows;
 }
 
 export function decideOffer(
