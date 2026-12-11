@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
@@ -1999,7 +2000,10 @@ test("a suggestion dismissed that cannot come back has no Undo, a refusal is sai
   await screen.findByText("It was decided elsewhere.");
   press("Dismiss");
   await screen.findByText("Dismissed.");
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  // Said at once, and its Undo taken away once the hub says it cannot be.
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
   anew();
   open(dashboard());
   await screen.findByRole("region", { name: "Carrying on as usual" });
@@ -2111,4 +2115,49 @@ test("every link and button of the page is a 44 px target on a touch screen, and
       new RegExp(`${escaped} \\{[^}]*forced-color-adjust: none;`),
     );
   }
+});
+
+// A reply that waits until the test lets it go.
+function held(reply: Reply): { reply: Reply; release: () => void } {
+  let release: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { reply: { ...reply, after }, release };
+}
+
+test("Accept takes the suggestion away at once, and a refusal brings it back and says why", async () => {
+  const accepted = held({
+    body: suggestion({ status: "accepted", revision: 4 }),
+  });
+  const refused = held({
+    status: 409,
+    body: { detail: "It was decided elsewhere." },
+  });
+  open(dashboard(), {
+    "GET /api/suggestions": {
+      body: {
+        open: [suggestion(), suggestion({ id: 6, title: "Another" })],
+        open_total: 2,
+      },
+    },
+    "POST /api/suggestions/5/accept": accepted.reply,
+    "POST /api/suggestions/6/dismiss": refused.reply,
+  });
+  const waiting = await screen.findByRole("region", {
+    name: "A suggestion is waiting",
+  });
+  fireEvent.click(within(waiting).getByRole("button", { name: "Accept" }));
+  // Before the hub has answered.
+  expect(await screen.findByText("Another")).toBeVisible();
+  expect(screen.queryByText("Quiet hours for caddy on web-1")).toBeNull();
+  expect(screen.getByText("Accepted.")).toBeInTheDocument();
+  accepted.release();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => {
+    expect(screen.queryByText("Another")).toBeNull();
+  });
+  refused.release();
+  await screen.findByText("It was decided elsewhere.");
+  expect(await screen.findByText("Another")).toBeVisible();
 });

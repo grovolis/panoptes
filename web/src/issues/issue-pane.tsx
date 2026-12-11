@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "preact/hooks";
@@ -42,6 +43,7 @@ import {
 } from "./issue";
 import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
+import { drawnOver } from "./pending";
 import { share, useShared } from "./shared";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
 import {
@@ -1431,6 +1433,9 @@ export function IssuePane(props: {
   aside?: ComponentChildren;
   // The patterns of its problem, where the list holds it.
   problem: { patterns: PatternRow[]; members: number } | null;
+  // The issues as the page's actions have left them, drawn over what was
+  // read until the hub's answer is read again.
+  drawn?: ReadonlyMap<number, IssueRow>;
   hrefOf: (id: number) => string;
   // Opens the pane of the issue's topic group, where the page has one, whose
   // address is `groupHrefOf`'s.
@@ -1472,17 +1477,22 @@ export function IssuePane(props: {
   const detailPath = `/api/issues/${encodeURIComponent(id)}`;
   const detail = useShared<IssueDetail>(detailPath, retry);
   const read = detail.answer;
-  const issue =
+  const drawn = props.drawn?.get(Number(id));
+  const base =
     assessed !== null &&
     assessed.from === read &&
     assessed.issue.id === Number(id)
       ? assessed.issue
       : (read ?? null);
+  const issue = useMemo(
+    () => (base === null ? null : drawnOver(base, drawn)),
+    [base, drawn],
+  );
   const seed =
     props.seed !== undefined &&
     props.seed !== null &&
     String(props.seed.id) === id
-      ? props.seed
+      ? drawnOver(props.seed, drawn)
       : null;
   const known: IssueRow | null = issue ?? seed;
   // Its topic group, unless what is known of it says it has no topic.

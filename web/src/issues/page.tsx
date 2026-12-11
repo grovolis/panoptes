@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
@@ -9,7 +9,7 @@ import { useMedia } from "../media";
 import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
 import { RunContext } from "../tab";
-import { useToast } from "../toast";
+import { amendToast, useToast } from "../toast";
 import { Held, messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
 import { Act, Ask, Key, RulesWhere } from "./acts";
 import {
@@ -41,11 +41,21 @@ import {
   type ListAction,
   type Offer,
   MUTE_DAY,
+  type Outcome,
   outcomeText,
   rowSuggestion,
   runAction,
 } from "./list-actions";
 import { OfferAsk } from "./offer";
+import {
+  answered,
+  type Change,
+  type Changes,
+  expected,
+  outlasting,
+  overlay,
+  restored,
+} from "./pending";
 import { ProblemTable } from "./problem-table";
 import {
   everyProblem,
@@ -131,7 +141,16 @@ type Shown =
   | { kind: "failed"; message: string }
   | { kind: "shown"; data: Data };
 
-type Undo = { run: () => Promise<void> };
+// What takes an action back, and the rows as they were before it, which are
+// drawn again the moment it is asked for.
+type Undo = {
+  run: () => Promise<void>;
+  rows: IssueRow[];
+  // The list's rows they stood in, and where.
+  shown: { problem: Problem; at: number }[];
+  // The tab the action sent them to, where known.
+  to: TabName | null;
+};
 
 // A question the page asks before it sends anything.
 type Asking =
@@ -463,6 +482,17 @@ export function IssuesPage(props: {
   const busyNow = useRef(false);
   const [refresh, setRefresh] = useState(0);
   const undos = useRef<Undo[]>([]);
+  // What the owner's actions changed, drawn over the rows read until a read
+  // begun after the hub answered has them in it.
+  const [changes, setChanges] = useState<Changes>(new Map());
+  const changesNow = useRef<Changes>(changes);
+  const acts = useRef(0);
+  const readsBegun = useRef(0);
+  // The hub's answers, one action after another, so that an undo or a second
+  // action never overtakes the one before; the screen waits for none.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // The row the focus goes to once the row acted on has left.
+  const focusAt = useRef<number | null>(null);
   const reading = useRef<AbortController | null>(null);
   const needsSeen = useRef<number | null>(null);
   const loaded = useRef<string | null>(null);
@@ -615,6 +645,8 @@ export function IssuesPage(props: {
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
+    readsBegun.current += 1;
+    const began = readsBegun.current;
     const had =
       shownNow.current.kind === "shown" ? shownNow.current.data : null;
     if (mode === "first") setShown({ kind: "loading" });
@@ -624,6 +656,7 @@ export function IssuesPage(props: {
       if (controller.signal.aborted || data === null) return;
       keep(keptKey(data.key), data, mark.current);
       setShown({ kind: "shown", data });
+      change((was) => outlasting(was, began));
       const before = needsSeen.current;
       needsSeen.current = data.body.tabs.needs;
       if (before !== null && before !== data.body.tabs.needs) {
@@ -719,7 +752,22 @@ export function IssuesPage(props: {
     void reload();
   }, [holding]);
 
-  const data = shown.kind === "shown" ? shown.data : null;
+  const readData = shown.kind === "shown" ? shown.data : null;
+  // The rows as the hub read them, with what the owner has done since.
+  const data = useMemo(
+    () =>
+      readData === null
+        ? null
+        : { ...readData, body: overlay(readData.body, changes) },
+    [readData, changes],
+  );
+  // The pane's issues as the owner's actions left them.
+  const drawn = useMemo(() => {
+    const rows = new Map<number, IssueRow>();
+    for (const [one, was] of changes)
+      if (was.row !== null) rows.set(one, was.row);
+    return rows;
+  }, [changes]);
   const now = data === null ? Date.now() : Date.now() + data.offset;
   const tab = data?.body.tab ?? filters.tab ?? "needs";
   const problems = data?.body.problems ?? [];
@@ -740,68 +788,185 @@ export function IssuesPage(props: {
     }
   }
 
-  async function act(targets: IssueRow[], action: ListAction) {
-    if (targets.length === 0) return;
+  function change(next: (was: Changes) => Changes) {
+    const changed = next(changesNow.current);
+    if (changed === changesNow.current) return;
+    changesNow.current = changed;
+    setChanges(changed);
+  }
+
+  // The changes of action `act` that the hub has yet to answer, as `settle`
+  // would have them.
+  function settleAct(
+    act: number,
+    settle: (one: number, was: Change) => Change | null,
+  ) {
+    change((was) => {
+      const next = new Map(was);
+      for (const [one, had] of was) {
+        if (had.act !== act || had.settled !== null) continue;
+        const now = settle(one, had);
+        if (now === null) next.delete(one);
+        else next.set(one, now);
+      }
+      return next;
+    });
+  }
+
+  // Sent after every action before it has been answered.
+  function send<T>(work: () => Promise<T>): Promise<T> {
+    const sent = queue.current.then(work);
+    queue.current = sent.catch(() => undefined);
+    return sent;
+  }
+
+  // The rows of `problems` drawn as `action` leaves them, before their
+  // issues are read, so that a row of several leaves the moment it is acted
+  // on. Answers the action's number, which its issues' own changes take.
+  function foresee(problems: Problem[], action: ListAction): number {
+    acts.current += 1;
+    const act = acts.current;
+    const at = Date.now() + (readData?.offset ?? 0);
+    change((was) => {
+      const next = new Map(was);
+      for (const problem of problems) {
+        if (!fits(problem.lead, action)) continue;
+        for (const one of problem.ids) {
+          const row = one === problem.lead.id ? problem.lead : null;
+          next.set(one, expected(row, action, at, act));
+        }
+      }
+      return next;
+    });
+    return act;
+  }
+
+  // The action is drawn at once and told in the toast, then sent after any
+  // still out; the hub's answer then stands for it, and what it refused is
+  // put back and said.
+  function act(targets: IssueRow[], action: ListAction, foreseen?: number) {
     const fitting = targets.filter((target) => fits(target, action));
+    const actNo = foreseen ?? (acts.current += 1);
+    const hubNow = () => Date.now() + (readData?.offset ?? 0);
+    const sure = new Set(fitting.map((target) => target.id));
+    change((was) => {
+      const next = new Map(was);
+      // A row of several foreseen whole holds issues that take no part.
+      for (const [one, had] of was) {
+        if (had.act === actNo && !sure.has(one)) next.delete(one);
+      }
+      for (const target of fitting) {
+        next.set(target.id, expected(target, action, hubNow(), actNo));
+      }
+      return next;
+    });
+    if (targets.length === 0) return;
     const at = rowLinks().findIndex(
       (el) => Number(el.dataset.row) === focusedRow(),
     );
-    const hubNow = () => Date.now() + (data?.offset ?? 0);
-    await locked(async () => {
-      const outcome = await runAction(targets, action);
+    if (at >= 0) focusAt.current = at;
+    const sent = send(() => runAction(targets, action));
+    const guess: Outcome = {
+      done: fitting,
+      skipped: targets.length - fitting.length,
+      failed: [],
+    };
+    const said = outcomeText(action, guess);
+    const was = new Map(fitting.map((target) => [target.id, target]));
+    // As the hub last listed them, before any action of the page's hid them.
+    const shownRows = (readData?.body.problems ?? []).flatMap(
+      (problem, index) =>
+        problem.ids.some((one) => sure.has(one))
+          ? [{ problem, at: index }]
+          : [],
+    );
+    const undo: Undo | null =
+      fitting.length > 0
+        ? {
+            rows: fitting,
+            shown: shownRows,
+            to:
+              [...changesNow.current.values()].find((one) => one.act === actNo)
+                ?.to ?? null,
+            run: async () => {
+              const outcome = await sent;
+              for (const answer of outcome.done) {
+                const back = undoOf(
+                  action,
+                  was.get(answer.id) ?? answer,
+                  answer,
+                  hubNow,
+                );
+                if (back !== null) await back();
+              }
+            },
+          }
+        : null;
+    if (undo !== null) undos.current.push(undo);
+    toast(
+      said,
+      undo === null
+        ? undefined
+        : () => {
+            void takeBack(undo);
+          },
+      action.kind === "resolve" && fitting.length > 0
+        ? {
+            // A reason given after the resolve, kept with each it resolved.
+            reason: async (why: string) => {
+              const { done } = await sent;
+              for (const issue of done) {
+                await api("POST", `/api/issues/${String(issue.id)}/reason`, {
+                  reason: why,
+                });
+              }
+              return "Reason kept.";
+            },
+          }
+        : {},
+    );
+    const ticked = picked;
+    setPicked(new Set());
+    setAllMatching(false);
+    void sent.then((outcome) => {
+      settled(actNo, outcome);
       // What the hub asks in return for the last of them that it asks for.
       const asked = outcome.done.findLast((answer) => answer.offer != null);
       if (asked?.offer != null) setOffer(asked.offer);
       const text = outcomeText(action, outcome);
-      const was = new Map(fitting.map((target) => [target.id, target]));
-      const backs = outcome.done
-        .map((answer) =>
-          undoOf(action, was.get(answer.id) ?? answer, answer, hubNow),
-        )
-        .filter((back): back is () => Promise<void> => back !== null);
-      const undo =
-        backs.length > 0
-          ? {
-              run: async () => {
-                for (const back of backs) await back();
-              },
-            }
-          : null;
-      if (undo !== null) undos.current.push(undo);
-      const resolved = action.kind === "resolve" ? outcome.done : [];
-      toast(
-        text,
-        undo === null
-          ? undefined
-          : () => {
-              void takeBack(undo);
-            },
-        resolved.length > 0
-          ? {
-              // A reason given after the resolve, kept with each it resolved.
-              reason: async (why: string) => {
-                for (const issue of resolved) {
-                  await api("POST", `/api/issues/${String(issue.id)}/reason`, {
-                    reason: why,
-                  });
-                }
-                return "Reason kept.";
-              },
-            }
-          : {},
-      );
+      if (text !== said) amendToast(said, text, outcome.done.length === 0);
+      if (outcome.done.length === 0 && undo !== null) {
+        undos.current = undos.current.filter((u) => u !== undo);
+      }
       // What failed stays ticked, to be tried again or looked at.
-      if (outcome.failed.length === 0) setPicked(new Set());
-      setAllMatching(false);
+      if (outcome.failed.length > 0) {
+        setPicked((now) => (now.size === 0 ? ticked : now));
+      }
       setSourcesRead((n) => n + 1);
-      await reload();
+      void reload();
     });
-    // The focus goes to the row now in the place of the one acted on.
-    if (at >= 0) {
-      const rows = rowLinks();
-      rows[Math.min(at, rows.length - 1)]?.focus();
-    }
   }
+
+  // The hub's rows stand for what it did, and what it refused or found
+  // already done is drawn as read again.
+  function settled(actNo: number, outcome: Outcome) {
+    const at = readsBegun.current;
+    const done = new Map(outcome.done.map((answer) => [answer.id, answer]));
+    settleAct(actNo, (one) => {
+      const answer = done.get(one);
+      return answer === undefined ? null : answered(answer, actNo, at);
+    });
+  }
+
+  // Once the row acted on has left, the focus goes to the one now in its
+  // place.
+  useEffect(() => {
+    const at = focusAt.current;
+    if (at === null) return;
+    focusAt.current = null;
+    const rows = rowLinks();
+    rows[Math.min(at, rows.length - 1)]?.focus();
+  }, [changes]);
 
   // The owner's answer to the hub's offer: its suggestion accepted, for
   // good, or dismissed, which the hub remembers.
@@ -832,12 +997,36 @@ export function IssuesPage(props: {
     );
   }
 
+  // The rows are drawn as they were at once; a refusal draws them as the
+  // hub has them and says why.
   async function takeBack(undo: Undo) {
     undos.current = undos.current.filter((u) => u !== undo);
+    acts.current += 1;
+    const actNo = acts.current;
+    change((was) => {
+      const next = new Map(was);
+      for (const row of undo.rows) next.set(row.id, restored(row, actNo));
+      for (const { problem, at } of undo.shown) {
+        const lead = next.get(problem.lead.id);
+        if (lead === undefined) continue;
+        next.set(
+          problem.lead.id,
+          restored(lead.row ?? problem.lead, actNo, {
+            problem,
+            at,
+            from: undo.to,
+          }),
+        );
+      }
+      return next;
+    });
+    toast("Undone.");
     try {
-      await undo.run();
-      toast("Undone.");
+      await send(undo.run);
+      const at = readsBegun.current;
+      settleAct(actNo, (_, had) => ({ ...had, settled: at }));
     } catch (caught) {
+      settleAct(actNo, () => null);
       toast(messageOf(caught));
     }
     setSourcesRead((n) => n + 1);
@@ -866,20 +1055,32 @@ export function IssuesPage(props: {
   }
 
   // Each issue of the problems, read where a problem holds several.
+  // A failure to read them puts back the rows `foreseen` drew as acted on.
   async function withIssues(
     from: Promise<Problem[]> | Problem[],
     then: (rows: IssueRow[]) => void | Promise<void>,
+    foreseen?: number,
   ) {
+    let rows: IssueRow[];
     try {
-      const rows = await issuesOf(await from);
-      await then(rows.slice(0, MAX_BULK));
+      rows = await issuesOf(await from);
     } catch (caught) {
+      if (foreseen !== undefined) settleAct(foreseen, () => null);
       toast(messageOf(caught));
+      return;
     }
+    await then(rows.slice(0, MAX_BULK));
   }
 
   function bulk(action: ListAction) {
-    void withIssues(chosenProblems(), (rows) => act(rows, action));
+    const foreseen = foresee(allMatching ? problems : pickedProblems, action);
+    void withIssues(
+      chosenProblems(),
+      (rows) => {
+        act(rows, action, foreseen);
+      },
+      foreseen,
+    );
   }
 
   // The ignore question over the problems' issues, or over `rows` given.
@@ -929,7 +1130,7 @@ export function IssuesPage(props: {
       if (fits(issue, { kind: "ignore" })) {
         setAsking({ what: "ignore", rows: [issue] });
       }
-    } else void act([issue], suggested.run);
+    } else act([issue], suggested.run);
   }
 
   function pick(ids: number[], on: boolean) {
@@ -1040,8 +1241,8 @@ export function IssuesPage(props: {
       const open = target.group;
       if (open.length === 0 || name === "a") return;
       event.preventDefault();
-      if (name === "e") void act(open, { kind: "resolve" });
-      else if (name === "m") void act(open, MUTE_DAY);
+      if (name === "e") act(open, { kind: "resolve" });
+      else if (name === "m") act(open, MUTE_DAY);
       else if (name === "i") askIgnore([], open);
       return;
     }
@@ -1058,8 +1259,17 @@ export function IssuesPage(props: {
           : reopen
             ? { kind: "reopen" }
             : { kind: "resolve" };
-      if (one !== null) void act([one], action);
-      else void withIssues(rows, (found) => act(found, action));
+      if (one !== null) act([one], action);
+      else {
+        const foreseen = foresee(target.problems, action);
+        void withIssues(
+          rows,
+          (found) => {
+            act(found, action, foreseen);
+          },
+          foreseen,
+        );
+      }
     } else if (name === "i") {
       if (one === null) askIgnore(rows);
       else if (fits(one, { kind: "ignore" })) {
@@ -1201,7 +1411,7 @@ export function IssuesPage(props: {
         onConfirm={() => {
           const rows = asking.rows;
           setAsking(null);
-          void act(rows, { kind: "resolve" });
+          act(rows, { kind: "resolve" });
         }}
         onCancel={() => {
           setAsking(null);
@@ -1216,7 +1426,7 @@ export function IssuesPage(props: {
         onConfirm={() => {
           const rows = asking.rows;
           setAsking(null);
-          void act(rows, { kind: "ignore" });
+          act(rows, { kind: "ignore" });
         }}
         onCancel={() => {
           setAsking(null);
@@ -1239,7 +1449,7 @@ export function IssuesPage(props: {
         onConfirm={(why) => {
           const rows = asking.rows;
           setAsking(null);
-          void act(rows, {
+          act(rows, {
             kind: "ignore",
             ...(why === undefined ? {} : { reason: why }),
           });
@@ -1654,8 +1864,9 @@ export function IssuesPage(props: {
               open(issue, "one");
             }}
             onClose={close}
+            drawn={drawn}
             onAct={(issues, action) => {
-              void act(issues, action);
+              act(issues, action);
             }}
             onGroup={(group) => {
               paneGroup.current = group;
@@ -1692,8 +1903,9 @@ export function IssuesPage(props: {
             }}
             groupHrefOf={(issue) => address(filters, issue, true)}
             onClose={close}
+            drawn={drawn}
             onAct={(issues, action) => {
-              void act(issues, action);
+              act(issues, action);
             }}
             run={runLocked}
             onIssue={(issue) => {

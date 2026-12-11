@@ -1001,6 +1001,10 @@ test("ticked rows are resolved together, every pattern of each, and can be put b
   await waitFor(() => {
     expect(toast()).toHaveTextContent("Undone.");
   });
+  // The toast says it at once, and the requests follow.
+  await waitFor(() => {
+    expect(posts(fetched)).toHaveLength(12);
+  });
   expect(posts(fetched).slice(-4)).toEqual([
     "POST /api/issues/2/reopen",
     "POST /api/issues/3/reopen",
@@ -1065,7 +1069,10 @@ test("the head's box ticks every row, and every row that matches can be selected
   const [sent, ...more] = fetched.to("POST /api/issues/actions");
   expect(more).toEqual([]);
   expect(sent?.body).toMatchObject({ action: "mute", for_minutes: 1440 });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+  // The rows left at once, and those the hub refused come back.
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select every row" }),
+  );
 });
 
 test("Clear takes every tick off", async () => {
@@ -1930,12 +1937,13 @@ test("the group's buttons and keys act on what is left of the group, and its iss
       "aria-busy",
     );
   });
-  // The header's takes every one still open.
+  // The header's takes every one still open, which is drawn at once without
+  // the one just resolved.
+  expect(all).toHaveTextContent(/^Resolve the other 2/);
   fireEvent.click(all);
   await waitFor(() => {
     expect(posts(fetched).slice(1).sort()).toEqual([
       "POST /api/issues/3/resolve",
-      "POST /api/issues/31/resolve",
       "POST /api/issues/32/resolve",
     ]);
   });
@@ -2284,4 +2292,186 @@ test("what the list is narrowed to is one line, cut before the way back to every
   expect(
     within(narrowed).getByRole("link", { name: "Show every open issue" }),
   ).toBeInTheDocument();
+});
+
+// A reply that waits until the test lets it go.
+function held(reply: Reply): { reply: Reply; release: () => void } {
+  let release: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { reply: { ...reply, after }, release };
+}
+
+const BILLING_NAME = "Upstream timeouts to the billing API";
+
+test("a resolve takes the row out at once, before the hub answers, and the hub's answer keeps it out", async () => {
+  let byTab = BY_TAB;
+  const resolve = held({
+    body: { ...BILLING, status: "resolved", bucket: null },
+  });
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": (call: Call) => problemsOf(byTab)(call),
+    "POST /api/issues/2/resolve": resolve.reply,
+  });
+  await listed(BILLING_NAME);
+  key("j");
+  key("e");
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  });
+  expect(toast()).toHaveTextContent("Resolved.");
+  expect(posts(fetched)).toEqual(["POST /api/issues/2/resolve"]);
+  expect(
+    within(tabsNav()).getByRole("link", { name: /Ongoing/ }),
+  ).toHaveTextContent("1");
+  byTab = { ...BY_TAB, ongoing: (BY_TAB.ongoing ?? []).slice(1) };
+  const reads = problemReads(fetched).length;
+  resolve.release();
+  await waitFor(() => {
+    expect(problemReads(fetched).length).toBeGreaterThan(reads);
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  expect(screen.getByRole("link", { name: "Failed jobs" })).toBeInTheDocument();
+});
+
+test("a refusal puts the row back where it was and says the hub's sentence", async () => {
+  const refused = held({
+    status: 409,
+    body: { detail: "The issue changed while you looked." },
+  });
+  open("/issues?tab=ongoing", { "POST /api/issues/2/resolve": refused.reply });
+  await listed(BILLING_NAME);
+  key("j");
+  key("e");
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  });
+  refused.release();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent(
+      "1 failed: The issue changed while you looked.",
+    );
+  });
+  expect(names()[0]).toBe(BILLING_NAME);
+});
+
+test("a read that lands while an action is out does not bring its row back", async () => {
+  const resolve = held({
+    body: { ...BILLING, status: "resolved", bucket: null },
+  });
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/2/resolve": resolve.reply,
+  });
+  await listed(BILLING_NAME);
+  key("j");
+  key("e");
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  });
+  const reads = problemReads(fetched).length;
+  // The hub has not yet acted, so this read still holds the row.
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(problemReads(fetched).length).toBe(reads + 1);
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  resolve.release();
+});
+
+test("a second action while the first is out applies at once, and is sent after it", async () => {
+  const first = held({
+    body: { ...BILLING, status: "resolved", bucket: null },
+  });
+  const fetched = open("/issues?tab=ongoing", {
+    "POST /api/issues/2/resolve": first.reply,
+    "POST /api/issues/3/resolve": {
+      body: { ...JOBS, status: "resolved", bucket: null },
+    },
+    "POST /api/issues/31/resolve": {
+      body: { ...JOBS_2, status: "resolved", bucket: null },
+    },
+    "POST /api/issues/32/resolve": {
+      body: { ...JOBS_3, status: "resolved", bucket: null },
+    },
+  });
+  await listed(BILLING_NAME);
+  key("j");
+  key("e");
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  });
+  screen.getByRole("link", { name: "Failed jobs" }).focus();
+  key("e");
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: "Failed jobs" })).toBeNull();
+  });
+  expect(posts(fetched)).toEqual(["POST /api/issues/2/resolve"]);
+  first.release();
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/2/resolve",
+      "POST /api/issues/3/resolve",
+      "POST /api/issues/31/resolve",
+      "POST /api/issues/32/resolve",
+    ]);
+  });
+});
+
+test("an undo puts the row back at once, before the hub answers it", async () => {
+  let byTab = BY_TAB;
+  const reopen = held({ body: BILLING });
+  const fetched = open("/issues?tab=ongoing", {
+    "GET /api/issues/problems": (call: Call) => problemsOf(byTab)(call),
+    "POST /api/issues/2/resolve": () => {
+      byTab = { ...BY_TAB, ongoing: (BY_TAB.ongoing ?? []).slice(1) };
+      return { body: { ...BILLING, status: "resolved", bucket: null } };
+    },
+    "POST /api/issues/2/reopen": reopen.reply,
+  });
+  await listed(BILLING_NAME);
+  key("j");
+  key("e");
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/2/resolve"]);
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  key("z");
+  await waitFor(() => {
+    expect(
+      screen.getByRole("link", { name: BILLING_NAME }),
+    ).toBeInTheDocument();
+  });
+  byTab = BY_TAB;
+  reopen.release();
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Undone.");
+  });
+  expect(screen.getByRole("link", { name: BILLING_NAME })).toBeInTheDocument();
+});
+
+test("the pane's head shows what its button did at once, before the hub answers", async () => {
+  const resolve = held({
+    body: { ...BILLING, status: "resolved", bucket: null },
+  });
+  open("/issues/2?tab=ongoing", {
+    "GET /api/issues/2": detail(BILLING),
+    "POST /api/issues/2/resolve": resolve.reply,
+  });
+  const pane = await screen.findByRole("complementary", {
+    name: "The chosen issue",
+  });
+  fireEvent.click(
+    await within(pane).findByRole("button", { name: /^Resolve/ }),
+  );
+  await waitFor(() => {
+    expect(
+      within(pane).getByRole("button", { name: "Reopen" }),
+    ).toBeInTheDocument();
+  });
+  expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
+  resolve.release();
 });

@@ -1,10 +1,10 @@
-import { useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { Bullet, Strip } from "../charts";
 import { clock, count, plural, rate } from "../format";
 import { Link } from "../router";
-import { useToast } from "../toast";
+import { amendToast, useToast } from "../toast";
 import { Button, Held, messageOf, State } from "../ui";
 import {
   type Change,
@@ -250,57 +250,84 @@ function decisionPath(id: number, what: string): string {
   return `/api/suggestions/${String(id)}/${what}`;
 }
 
-// The first open suggestion, decided here; the rest are on Tuning.
+// The first open suggestion, decided here; the rest are on Tuning. A
+// decision takes it away at once and the next takes its place; a refusal
+// brings it back and says why.
 export function Waiting(props: {
   suggestions: Beside<SuggestionsBody>;
   onDecided: () => void;
 }) {
   const id = useId();
   const toast = useToast();
-  const busy = useRef(false);
+  // Those decided here: "out" while the hub has yet to answer, "done" once
+  // it has, until a read no longer lists them.
+  const [gone, setGone] = useState<ReadonlyMap<number, "out" | "done">>(
+    new Map(),
+  );
   const body = props.suggestions.body;
-  const first = body?.open[0];
+  useEffect(() => {
+    if (body === null) return;
+    const listed = new Set(body.open.map((one) => one.id));
+    setGone((was) => {
+      const next = new Map(
+        [...was].filter(([one, how]) => how === "out" || listed.has(one)),
+      );
+      return next.size === was.size ? was : next;
+    });
+  }, [body]);
+  const open = body?.open.filter((one) => !gone.has(one.id)) ?? [];
+  const first = open[0];
   if (body === null || first === undefined) return null;
+  const hidden = body.open.length - open.length;
+
+  function mark(one: number, how: "out" | "done" | null) {
+    setGone((was) => {
+      const next = new Map(was);
+      if (how === null) next.delete(one);
+      else next.set(one, how);
+      return next;
+    });
+  }
 
   function decide(view: Suggestion, what: Decision) {
-    if (busy.current) return;
-    busy.current = true;
-    api<Suggestion>("POST", decisionPath(view.id, what), {
+    mark(view.id, "out");
+    const decided = api<Suggestion>("POST", decisionPath(view.id, what), {
       revision: view.revision,
-    })
+    });
+    toast(DONE[what], () => {
+      // Brought back at once; the decision as the hub committed it is what
+      // is undone, since the revision from before it would be refused.
+      mark(view.id, null);
+      decided
+        .then((made) =>
+          api<Suggestion>("POST", decisionPath(made.id, "undo"), {
+            revision: made.revision,
+          }),
+        )
+        .then(
+          (undone) => {
+            toast(undone.said ?? "Undone.");
+          },
+          (caught: unknown) => {
+            mark(view.id, "done");
+            toast(messageOf(caught));
+          },
+        )
+        .finally(props.onDecided);
+    });
+    decided
       .then(
-        (decided) => {
-          toast(
-            DONE[what],
-            decided.undoable
-              ? () => {
-                  // The decision as the hub committed it: the revision from
-                  // before it would be refused.
-                  api<Suggestion>("POST", decisionPath(decided.id, "undo"), {
-                    revision: decided.revision,
-                  })
-                    .then(
-                      (undone) => {
-                        toast(undone.said ?? "Undone.");
-                      },
-                      (caught: unknown) => {
-                        toast(messageOf(caught));
-                      },
-                    )
-                    .finally(props.onDecided);
-                }
-              : undefined,
-          );
+        (made) => {
+          mark(view.id, "done");
+          if (!made.undoable) amendToast(DONE[what], DONE[what], true);
         },
         (caught: unknown) => {
           // A refusal means the list has moved on since it was read.
+          mark(view.id, null);
           toast(messageOf(caught));
         },
       )
-      .finally(() => {
-        busy.current = false;
-        props.onDecided();
-      });
+      .finally(props.onDecided);
   }
 
   return (
@@ -310,7 +337,7 @@ export function Waiting(props: {
           A suggestion is waiting
         </h2>
         <Link class="more" href="/tuning">
-          {`All ${count(body.open_total)}`}
+          {`All ${count(Math.max(0, body.open_total - hidden))}`}
         </Link>
       </div>
       <p class="what-for">{first.title}</p>
