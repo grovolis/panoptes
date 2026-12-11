@@ -3,6 +3,7 @@ write by anyone ends it, the clock ends it by each route's bucket, and only the 
 ever kept."""
 
 import asyncio
+import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import closing
@@ -207,6 +208,24 @@ async def test_the_clock_ends_an_answer_at_its_bucket(hub: Hub) -> None:
     await hub.get("/api/tuning")
     await hub.get("/api/facts")
     assert hub.answers.built == built + 1
+
+
+async def test_a_kept_answer_tells_the_hub_s_clock_as_it_is_now(hub: Hub) -> None:
+    # The page sets its clock by the answer's `now_ms`, so a kept answer must not tell the time
+    # it was built at.
+    paths = [p for p in ("/api/issues", "/api/timeline", "/api/stories", "/api/dashboard")]
+    first = {p: json.loads(await hub.get(p)) for p in paths}
+    built = hub.answers.built
+    hub.clock.advance(20_000)
+    for path in paths:
+        again = json.loads(await hub.get(path))
+        if "now_ms" in first[path]:
+            assert again["now_ms"] == hub.clock(), path
+            assert {k: v for k, v in again.items() if k != "now_ms"} == {
+                k: v for k, v in first[path].items() if k != "now_ms"
+            }, path
+    assert hub.answers.built == built
+    assert any("now_ms" in body for body in first.values())
 
 
 async def test_what_the_schedule_holds_in_memory_ends_the_dashboard(hub: Hub) -> None:

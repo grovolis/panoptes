@@ -18,6 +18,7 @@ never reach a remembered route, and nothing kept depends on whose session asked.
 
 import asyncio
 import functools
+import json
 import sqlite3
 import threading
 import weakref
@@ -44,6 +45,26 @@ class Kept:
     status: int
     body: bytes
     media_type: str | None
+    # Whether the body is an object telling the hub's clock in `now_ms`, which the page sets its
+    # own clock by and which is told afresh each time the answer is given.
+    clocked: bool = False
+
+
+def _clocked(body: bytes) -> bool:
+    if b'"now_ms"' not in body:
+        return False
+    try:
+        decoded = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(decoded, dict) and isinstance(decoded.get("now_ms"), int)
+
+
+def _told_now(body: bytes, now_ms: int) -> bytes:
+    decoded = json.loads(body)
+    decoded["now_ms"] = now_ms
+    # As Starlette's JSONResponse renders, so that the answer reads as one built now would.
+    return json.dumps(decoded, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
 @dataclass(frozen=True)
@@ -200,12 +221,14 @@ def remembered(
 
             async def build() -> Kept:
                 built = await handler(request)
-                return Kept(built.status_code, bytes(built.body), built.media_type)
+                body = bytes(built.body)
+                return Kept(built.status_code, body, built.media_type, _clocked(body))
 
             kept = await answers.answer(key, build)
+            body = _told_now(kept.body, state.clock()) if kept.clocked else kept.body
             # A new response each time, since the middleware adds its headers to the one it is
             # given.
-            return Response(kept.body, status_code=kept.status, media_type=kept.media_type)
+            return Response(body, status_code=kept.status, media_type=kept.media_type)
 
         setattr(answer, "remembered", rule)  # noqa: B010
         return answer
