@@ -9,6 +9,11 @@ async def test_engine_applies_pragmas(engine: AsyncEngine) -> None:
         assert (await c.exec_driver_sql("PRAGMA journal_mode")).scalar() == "wal"
         assert (await c.exec_driver_sql("PRAGMA foreign_keys")).scalar() == 1
         assert (await c.exec_driver_sql("PRAGMA busy_timeout")).scalar() == 5000
+        # NORMAL: under WAL a crash may lose the last commits but never corrupts the file.
+        assert (await c.exec_driver_sql("PRAGMA synchronous")).scalar() == 1
+        assert (await c.exec_driver_sql("PRAGMA cache_size")).scalar() == -8000
+        assert (await c.exec_driver_sql("PRAGMA temp_store")).scalar() == 2
+        assert (await c.exec_driver_sql("PRAGMA mmap_size")).scalar() == 128 * 1024 * 1024
 
 
 async def test_a_failed_statement_does_not_carry_its_values(engine: AsyncEngine) -> None:

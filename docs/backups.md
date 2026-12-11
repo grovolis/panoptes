@@ -16,6 +16,8 @@ Panoptes keeps the seven newest nightly copies and the three newest made before 
 
 A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy. In the same way, what the nightly housekeeping prunes or forgets (old runs, resolved issues' samples, periods a host was out of reach, the bursts a stream's lines came in and the judged runs of routines, stories whose issues all resolved long ago, unused Strict placeholders, a container gone for longer than it is remembered, with its resolved issues) stays in the copies made before it ran: for up to seven days in a nightly copy, and until three later upgrades in a copy made before one.
 
+A power cut or a killed container never damages the database, but it may lose what Panoptes wrote in the last moments before it, which the next pass reads again from the hosts' logs. The night also refreshes the statistics SQLite uses to choose how to answer a read, once its pruning is done.
+
 `panoptes doctor` lists how many copies of each kind there are and how old the newest nightly copy is, and warns when it is more than 36 hours old or there is none, or when the data volume has too little free space for the next copy.
 
 A copy is a whole database, with every issue, setting and sealed secret, compacted, so it is often smaller than `panoptes.db` itself.
