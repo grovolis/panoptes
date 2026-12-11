@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import MAX_ID, path_id
 from panoptes.api.settings import INVALID_REQUEST
 from panoptes.api.sources import json_object
@@ -66,6 +67,7 @@ async def _checked(request: Request, text: str) -> None:
 
 
 @router.get("/api/facts")
+@remembered(None)
 async def listing(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await facts.listing(conn)

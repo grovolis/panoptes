@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.api.answers import remembered, schedule
 from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
@@ -31,6 +32,7 @@ async def current_interval(request: Request, conn: AsyncConnection) -> int:
 
 
 @router.get("/api/dashboard")
+@remembered(30, varies=schedule)
 async def dashboard(request: Request) -> JSONResponse:
     now_ms: int = request.app.state.clock()
     # The page sends its own local midnight; without one, the last 24 hours stand in for today.
@@ -60,6 +62,7 @@ async def dashboard(request: Request) -> JSONResponse:
 
 
 @router.get("/api/timeline")
+@remembered(30)
 async def timeline(request: Request) -> JSONResponse:
     """Today's timeline of the last `hours` clock hours, 24 unless asked, the current one
     last: its issues, each source's lines read and what was sent to the model in each hour."""

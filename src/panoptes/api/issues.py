@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
 from panoptes.db.schema import issues as issues_table
 from panoptes.digest.schedule import next_digest_ms
@@ -261,6 +262,7 @@ def _filters_of(request: Request) -> _Filters:
 
 
 @router.get("/api/issues")
+@remembered(30)
 async def issues(request: Request) -> JSONResponse:
     found = _filters_of(request)
     status, maintenance = found.status, found.maintenance
@@ -430,6 +432,7 @@ MAX_OFFSET = 1_000_000
 
 # Registered before /api/issues/{issue_id}, which would otherwise take the path.
 @router.get("/api/issues/table")
+@remembered(30)
 async def issue_table(request: Request) -> JSONResponse:
     """A page of the table, sorted and grouped by the hub over every row that matches."""
     if request.query_params.get("bucket") is not None:
@@ -484,6 +487,7 @@ NOT_FOR_PROBLEMS = "{} is not taken by the problems, which a tab holds."
 
 # Registered before /api/issues/{issue_id}, which would otherwise take the path.
 @router.get("/api/issues/problems")
+@remembered(30)
 async def issue_problems(request: Request) -> JSONResponse:
     """A page of the Issues table, one row for each problem under a tab, sorted by the hub over
     every problem that matches, with how many problems each tab holds under the same filters."""
@@ -848,6 +852,7 @@ class NewRule(_Body):
 
 
 @router.get("/api/ignore-rules")
+@remembered(None)
 async def ignore_rules(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await actions.list_rules(conn)

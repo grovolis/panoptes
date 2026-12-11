@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from panoptes.api.answers import remembered
 from panoptes.api.settings import (
     INVALID_REQUEST,
     INVALID_SETTINGS,
@@ -107,6 +108,7 @@ async def read_presets() -> JSONResponse:
 
 
 @router.get("/api/settings/model")
+@remembered(None)
 async def read_model(request: Request) -> JSONResponse:
     return await _settings_body(request)
 

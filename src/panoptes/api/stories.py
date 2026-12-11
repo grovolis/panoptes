@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import path_id
 from panoptes.store.stories import StoryView, list_stories, read_story
 from panoptes.store.views import issue_rows
@@ -39,6 +40,7 @@ async def _bodies(
 
 
 @router.get("/api/stories")
+@remembered(30)
 async def stories(request: Request) -> JSONResponse:
     """Every story with two or more members open and not set aside, the newest first."""
     now_ms = request.app.state.clock()

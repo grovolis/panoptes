@@ -49,6 +49,7 @@ from panoptes.api import (
 from panoptes.api import dependencies as dependency_routes
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
+from panoptes.api.answers import Answers, database_of
 from panoptes.api.forwarded import Forwarded
 from panoptes.api.grant_gate import GrantRates
 from panoptes.api.guard import Guard
@@ -248,6 +249,7 @@ def create_app(
             if sources is None:
                 started.state.sources = {}
             await live.close()
+            started.state.answers.close()
             await engine.dispose()
 
     # The interface is private to the web app, so there are no public docs to serve.
@@ -314,6 +316,8 @@ def create_app(
     # hub is one process, so locks in memory are enough. A lock lives only while a request holds
     # it.
     app.state.address_locks = weakref.WeakValueDictionary()
+    # The answers of signed-in reads, kept until the next write; see `api/answers.py`.
+    app.state.answers = Answers(database_of(engine))
     app.add_middleware(Guard)
     # Around the guard, so that the session's own read is counted, and on the hub's port alone.
     watch_engine(engine)

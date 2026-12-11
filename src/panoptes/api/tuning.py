@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import choice, path_id, whole_number
 from panoptes.api.routines import from_param, routines_of
 from panoptes.notify.alerts import digest_zone_or_utc
@@ -34,6 +35,7 @@ router = APIRouter()
 
 
 @router.get("/api/tuning")
+@remembered(60)
 async def counts(request: Request) -> JSONResponse:
     now_ms: int = request.app.state.clock()
     # The page sends its own local midnight; without one, the last 24 hours stand in for today.
@@ -49,6 +51,7 @@ async def counts(request: Request) -> JSONResponse:
 
 
 @router.get("/api/tuning/severity")
+@remembered(None)
 async def severity(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await tuning.read_pins(conn)
@@ -56,6 +59,7 @@ async def severity(request: Request) -> JSONResponse:
 
 
 @router.get("/api/tuning/routines")
+@remembered(60)
 async def routines(request: Request) -> JSONResponse:
     """Every host that has a routine or is offered one, each with what its own read answers."""
     now_ms: int = request.app.state.clock()
@@ -69,6 +73,7 @@ async def routines(request: Request) -> JSONResponse:
 
 
 @router.get("/api/tuning/scorecard")
+@remembered(60)
 async def read_scorecard(request: Request) -> JSONResponse:
     """Every alert delivered in the period and what became of it."""
     asked = choice(request, "days", tuple(str(p) for p in scorecard.PERIODS), SCORECARD_DAYS)
@@ -82,6 +87,7 @@ async def read_scorecard(request: Request) -> JSONResponse:
 
 
 @router.get("/api/tuning/ledger")
+@remembered(None)
 async def read_ledger(request: Request) -> JSONResponse:
     """A page of every standing change to how Panoptes judges, the newest first."""
     offset = whole_number(request, "offset", 0, _MAX_LEDGER_OFFSET, LEDGER_OFFSET)
