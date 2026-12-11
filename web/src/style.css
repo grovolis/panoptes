@@ -3367,6 +3367,38 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 13px;
 }
 
+/* The places a pane holds for what its read fills, about as tall as what
+   fills them, so that the pane does not move as the read lands. */
+.iss-wait {
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.iss-wait + .iss-wait {
+  margin-top: 16px;
+}
+
+.iss-wait-head {
+  height: 64px;
+  margin-top: 8px;
+}
+
+.iss-wait-assessment {
+  height: 140px;
+}
+
+.iss-wait-activity {
+  height: 112px;
+}
+
+.iss-wait-lines {
+  height: 180px;
+}
+
+.iss-wait-members {
+  height: 168px;
+}
+
 .pane section > .iss-note {
   margin-bottom: 12px;
 }

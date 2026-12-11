@@ -1698,6 +1698,57 @@ test("an old address that opened a row opens its issue's pane, and one that open
   expect(window.location.pathname).toBe("/issues/1");
 });
 
+test("a group's row draws its pane at once, and starts the group, its lead and its conversation together", async () => {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const fetched = open("/issues?tab=ongoing&q=jobs", {
+    "GET /api/issues/3/group": { ...jobsGroup(), after },
+    "GET /api/issues/3": detail(JOBS),
+    "GET /api/topics/conversation": {
+      body: {
+        thread: null,
+        earlier: [],
+        limits: { questions: 12, question_chars: 2000, calls_per_hour: 30 },
+      },
+    },
+  });
+  await listed("Failed jobs");
+  const before = fetched.calls.length;
+  fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
+  // Named and stated from its row while the group is read.
+  const heading = await screen.findByRole("heading", {
+    level: 2,
+    name: "Failed jobs",
+  });
+  const aside = heading.closest("aside") as HTMLElement;
+  expect(aside.querySelector(".state")).not.toBeNull();
+  expect(aside.querySelectorAll(".iss-wait").length).toBeGreaterThan(0);
+  expect(document.title).toBe("Failed jobs · Panoptes");
+  const began = () =>
+    fetched.calls
+      .slice(before)
+      .filter((c) => c.method === "GET")
+      .map((c) => c.path.split("?")[0] ?? c.path)
+      .filter((path) => path !== "/api/issues/problems");
+  // The lead and the conversation did not wait for the group.
+  await waitFor(() => {
+    expect(began()).toEqual(
+      expect.arrayContaining([
+        "/api/issues/3/group",
+        "/api/issues/3",
+        "/api/topics/conversation",
+      ]),
+    );
+  });
+  land();
+  await within(aside).findByRole("region", { name: "In this group" });
+  expect(aside.querySelectorAll(".iss-wait")).toHaveLength(0);
+  // Each was read once.
+  expect(began()).toEqual(Array.from(new Set(began())));
+});
+
 test("a row of several opens its group's pane beside the list, whose issues each open in place, and Close goes back to the group and then to the list", async () => {
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
@@ -1738,8 +1789,11 @@ test("a row of several opens its group's pane beside the list, whose issues each
   // The list is not read again for the pane, and marks the row it is of.
   expect(problemReads(fetched)).toHaveLength(reads);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
-  // How much of the group is done, and each of its issues by its pattern.
-  expect(aside).toHaveTextContent("1 of 4 resolved");
+  // How much of the group is done, and each of its issues by its pattern,
+  // once the group is read: the row's head is drawn before.
+  await waitFor(() => {
+    expect(aside).toHaveTextContent("1 of 4 resolved");
+  });
   const members = await within(aside).findByRole("region", {
     name: "In this group",
   });

@@ -421,7 +421,6 @@ export function IssuesPage(props: {
 }) {
   // The tab is named for the issue in the pane, once it is read.
   const [paneName, setPaneName] = useState<string | null>(null);
-  useTitle(props.id === undefined ? "Issues" : (paneName ?? "Issues"));
   const query = useQuery();
   const filters = filtersOf(query);
   const key = readKey(filters);
@@ -1149,6 +1148,26 @@ export function IssuesPage(props: {
     id === undefined
       ? undefined
       : problems.find((p) => p.ids.includes(Number(id)));
+  // The row the pane was opened by, from the table or one of its stories, so
+  // that the pane draws its head before its issue is read.
+  const paneSeed =
+    id === undefined
+      ? null
+      : (problems.find((p) => p.lead.id === Number(id))?.lead ??
+        (data?.stories ?? [])
+          .flatMap((one) => one.members)
+          .find((member) => member.issue?.id === Number(id))?.issue ??
+        null);
+  // Named by the row it was opened by until its own read names it.
+  const seedName =
+    paneSeed === null
+      ? null
+      : asGroup
+        ? (paneSeed.topic ?? issueName(paneSeed))
+        : issueName(paneSeed);
+  useTitle(
+    props.id === undefined ? "Issues" : (paneName ?? seedName ?? "Issues"),
+  );
   // The row of the pane's issue, and once it closes the row it was of.
   const shownRow = useRef<number | null>(null);
   if (id !== undefined) shownRow.current = paneProblem?.lead.id ?? Number(id);
@@ -1585,6 +1604,7 @@ export function IssuesPage(props: {
         {id !== undefined && asGroup && (
           <GroupPane
             id={id}
+            seed={paneSeed}
             now={now}
             keys={keys}
             busy={busy}
@@ -1613,6 +1633,7 @@ export function IssuesPage(props: {
         {id !== undefined && !asGroup && (
           <IssuePane
             id={id}
+            seed={paneSeed}
             now={now}
             keys={keys}
             busy={busy}

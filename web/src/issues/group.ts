@@ -1,4 +1,3 @@
-import { api } from "../api";
 import { count } from "../format";
 import type { Ref } from "./issue";
 import type { IssueRow } from "./issue";
@@ -21,15 +20,6 @@ export type Group = {
   resolved: number;
   members: Member[];
 };
-
-export function readTopicGroup(id: number | string, signal?: AbortSignal) {
-  return api<Group>(
-    "GET",
-    `/api/issues/${String(id)}/group`,
-    undefined,
-    signal,
-  );
-}
 
 export function openOf(group: Group): Member[] {
   return group.members.filter((member) => member.status !== "resolved");

@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { clock, plural } from "../format";
+import { kept } from "../kept";
 import { messageOf } from "../ui";
 import { Act } from "./acts";
 import {
   actionWords,
   askAbout,
   contextLines,
+  conversationPath,
   sendLogs,
   decideOffer,
   type Offer,
@@ -221,6 +223,13 @@ function Sent(props: { thread: Thread }) {
 
 // The conversation about an issue, the issues that began with it, or those
 // of its host that share its topic, each a thread of its own.
+// A subject's thread as last read, drawn while it is read afresh.
+function keptOf(subject: Subject | undefined): Loaded {
+  if (subject === undefined) return { kind: "loading" };
+  const read = kept<Read>(conversationPath(subject));
+  return read === undefined ? { kind: "loading" } : { kind: "read", read };
+}
+
 export function ConversationPart(props: {
   subjects: Subject[];
   now: number;
@@ -233,7 +242,7 @@ export function ConversationPart(props: {
 }) {
   const [chosen, setChosen] = useState(0);
   const subject = props.subjects[Math.min(chosen, props.subjects.length - 1)];
-  const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const [loaded, setLoaded] = useState<Loaded>(() => keptOf(subject));
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -248,23 +257,27 @@ export function ConversationPart(props: {
 
   useEffect(() => {
     if (subject === undefined) return;
-    setLoaded({ kind: "loading" });
+    setLoaded(keptOf(subject));
     setRefusal(null);
     setNote(null);
-    const controller = new AbortController();
-    readConversation(subject, controller.signal).then(
+    let wanted = true;
+    readConversation(subject).then(
       (read) => {
-        setLoaded({ kind: "read", read });
+        if (wanted) setLoaded({ kind: "read", read });
       },
       (caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === "AbortError") {
-          return;
+        // A thread read before stays drawn.
+        if (wanted) {
+          setLoaded((was) =>
+            was.kind === "read"
+              ? was
+              : { kind: "failed", message: messageOf(caught) },
+          );
         }
-        setLoaded({ kind: "failed", message: messageOf(caught) });
       },
     );
     return () => {
-      controller.abort();
+      wanted = false;
     };
   }, [key]);
 
@@ -393,7 +406,7 @@ export function ConversationPart(props: {
               setNote(sentence);
               props.onChanged?.();
               const asked = subject;
-              readConversation(asked).then(
+              readConversation(asked, true).then(
                 (found) => {
                   if (here(asked)) setLoaded({ kind: "read", read: found });
                 },
