@@ -8,6 +8,7 @@ import {
 import { expect, test } from "vitest";
 
 import {
+  held,
   press,
   pickerSources,
   stubApi,
@@ -477,12 +478,14 @@ test('at the end it says "All reviewed." with the tally, and Undo all takes each
   ).toHaveAttribute("href", "/issues");
   press("Undo all");
   await shown("Suggestion 1 of 3");
-  expect(posts(fetched)).toEqual([
-    "POST /api/issues/4/resolve",
-    "POST /api/issues/3/mute",
-    "POST /api/issues/3/unmute",
-    "POST /api/issues/4/reopen",
-  ]);
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/4/resolve",
+      "POST /api/issues/3/mute",
+      "POST /api/issues/3/unmute",
+      "POST /api/issues/4/reopen",
+    ]);
+  });
   expect(sideRows().every((r) => !r.endsWith("Accepted"))).toBe(true);
 });
 
@@ -624,7 +627,9 @@ test("an accept the hub says changed nothing is counted as skipped", async () =>
   await shown("Suggestion 1 of 2");
   press(/^Mute for a week/);
   await shown("Suggestion 2 of 2");
-  expect(sideRows()[0]).toMatch(/Skipped$/);
+  await waitFor(() => {
+    expect(sideRows()[0]).toMatch(/Skipped$/);
+  });
   press(/^Skip/);
   await shown("Done");
   expect(card()).toHaveTextContent("0 accepted, 2 skipped.");
@@ -659,13 +664,15 @@ test("Undo all removes only the rule the accept added and puts back an earlier m
   await shown("Done");
   press("Undo all");
   await shown("Suggestion 1 of 2");
-  expect(posts(fetched)).toEqual([
-    "POST /api/issues/2/ignore",
-    "POST /api/issues/3/mute",
-    "POST /api/issues/3/mute",
-    "DELETE /api/ignore-rules/9",
-    "POST /api/issues/2/reopen",
-  ]);
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/2/ignore",
+      "POST /api/issues/3/mute",
+      "POST /api/issues/3/mute",
+      "DELETE /api/ignore-rules/9",
+      "POST /api/issues/2/reopen",
+    ]);
+  });
   expect(fetched.to("POST /api/issues/3/mute")[1]?.body).toEqual({
     for_minutes: 30,
   });
@@ -683,10 +690,12 @@ test("Undo all removes no rule when the accept's ignore found its rule already t
   await shown("Done");
   press("Undo all");
   await shown("Suggestion 1 of 1");
-  expect(posts(fetched)).toEqual([
-    "POST /api/issues/2/ignore",
-    "POST /api/issues/2/reopen",
-  ]);
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/2/ignore",
+      "POST /api/issues/2/reopen",
+    ]);
+  });
   expect(fetched.to("DELETE /api/ignore-rules/9")).toHaveLength(0);
 });
 
@@ -712,4 +721,156 @@ test("no key acts while a modal dialog or a menu or confirm is open", async () =
     "Suggestion 1 of 2",
   );
   expect(window.location.pathname).toBe("/issues/review");
+});
+
+// The position as drawn now, without waiting for anything.
+function position(): string {
+  return document.querySelector(".iss-rv-position")?.textContent ?? "";
+}
+
+test("an accept moves to the next card at once, before the hub answers", async () => {
+  const mute = held({ body: { ...PROXY, muted: true } });
+  const fetched = open([PROXY, BRIDGE], "/issues/review", {
+    "POST /api/issues/3/mute": mute.reply,
+  });
+  await shown("Suggestion 1 of 2");
+  press(/^Mute for a week/);
+  expect(position()).toBe("Suggestion 2 of 2");
+  expect(sideRows()[0]).toContain("Accepted");
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/3/mute"]);
+  });
+  mute.release();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(position()).toBe("Suggestion 2 of 2");
+  expect(sideRows()[0]).toContain("Accepted");
+});
+
+test("quick keys each act at once, and their requests go one after another", async () => {
+  const resolve = held({ body: { ...LOOP, status: "resolved" } });
+  const fetched = open([PROXY, LOOP, BACKUP], "/issues/review", {
+    "POST /api/issues/4/resolve": resolve.reply,
+  });
+  await shown("Suggestion 1 of 3");
+  key("Enter");
+  expect(position()).toBe("Suggestion 2 of 3");
+  key("Enter");
+  expect(position()).toBe("Suggestion 3 of 3");
+  key("s");
+  expect(position()).toBe("Done");
+  await new Promise((r) => setTimeout(r, 20));
+  // The second waits for the first.
+  expect(posts(fetched)).toEqual(["POST /api/issues/4/resolve"]);
+  resolve.release();
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/4/resolve",
+      "POST /api/issues/3/mute",
+    ]);
+  });
+  expect(card()).toHaveTextContent("2 accepted, 1 skipped.");
+});
+
+test("a refused accept brings its card back and says the hub's sentence", async () => {
+  const refused = held({
+    status: 409,
+    body: { detail: "The issue changed while you looked." },
+  });
+  open([PROXY, BRIDGE], "/issues/review", {
+    "POST /api/issues/3/mute": refused.reply,
+  });
+  await shown("Suggestion 1 of 2");
+  press(/^Mute for a week/);
+  expect(position()).toBe("Suggestion 2 of 2");
+  refused.release();
+  await shown("Suggestion 1 of 2");
+  expect(within(card()).getByRole("alert")).toHaveTextContent(
+    "The issue changed while you looked.",
+  );
+  expect(sideRows()[0]).toContain("Reviewing now");
+});
+
+test("Z takes the last accept back at once, before the hub answers the undo", async () => {
+  const unmute = held({ body: PROXY });
+  const fetched = open([PROXY, BRIDGE], "/issues/review", {
+    "POST /api/issues/3/unmute": unmute.reply,
+  });
+  await shown("Suggestion 1 of 2");
+  key("Enter");
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual(["POST /api/issues/3/mute"]);
+  });
+  key("z");
+  expect(position()).toBe("Suggestion 1 of 2");
+  await waitFor(() => {
+    expect(posts(fetched)).toEqual([
+      "POST /api/issues/3/mute",
+      "POST /api/issues/3/unmute",
+    ]);
+  });
+  unmute.release();
+});
+
+test("a refused undo puts the change back and says why", async () => {
+  open([PROXY, BRIDGE], "/issues/review", {
+    "POST /api/issues/3/unmute": {
+      status: 409,
+      body: { detail: "The issue changed while you looked." },
+    },
+  });
+  await shown("Suggestion 1 of 2");
+  key("Enter");
+  await shown("Suggestion 2 of 2");
+  key("z");
+  expect(position()).toBe("Suggestion 1 of 2");
+  await shown("Suggestion 2 of 2");
+  expect(sideRows()[0]).toContain("Accepted");
+  expect(within(card()).getByRole("alert")).toHaveTextContent(
+    "The issue changed while you looked.",
+  );
+});
+
+test("Undo all starts the review again at once, before the hub answers", async () => {
+  const unmute = held({ body: PROXY });
+  const fetched = open([LOOP, PROXY], "/issues/review", {
+    "POST /api/issues/3/unmute": unmute.reply,
+  });
+  await shown("Suggestion 1 of 2");
+  key("Enter");
+  key("Enter");
+  expect(position()).toBe("Done");
+  await waitFor(() => {
+    expect(posts(fetched)).toHaveLength(2);
+  });
+  press("Undo all");
+  expect(position()).toBe("Suggestion 1 of 2");
+  await waitFor(() => {
+    expect(posts(fetched)).toContain("POST /api/issues/3/unmute");
+  });
+  // The earlier one waits for the later one's undo.
+  expect(posts(fetched)).not.toContain("POST /api/issues/4/reopen");
+  unmute.release();
+  await waitFor(() => {
+    expect(posts(fetched)).toContain("POST /api/issues/4/reopen");
+  });
+  expect(position()).toBe("Suggestion 1 of 2");
+});
+
+test("an Undo all the hub refuses part way puts back what it did not take back", async () => {
+  open([LOOP, PROXY], "/issues/review", {
+    "POST /api/issues/4/reopen": {
+      status: 409,
+      body: { detail: "The issue changed while you looked." },
+    },
+  });
+  await shown("Suggestion 1 of 2");
+  key("Enter");
+  key("Enter");
+  press("Undo all");
+  expect(position()).toBe("Suggestion 1 of 2");
+  await shown("Suggestion 2 of 2");
+  expect(sideRows()[0]).toContain("Accepted");
+  expect(within(card()).getByRole("alert")).toHaveTextContent(
+    "The issue changed while you looked.",
+  );
 });

@@ -971,14 +971,21 @@ export function IssuesPage(props: {
   // The owner's answer to the hub's offer: its suggestion accepted, for
   // good, or dismissed, which the hub remembers.
   function answerOffer(asked: Offer, verb: "accept" | "dismiss") {
-    runLocked(async () => {
+    void locked(async () => {
       setOffer(null);
-      await api("POST", `/api/suggestions/${String(asked.id)}/${verb}`, {
-        revision: asked.revision,
-      });
-      return verb === "accept"
-        ? `Log issues from ${asked.stream.name} go to the digest from now on. You can change it under Tuning.`
-        : "Left as it is. Panoptes will not ask this again for 90 days.";
+      try {
+        await api("POST", `/api/suggestions/${String(asked.id)}/${verb}`, {
+          revision: asked.revision,
+        });
+        toast(
+          verb === "accept"
+            ? `Log issues from ${asked.stream.name} go to the digest from now on. You can change it under Tuning.`
+            : "Left as it is. Panoptes will not ask this again for 90 days.",
+        );
+      } catch (caught) {
+        toast(messageOf(caught));
+      }
+      await reload();
     });
   }
 
@@ -1033,9 +1040,11 @@ export function IssuesPage(props: {
     await reload();
   }
 
-  // The pane's own work, such as a severity choice, under the page's lock.
-  function runLocked(work: () => Promise<string | null>) {
-    void locked(async () => {
+  // The pane's own work, such as a severity choice or an assessment, which
+  // draws itself at once and holds nothing else of the page meanwhile; the
+  // page is read again once the hub has answered.
+  function runPane(work: () => Promise<string | null>) {
+    void (async () => {
       try {
         const said = await work();
         if (said !== null) toast(said);
@@ -1043,7 +1052,47 @@ export function IssuesPage(props: {
         toast(messageOf(caught));
       }
       await reload();
+    })();
+  }
+
+  // An action offered in a conversation, whose own requests `work` makes:
+  // drawn at once over the issues the page knows, as its own actions are,
+  // and sent after any of them still out. A refusal puts them back.
+  function drawOffer(
+    ids: number[],
+    action: ListAction,
+    work: () => Promise<IssueRow[]>,
+  ): Promise<unknown> {
+    acts.current += 1;
+    const actNo = acts.current;
+    const at = Date.now() + (readData?.offset ?? 0);
+    const known = new Map<number, IssueRow>();
+    for (const problem of readData?.body.problems ?? []) {
+      known.set(problem.lead.id, problem.lead);
+    }
+    const shownIssue = paneIssue.current;
+    if (shownIssue != null) known.set(shownIssue.id, shownIssue);
+    change((was) => {
+      const next = new Map(was);
+      for (const one of ids) {
+        const row = was.get(one)?.row ?? known.get(one) ?? null;
+        if (row !== null && !fits(row, action)) continue;
+        next.set(one, expected(row, action, at, actNo));
+      }
+      return next;
     });
+    const sent = send(work);
+    void sent.then(
+      (rows) => {
+        settled(actNo, { done: rows, skipped: 0, failed: [] });
+        void reload();
+      },
+      () => {
+        settleAct(actNo, () => null);
+        void reload();
+      },
+    );
+    return sent;
   }
 
   // The problems an action over the ticks is taken on: those ticked, or with
@@ -1907,7 +1956,8 @@ export function IssuesPage(props: {
             onAct={(issues, action) => {
               act(issues, action);
             }}
-            run={runLocked}
+            run={runPane}
+            onOffer={drawOffer}
             onIssue={(issue) => {
               paneIssue.current = issue;
               setPaneName(issue === null ? null : issueName(issue));

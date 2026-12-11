@@ -212,8 +212,12 @@ export function ReviewPage() {
   );
   // The changes in the order they were made, by place in the queue.
   const [made, setMade] = useState<number[]>([]);
-  const [busy, setBusy] = useState(false);
-  const busyNow = useRef(false);
+  // The hub's answers, one request after another, so that an undo never
+  // overtakes what it takes back; the cards wait for none of them.
+  const sending = useRef<Promise<unknown>>(Promise.resolve());
+  // Counts up with each read of the queue, whose places an answer to a
+  // request sent before it no longer names.
+  const era = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [other, setOther] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -227,6 +231,7 @@ export function ReviewPage() {
 
   useEffect(() => {
     const ask = new AbortController();
+    era.current += 1;
     setQueue({ kind: "reading" });
     // Outcomes are kept by place in the queue, which a new read reorders.
     setOutcomes(new Map());
@@ -316,42 +321,61 @@ export function ReviewPage() {
     setError(null);
   }
 
-  async function run(work: () => Promise<void>) {
-    if (busyNow.current) return;
-    busyNow.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await work();
-    } finally {
-      busyNow.current = false;
-      setBusy(false);
+  // Sent after every request before it has been answered.
+  function send<T>(work: () => Promise<T>): Promise<T> {
+    const sent = sending.current.then(work);
+    sending.current = sent.catch(() => undefined);
+    return sent;
+  }
+
+  // Changes the outcome at `place` only while it is still `was`, so that an
+  // answer never writes over what the owner has done there since.
+  function amend(place: number, was: Outcome, next: Outcome | null) {
+    setOutcomes((now) => {
+      if (now.get(place) !== was) return now;
+      const changed = new Map(now);
+      if (next === null) changed.delete(place);
+      else changed.set(place, next);
+      return changed;
+    });
+    if (next === null || next.kind === "skipped") {
+      setMade((now) => now.filter((p) => p !== place));
     }
   }
 
-  async function apply(
+  // The card is moved on at once and the request sent after any still out;
+  // the hub's answer then confirms it, or the card comes back with its
+  // sentence.
+  function apply(
     place: number,
     issue: IssueRow,
     action: ListAction,
     kind: "accepted" | "other",
   ) {
-    const outcome = await runAction([issue], action);
-    const failed = outcome.failed[0];
-    if (failed !== undefined) {
-      setError(failed.message);
-      return;
-    }
-    const answer = outcome.done[0];
-    // Changed already by a pass or another tab, or not one this action
-    // fits: nothing was done here.
-    if (answer === undefined) {
-      record(place, { kind: "skipped", word: "Skipped", undo: null });
-      return;
-    }
-    record(place, {
+    const mine = era.current;
+    const sent = send(() => runAction([issue], action));
+    const outcome: Outcome = {
       kind,
       word: kind === "accepted" ? "Accepted" : doneWords(action),
-      undo: undoOf(action, issue, answer, hubNow),
+      // Waits for the answer, which says what there is to take back.
+      undo: async () => {
+        const answer = (await sent).done[0];
+        if (answer === undefined) return;
+        await undoOf(action, issue, answer, hubNow)?.();
+      },
+    };
+    record(place, outcome);
+    void sent.then((answered) => {
+      if (era.current !== mine) return;
+      const failed = answered.failed[0];
+      if (failed !== undefined) {
+        amend(place, outcome, null);
+        setError(failed.message);
+      } else if (answered.done[0] === undefined) {
+        // Changed already by a pass or another tab, or not one this action
+        // fits: nothing was done here.
+        amend(place, outcome, { kind: "skipped", word: "Skipped", undo: null });
+      }
     });
   }
 
@@ -361,24 +385,23 @@ export function ReviewPage() {
     const issue = current;
     const suggested = rowSuggestion(issue);
     if (suggested === null) return;
-    void run(async () => {
-      if (suggested.run === "copy") {
-        const said = await copyDetails(issue);
+    if (suggested.run === "copy") {
+      void copyDetails(issue).then((said) => {
         if (said === COPIED_DETAILS) {
           record(place, { kind: "accepted", word: "Accepted", undo: null });
         } else {
           setError(said);
         }
-        return;
-      }
-      const action: ListAction =
-        suggested.run === "ignore" ? { kind: "ignore" } : suggested.run;
-      await apply(place, issue, action, "accepted");
-    });
+      });
+      return;
+    }
+    const action: ListAction =
+      suggested.run === "ignore" ? { kind: "ignore" } : suggested.run;
+    apply(place, issue, action, "accepted");
   }
 
   function skip() {
-    if (current === undefined || busyNow.current) return;
+    if (current === undefined) return;
     record(at, { kind: "skipped", word: "Skipped", undo: null });
   }
 
@@ -391,39 +414,65 @@ export function ReviewPage() {
     setMade((was) => was.filter((p) => p !== place));
   }
 
-  // The latest change that can be taken back, which is reviewed again.
+  // Puts back changes whose undo the hub refused, as they were.
+  function putBack(back: [number, Outcome][], message: string) {
+    setOutcomes((was) => {
+      const next = new Map(was);
+      for (const [place, outcome] of back) next.set(place, outcome);
+      return next;
+    });
+    setMade((was) => [
+      ...was,
+      ...back.map(([place]) => place).filter((p) => !was.includes(p)),
+    ]);
+    setError(message);
+  }
+
+  // The latest change that can be taken back, which is reviewed again at
+  // once.
   function undoLast(): boolean {
     const place = [...made].reverse().find((p) => outcomes.get(p)?.undo);
-    const undo = place === undefined ? null : outcomes.get(place)?.undo;
-    if (place === undefined || undo == null) return false;
-    void run(async () => {
-      try {
-        await undo();
-        forget(place);
-      } catch (caught) {
-        setError(messageOf(caught));
-      }
+    const outcome = place === undefined ? undefined : outcomes.get(place);
+    const undo = outcome?.undo;
+    if (place === undefined || outcome === undefined || undo == null) {
+      return false;
+    }
+    const mine = era.current;
+    moved.current = true;
+    forget(place);
+    setError(null);
+    send(undo).catch((caught: unknown) => {
+      if (era.current === mine) putBack([[place, outcome]], messageOf(caught));
     });
     return true;
   }
 
-  // Every change taken back, the latest first, and the review begun again;
-  // one that fails stops it there, with the rest still as they were.
+  // Every change taken back, the latest first, and the review begun again at
+  // once; one the hub refuses stops it there, and it and the rest are put
+  // back as they were.
   function undoAll() {
-    void run(async () => {
-      for (const place of [...made].reverse()) {
-        const undo = outcomes.get(place)?.undo;
-        if (undo == null) continue;
+    const mine = era.current;
+    const order = [...made].reverse().flatMap((place) => {
+      const outcome = outcomes.get(place);
+      return outcome?.undo == null ? [] : [[place, outcome] as const];
+    });
+    setOutcomes(new Map());
+    setMade([]);
+    setError(null);
+    void send(async () => {
+      for (const [index, [, outcome]] of order.entries()) {
         try {
-          await undo();
+          await outcome.undo?.();
         } catch (caught) {
-          setError(messageOf(caught));
+          if (era.current === mine) {
+            putBack(
+              order.slice(index).map(([p, o]) => [p, o]),
+              messageOf(caught),
+            );
+          }
           return;
         }
-        forget(place);
       }
-      setOutcomes(new Map());
-      setMade([]);
     });
   }
 
@@ -620,7 +669,6 @@ export function ReviewPage() {
                   type="button"
                   class="iss-btn primary"
                   aria-keyshortcuts={keysOn ? "Enter" : undefined}
-                  aria-disabled={busy ? "true" : undefined}
                   onClick={accept}
                 >
                   {actionLabel(current)}
@@ -630,7 +678,6 @@ export function ReviewPage() {
                   type="button"
                   class="iss-btn"
                   aria-keyshortcuts={keysOn ? "S" : undefined}
-                  aria-disabled={busy ? "true" : undefined}
                   onClick={skip}
                 >
                   Skip<Key shown={keysOn}>S</Key>
@@ -659,12 +706,10 @@ export function ReviewPage() {
                 <div class="iss-rv-else">
                   <IssueActs
                     issue={current}
-                    busy={busy}
+                    busy={false}
                     keys={false}
                     onAct={(action) => {
-                      const place = at;
-                      const issue = current;
-                      void run(() => apply(place, issue, action, "other"));
+                      apply(at, current, action, "other");
                     }}
                   />
                 </div>
@@ -683,12 +728,7 @@ export function ReviewPage() {
                 <Link href={listHref} class="iss-btn primary">
                   Back to Issues
                 </Link>{" "}
-                <button
-                  type="button"
-                  class="iss-btn"
-                  aria-disabled={busy ? "true" : undefined}
-                  onClick={undoAll}
-                >
+                <button type="button" class="iss-btn" onClick={undoAll}>
                   Undo all
                 </button>
               </div>

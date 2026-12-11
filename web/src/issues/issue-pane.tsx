@@ -20,7 +20,7 @@ import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
 import { conversationPath, type Subject } from "./conversation";
-import { ConversationPart } from "./conversation-part";
+import { ConversationPart, type DrawOffer } from "./conversation-part";
 import { doneWords, type Group } from "./group";
 import { hoursByDay, hoursSince } from "./hours";
 import {
@@ -517,7 +517,11 @@ function AssessLine(props: {
   return (
     <div class="iss-assess-now">
       <div class="iss-acts">
-        <Act small busy={!able || props.busy} onClick={props.onAssess}>
+        <Act
+          small
+          busy={!able || props.busy || props.assessing}
+          onClick={props.onAssess}
+        >
           {label}
         </Act>
         <Act small onClick={props.onAsk}>
@@ -561,6 +565,19 @@ function AssessmentPart(props: {
       onAsk={props.onAsk}
     />
   );
+  if (props.assessing) {
+    // The model takes seconds: its place is held at the size it will fill,
+    // and the result is drawn into it.
+    return (
+      <Section title="Assessment">
+        <p role="status" class="sr">
+          Assessing the issue.
+        </p>
+        <div class="iss-wait iss-wait-assessment" aria-hidden="true" />
+        {line}
+      </Section>
+    );
+  }
   if (verdict === null) {
     return (
       <Section title="Assessment">
@@ -1411,6 +1428,28 @@ function subjectsOf(
   return subjects;
 }
 
+// A severity chosen in the pane. Once the hub has answered, `after` is the
+// read of the issue drawn then, which a read since replaces.
+type Chosen = {
+  id: number;
+  pin: Pin | null;
+  answered: boolean;
+  after: IssueDetail | undefined;
+};
+
+function chosenFor(
+  chosen: ReadonlyMap<string, Chosen>,
+  which: string,
+  id: number,
+  read: IssueDetail | undefined,
+): Pin | null | undefined {
+  const one = chosen.get(which);
+  if (one === undefined || one.id !== id) return undefined;
+  // Answered and read again since: the read has it.
+  if (one.answered && one.after !== read) return undefined;
+  return one.pin;
+}
+
 export function IssuePane(props: {
   id: string;
   // The row the pane was opened by, where the page has it, whose head is
@@ -1443,9 +1482,11 @@ export function IssuePane(props: {
   groupHrefOf?: (id: number) => string;
   onClose: () => void;
   onAct: (issues: IssueRow[], action: ListAction) => void;
-  // Work under the page's own lock: the sentence it answers is raised as a
-  // toast, and so is a refusal's.
+  // Work the page reads itself again after: the sentence it answers is
+  // raised as a toast, and so is a refusal's.
   run: (work: () => Promise<string | null>) => void;
+  // How an action offered in the conversation is drawn, as the page's own.
+  onOffer: DrawOffer;
   // The issue once read, for the keys that act on it.
   onIssue: (issue: IssueDetail | null) => void;
 }) {
@@ -1456,7 +1497,13 @@ export function IssuePane(props: {
     from: IssueDetail | undefined;
     issue: IssueDetail;
   } | null>(null);
-  const [assessing, setAssessing] = useState(false);
+  // The issue being assessed, whose part holds the assessment's place.
+  const [assessing, setAssessing] = useState<number | null>(null);
+  // The severities chosen, drawn before the hub has them: each until the
+  // issue is read again after its answer, or until the hub refuses it.
+  const [chosen, setChosen] = useState<ReadonlyMap<string, Chosen>>(new Map());
+  // One choice after another, so that the last one chosen is the one kept.
+  const pinsSent = useRef<Promise<unknown>>(Promise.resolve());
   const [refusal, setRefusal] = useState<string | null>(null);
   const [askIgnore, setAskIgnore] = useState(0);
   // Counts up each time the owner asks to talk, which focuses the box.
@@ -1469,6 +1516,7 @@ export function IssuePane(props: {
   current.current = props.id;
   const id = props.id;
   const here = () => live.current && current.current === id;
+  const toast = useToast();
   const onIssue = useRef(props.onIssue);
   onIssue.current = props.onIssue;
 
@@ -1477,6 +1525,8 @@ export function IssuePane(props: {
   const detailPath = `/api/issues/${encodeURIComponent(id)}`;
   const detail = useShared<IssueDetail>(detailPath, retry);
   const read = detail.answer;
+  const readNow = useRef(read);
+  readNow.current = read;
   const drawn = props.drawn?.get(Number(id));
   const base =
     assessed !== null &&
@@ -1484,10 +1534,18 @@ export function IssuePane(props: {
     assessed.issue.id === Number(id)
       ? assessed.issue
       : (read ?? null);
-  const issue = useMemo(
-    () => (base === null ? null : drawnOver(base, drawn)),
-    [base, drawn],
-  );
+  const issue = useMemo(() => {
+    if (base === null) return null;
+    const over = drawnOver(base, drawn);
+    const own = chosenFor(chosen, "issue", over.id, read);
+    const stream = chosenFor(chosen, "stream", over.id, read);
+    if (own === undefined && stream === undefined) return over;
+    return {
+      ...over,
+      ...(own === undefined ? {} : { pin: own }),
+      ...(stream === undefined ? {} : { stream_pin: stream }),
+    };
+  }, [base, drawn, chosen, read]);
   const seed =
     props.seed !== undefined &&
     props.seed !== null &&
@@ -1639,14 +1697,18 @@ export function IssuePane(props: {
   const busy = props.busy;
   const suggested = suggestionOf(issue.assessment?.action ?? null);
 
+  // Shown under way at once and outside the page's lock, so that the rest
+  // of the pane can be used while the model takes its seconds.
   function assess() {
+    if (issue === null || assessing === issue.id) return;
+    const asked = issue.id;
+    setRefusal(null);
+    setAssessing(asked);
     props.run(async () => {
-      setRefusal(null);
-      setAssessing(true);
       try {
         const assessed = await api<IssueDetail>(
           "POST",
-          `/api/issues/${String(issue?.id ?? "")}/assess`,
+          `/api/issues/${String(asked)}/assess`,
         );
         if (here()) setAssessed({ from: read, issue: assessed });
         return "Assessed.";
@@ -1655,15 +1717,50 @@ export function IssuePane(props: {
         if (here()) setRefusal(messageOf(caught));
         return null;
       } finally {
-        setAssessing(false);
+        setAssessing((now) => (now === asked ? null : now));
       }
     });
   }
 
-  function pin(path: string, chosen: Pin | null) {
+  // Drawn and said at once; a refusal puts the choice back and says why.
+  function pin(which: "issue" | "stream", path: string, pinTo: Pin | null) {
+    if (issue === null) return;
+    const mine: Chosen = {
+      id: issue.id,
+      pin: pinTo,
+      answered: false,
+      after: undefined,
+    };
+    const forget = () => {
+      setChosen((now) => {
+        if (now.get(which) !== mine) return now;
+        const next = new Map(now);
+        next.delete(which);
+        return next;
+      });
+    };
+    setChosen((now) => new Map(now).set(which, mine));
+    toast(pinned(pinTo));
+    const sent = pinsSent.current.then(() => api("POST", path, { pin: pinTo }));
+    pinsSent.current = sent.catch(() => undefined);
     props.run(async () => {
-      await api("POST", path, { pin: chosen });
-      return pinned(chosen);
+      try {
+        await sent;
+      } catch (caught) {
+        forget();
+        throw caught;
+      }
+      // Kept until the issue is read again with it in.
+      setChosen((now) =>
+        now.get(which) === mine
+          ? new Map(now).set(which, {
+              ...mine,
+              answered: true,
+              after: readNow.current,
+            })
+          : now,
+      );
+      return null;
     });
   }
 
@@ -1753,7 +1850,7 @@ export function IssuePane(props: {
         issue={issue}
         busy={busy}
         keys={props.keys}
-        assessing={assessing}
+        assessing={assessing === issue.id}
         error={refusal}
         onAssess={assess}
         onAsk={() => {
@@ -1771,10 +1868,7 @@ export function IssuePane(props: {
         now={props.now}
         focus={talk}
         about={talkAbout}
-        onChanged={() => {
-          // Through the page, so that the table is read again with the pane.
-          props.run(() => Promise.resolve(null));
-        }}
+        onOffer={props.onOffer}
       />
       <Activity issue={issue} now={props.now} month={month} />
       <Linked issue={issue} />
@@ -1793,12 +1887,12 @@ export function IssuePane(props: {
       <Details
         issue={issue}
         busy={busy}
-        onPin={(chosen) => {
-          pin(`/api/issues/${String(issue.id)}/pin`, chosen);
+        onPin={(pinTo) => {
+          pin("issue", `/api/issues/${String(issue.id)}/pin`, pinTo);
         }}
-        onStreamPin={(chosen) => {
+        onStreamPin={(pinTo) => {
           if (issue.stream !== null) {
-            pin(`/api/streams/${String(issue.stream.id)}/pin`, chosen);
+            pin("stream", `/api/streams/${String(issue.stream.id)}/pin`, pinTo);
           }
         }}
       />
