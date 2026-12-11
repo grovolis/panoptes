@@ -1,5 +1,11 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import { type BarMark, Bars, Strip, type StripCell } from "../charts";
@@ -12,9 +18,9 @@ import { statusWord } from "../states";
 import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
-import type { Subject } from "./conversation";
+import { conversationPath, type Subject } from "./conversation";
 import { ConversationPart } from "./conversation-part";
-import { doneWords, type Group, readTopicGroup } from "./group";
+import { doneWords, type Group } from "./group";
 import { hoursByDay, hoursSince } from "./hours";
 import {
   type Assessment,
@@ -36,6 +42,7 @@ import {
 } from "./issue";
 import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
+import { share, useShared } from "./shared";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
 import {
   CAUSE_WORDS,
@@ -304,7 +311,7 @@ function Refusal(props: { message: string | null }) {
 }
 
 // What else is true of the issue, each a short fact under its first line.
-function Facts(props: { issue: IssueDetail }) {
+function Facts(props: { issue: IssueRow }) {
   const { issue } = props;
   const facts = [
     issue.hard_rule ? "Serious" : null,
@@ -328,8 +335,11 @@ function Facts(props: { issue: IssueDetail }) {
   );
 }
 
-function firstLine(issue: IssueDetail): string {
-  const logged = issue.first_logged_ms;
+// A row has no first logged line, which its issue's read then adds.
+function firstLine(
+  issue: IssueRow & { first_logged_ms?: number | null },
+): string {
+  const logged = issue.first_logged_ms ?? null;
   const backlog =
     logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
       ? logged
@@ -339,6 +349,21 @@ function firstLine(issue: IssueDetail): string {
       ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
       : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
   return `${placeOf(issue)}. ${kindText(issue)}. ${seen}`;
+}
+
+// The places of the sections the issue's read fills, as tall as they mostly
+// are, so that the pane does not move as it lands.
+function Waiting() {
+  return (
+    <>
+      <p role="status" class="sr">
+        Reading the issue.
+      </p>
+      <div class="iss-wait iss-wait-assessment" aria-hidden="true" />
+      <div class="iss-wait iss-wait-activity" aria-hidden="true" />
+      <div class="iss-wait iss-wait-lines" aria-hidden="true" />
+    </>
+  );
 }
 
 function surrounding(issue: IssueDetail): string | null {
@@ -628,35 +653,32 @@ function AssessmentPart(props: {
 
 type MonthHours = { first_hour_ms: number; seen: number[] };
 
-// The hours the issue was seen in over thirty days, read once for the pane.
+// The hours the issue was seen in over thirty days. Its address moves with
+// the clock, so it is fixed when the pane opens or the page changed
+// something, and read again only then.
 function useMonth(id: number, now: number, refresh: number): MonthHours | null {
-  const [read, setRead] = useState<(MonthHours & { id: number }) | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{
-      first_hour_ms: number;
-      issues: { id: number; seen: number[] }[];
-    }>(
-      "GET",
-      `/api/issues/hours?ids=${String(id)}&hours=${String(hoursSince(now, MONTH))}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (body) => {
-        setRead({
-          id,
-          first_hour_ms: body.first_hour_ms,
-          seen: body.issues.find((issue) => issue.id === id)?.seen ?? [],
-        });
-      },
-      // Without its month the pane shows the rest.
-      () => undefined,
-    );
-    return () => {
-      controller.abort();
+  const at = useRef<{ id: number; refresh: number; path: string } | null>(null);
+  if (
+    at.current === null ||
+    at.current.id !== id ||
+    at.current.refresh !== refresh
+  ) {
+    at.current = {
+      id,
+      refresh,
+      path: `/api/issues/hours?ids=${String(id)}&hours=${String(hoursSince(now, MONTH))}`,
     };
-  }, [id, refresh]);
-  return read !== null && read.id === id ? read : null;
+  }
+  // Without its month the pane shows the rest.
+  const read = useShared<{
+    first_hour_ms: number;
+    issues: { id: number; seen: number[] }[];
+  }>(at.current.path, refresh).answer;
+  if (read === undefined) return null;
+  return {
+    first_hour_ms: read.first_hour_ms,
+    seen: read.issues.find((issue) => issue.id === id)?.seen ?? [],
+  };
 }
 
 // A day's cell by how many of its hours the issue was seen in.
@@ -677,9 +699,12 @@ function monthCells(month: MonthHours, now: number): StripCell[] {
   });
 }
 
-function Activity(props: { issue: IssueDetail; now: number; refresh: number }) {
-  const { issue, now } = props;
-  const month = useMonth(issue.id, now, props.refresh);
+function Activity(props: {
+  issue: IssueDetail;
+  now: number;
+  month: MonthHours | null;
+}) {
+  const { issue, now, month } = props;
   const counts = issue.hours.map((hour) => hour.count);
   const usual = issue.baseline_per_hour;
   const last = counts.at(-1) ?? 0;
@@ -1345,12 +1370,6 @@ function Changes(props: { changes: Change[] }) {
   );
 }
 
-type Shown =
-  | { kind: "loading" }
-  | { kind: "missing" }
-  | { kind: "failed"; message: string }
-  | { kind: "shown"; issue: IssueDetail };
-
 // The patterns of the issue's problem where the list does not hold it: the
 // related issues on its own host, with itself, the most seen first.
 function patternsNear(issue: IssueDetail): PatternRow[] {
@@ -1392,6 +1411,9 @@ function subjectsOf(
 
 export function IssuePane(props: {
   id: string;
+  // The row the pane was opened by, where the page has it, whose head is
+  // drawn while the issue is read.
+  seed?: IssueRow | null;
   // The hub's clock.
   now: number;
   // The keys are named on the buttons only where they work.
@@ -1422,9 +1444,13 @@ export function IssuePane(props: {
   // The issue once read, for the keys that act on it.
   onIssue: (issue: IssueDetail | null) => void;
 }) {
-  const [shown, setShown] = useState<Shown>({ kind: "loading" });
-  const [story, setStory] = useState<Story | null>(null);
-  const [group, setGroup] = useState<Group | null>(null);
+  // Counts up with each Try again, which reads the issue afresh.
+  const [retry, setRetry] = useState(0);
+  const [, setReloaded] = useState(0);
+  const [assessed, setAssessed] = useState<{
+    from: IssueDetail | undefined;
+    issue: IssueDetail;
+  } | null>(null);
   const [assessing, setAssessing] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [askIgnore, setAskIgnore] = useState(0);
@@ -1441,41 +1467,72 @@ export function IssuePane(props: {
   const onIssue = useRef(props.onIssue);
   onIssue.current = props.onIssue;
 
-  async function load(quiet = false) {
-    if (!quiet) setShown({ kind: "loading" });
-    try {
-      const issue = await api<IssueDetail>(
-        "GET",
-        `/api/issues/${encodeURIComponent(id)}`,
-      );
-      if (!here()) return;
-      setShown({ kind: "shown", issue });
-      onIssue.current(issue);
-    } catch (caught) {
-      if (!here() || quiet) return;
-      onIssue.current(null);
-      if (caught instanceof ApiError && caught.status === 404) {
-        setShown({ kind: "missing" });
-      } else {
-        setShown({ kind: "failed", message: messageOf(caught) });
-      }
-    }
-  }
+  // Every read the pane needs starts as it opens, each named from what the
+  // row or the last answer already says, so that none waits for another.
+  const detailPath = `/api/issues/${encodeURIComponent(id)}`;
+  const detail = useShared<IssueDetail>(detailPath, retry);
+  const read = detail.answer;
+  const issue =
+    assessed !== null &&
+    assessed.from === read &&
+    assessed.issue.id === Number(id)
+      ? assessed.issue
+      : (read ?? null);
+  const seed =
+    props.seed !== undefined &&
+    props.seed !== null &&
+    String(props.seed.id) === id
+      ? props.seed
+      : null;
+  const known: IssueRow | null = issue ?? seed;
+  // Its topic group, unless what is known of it says it has no topic.
+  const groupPath =
+    props.onGroup !== undefined && known?.topic !== null && known?.topic !== ""
+      ? `/api/issues/${encodeURIComponent(id)}/group`
+      : null;
+  const grouped = useShared<Group>(groupPath, props.refresh);
+  // A 404 is an issue alone in its topic, and anything else leaves the issue
+  // whole without the way back.
+  const group = grouped.failed === null ? (grouped.answer ?? null) : null;
+  const storyId = known?.story?.id ?? null;
+  const storyRead = useShared<Story>(
+    storyId === null ? null : `/api/stories/${String(storyId)}`,
+    props.refresh,
+  );
+  const story = storyRead.answer ?? null;
+  const month = useMonth(Number(id), props.now, props.refresh);
+  // Read here so that it lands with the rest; the conversation's part, drawn
+  // once the issue is, finds it read.
+  useShared(conversationPath({ kind: "issue", id: Number(id) }));
 
-  useEffect(() => {
+  // Before the next issue is given to the page below, so that leaving this
+  // one never clears what the next one, drawn at once, has said.
+  useLayoutEffect(() => {
     live.current = true;
     setRefusal(null);
-    setStory(null);
-    void load();
     return () => {
       live.current = false;
       onIssue.current(null);
     };
   }, [props.id]);
 
+  const failure = issue === null ? detail.failed : null;
+  // In the same render, so that the page's title and keys never lag the pane.
+  useLayoutEffect(() => {
+    if (issue !== null) onIssue.current(issue);
+    else if (failure !== null) onIssue.current(null);
+  }, [issue, failure]);
+
   // What the page changed is read again without the pane going blank, and
   // the page waits for it, so that it is busy until the pane is true again.
-  props.reloader.current = () => load(true);
+  props.reloader.current = () =>
+    share<IssueDetail>(detailPath, { force: true }).then(
+      () => {
+        if (here()) setReloaded((n) => n + 1);
+      },
+      // The pane keeps what it showed.
+      () => undefined,
+    );
   useEffect(
     () => () => {
       props.reloader.current = null;
@@ -1483,78 +1540,85 @@ export function IssuePane(props: {
     [],
   );
 
-  const issue = shown.kind === "shown" ? shown.issue : null;
-  // The issue's topic group, read again whenever the page changed something,
-  // so that the way back to it counts what is left.
-  const topic = issue?.topic ?? "";
-  useEffect(() => {
-    setGroup(null);
-    if (topic === "" || props.onGroup === undefined) return;
-    const controller = new AbortController();
-    readTopicGroup(id, controller.signal).then(
-      (found) => {
-        setGroup(found);
-      },
-      // A 404 is an issue alone in its topic, and anything else leaves the
-      // issue whole without the way back.
-      () => undefined,
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [id, topic, props.refresh]);
-  const storyId = issue?.story?.id ?? null;
-  useEffect(() => {
-    if (storyId === null) {
-      setStory(null);
-      return;
-    }
-    const controller = new AbortController();
-    api<Story>(
-      "GET",
-      `/api/stories/${String(storyId)}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (found) => {
-        setStory(found);
-      },
-      // Without its story the issue is still whole.
-      () => undefined,
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [storyId, props.refresh]);
-
-  if (issue === null) {
+  if (issue === null && failure !== null && seed === null) {
+    const missing = failure instanceof ApiError && failure.status === 404;
     return (
       <Pane
         label="The chosen issue"
-        title={shown.kind === "missing" ? "No such issue" : "Issue"}
+        title={missing ? "No such issue" : "Issue"}
         onClose={props.onClose}
       >
-        {shown.kind === "loading" && (
-          <p role="status" class="iss-w">
-            Reading the issue.
-          </p>
-        )}
-        {shown.kind === "missing" && (
+        {missing ? (
           <p class="iss-w">There is no issue at this address.</p>
-        )}
-        {shown.kind === "failed" && (
+        ) : (
           <>
-            <Refusal message={shown.message} />
+            <Refusal message={messageOf(failure)} />
             <div class="iss-acts">
               <Act
                 onClick={() => {
-                  void load();
+                  setRetry((n) => n + 1);
                 }}
               >
                 Try again
               </Act>
             </div>
           </>
+        )}
+      </Pane>
+    );
+  }
+
+  if (issue === null) {
+    // The row's head, or its place, with the places of what the issue's read
+    // fills, so that nothing moves as it lands.
+    const [seedKind, seedWord] = seed === null ? [null, null] : stateOf(seed);
+    return (
+      <Pane
+        label="The chosen issue"
+        title={seed === null ? "Issue" : issueName(seed)}
+        onClose={props.onClose}
+        state={
+          seedKind === null ? undefined : (
+            <State kind={seedKind}>{seedWord}</State>
+          )
+        }
+        head={
+          seed === null ? (
+            <div class="iss-wait iss-wait-head" aria-hidden="true" />
+          ) : (
+            <>
+              <p class="iss-w">{firstLine(seed)}</p>
+              <Facts issue={seed} />
+              <IssueActs
+                issue={seed}
+                busy={props.busy}
+                keys={props.keys}
+                suggested={seed.action ?? null}
+                askIgnore={askIgnore}
+                scope={{ kind: "alone" }}
+                onAct={(action) => {
+                  props.onAct([seed], action);
+                }}
+              />
+            </>
+          )
+        }
+      >
+        {failure !== null ? (
+          <>
+            <Refusal message={messageOf(failure)} />
+            <div class="iss-acts">
+              <Act
+                onClick={() => {
+                  setRetry((n) => n + 1);
+                }}
+              >
+                Try again
+              </Act>
+            </div>
+          </>
+        ) : (
+          <Waiting />
         )}
       </Pane>
     );
@@ -1574,7 +1638,7 @@ export function IssuePane(props: {
           "POST",
           `/api/issues/${String(issue?.id ?? "")}/assess`,
         );
-        if (here()) setShown({ kind: "shown", issue: assessed });
+        if (here()) setAssessed({ from: read, issue: assessed });
         return "Assessed.";
       } catch (caught) {
         // The hub's sentence stays beside the button it answers.
@@ -1702,7 +1766,7 @@ export function IssuePane(props: {
           props.run(() => Promise.resolve(null));
         }}
       />
-      <Activity issue={issue} now={props.now} refresh={props.refresh} />
+      <Activity issue={issue} now={props.now} month={month} />
       <Linked issue={issue} />
       <Spiking issue={issue} />
       {group === null && (

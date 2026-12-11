@@ -1,12 +1,19 @@
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 
-import { api, ApiError } from "../api";
+import { ApiError } from "../api";
 import { Strip } from "../charts";
 import { count, plural } from "../format";
 import { Pane } from "../pane";
 import { Link } from "../router";
 import { messageOf, State } from "../ui";
 import { Act, IssueActs } from "./acts";
+import { conversationPath } from "./conversation";
 import { ConversationPart } from "./conversation-part";
 import {
   doneWords,
@@ -14,14 +21,14 @@ import {
   type Member,
   openOf,
   placeWords,
-  readTopicGroup,
   resolvedWords,
   scopeOf,
   total,
 } from "./group";
-import type { IssueDetail } from "./issue";
+import type { IssueDetail, IssueRow } from "./issue";
 import { severityWord } from "./issue";
 import { type ListAction, MUTE_DAY } from "./list-actions";
+import { share, useShared } from "./shared";
 import { dayCells, dayClock, hhmm, stateOf } from "./words";
 
 // The lengths a member's own menu offers; the rest are on its own pane.
@@ -33,17 +40,15 @@ const MEMBER_MUTES: [string, number][] = [
 // More than this and the bar is one meter, not a segment for each issue.
 const MAX_SEGMENTS = 12;
 
-type Shown =
-  | { kind: "loading" }
-  | { kind: "failed"; message: string }
-  | { kind: "shown"; group: Group };
-
 // The pane of a topic group: its header acts on what is left of the group and
 // says how much, and each issue below has its own controls, the resolved ones
 // staying in the list until the group's time is over.
 export function GroupPane(props: {
   // Any issue of the group: the one its row was opened by.
   id: string;
+  // That row, where the page has it, whose head is drawn while the group is
+  // read.
+  seed?: IssueRow | null;
   now: number;
   keys: boolean;
   busy: boolean;
@@ -63,8 +68,9 @@ export function GroupPane(props: {
   onUndo?: (() => void) | null;
   onNext?: (() => void) | null;
 }) {
-  const [shown, setShown] = useState<Shown>({ kind: "loading" });
-  const [lead, setLead] = useState<IssueDetail | null>(null);
+  // Counts up with each Try again, which reads the group afresh.
+  const [retry, setRetry] = useState(0);
+  const [, setReloaded] = useState(0);
   const live = useRef(true);
   const current = useRef(props.id);
   current.current = props.id;
@@ -72,36 +78,74 @@ export function GroupPane(props: {
   onGroup.current = props.onGroup;
   const onAlone = useRef(props.onAlone);
   onAlone.current = props.onAlone;
+  const id = props.id;
+  const seed =
+    props.seed !== undefined &&
+    props.seed !== null &&
+    String(props.seed.id) === id
+      ? props.seed
+      : null;
 
-  async function load(keep = false) {
-    const id = props.id;
-    if (!keep) setShown({ kind: "loading" });
-    try {
-      const group = await readTopicGroup(id);
-      if (!live.current || current.current !== id) return;
-      setShown({ kind: "shown", group });
-      onGroup.current(group);
-    } catch (caught) {
-      if (!live.current || current.current !== id) return;
-      if (caught instanceof ApiError && caught.status === 404) {
-        onGroup.current(null);
-        onAlone.current();
-        return;
-      }
-      setShown({ kind: "failed", message: messageOf(caught) });
-    }
-  }
+  // The group, its lead's issue and its conversation are read together as
+  // the pane opens: the lead is the row's own issue until the group says
+  // otherwise, and the conversation is named by the row's host and topic.
+  const groupPath = `/api/issues/${encodeURIComponent(id)}/group`;
+  const read = useShared<Group>(groupPath, retry);
+  const gone = read.failed instanceof ApiError && read.failed.status === 404;
+  const group = gone ? null : (read.answer ?? null);
+  const failure = group === null && !gone ? read.failed : null;
+  // The assessment shown is the most urgent open issue's, or the first's.
+  const leadId = group?.members[0]?.id ?? (seed === null ? null : seed.id);
+  const lead =
+    useShared<IssueDetail>(
+      leadId === null ? null : `/api/issues/${String(leadId)}`,
+      props.refresh,
+    ).answer ?? null;
+  const topic =
+    group !== null
+      ? { source: group.source.id, topic: group.topic }
+      : seed !== null && seed.topic !== null && seed.topic !== ""
+        ? { source: seed.source.id, topic: seed.topic }
+        : null;
+  // Read here so that it lands with the rest; the conversation's part, drawn
+  // once the group is, finds it read.
+  useShared(
+    topic === null
+      ? null
+      : conversationPath({ kind: "topic", ...topic, members: 0 }),
+  );
 
-  useEffect(() => {
+  // Before the next group is given to the page below, so that leaving this
+  // one never clears what the next one, drawn at once, has said.
+  useLayoutEffect(() => {
     live.current = true;
-    void load();
     return () => {
       live.current = false;
       onGroup.current(null);
     };
   }, [props.id]);
 
-  props.reloader.current = () => load(true);
+  // In the same render, so that the page's keys act on what the pane shows.
+  useLayoutEffect(() => {
+    if (group !== null) onGroup.current(group);
+  }, [group]);
+  useLayoutEffect(() => {
+    if (!gone) return;
+    onGroup.current(null);
+    onAlone.current();
+  }, [gone]);
+
+  // What the page changed is read again without the pane going blank.
+  function load(): Promise<void> {
+    return share<Group>(groupPath, { force: true }).then(
+      () => {
+        if (live.current && current.current === id) setReloaded((n) => n + 1);
+      },
+      // The pane keeps what it showed.
+      () => undefined,
+    );
+  }
+  props.reloader.current = load;
   useEffect(
     () => () => {
       props.reloader.current = null;
@@ -109,52 +153,37 @@ export function GroupPane(props: {
     [],
   );
 
-  const group = shown.kind === "shown" ? shown.group : null;
-  // The assessment shown is the most urgent open issue's, or the first's.
-  const leadId = group?.members[0]?.id ?? null;
-  useEffect(() => {
-    setLead(null);
-    if (leadId === null) return;
-    const controller = new AbortController();
-    api<IssueDetail>(
-      "GET",
-      `/api/issues/${String(leadId)}`,
-      undefined,
-      controller.signal,
-    ).then(
-      (found) => {
-        setLead(found);
-      },
-      // The group is whole without it.
-      () => undefined,
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [leadId, props.refresh]);
-
   if (group === null) {
+    const [kind, word] = seed === null ? [null, null] : stateOf(seed);
     return (
-      <Pane label="The chosen group" title="Group" onClose={props.onClose}>
-        {shown.kind === "loading" && (
-          <p role="status" class="iss-w">
-            Reading the group.
-          </p>
-        )}
-        {shown.kind === "failed" && (
+      <Pane
+        label="The chosen group"
+        title={seed?.topic ?? "Group"}
+        onClose={props.onClose}
+        state={kind === null ? undefined : <State kind={kind}>{word}</State>}
+        head={<div class="iss-wait iss-wait-head" aria-hidden="true" />}
+      >
+        {failure !== null ? (
           <>
             <p role="alert" class="iss-error">
-              {shown.message}
+              {messageOf(failure)}
             </p>
             <div class="iss-acts">
               <Act
                 onClick={() => {
-                  void load();
+                  setRetry((n) => n + 1);
                 }}
               >
                 Try again
               </Act>
             </div>
+          </>
+        ) : (
+          <>
+            <p role="status" class="sr">
+              Reading the group.
+            </p>
+            <div class="iss-wait iss-wait-members" aria-hidden="true" />
           </>
         )}
       </Pane>
@@ -266,7 +295,7 @@ export function GroupPane(props: {
         now={props.now}
         focus={0}
         onChanged={() => {
-          void load(true);
+          void load();
         }}
       />
     </Pane>

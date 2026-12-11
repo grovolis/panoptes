@@ -1,8 +1,16 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { api } from "./api";
-import { forgetKept, keep, kept, readKept } from "./kept";
-import { stubApi } from "./test-helpers";
+import {
+  FRESH_MS,
+  forgetKept,
+  keep,
+  kept,
+  prefetch,
+  readAhead,
+  readKept,
+} from "./kept";
+import { pinClock, stubApi } from "./test-helpers";
 
 test("a read's last good answer is kept by its address, apart from another's", async () => {
   stubApi({
@@ -87,4 +95,123 @@ test("forgetting empties every answer", () => {
   forgetKept();
   expect(kept("/api/a")).toBeUndefined();
   expect(kept("/api/b")).toBeUndefined();
+});
+
+// A route whose answer waits until the test lets it go.
+function held(body: unknown) {
+  let release: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { reply: { body, after }, release };
+}
+
+test("a page that reads while a read ahead is out waits for it", async () => {
+  const slow = held({ n: 1 });
+  const fetched = stubApi({ "GET /api/things": slow.reply });
+  readAhead(true);
+  const ahead = prefetch("/api/things");
+  const page = readKept<{ n: number }>("/api/things");
+  slow.release();
+  expect(await page).toEqual({ n: 1 });
+  await ahead;
+  expect(fetched.to("GET /api/things")).toHaveLength(1);
+  expect(kept("/api/things")).toEqual({ n: 1 });
+});
+
+test("two pages reading one address at once send one request", async () => {
+  const slow = held({ n: 1 });
+  const fetched = stubApi({ "GET /api/things": slow.reply });
+  const one = readKept("/api/things", new AbortController().signal);
+  const two = readKept("/api/things");
+  slow.release();
+  await Promise.all([one, two]);
+  expect(fetched.to("GET /api/things")).toHaveLength(1);
+});
+
+test("a read afresh joins no read already on its way, and its answer is the one kept", async () => {
+  const before = held({ n: 1 });
+  const fetched = stubApi({
+    "GET /api/things": [before.reply, { body: { n: 2 } }],
+  });
+  const old = readKept<{ n: number }>("/api/things");
+  const fresh = readKept<{ n: number }>("/api/things", undefined, {
+    afresh: true,
+  });
+  expect(await fresh).toEqual({ n: 2 });
+  expect(fetched.to("GET /api/things")).toHaveLength(2);
+  before.release();
+  await old;
+  // The older read, landing last, does not put its answer back over it.
+  expect(kept("/api/things")).toEqual({ n: 2 });
+});
+
+test("one caller giving up leaves the read to another still waiting", async () => {
+  const slow = held({ n: 1 });
+  stubApi({ "GET /api/things": slow.reply });
+  const leaving = new AbortController();
+  const one = readKept("/api/things", leaving.signal);
+  const two = readKept("/api/things", new AbortController().signal);
+  leaving.abort();
+  await expect(one).rejects.toThrow();
+  slow.release();
+  expect(await two).toEqual({ n: 1 });
+});
+
+test("the last caller giving up stops the read", async () => {
+  stubApi({ "GET /api/things": { hang: true } });
+  const leaving = new AbortController();
+  const one = readKept("/api/things", leaving.signal);
+  leaving.abort();
+  await expect(one).rejects.toThrow();
+  const init = vi.mocked(fetch).mock.calls[0]?.[1];
+  expect(init?.signal?.aborted).toBe(true);
+  // The next read is a new one, not the one that was stopped.
+  stubApi({ "GET /api/things": { body: { n: 2 } } });
+  expect(await readKept("/api/things")).toEqual({ n: 2 });
+});
+
+test("a read ahead is skipped for an answer kept in the last ten seconds", async () => {
+  pinClock();
+  const fetched = stubApi({ "GET /api/things": { body: { n: 1 } } });
+  readAhead(true);
+  await prefetch("/api/things");
+  await prefetch("/api/things");
+  expect(fetched.to("GET /api/things")).toHaveLength(1);
+  vi.setSystemTime(Date.now() + FRESH_MS + 1);
+  await prefetch("/api/things");
+  expect(fetched.to("GET /api/things")).toHaveLength(2);
+});
+
+test("a read ahead that fails says nothing and keeps nothing", async () => {
+  stubApi({ "GET /api/things": { status: 500, body: {} } });
+  readAhead(true);
+  await expect(prefetch("/api/things")).resolves.toBeUndefined();
+  expect(kept("/api/things")).toBeUndefined();
+});
+
+test("no read ahead is made while signed out", async () => {
+  const fetched = stubApi({ "GET /api/things": { body: { n: 1 } } });
+  await prefetch("/api/things");
+  readAhead(true);
+  readAhead(false);
+  await prefetch("/api/things");
+  expect(fetched.calls).toHaveLength(0);
+});
+
+test("a read ahead begun before a forgetting keeps nothing, and is not joined", async () => {
+  const slow = held({ n: 1 });
+  const fetched = stubApi({
+    "GET /api/things": [slow.reply, { body: { n: 2 } }],
+  });
+  readAhead(true);
+  const ahead = prefetch("/api/things");
+  forgetKept();
+  // The read of the new session is its own.
+  const page = readKept("/api/things");
+  slow.release();
+  await ahead;
+  expect(await page).toEqual({ n: 2 });
+  expect(fetched.to("GET /api/things")).toHaveLength(2);
+  expect(kept("/api/things")).toEqual({ n: 2 });
 });

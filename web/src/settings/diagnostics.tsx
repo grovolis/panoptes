@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
@@ -9,6 +9,7 @@ import { Deliveries, type Delivery } from "./deliveries";
 import { type DashboardHeartbeat, HEARTBEAT_PATH } from "./heartbeat";
 import { NoiseFigures } from "./noise";
 import { MiniBar, Scroll, Section, Waiting, useRead } from "./parts";
+import { DIAGNOSTICS, PRESETS } from "./paths";
 
 type Run = {
   id: number;
@@ -205,22 +206,29 @@ function Notifications(props: { failed: number; latest: Delivery[] }) {
   );
 }
 
+// The presets' names by id, for the sentence of a run that names one.
+function namesOf(
+  body: { presets: { id: string; name: string }[] } | undefined,
+): Map<string, string> {
+  return new Map((body?.presets ?? []).map((p) => [p.id, p.name]));
+}
+
 export function Diagnostics() {
   const [found, setFound] = useState<DiagnosticsBody | null>(null);
-  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [names, setNames] = useState<Map<string, string>>(() =>
+    namesOf(kept(PRESETS)),
+  );
   const first = useRead(
-    () => api<DiagnosticsBody>("GET", "/api/diagnostics"),
+    () => readKept<DiagnosticsBody>(DIAGNOSTICS),
     setFound,
+    () => kept<DiagnosticsBody>(DIAGNOSTICS),
   );
 
   useEffect(() => {
     // The names only make the sentence kinder, so a failure leaves the ids.
-    api<{ presets: { id: string; name: string }[] }>(
-      "GET",
-      "/api/settings/presets",
-    ).then(
+    readKept<{ presets: { id: string; name: string }[] }>(PRESETS).then(
       (body) => {
-        setNames(new Map(body.presets.map((p) => [p.id, p.name])));
+        setNames(namesOf(body));
       },
       () => undefined,
     );

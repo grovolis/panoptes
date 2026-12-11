@@ -7,7 +7,9 @@ import { GateColumn } from "./brand";
 import { SignIn } from "./auth/sign-in";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
-import { forgetKept } from "./kept";
+import { firstReads, stopWarming, warmUp } from "./ahead";
+import { firstReadsOf } from "./first-reads";
+import { forgetKept, readAhead } from "./kept";
 import { describeHealth, type HealthState, useHealth } from "./health";
 import { IssuesPage } from "./issues/page";
 import { ReviewPage } from "./issues/review";
@@ -37,6 +39,9 @@ import { type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
 import { Button, type Kind, State, useTitle } from "./ui";
+
+// Given here, where every page is known, so that a link need import none.
+firstReads(firstReadsOf);
 
 type AuthState = {
   account: boolean;
@@ -545,6 +550,8 @@ function Screens() {
 
   useEffect(() => {
     onSignedOut(() => {
+      readAhead(false);
+      stopWarming();
       forget();
       load("Your session has ended. Sign in again.");
     });
@@ -566,6 +573,32 @@ function Screens() {
   useEffect(() => {
     if (screen.kind !== "home") forget();
   }, [screen.kind]);
+
+  // Signed in, the main pages are read ahead while the browser is idle, and
+  // any page as a link to it is about to be pressed; signed out, nothing is.
+  const reading = screen.kind === "home" && !connecting;
+  useEffect(() => {
+    if (!reading) return;
+    readAhead(true);
+    warmUp();
+    return () => {
+      readAhead(false);
+      stopWarming();
+    };
+  }, [reading]);
+
+  // After each of the hub's passes the pages read ahead are out of date, so
+  // they are read ahead again; the first time the frame learns of a pass is
+  // no new one.
+  const lastRun = run?.lastMs ?? null;
+  const seenRun = useRef(lastRun);
+  useEffect(() => {
+    const before = seenRun.current;
+    seenRun.current = lastRun;
+    if (reading && before !== null && lastRun !== null && before !== lastRun) {
+      warmUp();
+    }
+  }, [lastRun]);
 
   function leave() {
     setRecoveryCodesLeft(null);

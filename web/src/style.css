@@ -2802,6 +2802,10 @@ svg.bars .mk-text {
   margin-bottom: 14px;
 }
 
+.iss-head h1 {
+  flex: none;
+}
+
 .iss-head h1,
 .iss-rv-top h1 {
   font-family: var(--display);
@@ -2811,16 +2815,63 @@ svg.bars .mk-text {
   letter-spacing: -0.015em;
 }
 
+/* The search and the filters on one line at every width: where they do not
+   fit the page folds the filters into one button, and the search gives up
+   some of its width before anything wraps. A second line pushed the tabs and
+   the rows down as a pane opened beside the list. */
 .iss-tools {
   display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .iss-tools .iss-search {
+  flex: 0 1 200px;
   width: 200px;
+  min-width: 120px;
+}
+
+/* The filters folded into one button, and their choices under it, laid over
+   the rows so that opening them moves nothing. */
+.iss-fold {
+  position: relative;
+  flex: none;
+}
+
+.iss-fold .n {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.iss-fold-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  display: grid;
+  gap: 8px;
+  min-width: 220px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg-raise);
+  box-shadow: var(--shadow);
+}
+
+.iss-fold-panel .select-box {
+  width: 100%;
+}
+
+/* Words that keep to one line however narrow the list, cut with an ellipsis
+   and whole in their title, so that a row or a line keeps its height as a
+   pane opens beside the list. */
+.iss-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Log text to copy, set as the lines are. */
@@ -2958,7 +3009,6 @@ button.iss-chip[aria-disabled="true"] {
    the column is narrow. */
 .iss-sugs {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px 6px;
 }
 
@@ -3036,7 +3086,13 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 .iss-bar > p {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 70ch;
+}
+
+.iss-bar:not([role="group"]) {
+  flex-wrap: nowrap;
 }
 
 .iss-grow {
@@ -3044,9 +3100,16 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 .iss-narrow {
+  display: flex;
+  gap: 4px;
   margin: 8px 0;
   color: var(--ink-2);
   font-size: 13px;
+  white-space: nowrap;
+}
+
+.iss-narrow > .iss-cut {
+  min-width: 0;
 }
 
 /* A question asked before anything is sent, and the menu of a mute's
@@ -3176,6 +3239,13 @@ button.iss-chip[aria-disabled="true"] {
 
 .issues td .iss-w {
   display: block;
+}
+
+/* The name's column takes what the others leave and never asks for more, so
+   that its words are cut rather than wrapped. */
+.issues td.iss-name {
+  width: 100%;
+  max-width: 0;
 }
 
 .iss-t {
@@ -3309,6 +3379,15 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 12px;
 }
 
+/* Beside a pane the list is the window less the sidebar, the pane and its
+   own padding. The lines at its foot wrap in that width whether a pane is
+   open or not, so that opening one moves none of their words. */
+@media (min-width: 1181px) {
+  .iss-foot > :is(.iss-keys, .iss-review-way) {
+    max-width: calc(100vw - 792px);
+  }
+}
+
 /* With nothing chosen the list is a plain page's column, centred in the
    room as a plain page is, and the pane takes its share once a row opens. */
 .page.split.issues.alone {
@@ -3365,6 +3444,38 @@ button.iss-chip[aria-disabled="true"] {
   background: var(--bg-sunk);
   color: var(--ink-2);
   font-size: 13px;
+}
+
+/* The places a pane holds for what its read fills, about as tall as what
+   fills them, so that the pane does not move as the read lands. */
+.iss-wait {
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.iss-wait + .iss-wait {
+  margin-top: 16px;
+}
+
+.iss-wait-head {
+  height: 64px;
+  margin-top: 8px;
+}
+
+.iss-wait-assessment {
+  height: 140px;
+}
+
+.iss-wait-activity {
+  height: 112px;
+}
+
+.iss-wait-lines {
+  height: 180px;
+}
+
+.iss-wait-members {
+  height: 168px;
 }
 
 .pane section > .iss-note {
@@ -4303,16 +4414,13 @@ button.iss-chip[aria-disabled="true"] {
     gap: 12px;
   }
 
-  /* The search across the top, and the four choices two to a line. */
+  /* The search across the line, and the filters' button beside it. */
   .iss-tools {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     width: 100%;
   }
 
   .iss-tools .iss-search {
-    grid-column: 1 / -1;
-    width: 100%;
+    flex: 1 1 auto;
   }
 
   .issues th,
@@ -4524,10 +4632,20 @@ button.iss-chip[aria-disabled="true"] {
   white-space: nowrap;
 }
 
-/* In its column a long state takes a second line, where one line would be
-   cut. */
-.hs-matrix .state {
-  white-space: normal;
+/* A state keeps to one line, cut with an ellipsis and whole in its cell's
+   title, so that a row keeps its height as the list narrows for a pane. */
+.hs-matrix .hs-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-matrix .hs-cut .state {
+  display: inline;
+}
+
+.hs-matrix .hs-cut .state > .mark {
+  margin-right: 7px;
 }
 
 /* What the page says once something is done, and what the owner must still
@@ -4709,6 +4827,15 @@ button.iss-chip[aria-disabled="true"] {
 
 .hs-matrix .hs-col-state {
   width: 160px;
+}
+
+/* The heading over the names keeps to one line, as the rows do. */
+.hs-col-name .hs-sort {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hs-matrix .hs-col-rate {
@@ -5282,6 +5409,57 @@ button.iss-chip[aria-disabled="true"] {
   width: 100%;
   max-width: 1320px;
   margin: 0 auto;
+}
+
+/* The list says how wide it is, so that the matrix can give up a column as it
+   narrows for a pane rather than squeeze the names out. */
+.hs > .list {
+  container-type: inline-size;
+}
+
+@container (max-width: 640px) {
+  .hs-matrix .hs-col-rate,
+  .hs-matrix .hs-c-rate {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .hs-matrix .hs-col-state {
+    width: 128px;
+  }
+}
+
+/* Beside a pane the list is the window less the sidebar (228 px), the pane
+   (500 px) and its own padding (64 px). What stands over the matrix is laid
+   out in that width whether a pane is open or not, so that opening one moves
+   nothing down: the heading and its sentence beside the period, what the
+   cells show and Add a host, or over them where there is no room beside. */
+@media (min-width: 1181px) {
+  .hs-head > div:first-child {
+    flex: 0 1 calc(100vw - 792px - 262px - 24px);
+    min-width: 0;
+  }
+
+  .hs > .list > :is(.hs-watch, .hs-bar, .hs-key) {
+    max-width: calc(100vw - 792px);
+  }
+}
+
+@media (min-width: 1181px) and (max-width: 1379px) {
+  .hs-head {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .hs-head > div:first-child {
+    flex: none;
+    width: calc(100vw - 792px);
+  }
+
+  .hs-tools {
+    justify-content: flex-start;
+  }
 }
 
 /* A phone: the matrix is a name with what it says under it, and the strip

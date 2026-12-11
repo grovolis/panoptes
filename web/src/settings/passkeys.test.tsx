@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import {
   authState,
   fill,
@@ -791,4 +792,9 @@ test("on a proxy session Remove can use another passkey alone", async () => {
   const body = fetched.to("POST /api/account/passkeys/1/remove")[0]
     ?.body as Record<string, unknown>;
   expect(Object.keys(body)).toEqual(["passkey"]);
+});
+
+test("draws the passkeys this session last read while it reads again", async () => {
+  keep("/api/account/passkeys", { passkeys: [PHONE], possible: true });
+  await openPanel([], { "GET /api/account/passkeys": { hang: true } });
 });

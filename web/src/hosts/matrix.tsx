@@ -5,6 +5,7 @@ import {
 } from "preact";
 import { useState } from "preact/hooks";
 
+import { rowAhead } from "../ahead";
 import { Strip, type StripCell } from "../charts";
 import { count, plural } from "../format";
 import { ChevronRightIcon } from "../icons";
@@ -147,6 +148,7 @@ function NarrowRow(props: {
       class={props.look}
       data-row={props.href}
       onClick={rowClick(props.href, props.onChoose)}
+      {...rowAhead(props.href)}
     >
       <td>
         <div class="hs-first">{props.first}</div>
@@ -230,6 +232,7 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
       class={chosen ? "hs-svc hs-sel" : "hs-svc"}
       data-row={href}
       onClick={rowClick(href, props.onChoose)}
+      {...rowAhead(href)}
     >
       <td>
         <div class="hs-first">
@@ -243,14 +246,14 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
           )}
         </div>
       </td>
-      <td>
+      <td class="hs-cut" title={shown.word}>
         {shown.kind === null ? (
           <span class="hs-tag">{shown.word}</span>
         ) : (
           <State kind={shown.kind}>{shown.word}</State>
         )}
       </td>
-      <td class="hs-num hs-wide">
+      <td class="hs-num hs-wide hs-c-rate">
         {host.state.kind === "serious" ? "" : count(stream.events_per_hour)}
       </td>
       <td class="hs-num hs-wide">{issues}</td>
@@ -304,6 +307,7 @@ function GoneRow(props: Shared & { host: HostRow; service: Service }) {
       class={chosen ? "hs-svc hs-gone hs-sel" : "hs-svc hs-gone"}
       data-row={href}
       onClick={rowClick(href, props.onChoose)}
+      {...rowAhead(href)}
     >
       <td>
         <div class="hs-first">
@@ -317,8 +321,10 @@ function GoneRow(props: Shared & { host: HostRow; service: Service }) {
           )}
         </div>
       </td>
-      <td>{state}</td>
-      <td class="hs-num hs-wide" />
+      <td class="hs-cut" title={service.state.word}>
+        {state}
+      </td>
+      <td class="hs-num hs-wide hs-c-rate" />
       <td class="hs-num hs-wide">{issues}</td>
       <td class="hs-strip hs-wide" />
     </tr>
@@ -354,7 +360,12 @@ function Went(props: Shared & { host: HostRow }) {
           </button>
         </td>
         {/* Over the columns a phone has not, as in a network's row. */}
-        {!props.narrow && <td colSpan={3} class="hs-wide" />}
+        {!props.narrow && (
+          <>
+            <td class="hs-wide hs-c-rate" />
+            <td colSpan={2} class="hs-wide" />
+          </>
+        )}
       </tr>
       {open &&
         host.went.map((service) => (
@@ -433,6 +444,7 @@ function HostRows(props: Shared & { host: HostRow }) {
           class={chosen ? "hs-host hs-sel" : "hs-host"}
           data-row={href}
           onClick={rowClick(href, props.onChoose)}
+          {...rowAhead(href)}
         >
           <td>
             <div class="hs-first">
@@ -447,8 +459,10 @@ function HostRows(props: Shared & { host: HostRow }) {
               </span>
             </div>
           </td>
-          <td>{state}</td>
-          <td class="hs-num hs-wide">
+          <td class="hs-cut" title={host.state.word}>
+            {state}
+          </td>
+          <td class="hs-num hs-wide hs-c-rate">
             {view === undefined
               ? ""
               : count(host.state.kind === "serious" ? 0 : view.events_per_hour)}
@@ -475,8 +489,8 @@ function HostRows(props: Shared & { host: HostRow }) {
   );
 }
 
-const COLUMNS: [SortKey, string, string | undefined][] = [
-  ["name", "Host and service", undefined],
+const COLUMNS: [SortKey, string, string][] = [
+  ["name", "Host and service", "hs-col-name"],
   ["state", "State", "hs-col-state"],
   ["rate", "Lines an hour", "hs-col-rate hs-num hs-wide"],
   ["issues", "Open issues", "hs-col-open hs-num hs-wide"],
@@ -584,7 +598,12 @@ function Body(
               </th>
               {/* Over the columns a phone has not, so that the row never
                   spans more columns than the table has. */}
-              {!props.narrow && <td colSpan={3} class="hs-wide" />}
+              {!props.narrow && (
+                <>
+                  <td class="hs-wide hs-c-rate" />
+                  <td colSpan={2} class="hs-wide" />
+                </>
+              )}
             </tr>
           )}
           {group.hosts.map((host) => (

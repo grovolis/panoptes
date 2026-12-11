@@ -60,7 +60,7 @@ type Changes = {
   network?: string | null;
 };
 
-const SOURCES = "/api/sources";
+export const SOURCES = "/api/sources";
 const HOME_ASSISTANT = `${SOURCES}/home-assistant`;
 export const HOME_ASSISTANT_KIND = "home_assistant";
 

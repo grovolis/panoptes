@@ -1,5 +1,6 @@
 import { api } from "../api";
 import { count, plural, usd } from "../format";
+import { share } from "./shared";
 
 // What a conversation is about: the issue, the issues that began with it, or
 // the issues of its host that share its topic.
@@ -74,16 +75,18 @@ function withQuery(subject: Subject, path: string): string {
   return `${path}?${query.toString()}`;
 }
 
+// Where a subject's conversation is read, which is also where it is kept.
+export function conversationPath(subject: Subject): string {
+  return withQuery(subject, pathOf(subject));
+}
+
+// Shared with the pane, which starts the read as it opens; `force` reads
+// afresh, as after an offer was taken.
 export function readConversation(
   subject: Subject,
-  signal?: AbortSignal,
+  force = false,
 ): Promise<Conversation> {
-  return api<Conversation>(
-    "GET",
-    withQuery(subject, pathOf(subject)),
-    undefined,
-    signal,
-  );
+  return share<Conversation>(conversationPath(subject), { force });
 }
 
 export function askAbout(

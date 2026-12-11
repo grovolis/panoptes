@@ -9,6 +9,7 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { forgetKept, kept } from "../kept";
 import { clock } from "../format";
 import {
   pickerSources,
@@ -199,8 +200,12 @@ function pane(): HTMLElement {
   return screen.getByRole("complementary", { name: "The chosen issue" });
 }
 
+// The pane once its issue is read: the row's head is drawn before.
 async function shown(name = "Device not responding"): Promise<HTMLElement> {
   await screen.findByRole("heading", { level: 2, name });
+  await waitFor(() => {
+    expect(pane().querySelector(".iss-wait")).toBeNull();
+  });
   return pane();
 }
 
@@ -1763,6 +1768,8 @@ test("one earlier time is said as once, and more than are listed says so", async
   );
   expect(part("Seen before")).not.toHaveTextContent("are listed");
   cleanup();
+  // Another session, whose pane does not draw the answer kept by this one.
+  forgetKept();
   open(detail({ before: before({ episodes: 12 }) }));
   await shown();
   expect(part("Seen before")).toHaveTextContent(
@@ -2013,4 +2020,219 @@ test("the history says why, where the owner said so at one tap", async () => {
   const history = part("History");
   expect(history).toHaveTextContent("You said you know, and will fix it.");
   expect(history.querySelectorAll("li p")).toHaveLength(1);
+});
+
+// The pane drawn at once: from the row it was opened by, or from its last
+// answer, with every read it needs started at the click.
+
+function listOf(lead: Body): Parameters<typeof stubApi>[0] {
+  return {
+    "GET /api/issues/problems": {
+      body: {
+        problems: [problemOf(lead)],
+        total: 1,
+        offset: 0,
+        tab: "needs",
+        tabs: { needs: 1, ongoing: 0, quiet: 0, aside: 0, resolved: 0 },
+        now_ms: Date.now(),
+      },
+    },
+  };
+}
+
+function held(): { after: Promise<void>; land: () => void } {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  return { after, land };
+}
+
+function gets(fetched: { calls: Call[] }): string[] {
+  return fetched.calls
+    .filter((c) => c.method === "GET")
+    .map((c) => c.path.split("?")[0] ?? c.path);
+}
+
+function waiting(): Element[] {
+  return Array.from(pane().querySelectorAll(".iss-wait"));
+}
+
+const CONVERSATION = {
+  thread: null,
+  earlier: [],
+  limits: { questions: 12, question_chars: 2000, calls_per_hour: 30 },
+};
+
+test("a row clicked draws its pane from the row at once, and starts every read the pane needs", async () => {
+  const lead = row({
+    topic: "Sensor trouble",
+    story: { id: 5, shown: 2, title: "The sensor and its backup" },
+  });
+  const detailHeld = held();
+  const fetched = open(
+    {
+      body: detail({
+        topic: "Sensor trouble",
+        story: { id: 5, shown: 2, title: "The sensor and its backup" },
+      }),
+      after: detailHeld.after,
+    },
+    {
+      ...listOf(lead),
+      "GET /api/issues/42/conversation": { body: CONVERSATION },
+      "GET /api/issues/42/group": { status: 404, body: {} },
+      "GET /api/stories/5": { body: story() },
+    },
+    "/issues?tab=needs",
+  );
+  const link = await screen.findByRole("link", { name: "Sensor trouble" });
+  const before = fetched.calls.length;
+  fireEvent.click(link);
+  const heading = await screen.findByRole("heading", { level: 2 });
+  // The head is the row's, with what can be done to it, before the issue is read.
+  expect(heading).toHaveTextContent("Sensor trouble");
+  const head = pane().querySelector("header") as HTMLElement;
+  expect(head.querySelector(".state")).toHaveTextContent("Worse");
+  expect(head).toHaveTextContent("app on nas. Error.");
+  expect(within(head).getByRole("button", { name: /^Resolve/ })).toBeEnabled();
+  // What waits for the issue holds its place.
+  expect(waiting().length).toBeGreaterThan(0);
+  expect(within(pane()).getByRole("status")).toHaveTextContent(
+    "Reading the issue.",
+  );
+  // Every read began at the click, none waiting for another to land.
+  const began = gets({ calls: fetched.calls.slice(before) });
+  expect(began).toEqual(
+    expect.arrayContaining([
+      "/api/issues/42",
+      "/api/issues/42/conversation",
+      "/api/issues/hours",
+      "/api/issues/42/group",
+      "/api/stories/5",
+    ]),
+  );
+  detailHeld.land();
+  await within(pane()).findByRole("region", {
+    name: "Lines, redacted on the hub",
+  });
+  expect(waiting()).toEqual([]);
+  await within(pane()).findByRole("region", { name: "Began together" });
+  // And none was read twice.
+  const all = gets({ calls: fetched.calls.slice(before) });
+  expect(all.filter((path) => path !== "/api/issues/problems")).toEqual(
+    Array.from(new Set(all.filter((path) => path !== "/api/issues/problems"))),
+  );
+});
+
+test("an issue opened by its address holds the pane's places until it is read", async () => {
+  const detailHeld = held();
+  open({ body: detail(), after: detailHeld.after });
+  await waitFor(() => {
+    expect(waiting().length).toBeGreaterThan(0);
+  });
+  expect(within(pane()).getByRole("status")).toHaveTextContent(
+    "Reading the issue.",
+  );
+  detailHeld.land();
+  await shown();
+  await waitFor(() => {
+    expect(waiting()).toEqual([]);
+  });
+});
+
+test("an issue opened again draws what was read of it at once", async () => {
+  const fetched = open(detail(), {}, "/issues/42?tab=needs");
+  const here = await shown();
+  await within(here).findByRole("region", {
+    name: "Lines, redacted on the hub",
+  });
+  fireEvent.click(within(here).getByRole("button", { name: /Close/ }));
+  await waitFor(() => {
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+  const reads = fetched.to("GET /api/issues/42").length;
+  fireEvent.click(screen.getByRole("link", { name: "Device not responding" }));
+  const again = await screen.findByRole("complementary", {
+    name: "The chosen issue",
+  });
+  // Drawn whole from the last answer, with nothing held in its place.
+  expect(
+    within(again).getByRole("region", { name: "Lines, redacted on the hub" }),
+  ).toBeInTheDocument();
+  expect(
+    within(again).getByRole("link", { name: "Surrounding logs" }),
+  ).toBeInTheDocument();
+  expect(waiting()).toEqual([]);
+  // Read moments ago, it is not read again.
+  expect(fetched.to("GET /api/issues/42")).toHaveLength(reads);
+});
+
+test("what the page changed is read again without the pane going back to waiting", async () => {
+  const again = held();
+  const fetched = open(
+    [
+      { body: detail() },
+      {
+        body: detail({ status: "resolved", bucket: null }),
+        after: again.after,
+      },
+    ],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+    },
+  );
+  await shown();
+  fireEvent.click(button(/^Resolve/));
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
+  });
+  // While the issue is read again the pane stays as it was.
+  expect(waiting()).toEqual([]);
+  expect(within(pane()).queryByRole("status")).toBeNull();
+  expect(
+    within(pane()).getByRole("region", { name: "Lines, redacted on the hub" }),
+  ).toBeInTheDocument();
+  again.land();
+  await waitFor(() => {
+    expect(pane().querySelector(".state")).toHaveTextContent("Resolved");
+  });
+});
+
+test("an answer read in the session before is not drawn", async () => {
+  const detailHeld = held();
+  const fetched = open([
+    { body: detail({ title: "Read before" }), after: detailHeld.after },
+    { body: detail({ title: "Read since" }) },
+  ]);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42")).toHaveLength(1);
+  });
+  forgetKept();
+  detailHeld.land();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(
+    screen.queryByRole("heading", { level: 2, name: "Read before" }),
+  ).toBeNull();
+  expect(kept<{ title: string }>("/api/issues/42")?.title).not.toBe(
+    "Read before",
+  );
+});
+
+test("moving to an issue read before names the page after it at once", async () => {
+  const other = detail({ id: 43, title: "The nightly backup failed" });
+  open(detail(), { "GET /api/issues/43": { body: other } });
+  await shown();
+  // Read once, so that it is kept.
+  window.history.pushState(null, "", "/issues/43?tab=needs");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await shown("The nightly backup failed");
+  window.history.pushState(null, "", "/issues/42?tab=needs");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await shown();
+  window.history.pushState(null, "", "/issues/43?tab=needs");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await shown("The nightly backup failed");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.title).toBe("The nightly backup failed · Panoptes");
 });

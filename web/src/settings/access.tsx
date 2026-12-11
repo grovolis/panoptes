@@ -8,6 +8,7 @@ import {
 } from "preact/hooks";
 
 import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { clock, dateOf } from "../format";
 import {
   Button,
@@ -22,6 +23,7 @@ import { ConfirmBox, RowButton } from "./channels";
 import { type Connector, ConnectorRow, type Session } from "./clients";
 import { useConfirmation } from "./factor";
 import { Section, Waiting, useRead } from "./parts";
+import { ACCESS } from "./paths";
 import { Registration } from "./registration";
 
 type Scope = "read" | "logs" | "act";
@@ -299,15 +301,13 @@ function NewToken(props: {
 
 function Activity(props: { grant: Grant }) {
   const [calls, setCalls] = useState<Call[] | null>(null);
+  const path = `/api/access/${String(props.grant.id)}/activity`;
   const first = useRead(
-    () =>
-      api<{ calls: Call[] }>(
-        "GET",
-        `/api/access/${String(props.grant.id)}/activity`,
-      ),
+    () => readKept<{ calls: Call[] }>(path),
     (body) => {
       setCalls(body.calls);
     },
+    () => kept<{ calls: Call[] }>(path),
   );
 
   if (calls === null) {
@@ -743,7 +743,11 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
     else listPlace.current?.focus();
   }, [focus]);
 
-  const first = useRead(() => api<Listed>("GET", "/api/access"), setListed);
+  const first = useRead(
+    () => readKept<Listed>(ACCESS),
+    setListed,
+    () => kept<Listed>(ACCESS),
+  );
 
   function change(next: (grants: Grant[]) => Grant[]) {
     setListed((was) =>
@@ -760,7 +764,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   // least leaves the live list.
   async function reload(otherwise: (grants: Grant[]) => Grant[]) {
     try {
-      setListed(await api<Listed>("GET", "/api/access"));
+      setListed(await readKept<Listed>(ACCESS));
     } catch {
       change(otherwise);
     }
@@ -883,7 +887,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
           onRemoved={async () => {
             // Its grants ended with it, so the tokens' list is read again too.
             try {
-              setListed(await api<Listed>("GET", "/api/access"));
+              setListed(await readKept<Listed>(ACCESS));
             } catch {
               // Left as it was; the next visit reads it again.
             }
@@ -905,7 +909,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
           onRemoved={async () => {
             // Its grants ended with it, so the tokens' list is read again too.
             try {
-              setListed(await api<Listed>("GET", "/api/access"));
+              setListed(await readKept<Listed>(ACCESS));
             } catch {
               // Left as it was; the next visit reads it again.
             }

@@ -55,6 +55,7 @@ import {
   HOME_ASSISTANT_KIND,
   HomeAssistantForm,
   HomeHost,
+  SOURCES,
   type Source,
   useSourceList,
 } from "./sources";
@@ -83,6 +84,31 @@ const WATCHED = 5;
 
 function periodOf(said: string | null): Period {
   return said === "7d" || said === "30d" ? said : "24h";
+}
+
+// The page's first reads at a time and over a period, named once for the
+// page and for reading it ahead.
+function readsAt(now: number, period: Period) {
+  const from = spansOf(period, now)[0]?.start ?? now;
+  const monthFrom = spansOf("30d", now)[0]?.start ?? now;
+  const weekFrom = spansOf("7d", now)[0]?.start ?? now;
+  return {
+    dashboard: `/api/dashboard?day_start_ms=${String(midnight(now))}`,
+    reach: `/api/sources/reach?from_ms=${String(monthFrom)}`,
+    // No further back than the period shown, since a month of every issue's
+    // hours is a large answer; the panes' last 24 hours are in any of them.
+    trouble: `/api/issues/trouble?hours=${String(hoursBack(from, now, MOST_TROUBLE_HOURS))}`,
+    // An hour of lanes is enough: only what each host asks of the owner now
+    // is read from them.
+    lanes: "/api/sources/lanes?hours=1",
+    changes: `/api/changes?since_ms=${String(weekFrom)}`,
+  };
+}
+
+// What the page at this address reads first.
+export function hostsFirstReads(query: URLSearchParams): string[] {
+  const reads = readsAt(Date.now(), periodOf(query.get("period")));
+  return [SOURCES, ...Object.values(reads)];
 }
 
 function isWaiting(source: Source): boolean {
@@ -374,11 +400,11 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const hour = now - (now % H);
   const spans = useMemo(() => spansOf(period, now), [period, hour]);
   const day = useMemo(() => spansOf("24h", now), [hour]);
-  const monthFrom = spansOf("30d", now)[0]?.start ?? now;
   const weekFrom = spansOf("7d", now)[0]?.start ?? now;
+  const paths = readsAt(now, period);
 
   const dashboard = useRead<{ sources: SourceView[] }>(
-    `/api/dashboard?day_start_ms=${String(midnight(now))}`,
+    paths.dashboard,
     refresh,
   );
   const views = useMemo(
@@ -388,34 +414,18 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         : new Map(dashboard.body.sources.map((s) => [s.id, s])),
     [dashboard.body],
   );
-  const reach = useRead<ReachBody>(
-    `/api/sources/reach?from_ms=${String(monthFrom)}`,
-    refresh,
-  );
+  const reach = useRead<ReachBody>(paths.reach, refresh);
   const reachOf = useMemo(
     () => new Map((reach.body?.hosts ?? []).map((h) => [h.source_id, h])),
     [reach.body],
   );
-  // No further back than the period shown, since a month of every issue's
-  // hours is a large answer; the panes' last 24 hours are in any of them.
-  const trouble = useRead<TroubleBody>(
-    `/api/issues/trouble?hours=${String(hoursBack(spans[0]?.start ?? now, now, MOST_TROUBLE_HOURS))}`,
-    refresh,
-  );
-  // An hour of lanes is enough: only what each host asks of the owner now is
-  // read from them.
-  const lanes = useRead<{ lanes: Lane[] }>(
-    "/api/sources/lanes?hours=1",
-    refresh,
-  );
+  const trouble = useRead<TroubleBody>(paths.trouble, refresh);
+  const lanes = useRead<{ lanes: Lane[] }>(paths.lanes, refresh);
   const laneOf = useMemo(
     () => new Map((lanes.body?.lanes ?? []).map((l) => [l.source_id, l])),
     [lanes.body],
   );
-  const changes = useRead<{ changes: Change[] }>(
-    `/api/changes?since_ms=${String(weekFrom)}`,
-    refresh,
-  );
+  const changes = useRead<{ changes: Change[] }>(paths.changes, refresh);
   const volumes = useVolumes(
     (sources ?? []).filter((s) => !isWaiting(s)).map((s) => s.id),
     measure !== "volume"

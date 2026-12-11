@@ -2,10 +2,12 @@ import { useRef, useState } from "preact/hooks";
 import type { FormEvent } from "preact/compat";
 
 import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { clock } from "../format";
 import { Button, ErrorAlert, SaveBar, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
 import { Section, Waiting, useRead } from "./parts";
+import { HEARTBEAT } from "./paths";
 
 type HeartbeatBody = {
   url_set: boolean;
@@ -83,9 +85,7 @@ function Stored(props: {
       setTested(await api<TestAnswer>("POST", "/api/settings/heartbeat/test"));
       // The test is recorded as the last ping, so read it back.
       try {
-        props.onChanged(
-          await api<HeartbeatBody>("GET", "/api/settings/heartbeat"),
-        );
+        props.onChanged(await readKept<HeartbeatBody>(HEARTBEAT));
       } catch {
         // The answer above stands, but the last ping shown is out of date.
         setError("The last ping could not be read again.");
@@ -228,8 +228,9 @@ export function HeartbeatPage() {
   const [body, setBody] = useState<HeartbeatBody | null>(null);
   const [replacing, setReplacing] = useState(false);
   const first = useRead(
-    () => api<HeartbeatBody>("GET", "/api/settings/heartbeat"),
+    () => readKept<HeartbeatBody>(HEARTBEAT),
     setBody,
+    () => kept<HeartbeatBody>(HEARTBEAT),
   );
 
   function changed(next: HeartbeatBody | null) {

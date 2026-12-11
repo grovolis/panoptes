@@ -2,12 +2,14 @@ import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
+import { kept, readKept } from "../kept";
 import { create, get, passkeysWork } from "../auth/webauthn";
 import { clock } from "../format";
 import { Button, ErrorAlert, TextField, useAction } from "../ui";
 import { ConfirmBox, RowButton, SecretField, take } from "./channels";
 import { CODE_LABEL, FactorField, takeFactor } from "./factor";
 import { Section, Waiting, useRead } from "./parts";
+import { PASSKEYS } from "./paths";
 
 // The hub's own sentence for a hostname that cannot hold passkeys. The list
 // does not carry it, so it is kept here word for word.
@@ -395,8 +397,9 @@ export function PasskeysPanel(props: { proxy: boolean }) {
   }, [removals]);
 
   const first = useRead(
-    () => api<Listed>("GET", "/api/account/passkeys"),
+    () => readKept<Listed>(PASSKEYS),
     setListed,
+    () => kept<Listed>(PASSKEYS),
   );
 
   function change(next: (passkeys: Passkey[]) => Passkey[]) {

@@ -19,7 +19,9 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { readAhead } from "../kept";
 import { KEYS } from "./keys";
+import { readIssuesAhead } from "./page";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -1485,7 +1487,7 @@ test("issues about one topic say so over the list, with the way back to every op
   const fetched = open("/issues?topic=Failed%20jobs&tab=ongoing");
   await listed("Failed jobs");
   expect(problemReads(fetched)[0]).toMatchObject({ topic: "Failed jobs" });
-  const line = screen.getByText(/^Showing issues/);
+  const line = screen.getByText(/^Showing issues/).closest("p") as HTMLElement;
   expect(line).toHaveTextContent(
     "Showing issues about “Failed jobs”. Show every open issue",
   );
@@ -1531,7 +1533,7 @@ test("the issues of one window of maintenance say which, and those of a host or 
     severity: "alert",
   });
   await waitFor(() => {
-    expect(screen.getByText(/^Showing issues/)).toHaveTextContent(
+    expect(screen.getByText(/^Showing issues/).closest("p")).toHaveTextContent(
       "Showing issues on nas on db on nas with alert severity after the Docker upgrade on web-1. Show every open issue",
     );
   });
@@ -1696,6 +1698,57 @@ test("an old address that opened a row opens its issue's pane, and one that open
   expect(window.location.pathname).toBe("/issues/1");
 });
 
+test("a group's row draws its pane at once, and starts the group, its lead and its conversation together", async () => {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const fetched = open("/issues?tab=ongoing&q=jobs", {
+    "GET /api/issues/3/group": { ...jobsGroup(), after },
+    "GET /api/issues/3": detail(JOBS),
+    "GET /api/topics/conversation": {
+      body: {
+        thread: null,
+        earlier: [],
+        limits: { questions: 12, question_chars: 2000, calls_per_hour: 30 },
+      },
+    },
+  });
+  await listed("Failed jobs");
+  const before = fetched.calls.length;
+  fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
+  // Named and stated from its row while the group is read.
+  const heading = await screen.findByRole("heading", {
+    level: 2,
+    name: "Failed jobs",
+  });
+  const aside = heading.closest("aside") as HTMLElement;
+  expect(aside.querySelector(".state")).not.toBeNull();
+  expect(aside.querySelectorAll(".iss-wait").length).toBeGreaterThan(0);
+  expect(document.title).toBe("Failed jobs · Panoptes");
+  const began = () =>
+    fetched.calls
+      .slice(before)
+      .filter((c) => c.method === "GET")
+      .map((c) => c.path.split("?")[0] ?? c.path)
+      .filter((path) => path !== "/api/issues/problems");
+  // The lead and the conversation did not wait for the group.
+  await waitFor(() => {
+    expect(began()).toEqual(
+      expect.arrayContaining([
+        "/api/issues/3/group",
+        "/api/issues/3",
+        "/api/topics/conversation",
+      ]),
+    );
+  });
+  land();
+  await within(aside).findByRole("region", { name: "In this group" });
+  expect(aside.querySelectorAll(".iss-wait")).toHaveLength(0);
+  // Each was read once.
+  expect(began()).toEqual(Array.from(new Set(began())));
+});
+
 test("a row of several opens its group's pane beside the list, whose issues each open in place, and Close goes back to the group and then to the list", async () => {
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
@@ -1736,8 +1789,11 @@ test("a row of several opens its group's pane beside the list, whose issues each
   // The list is not read again for the pane, and marks the row it is of.
   expect(problemReads(fetched)).toHaveLength(reads);
   expect(rowOf("Failed jobs")).toHaveClass("sel");
-  // How much of the group is done, and each of its issues by its pattern.
-  expect(aside).toHaveTextContent("1 of 4 resolved");
+  // How much of the group is done, and each of its issues by its pattern,
+  // once the group is read: the row's head is drawn before.
+  await waitFor(() => {
+    expect(aside).toHaveTextContent("1 of 4 resolved");
+  });
   const members = await within(aside).findByRole("region", {
     name: "In this group",
   });
@@ -2052,4 +2108,172 @@ test("on a phone a row opens the pane over the list, and the list is there again
   fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
   await listed("Failed jobs");
   expect(problemReads(fetched)).toHaveLength(reads);
+});
+
+test("a list read ahead is drawn at once when the page opens", async () => {
+  readAhead(true);
+  stubApi(
+    signedInRoutes({
+      "GET /api/issues/problems": problemsOf(),
+      "GET /api/issues": issuesOf(),
+      "GET /api/issues/trouble": { body: { issues: [] } },
+    }),
+  );
+  await readIssuesAhead(new URLSearchParams());
+  // The page's own reads never answer, so the rows it draws were read ahead.
+  open("/issues", {
+    "GET /api/issues/problems": { hang: true },
+    "GET /api/issues": { hang: true },
+    "GET /api/issues/trouble": { hang: true },
+    "GET /api/stories": { hang: true },
+  });
+  expect(await listed()).toBeInTheDocument();
+});
+
+// A window that matches only the queries given, as the stylesheet's widths
+// would have it.
+function windowMatching(...queries: string[]) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: queries.includes(asked),
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+}
+
+test("with room the search and every filter sit in one line, and no Filters button", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
+});
+
+test("where one line has no room the filters fold into one button that opens the same choices", async () => {
+  windowMatching("(max-width: 1111px)");
+  const fetched = open("/issues?tab=ongoing&severity=digest");
+  await listed("Failed jobs");
+  expect(
+    screen.getByRole("searchbox", { name: "Search issues" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
+  const button = screen.getByRole("button", { name: "Filters, 1 set" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  const panel = screen.getByRole("group", { name: "Filters" });
+  expect(button).toHaveAttribute("aria-controls", panel.id);
+  expect(within(panel).getByRole("combobox", { name: "Severity" })).toHaveValue(
+    "digest",
+  );
+  expect(
+    within(panel)
+      .getAllByRole("combobox")
+      .map((select) => select.getAttribute("aria-label")),
+  ).toEqual(["Host", "Type", "Severity", "Sort by"]);
+  fireEvent.change(within(panel).getByRole("combobox", { name: "Host" }), {
+    target: { value: "1" },
+  });
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({ source_id: "1" });
+  });
+  expect(
+    await screen.findByRole("button", { name: "Filters, 2 set" }),
+  ).toBeInTheDocument();
+});
+
+test("Escape closes the filters and gives the focus back to their button, and goes no further", async () => {
+  windowMatching("(max-width: 1111px)", "(max-width: 1611px)");
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  const button = screen.getByRole("button", { name: "Filters" });
+  fireEvent.click(button);
+  const host = screen.getByRole("combobox", { name: "Host" });
+  host.focus();
+  key("Escape", {}, host);
+  expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  // The pane is still open.
+  expect(
+    screen.getByRole("heading", {
+      level: 2,
+      name: "Upstream timeouts to the billing API",
+    }),
+  ).toBeInTheDocument();
+});
+
+test("a press outside the filters closes them", async () => {
+  windowMatching("(max-width: 1111px)");
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByRole("group", { name: "Filters" })).toBeInTheDocument();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+});
+
+test("beside a pane the filters fold where the narrowed list has no room for them, and stay out with the list alone", async () => {
+  windowMatching("(max-width: 1611px)");
+  open("/issues?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  fireEvent.click(await listed("Upstream timeouts to the billing API"));
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+  await waitFor(() => {
+    expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+  });
+});
+
+test("laid over the list, the pane leaves the filters as the list alone has them", async () => {
+  windowMatching("(max-width: 1611px)", "(max-width: 1180px)");
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+});
+
+test("a row's name and where it is are cut to one line, the whole of each in its title", async () => {
+  open("/issues?tab=ongoing");
+  const link = await listed("Upstream timeouts to the billing API");
+  expect(link).toHaveClass("iss-t", "iss-cut");
+  expect(link).toHaveAttribute("title", "Upstream timeouts to the billing API");
+  const where = link.nextElementSibling as HTMLElement;
+  expect(where).toHaveClass("iss-w", "iss-cut");
+  expect(where.getAttribute("title")).toBe(where.textContent);
+  expect(link.closest("td")).toHaveClass("iss-name");
+});
+
+test("the line under the tabs is cut to one line, the whole of it in its title", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const note = document.querySelector(".iss-bar > p") as HTMLElement;
+  expect(note).toHaveClass("iss-cut");
+  expect(note.getAttribute("title")).toBe(note.textContent);
+});
+
+test("what the list is narrowed to is one line, cut before the way back to every issue", async () => {
+  open("/issues?tab=ongoing&severity=digest");
+  await listed("Failed jobs");
+  const narrowed = document.querySelector(".iss-narrow") as HTMLElement;
+  const words = narrowed.querySelector(".iss-cut") as HTMLElement;
+  expect(words.textContent).toBe("Showing issues with digest severity.");
+  expect(words).toHaveAttribute(
+    "title",
+    "Showing issues with digest severity.",
+  );
+  expect(
+    within(narrowed).getByRole("link", { name: "Show every open issue" }),
+  ).toBeInTheDocument();
 });

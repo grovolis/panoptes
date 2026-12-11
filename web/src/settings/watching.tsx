@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { kept, readKept } from "../kept";
 import { Link } from "../router";
 import {
   ErrorAlert,
@@ -22,6 +23,7 @@ import {
   textHintOf,
 } from "./labels";
 import { Section, Waiting, useRead } from "./parts";
+import { PIPELINE } from "./paths";
 
 // A switch has no bounds, so the form, which shows what has bounds or a length, leaves it out.
 export type Pipeline = {
@@ -69,11 +71,12 @@ export function Watching() {
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
   const first = useRead(
-    () => api<Pipeline>("GET", "/api/settings/pipeline"),
+    () => readKept<Pipeline>(PIPELINE),
     (loaded) => {
       setPipeline(loaded);
       setForm(asText(loaded.values, shownNames(loaded)));
     },
+    () => kept<Pipeline>(PIPELINE),
   );
 
   if (pipeline === null) {

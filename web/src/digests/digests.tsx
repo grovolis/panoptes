@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { dateOf } from "../format";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, State, useTitle } from "../ui";
@@ -29,9 +30,15 @@ export function Delivered(props: { delivered: string }) {
   return <State kind={kind}>{word}</State>;
 }
 
+// The first page of digests, which a page opened again draws at once.
+export const DIGESTS = "/api/digests";
+
 function useDigests() {
-  const [digests, setDigests] = useState<DigestRow[] | null>(null);
-  const [more, setMore] = useState(false);
+  const [had] = useState(() => kept<{ digests: DigestRow[] }>(DIGESTS));
+  const [digests, setDigests] = useState<DigestRow[] | null>(
+    had?.digests ?? null,
+  );
+  const [more, setMore] = useState((had?.digests.length ?? 0) >= PAGE);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const live = useRef(true);
@@ -40,10 +47,12 @@ function useDigests() {
     const query = before === null ? "" : `?before_id=${String(before)}`;
     setBusy(true);
     try {
-      const found = await api<{ digests: DigestRow[] }>(
-        "GET",
-        `/api/digests${query}`,
-      );
+      const path = `${DIGESTS}${query}`;
+      // Only the first page is kept: a later one is read on the owner's ask.
+      const found =
+        before === null
+          ? await readKept<{ digests: DigestRow[] }>(path)
+          : await api<{ digests: DigestRow[] }>("GET", path);
       if (!live.current) return;
       setDigests((had) => [
         ...(before === null ? [] : (had ?? [])),

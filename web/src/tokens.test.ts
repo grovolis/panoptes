@@ -786,3 +786,79 @@ describe("the open list", () => {
     }
   });
 });
+
+// The stylesheet without each block that opens with the given prelude.
+function withoutBlocks(text: string, prelude: string): string {
+  let out = text;
+  for (let at = out.indexOf(prelude); at !== -1; at = out.indexOf(prelude)) {
+    let depth = 0;
+    let end = out.indexOf("{", at);
+    do {
+      if (out[end] === "{") depth += 1;
+      if (out[end] === "}") depth -= 1;
+      end += 1;
+    } while (depth > 0 && end < out.length);
+    out = out.slice(0, at) + out.slice(end);
+  }
+  return out;
+}
+
+describe("nothing moves down as a pane opens beside a list", () => {
+  test("the pane has its width from the first frame: no width is animated, and any motion of the pane waits on the owner's leave", () => {
+    for (const rule of rules(css)) {
+      expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+        /transition(-property)?\s*:[^;]*\b(width|all|grid-template-columns)\b/,
+      );
+    }
+    for (const frames of css.matchAll(
+      /@keyframes[^{]+\{((?:[^{}]*\{[^}]*\})*)/g,
+    )) {
+      expect(frames[1]).not.toMatch(/\bwidth\s*:/);
+    }
+    // The pane moves only where the system has not asked for less motion.
+    const still = withoutBlocks(
+      css,
+      "@media (prefers-reduced-motion: no-preference)",
+    );
+    for (const rule of rules(still)) {
+      if (!rule.selectors.some((s) => /\.pane(?![\w-])/.test(subject(s)))) {
+        continue;
+      }
+      expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+        /\b(animation|transition)\s*:/,
+      );
+    }
+  });
+
+  test("the Issues list keeps one line for its search and filters and cuts what does not fit", () => {
+    const tools = rulesFor(/^\.iss-tools$/)[0]?.body ?? "";
+    expect(tools).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(rulesFor(/^\.iss-cut$/)[0]?.body).toMatch(
+      /overflow: hidden;[\s\S]*text-overflow: ellipsis;[\s\S]*white-space: nowrap;/,
+    );
+    expect(rulesFor(/^\.issues td\.iss-name$/)[0]?.body).toMatch(
+      /max-width: 0;/,
+    );
+    // The folded filters open over the rows, never in their way.
+    expect(rulesFor(/^\.iss-fold-panel$/)[0]?.body).toMatch(
+      /position: absolute;/,
+    );
+  });
+
+  test("the Hosts matrix keeps each row to one line, and what stands over it takes the width it has beside a pane", () => {
+    expect(rulesFor(/^\.hs-matrix \.hs-cut$/)[0]?.body).toMatch(
+      /white-space: nowrap;/,
+    );
+    // No rule lets a state in the matrix take a second line.
+    for (const rule of rulesFor(/^\.hs-matrix .*\.state$/)) {
+      expect(rule.body).not.toMatch(/white-space:\s*normal/);
+    }
+    const plain = css.replace(/\s+/g, " ");
+    expect(plain).toMatch(
+      /@media \(min-width: 1181px\) \{ \.hs-head > div:first-child \{ flex: 0 1 calc\(100vw - 792px - 262px - 24px\);/,
+    );
+    expect(plain).toMatch(
+      /\.hs > \.list > :is\(\.hs-watch, \.hs-bar, \.hs-key\) \{ max-width: calc\(100vw - 792px\); \}/,
+    );
+  });
+});

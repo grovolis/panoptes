@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
+import { rowAhead } from "../ahead";
 import { Strip } from "../charts";
 import { count } from "../format";
 import { State } from "../ui";
@@ -197,9 +198,14 @@ export function ProblemTable(props: {
       const why = storyWhy(row.story, now);
       body.push(
         <tr key={`story-${String(row.id)}`} class="iss-story">
-          <td colSpan={span}>
-            <b>Began together.</b> {row.story?.title ?? row.title}.
-            {why !== "" && <span class="iss-w"> {why}</span>}
+          <td colSpan={span} class="iss-name">
+            <div
+              class="iss-cut"
+              title={`Began together. ${row.story?.title ?? row.title}.${why === "" ? "" : ` ${why}`}`}
+            >
+              <b>Began together.</b> {row.story?.title ?? row.title}.
+              {why !== "" && <span class="iss-w"> {why}</span>}
+            </div>
           </td>
         </tr>,
       );
@@ -208,6 +214,12 @@ export function ProblemTable(props: {
     const { problem } = row;
     const { lead } = problem;
     const name = issueName(lead);
+    const where =
+      placeOf(lead) +
+      (problem.members > 1 ? `, ${count(problem.members)} patterns` : "") +
+      ((problem.resolved ?? 0) > 0
+        ? `, ${count(problem.resolved ?? 0)} resolved`
+        : "");
     const on = props.chosen !== null && problem.ids.includes(props.chosen);
     const [kind, word] = stateOf(lead);
     const day = dayOf(problem);
@@ -227,6 +239,7 @@ export function ProblemTable(props: {
       <tr
         key={lead.id}
         class={classes.filter(Boolean).join(" ")}
+        {...rowAhead(props.hrefOf(lead.id))}
         onClick={(event) => {
           // The row opens wherever it is pressed, but for its own controls.
           if (
@@ -248,21 +261,19 @@ export function ProblemTable(props: {
             }}
           />
         </td>
-        <td>
+        <td class="iss-name">
           <IssueLink
-            class="iss-t"
+            class="iss-t iss-cut"
             id={lead.id}
             href={props.hrefOf(lead.id)}
             current={on}
             row
+            title={name}
           >
             {name}
           </IssueLink>
-          <span class="iss-w">
-            {placeOf(lead)}
-            {problem.members > 1 && `, ${count(problem.members)} patterns`}
-            {(problem.resolved ?? 0) > 0 &&
-              `, ${count(problem.resolved ?? 0)} resolved`}
+          <span class="iss-w iss-cut" title={where}>
+            {where}
           </span>
           {phone && MIXED.has(tab) && <span class="iss-st">{state}</span>}
         </td>

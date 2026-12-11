@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import {
   fill,
   press,
@@ -910,5 +911,21 @@ test("a page that cannot load says why", async () => {
   render(<App />);
   expect(
     await screen.findByText("The hub could not read its settings."),
+  ).toBeInTheDocument();
+});
+
+test("draws the channels this session last read while it reads again", async () => {
+  keep("/api/settings/notifications", body());
+  keep("/api/settings/notifications/deliveries", { deliveries: [] });
+  stubApi(
+    signedInRoutes({
+      "GET /api/settings/notifications": { hang: true },
+      "GET /api/settings/notifications/deliveries": { hang: true },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/notifications");
+  render(<App />);
+  expect(
+    await screen.findByRole("list", { name: "Channels" }),
   ).toBeInTheDocument();
 });

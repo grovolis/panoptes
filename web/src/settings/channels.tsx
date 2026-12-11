@@ -8,6 +8,7 @@ import {
 } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { kept, readKept } from "../kept";
 import {
   Button,
   ErrorAlert,
@@ -160,10 +161,14 @@ function anyAssigned(a: Assignment): boolean {
 }
 
 export function useChannels() {
-  const [channels, setChannels] = useState<Channel[]>([]);
-  const [settings, setSettings] = useState<NotificationSettings | null>(null);
-  const [dryRun, setDryRun] = useState(false);
-  const [loading, setLoading] = useState(true);
+  // What this session last read, drawn while the page reads again.
+  const [had] = useState(() => kept<NotificationsBody>(SETTINGS));
+  const [channels, setChannels] = useState<Channel[]>(had?.channels ?? []);
+  const [settings, setSettings] = useState<NotificationSettings | null>(
+    had?.settings ?? null,
+  );
+  const [dryRun, setDryRun] = useState(had?.dry_run ?? false);
+  const [loading, setLoading] = useState(had === undefined);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
 
@@ -175,7 +180,7 @@ export function useChannels() {
 
   async function reload(): Promise<void> {
     try {
-      const found = await api<NotificationsBody>("GET", SETTINGS);
+      const found = await readKept<NotificationsBody>(SETTINGS);
       if (!live.current) return;
       show(found);
       setError(null);
@@ -217,7 +222,7 @@ export function useChannels() {
     // A restored channel is turned on by the hub as its address arrives, so the list is read
     // again rather than patched here.
     try {
-      const found = await api<NotificationsBody>("GET", SETTINGS);
+      const found = await readKept<NotificationsBody>(SETTINGS);
       if (live.current) setChannels(found.channels);
     } catch {
       setChannels((list) =>

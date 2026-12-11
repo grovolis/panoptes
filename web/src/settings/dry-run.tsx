@@ -1,28 +1,33 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { ErrorAlert, useAction } from "../ui";
 import { Section, Waiting, useRead } from "./parts";
+import { MODEL, SPEND } from "./paths";
 
 type Answer = { dry_run: boolean };
 
 export function DryRun() {
   const [on, setOn] = useState<boolean | null>(null);
-  const [status, setStatus] = useState<ModelStatus | null>(null);
+  const [status, setStatus] = useState<ModelStatus | null>(
+    () => kept<{ model: ModelStatus }>(SPEND)?.model ?? null,
+  );
   const [saved, setSaved] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const first = useRead(
-    () => api<Answer>("GET", "/api/settings/model"),
+    () => readKept<Answer>(MODEL),
     (body) => {
       setOn(body.dry_run);
     },
+    () => kept<Answer>(MODEL),
   );
 
   useEffect(() => {
     // Only for the hub's sentence when there is nothing to dry run with, so
     // a failure here leaves the page as it is.
-    api<{ model: ModelStatus }>("GET", "/api/settings/spend").then(
+    readKept<{ model: ModelStatus }>(SPEND).then(
       (body) => {
         setStatus(body.model);
       },

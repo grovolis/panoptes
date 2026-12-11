@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
-import { keep, kept, keptMark } from "../kept";
+import { keep, kept, keptMark, readAheadAs } from "../kept";
 import { useBeside } from "../beside";
 import { useMaintenance } from "../maintenance";
 import { useMedia } from "../media";
@@ -28,6 +28,7 @@ import {
 } from "./address";
 import type { Group } from "./group";
 import { openOf } from "./group";
+import { FilterFold } from "./filter-fold";
 import { GroupPane } from "./group-pane";
 import type { IssueDetail, IssueRow } from "./issue";
 import { OpenIssue } from "./issue-link";
@@ -65,6 +66,13 @@ import { issueName, tabOf } from "./words";
 
 // Under this width the frame has no sidebar and the pane covers the screen.
 const PHONE = "(max-width: 820px)";
+// Under this width the stylesheet lays the pane over the list.
+const OVER = "(max-width: 1180px)";
+// Under these widths the search and every filter do not fit on one line in
+// the list alone, and in the list narrowed for a pane beside it: the frame's
+// sidebar, the list's padding and, beside, the pane take the rest.
+const CRAMPED = "(max-width: 1111px)";
+const CRAMPED_BESIDE = "(max-width: 1611px)";
 const TYPING_MS = 300;
 
 const TAB_NAMES: Record<TabName, string> = {
@@ -344,6 +352,73 @@ function current(): Filters {
   return filtersOf(new URLSearchParams(window.location.search));
 }
 
+// The rows of the list at `asked`, read as the page reads them, or the last
+// page when `asked` is past it. `paneTab` is the tab of the issue in the
+// pane, for an address that names an issue and no tab.
+async function readList(
+  asked: Filters,
+  had: Data | null,
+  paneTab: (signal: AbortSignal) => Promise<TabName | null>,
+  signal: AbortSignal,
+): Promise<Data | { last: number }> {
+  const askedKey = readKey(asked);
+  const totalsRead = readTotals(asked, signal).catch(() => ({
+    totals: null,
+    now: null,
+  }));
+  // A tab the address names, else the one shown, else the page's choice:
+  // the pane's issue's own, or the first that holds anything.
+  let tab = asked.tab ?? (had?.key === askedKey ? had.body.tab : null);
+  let free = false;
+  if (tab === null) {
+    const ofPane = await paneTab(signal);
+    tab = ofPane ?? "needs";
+    free = ofPane === null;
+  }
+  let body = await readProblems(asked, tab, signal);
+  if (free && body.tabs[tab] === 0) {
+    const first = TABS.find((name) => body.tabs[name] > 0);
+    if (first !== undefined) body = await readProblems(asked, first, signal);
+  }
+  if (body.problems.length === 0 && body.total > 0 && body.offset > 0) {
+    // A page past the last steps back to the last.
+    return { last: Math.ceil(body.total / PAGE) };
+  }
+  const needs = body.tab === "needs";
+  const [totals, stories, needsFrom] = await Promise.all([
+    totalsRead,
+    needs ? readStories(signal) : Promise.resolve([]),
+    needs ? readNeedsFrom(signal) : Promise.resolve(null),
+  ]);
+  const now = body.now_ms;
+  return {
+    key: askedKey,
+    body,
+    totals: totals.totals,
+    stories,
+    needsFrom,
+    now,
+    offset: now - Date.now(),
+  };
+}
+
+// Reads the list at this address ahead, kept as the page keeps what it
+// read, so that the page opened next draws its rows at once.
+export function readIssuesAhead(query: URLSearchParams): Promise<void> {
+  const asked = filtersOf(query);
+  return readAheadAs(keptKey(readKey(asked)), async (signal) => {
+    const found = await readList(
+      asked,
+      null,
+      () => Promise.resolve(null),
+      signal,
+    );
+    // A page past the last is the page's own to step back from.
+    if ("last" in found) throw new Error("Past the last page.");
+    return found;
+  });
+}
+
 // Every problem, one row each, by what there is to do about it, with the
 // chosen issue's pane beside the list. `id` is the issue at `/issues/:id`.
 export function IssuesPage(props: {
@@ -354,11 +429,16 @@ export function IssuesPage(props: {
 }) {
   // The tab is named for the issue in the pane, once it is read.
   const [paneName, setPaneName] = useState<string | null>(null);
-  useTitle(props.id === undefined ? "Issues" : (paneName ?? "Issues"));
   const query = useQuery();
   const filters = filtersOf(query);
   const key = readKey(filters);
   const phone = useMedia(PHONE);
+  const over = useMedia(OVER);
+  const cramped = useMedia(CRAMPED);
+  const crampedBeside = useMedia(CRAMPED_BESIDE);
+  // Folded from the first frame of a pane, so that the line under the
+  // heading never takes a second one as the list narrows.
+  const folded = props.id !== undefined && !over ? crampedBeside : cramped;
   // On a phone the pane is all there is, and the list waits behind it unread.
   const covered = phone && props.id !== undefined;
   const [sourcesRead, setSourcesRead] = useState(0);
@@ -520,47 +600,12 @@ export function IssuesPage(props: {
     signal: AbortSignal,
     had: Data | null,
   ): Promise<Data | null> {
-    const asked = current();
-    const askedKey = readKey(asked);
-    const totalsRead = readTotals(asked, signal).catch(() => ({
-      totals: null,
-      now: null,
-    }));
-    // A tab the address names, else the one shown, else the page's choice:
-    // the pane's issue's own, or the first that holds anything.
-    let tab = asked.tab ?? (had?.key === askedKey ? had.body.tab : null);
-    let free = false;
-    if (tab === null) {
-      const ofPane = await tabOfPane(signal);
-      tab = ofPane ?? "needs";
-      free = ofPane === null;
-    }
-    let body = await readProblems(asked, tab, signal);
-    if (free && body.tabs[tab] === 0) {
-      const first = TABS.find((name) => body.tabs[name] > 0);
-      if (first !== undefined) body = await readProblems(asked, first, signal);
-    }
-    if (body.problems.length === 0 && body.total > 0 && body.offset > 0) {
-      // A page past the last steps back to the last.
-      choose({ page: Math.ceil(body.total / PAGE) });
+    const found = await readList(current(), had, tabOfPane, signal);
+    if ("last" in found) {
+      choose({ page: found.last });
       return null;
     }
-    const needs = body.tab === "needs";
-    const [totals, stories, needsFrom] = await Promise.all([
-      totalsRead,
-      needs ? readStories(signal) : Promise.resolve([]),
-      needs ? readNeedsFrom(signal) : Promise.resolve(null),
-    ]);
-    const now = body.now_ms;
-    return {
-      key: askedKey,
-      body,
-      totals: totals.totals,
-      stories,
-      needsFrom,
-      now,
-      offset: now - Date.now(),
-    };
+    return found;
   }
 
   // The first read shows that it is reading; one for another address keeps
@@ -1117,6 +1162,26 @@ export function IssuesPage(props: {
     id === undefined
       ? undefined
       : problems.find((p) => p.ids.includes(Number(id)));
+  // The row the pane was opened by, from the table or one of its stories, so
+  // that the pane draws its head before its issue is read.
+  const paneSeed =
+    id === undefined
+      ? null
+      : (problems.find((p) => p.lead.id === Number(id))?.lead ??
+        (data?.stories ?? [])
+          .flatMap((one) => one.members)
+          .find((member) => member.issue?.id === Number(id))?.issue ??
+        null);
+  // Named by the row it was opened by until its own read names it.
+  const seedName =
+    paneSeed === null
+      ? null
+      : asGroup
+        ? (paneSeed.topic ?? issueName(paneSeed))
+        : issueName(paneSeed);
+  useTitle(
+    props.id === undefined ? "Issues" : (paneName ?? seedName ?? "Issues"),
+  );
   // The row of the pane's issue, and once it closes the row it was of.
   const shownRow = useRef<number | null>(null);
   if (id !== undefined) shownRow.current = paneProblem?.lead.id ?? Number(id);
@@ -1192,6 +1257,87 @@ export function IssuesPage(props: {
       </Ask>
     );
 
+  // What the list is narrowed to, in one sentence.
+  const narrowWords = [
+    "Showing issues",
+    filters.source !== "" &&
+      ` on ${sources?.find((s) => String(s.id) === filters.source)?.name ?? "one host"}`,
+    filters.stream !== "" &&
+      ` on ${(() => {
+        for (const source of sources ?? []) {
+          const found = source.streams.find(
+            (stream) => String(stream.id) === filters.stream,
+          );
+          if (found !== undefined) {
+            return `${found.name} on ${source.name}`;
+          }
+        }
+        return "one service";
+      })()}`,
+    filters.severity !== "" &&
+      ` with ${(SEVERITY_NAMES.find(([value]) => value === filters.severity)?.[1] ?? filters.severity).toLowerCase()} severity`,
+    filters.topic !== "" && ` about “${filters.topic}”`,
+    filters.maintenance !== "" &&
+      ` ${(() => {
+        const found = windows.find((w) => String(w.id) === filters.maintenance);
+        return found === undefined
+          ? "after one window of maintenance"
+          : `after ${found.words}`;
+      })()}`,
+    ".",
+  ]
+    .filter((part) => typeof part === "string")
+    .join("");
+
+  // The filters, in the line or folded into one button, which counts those
+  // that narrow the list.
+  const filtersSet = [filters.source, filters.type, filters.severity].filter(
+    (value) => value !== "",
+  ).length;
+  const choices = (
+    <>
+      <Choice
+        label="Host"
+        value={filters.source}
+        options={[
+          ["", "Host: all"],
+          ...(sources ?? []).map((source): [string, string] => [
+            String(source.id),
+            source.name,
+          ]),
+        ]}
+        onChange={(source) => {
+          choose({ source, stream: "" });
+        }}
+      />
+      <Choice
+        label="Type"
+        value={filters.type}
+        options={[["", "Type: all"], ...types]}
+        onChange={(type) => {
+          choose({ type });
+        }}
+      />
+      <Choice
+        label="Severity"
+        value={filters.severity}
+        options={[["", "Severity: all"], ...SEVERITY_NAMES]}
+        onChange={(severity) => {
+          choose({ severity });
+        }}
+      />
+      <Choice
+        label="Sort by"
+        value={filters.sort.key}
+        options={SORTS}
+        onChange={(chosen) => {
+          const sortKey = chosen as SortKey;
+          choose({ sort: { key: sortKey, dir: firstDir(sortKey) } });
+        }}
+      />
+    </>
+  );
+
   const list = (
     <div class="list">
       <p class="sr" aria-live="polite">
@@ -1207,45 +1353,11 @@ export function IssuesPage(props: {
               choose({ q });
             }}
           />
-          <Choice
-            label="Host"
-            value={filters.source}
-            options={[
-              ["", "Host: all"],
-              ...(sources ?? []).map((source): [string, string] => [
-                String(source.id),
-                source.name,
-              ]),
-            ]}
-            onChange={(source) => {
-              choose({ source, stream: "" });
-            }}
-          />
-          <Choice
-            label="Type"
-            value={filters.type}
-            options={[["", "Type: all"], ...types]}
-            onChange={(type) => {
-              choose({ type });
-            }}
-          />
-          <Choice
-            label="Severity"
-            value={filters.severity}
-            options={[["", "Severity: all"], ...SEVERITY_NAMES]}
-            onChange={(severity) => {
-              choose({ severity });
-            }}
-          />
-          <Choice
-            label="Sort by"
-            value={filters.sort.key}
-            options={SORTS}
-            onChange={(chosen) => {
-              const sortKey = chosen as SortKey;
-              choose({ sort: { key: sortKey, dir: firstDir(sortKey) } });
-            }}
-          />
+          {folded ? (
+            <FilterFold set={filtersSet}>{choices}</FilterFold>
+          ) : (
+            choices
+          )}
         </div>
       </header>
       {offer !== null && id === undefined && offerAsk(offer)}
@@ -1328,7 +1440,9 @@ export function IssuesPage(props: {
         </div>
       ) : (
         <div class="iss-bar">
-          <p class="iss-w">{tabNote(tab, totals)}</p>
+          <p class="iss-w iss-cut" title={tabNote(tab, totals)}>
+            {tabNote(tab, totals)}
+          </p>
           <span class="iss-grow" />
           {tab === "quiet" && total > 0 && (
             <Act
@@ -1357,34 +1471,9 @@ export function IssuesPage(props: {
       {question}
       {narrowed(filters) && (
         <p class="iss-narrow">
-          Showing issues
-          {filters.source !== "" &&
-            ` on ${sources?.find((s) => String(s.id) === filters.source)?.name ?? "one host"}`}
-          {filters.stream !== "" &&
-            ` on ${(() => {
-              for (const source of sources ?? []) {
-                const found = source.streams.find(
-                  (stream) => String(stream.id) === filters.stream,
-                );
-                if (found !== undefined) {
-                  return `${found.name} on ${source.name}`;
-                }
-              }
-              return "one service";
-            })()}`}
-          {filters.severity !== "" &&
-            ` with ${(SEVERITY_NAMES.find(([value]) => value === filters.severity)?.[1] ?? filters.severity).toLowerCase()} severity`}
-          {filters.topic !== "" && ` about “${filters.topic}”`}
-          {filters.maintenance !== "" &&
-            ` ${(() => {
-              const found = windows.find(
-                (w) => String(w.id) === filters.maintenance,
-              );
-              return found === undefined
-                ? "after one window of maintenance"
-                : `after ${found.words}`;
-            })()}`}
-          {". "}
+          <span class="iss-cut" title={narrowWords}>
+            {narrowWords}
+          </span>{" "}
           <Link href={everything}>Show every open issue</Link>
         </p>
       )}
@@ -1553,6 +1642,7 @@ export function IssuesPage(props: {
         {id !== undefined && asGroup && (
           <GroupPane
             id={id}
+            seed={paneSeed}
             now={now}
             keys={keys}
             busy={busy}
@@ -1581,6 +1671,7 @@ export function IssuesPage(props: {
         {id !== undefined && !asGroup && (
           <IssuePane
             id={id}
+            seed={paneSeed}
             now={now}
             keys={keys}
             busy={busy}

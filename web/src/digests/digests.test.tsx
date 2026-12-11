@@ -9,6 +9,7 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { dateOf } from "../format";
+import { keep } from "../kept";
 import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 const DAY = 86_400_000;
@@ -184,4 +185,11 @@ test("a list the hub refuses says so and can be read again", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("table")).toBeInTheDocument();
+});
+
+test("draws the digests this session last read while it reads again", async () => {
+  keep("/api/digests", { digests: [digest(3)] });
+  open({ "GET /api/digests": { hang: true } });
+  const table = await screen.findByRole("table");
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
 });

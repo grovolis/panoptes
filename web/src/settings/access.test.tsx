@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import css from "../style.css?raw";
 import {
   authState,
@@ -868,4 +869,11 @@ test("registered clients are listed with the name they chose as text, and remove
   await vi.waitFor(() => {
     expect(empty).toHaveFocus();
   });
+});
+
+test("draws the tokens this session last read while it reads again", async () => {
+  keep("/api/access", listed([grant()]).body);
+  await openPage({ "GET /api/access": { hang: true } });
+  const panel = screen.getByRole("region", { name: "Tokens" });
+  expect(within(panel).queryByText("Reading your tokens.")).toBeNull();
 });
