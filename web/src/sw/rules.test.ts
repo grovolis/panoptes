@@ -3,8 +3,12 @@ import { expect, test } from "vitest";
 import { handling, safePath, shown } from "./rules";
 
 const ORIGIN = "https://hub.example.test";
+// The build's list: the entry and each page's chunk, by the names a browser
+// asks for, never the compressed copies the hub picks between.
 const FILES = new Set([
   "/assets/main-abc.js",
+  "/assets/ui-def.js",
+  "/assets/page-ghi.js",
   "/fonts/red-hat-text-latin.woff2",
 ]);
 
@@ -27,6 +31,13 @@ test("keeps the app's own files and nothing the hub answers", () => {
   expect(
     how("/assets/main-abc.js", "GET", false, "https://other.example.test"),
   ).toBeNull();
+});
+
+test("keeps each page's chunk, and no compressed copy of one", () => {
+  expect(how("/assets/ui-def.js")).toBe("file");
+  expect(how("/assets/page-ghi.js")).toBe("file");
+  expect(how("/assets/page-ghi.js.br")).toBeNull();
+  expect(how("/assets/page-ghi.js.gz")).toBeNull();
 });
 
 test("a page comes from the hub, and the app's page stands in only when it cannot", () => {

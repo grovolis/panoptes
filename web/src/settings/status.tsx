@@ -7,6 +7,7 @@ import { Link } from "../router";
 import { RunContext } from "../tab";
 import { Held, type Kind, State, messageOf } from "../ui";
 import { PAGES } from "./index";
+import { DOCTOR, RUNS } from "./paths";
 import { SettingsHead } from "./layout";
 import { Waiting } from "./parts";
 
@@ -129,8 +130,7 @@ function CheckRow(props: { check: Check }) {
   );
 }
 
-export const RUNS = "/api/diagnostics";
-export const DOCTOR = "/api/doctor";
+export { DOCTOR, RUNS };
 
 function lastOf(runs: LastRun[]): LastRun | null {
   return runs.find((one) => one.finished_ms !== null) ?? null;

@@ -10,3 +10,6 @@ export const HEARTBEAT = "/api/settings/heartbeat";
 export const DIAGNOSTICS = "/api/diagnostics";
 export const ACCESS = "/api/access";
 export const PASSKEYS = "/api/account/passkeys";
+export const NOTIFICATIONS = "/api/settings/notifications";
+export const RUNS = "/api/diagnostics";
+export const DOCTOR = "/api/doctor";

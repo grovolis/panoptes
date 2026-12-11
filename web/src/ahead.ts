@@ -3,9 +3,11 @@ import { prefetch, readingAhead } from "./kept";
 // Reading a page ahead of the click that opens it, so that its first visit
 // draws as fast as a revisit: the page draws what is kept and reads afresh.
 
-// One of a page's first reads: an address, or the page's own read ahead for
-// one that keeps what it draws from several answers under a key of its own.
-export type Ahead = string | (() => Promise<void>);
+// One of a page's first reads: an address, the page's own read ahead for one
+// that keeps what it draws from several answers under a key of its own, or
+// reads that only the page's code can name, which loading it gives.
+export type Ahead =
+  string | (() => Promise<void>) | { from: () => Promise<Ahead[]> };
 
 // How long a pointer rests on a link before its page is read, so that a sweep
 // across a list does not read every row it crosses.
@@ -24,16 +26,39 @@ export function firstReads(table: (href: string) => Ahead[]): void {
   readsOf = table;
 }
 
+// Each page's code, built apart from the frame, by its address; given when
+// the app starts, as the reads are.
+let codeOf: (href: string) => (() => Promise<unknown>) | null = () => null;
+
+export function pageCode(
+  table: (href: string) => (() => Promise<unknown>) | null,
+): void {
+  codeOf = table;
+}
+
+// A page read ahead loads its code as well, so that the click that opens it
+// waits on neither.
+function aheadOf(href: string): Ahead[] {
+  const load = codeOf(href);
+  const code: Ahead[] =
+    load === null ? [] : [() => load().then(() => undefined)];
+  return [...code, ...readsOf(href)];
+}
+
 function read(ahead: Ahead): Promise<void> {
   if (!readingAhead()) return Promise.resolve();
   if (typeof ahead === "string") return prefetch(ahead);
-  return ahead().catch(() => undefined);
+  if (typeof ahead === "function") return ahead().catch(() => undefined);
+  return ahead.from().then(
+    (reads) => Promise.all(reads.map(read)).then(() => undefined),
+    () => undefined,
+  );
 }
 
 // The reads of a page at once, as the page itself would make them.
 export function readPageAhead(href: string): void {
   if (!readingAhead()) return;
-  for (const ahead of readsOf(href)) void read(ahead);
+  for (const ahead of aheadOf(href)) void read(ahead);
 }
 
 // One pointer rests on one link at a time, so one wait is enough.
@@ -95,7 +120,7 @@ export function warmUp(): void {
   stopWarming();
   const turn = { stopped: false };
   warming = turn;
-  const queue = WARMED.flatMap((href) => readsOf(href));
+  const queue = WARMED.flatMap((href) => aheadOf(href));
   const next = () => {
     if (turn.stopped || !readingAhead()) return;
     if (document.visibilityState === "hidden") {
@@ -107,7 +132,18 @@ export function warmUp(): void {
       if (warming === turn) warming = null;
       return;
     }
-    void read(ahead).then(() => {
+    // Reads that the page's code names join the front of the queue, to be
+    // read one at a time as the rest are.
+    const done =
+      typeof ahead === "object"
+        ? ahead.from().then(
+            (reads) => {
+              queue.unshift(...reads);
+            },
+            () => undefined,
+          )
+        : read(ahead);
+    void done.then(() => {
       idle(next);
     });
   };

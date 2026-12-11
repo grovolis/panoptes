@@ -5,6 +5,7 @@ import { kept, readKept } from "../kept";
 import { dateOf } from "../format";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, State, useTitle } from "../ui";
+import { DIGESTS } from "./paths";
 import { deliveredState } from "./states";
 
 export type DigestRow = {
@@ -31,7 +32,7 @@ export function Delivered(props: { delivered: string }) {
 }
 
 // The first page of digests, which a page opened again draws at once.
-export const DIGESTS = "/api/digests";
+export { DIGESTS };
 
 function useDigests() {
   const [had] = useState(() => kept<{ digests: DigestRow[] }>(DIGESTS));

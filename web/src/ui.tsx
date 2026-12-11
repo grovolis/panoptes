@@ -9,7 +9,7 @@ import {
 } from "preact/hooks";
 
 import { ApiError } from "./api";
-import { PasskeyError } from "./auth/webauthn";
+import { PasskeyError } from "./auth/passkey-error";
 import { count } from "./format";
 import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { SETTINGS } from "../pages";
 import {
   authState,
   fill,
@@ -21,6 +22,11 @@ const EXPORTED = {
   },
 };
 const FACTOR = "Code from your authenticator or a recovery code";
+
+// Loading a page's code needs the real URL, which these tests stand in for.
+beforeAll(async () => {
+  await SETTINGS.load();
+});
 
 let saved: { blob: Blob; name: string }[] = [];
 let revoked: string[] = [];

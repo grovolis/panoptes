@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient, Headers
 
 from panoptes.api.static import mount_public_web, mount_web
 from panoptes.errors import StartupError
@@ -71,3 +71,98 @@ async def test_named_assets_are_kept_and_everything_else_is_checked_each_visit(
     # The service worker above all, or an upgraded hub would go unnoticed by installed apps.
     for path in ("/sw.js", "/", "/issues/42"):
         assert (await client_with_web.get(path)).headers["cache-control"] == "no-cache", path
+
+
+SCRIPT = b"console.log('panoptes');"
+# Stand-ins for the build's copies: what matters is which file is sent, under which headers.
+BROTLI = b"brotli copy of app.js"
+GZIP = b"gzip copy of app.js"
+
+
+def compressed_copies(web_dir: Path) -> None:
+    (web_dir / "assets" / "app.js.br").write_bytes(BROTLI)
+    (web_dir / "assets" / "app.js.gz").write_bytes(GZIP)
+
+
+async def raw(app: FastAPI, path: str, accept: str | None) -> tuple[int, Headers, bytes]:
+    """The answer as sent, its body not decoded, as a browser's cache would keep it."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # The client's own default would otherwise be sent.
+        del client.headers["accept-encoding"]
+        if accept is not None:
+            client.headers["accept-encoding"] = accept
+        async with client.stream("GET", path) as answer:
+            body = b"".join([part async for part in answer.aiter_raw()])
+            return answer.status_code, answer.headers, body
+
+
+@pytest.fixture(params=["hub", "public"])
+def web_app(request: pytest.FixtureRequest, web_dir: Path) -> FastAPI:
+    """The web app as either listener serves it, so that the two stay alike."""
+    compressed_copies(web_dir)
+    app = FastAPI()
+    (mount_web if request.param == "hub" else mount_public_web)(app, web_dir)
+    return app
+
+
+@pytest.mark.parametrize(
+    ("accept", "encoding", "body"),
+    [
+        ("gzip, deflate, br, zstd", "br", BROTLI),
+        ("br", "br", BROTLI),
+        ("*", "br", BROTLI),
+        ("gzip, deflate", "gzip", GZIP),
+        ("br;q=0, gzip", "gzip", GZIP),
+        ("br;q=0, *", "gzip", GZIP),
+        ("deflate", None, SCRIPT),
+        ("identity", None, SCRIPT),
+        ("br;q=0, gzip;q=0", None, SCRIPT),
+        ("*;q=0", None, SCRIPT),
+        (None, None, SCRIPT),
+    ],
+)
+async def test_an_asset_is_sent_in_the_smallest_encoding_the_browser_accepts(
+    web_app: FastAPI, accept: str | None, encoding: str | None, body: bytes
+) -> None:
+    status, headers, sent = await raw(web_app, "/assets/app.js", accept)
+    assert status == 200
+    assert sent == body
+    assert headers.get("content-encoding") == encoding
+    # The original's type whatever the copy, and a cache told that the encoding decides.
+    assert headers["content-type"].startswith("text/javascript")
+    assert headers["vary"].lower() == "accept-encoding"
+    assert headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert headers["content-length"] == str(len(body))
+
+
+async def test_an_asset_without_copies_is_sent_as_it_is(web_dir: Path) -> None:
+    (web_dir / "assets" / "font.woff2").write_bytes(b"wOF2")
+    app = FastAPI()
+    mount_web(app, web_dir)
+    _, headers, sent = await raw(app, "/assets/font.woff2", "br, gzip")
+    assert sent == b"wOF2"
+    assert "content-encoding" not in headers
+
+
+async def test_only_assets_are_sent_compressed(web_dir: Path) -> None:
+    # The page and the service worker are checked on every visit, and are small.
+    (web_dir / "index.html.gz").write_bytes(b"gzip copy of the page")
+    (web_dir / "sw.js").write_text("self.addEventListener('fetch', () => {});")
+    (web_dir / "sw.js.br").write_bytes(b"brotli copy of the worker")
+    app = FastAPI()
+    mount_web(app, web_dir)
+    for path in ("/", "/issues/42", "/sw.js"):
+        _, headers, sent = await raw(app, path, "br, gzip")
+        assert "content-encoding" not in headers, path
+        assert b"copy of" not in sent, path
+
+
+async def test_the_api_is_never_sent_compressed(
+    client_with_web: AsyncClient, web_dir: Path
+) -> None:
+    # A session's token beside text read from logs, compressed together, would let a page that
+    # can put words into the logs guess the token from the answer's length (BREACH).
+    compressed_copies(web_dir)
+    for path in ("/api/health", "/api/auth/state", "/api/no-such-route"):
+        answer = await client_with_web.get(path, headers={"accept-encoding": "br, gzip"})
+        assert "content-encoding" not in answer.headers, path

@@ -1,24 +1,24 @@
 import type { Ahead } from "./ahead";
-import { DIGESTS } from "./digests/digests";
-import { hostsFirstReads } from "./hosts/page";
-import { readIssuesAhead } from "./issues/page";
-import { SERVICES } from "./logs/services";
+import { DIGESTS } from "./digests/paths";
+import { SERVICES } from "./logs/paths";
+import { HOSTS, ISSUES } from "./pages";
 import { match } from "./router";
 import {
   ACCESS,
   DIAGNOSTICS,
+  DOCTOR,
   HEARTBEAT,
   MODEL,
+  NOTIFICATIONS,
   PIPELINE,
   PRESETS,
   PREVIEW,
+  RUNS,
   SPEND,
   VOLUME,
 } from "./settings/paths";
-import { SETTINGS as NOTIFICATIONS } from "./settings/channels";
-import { DOCTOR, RUNS } from "./settings/status";
 import { readTodayAhead } from "./today/reads";
-import { tuningFirstReads } from "./tuning/page";
+import { tuningFirstReads } from "./tuning/tabs";
 
 // Each page's first reads, by its address, for reading it ahead of the click
 // that opens it. Only what the page reads before it can draw: what it reads
@@ -43,7 +43,18 @@ export function firstReadsOf(href: string): Ahead[] {
   const [path = "/", search = ""] = href.split("#")[0]?.split("?") ?? [];
   const query = new URLSearchParams(search);
   if (path === "/") return [readTodayAhead];
-  if (match("/issues", path) !== null) return [() => readIssuesAhead(query)];
+  // The list and the hosts name their reads in their own code, which reading
+  // them ahead loads.
+  if (match("/issues", path) !== null) {
+    return [
+      {
+        from: async () => {
+          const page = await ISSUES.load();
+          return [() => page.readIssuesAhead(query)];
+        },
+      },
+    ];
+  }
   // An issue's pane reads its issue first, or its topic group's pane the
   // group, under the addresses the panes read.
   const issue = match("/issues/:id", path);
@@ -55,7 +66,9 @@ export function firstReadsOf(href: string): Ahead[] {
         : `/api/issues/${id}`,
     ];
   }
-  if (match("/hosts", path) !== null) return hostsFirstReads(query);
+  if (match("/hosts", path) !== null) {
+    return [{ from: async () => (await HOSTS.load()).hostsFirstReads(query) }];
+  }
   const host = match("/hosts/:id", path);
   if (host !== null && /^\d+$/.test(host.id ?? "")) {
     return [`/api/sources/${host.id ?? ""}/changes`];
