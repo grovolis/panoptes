@@ -1,4 +1,4 @@
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { count, plural, usd } from "../format";
 import type { IssueRow, Pin } from "./issue";
 import type { ListAction } from "./list-actions";
@@ -284,6 +284,8 @@ export async function takeOffer(
       source_id: offer.source_id,
       stream_id: offer.stream_id,
     });
+  } else if (offer.issue_ids.length > 1) {
+    rows.push(...(await takeOnMany(turn, offer.action, offer.issue_ids)));
   } else {
     for (const id of offer.issue_ids) {
       const issue = `/api/issues/${String(id)}`;
@@ -311,6 +313,48 @@ export async function takeOffer(
   }
   await decideOffer(turn, "accepted");
   return rows;
+}
+
+type ManyResult =
+  | { id: number; outcome: "done" | "skipped"; issue: IssueRow }
+  | { id: number; outcome: "failed"; detail: string };
+
+// An offer for several issues in one request, which names the turn so that
+// each issue's history says it came of the conversation, as its own route
+// would. A failure of any is the hub's sentence, and the offer is not taken.
+async function takeOnMany(
+  turn: number,
+  action: string,
+  ids: number[],
+): Promise<IssueRow[]> {
+  const minutes = MUTES[action];
+  const body: Record<string, unknown> = { conversation_turn: turn };
+  if (minutes !== undefined) {
+    body.action = "mute";
+    body.for_minutes = minutes;
+  } else if (action === "resolve") {
+    body.action = "resolve";
+  } else if (action === "ignore_pattern") {
+    body.action = "ignore";
+  } else if (action.startsWith("pin_")) {
+    body.action = "pin";
+    body.pin = action.slice(4);
+  } else {
+    return [];
+  }
+  const { results } = await api<{ results: ManyResult[] }>(
+    "POST",
+    "/api/issues/actions",
+    { action: body.action, ids, ...body },
+  );
+  const failed = results.find(
+    (result): result is Extract<ManyResult, { outcome: "failed" }> =>
+      result.outcome === "failed",
+  );
+  if (failed !== undefined) throw new ApiError(409, failed.detail);
+  return results.flatMap((result) =>
+    result.outcome === "failed" ? [] : [result.issue],
+  );
 }
 
 export function decideOffer(

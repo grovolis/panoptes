@@ -903,6 +903,8 @@ class Bulk(_Body):
     pin: Literal["alert", "digest", "ignore"] | None = None
     reason: StrictStr | None = None
     why: Literal["expected", "noise", "will_fix", "not_mine"] | None = None
+    # The conversation's turn whose offer the owner is taking, for every issue it named.
+    conversation_turn: StrictInt | None = None
 
 
 def _bulk_what(body: Bulk, now_ms: int) -> _What:
@@ -922,6 +924,7 @@ def _bulk_what(body: Bulk, now_ms: int) -> _What:
         pin=body.pin,
         reason=reason,
         why=body.why,
+        turn=body.conversation_turn,
     )
 
 
