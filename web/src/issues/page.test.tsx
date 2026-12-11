@@ -1119,6 +1119,34 @@ test("beside a pane where the bar would wrap, its rarer actions wait behind More
   ).toBeInTheDocument();
 });
 
+test("beside a pane where the bar would wrap, selecting all that match is said in fewer words", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 1359px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open("/issues/200?tab=ongoing", {
+    "GET /api/issues/problems": problemsOf({ ...BY_TAB, ongoing: MANY }),
+    "GET /api/issues/200": detail(row({ id: 200 })),
+    "GET /api/issues/200/group": { status: 404, body: { detail: "Alone." } },
+  });
+  await listed("Many 0");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  // The words a reader hears stay whole; the bar shows the short ones.
+  const all = within(bar).getByRole("button", {
+    name: "Select all 120 that match",
+  });
+  expect(all.childNodes[0]?.textContent).toBe("All 120");
+  fireEvent.click(all);
+  expect(bar).toHaveTextContent("All 120 selected");
+  expect(bar).not.toHaveTextContent("that match are selected");
+});
+
 test("Clear takes every tick off", async () => {
   open("/issues?tab=ongoing");
   await listed("Failed jobs");

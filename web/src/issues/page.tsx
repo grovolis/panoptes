@@ -1640,17 +1640,26 @@ export function IssuesPage(props: {
         <div class="iss-bar" role="group" aria-label="Selected issues">
           <b aria-live="polite">
             {allMatching
-              ? `All ${count(total)} that match are selected`
+              ? tight
+                ? `All ${count(total)} selected`
+                : `All ${count(total)} that match are selected`
               : `${count(pickedProblems.length)} selected`}
           </b>
           {!allMatching && pageTicked && total > pickedProblems.length && (
             <Act
               small
+              // Beside a pane the whole sentence would take the bar onto a
+              // second line; a reader still hears it whole.
+              label={
+                tight ? `Select all ${count(total)} that match` : undefined
+              }
               onClick={() => {
                 setAllMatching(true);
               }}
             >
-              {`Select all ${count(total)} that match`}
+              {tight
+                ? `All ${count(total)}`
+                : `Select all ${count(total)} that match`}
             </Act>
           )}
           <span class="iss-grow" />
