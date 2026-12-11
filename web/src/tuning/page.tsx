@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { midnight } from "../format";
 import { kept, readKept } from "../kept";
 import { type Tab, Tabs, useTitle } from "../ui";
 import { Dependencies } from "./dependencies";
@@ -13,64 +12,16 @@ import { Routines } from "./routines";
 import { IgnoreRules, type Today } from "./rules";
 import { Severity } from "./severity";
 import { Suggestions } from "./suggestions";
-
-export type TabName =
-  | "suggestions"
-  | "facts"
-  | "rules"
-  | "severity"
-  | "quiet-hours"
-  | "routines"
-  | "dependencies"
-  | "learning";
-
-type Counts = {
-  suggestions: number;
-  facts: number;
-  rules: number;
-  severity: number;
-  quiet_hours: number;
-  routines: number;
-};
+import {
+  type Counts,
+  DAYS,
+  NOISE,
+  summaryPath,
+  TABS,
+  type TabName,
+} from "./tabs";
 
 type Summary = { counts: Counts; today: Today };
-
-// The tabs in their order, each with its address and the count it carries,
-// if it carries one.
-const TABS: Record<
-  TabName,
-  { label: string; href: string; of?: keyof Counts }
-> = {
-  suggestions: { label: "Suggestions", href: "/tuning", of: "suggestions" },
-  facts: { label: "Facts", href: "/tuning/facts", of: "facts" },
-  rules: { label: "Ignore rules", href: "/tuning/rules", of: "rules" },
-  severity: { label: "Severity", href: "/tuning/severity", of: "severity" },
-  "quiet-hours": {
-    label: "Quiet hours",
-    href: "/tuning/quiet-hours",
-    of: "quiet_hours",
-  },
-  routines: { label: "Routines", href: "/tuning/routines", of: "routines" },
-  dependencies: { label: "Dependencies", href: "/tuning/dependencies" },
-  learning: { label: "Learning", href: "/tuning/learning" },
-};
-
-export function isTab(name: string): name is TabName {
-  return Object.hasOwn(TABS, name);
-}
-
-// The days the heading's sentence looks back over.
-const DAYS = 30;
-const NOISE = `/api/diagnostics/noise?days=${String(DAYS)}`;
-
-function summaryPath(): string {
-  return `/api/tuning?day_start_ms=${String(midnight(Date.now()))}`;
-}
-
-// What the page reads first on its default tab, the suggestions.
-export function tuningFirstReads(): string[] {
-  return [summaryPath(), NOISE, "/api/suggestions"];
-}
 
 // Everything that shapes what Panoptes tells the owner, as tabs of one page:
 // what it suggests, what it has been told, what is ignored, pinned and held,

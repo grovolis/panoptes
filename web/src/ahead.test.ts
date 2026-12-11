@@ -4,6 +4,7 @@ import {
   aheadOn,
   firstReads,
   HOVER_MS,
+  pageCode,
   stopWarming,
   warmUp,
   WARMED,
@@ -27,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   stopWarming();
   firstReads(() => []);
+  pageCode(() => null);
 });
 
 test("a pointer resting on a link reads its page ahead", async () => {
@@ -130,4 +132,62 @@ test("a page's own read ahead runs as part of the warm-up", async () => {
   warmUp();
   await vi.runAllTimersAsync();
   expect(own).toHaveBeenCalledTimes(1);
+});
+
+test("a page read ahead loads its code as well as its reads", () => {
+  const fetched = stubApi({ "GET /api/things": { hang: true } });
+  const load = vi.fn(() => Promise.resolve({}));
+  pageCode((href) => (href === "/things" ? load : null));
+  aheadOn("/things").onFocus();
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(fetched.to("GET /api/things")).toHaveLength(1);
+});
+
+test("the warm-up loads each main page's code", async () => {
+  stubApi({});
+  const loaded: string[] = [];
+  pageCode((href) => () => {
+    loaded.push(href);
+    return Promise.resolve({});
+  });
+  warmUp();
+  await vi.runAllTimersAsync();
+  expect(loaded).toEqual(WARMED);
+});
+
+test("reads a page's code names are read once it is in, one at a time in the warm-up", async () => {
+  let release: () => void = () => undefined;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetched = stubApi({
+    "GET /api/one": { body: { n: 1 }, after: first },
+    "GET /api/two": { body: { n: 2 } },
+  });
+  firstReads((href) =>
+    href === WARMED[0]
+      ? [{ from: () => Promise.resolve(["/api/one", "/api/two"]) }]
+      : [],
+  );
+  warmUp();
+  await vi.runAllTimersAsync();
+  expect(fetched.calls.map((c) => c.path)).toEqual(["/api/one"]);
+  release();
+  await vi.runAllTimersAsync();
+  expect(fetched.calls.map((c) => c.path)).toEqual(["/api/one", "/api/two"]);
+  expect(kept("/api/two")).toEqual({ n: 2 });
+});
+
+test("reads a page's code names are read at once when its link is focused", async () => {
+  const fetched = stubApi({
+    "GET /api/one": { hang: true },
+    "GET /api/two": { hang: true },
+  });
+  firstReads(() => [{ from: () => Promise.resolve(["/api/one", "/api/two"]) }]);
+  aheadOn("/things").onFocus();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetched.calls.map((c) => c.path).sort()).toEqual([
+    "/api/one",
+    "/api/two",
+  ]);
 });

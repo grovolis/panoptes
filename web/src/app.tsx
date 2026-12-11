@@ -1,40 +1,37 @@
-import type { ComponentChildren } from "preact";
+import type {
+  ComponentChildren,
+  ComponentType,
+  FunctionComponent,
+} from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
-import { Connect } from "./auth/connect";
 import { GateColumn } from "./brand";
-import { SignIn } from "./auth/sign-in";
-import { Digest } from "./digests/digest";
-import { Digests } from "./digests/digests";
-import { firstReads, stopWarming, warmUp } from "./ahead";
+import { firstReads, pageCode, stopWarming, warmUp } from "./ahead";
 import { firstReadsOf } from "./first-reads";
 import { forgetKept, readAhead } from "./kept";
 import { describeHealth, type HealthState, useHealth } from "./health";
-import { IssuesPage } from "./issues/page";
-import { ReviewPage } from "./issues/review";
-import { Logs } from "./logs/logs";
+import {
+  type Code,
+  codeOf,
+  CONNECT,
+  DIGESTS,
+  HOSTS,
+  ISSUES,
+  LOGS,
+  REVIEW,
+  SETTINGS,
+  SETUP,
+  SIGN_IN,
+  TUNING,
+  useCode,
+} from "./pages";
 import { Link, match, navigate, usePath } from "./router";
-import { AccessPage } from "./settings/access";
-import { AccountSettings, type Via } from "./settings/account";
-import { AppearancePage } from "./settings/appearance";
-import { SettingsLayout } from "./settings/layout";
-import { ModelProviders } from "./settings/model";
-import { Diagnostics } from "./settings/diagnostics";
-import { DryRun } from "./settings/dry-run";
-import { HeartbeatPage } from "./settings/heartbeat";
-import { Notifications } from "./settings/notifications";
-import { RebuildPage } from "./settings/rebuild";
-import { HostsPage } from "./hosts/page";
-import { Spending } from "./settings/spending";
-import { Status } from "./settings/status";
-import { VolumePrivacy } from "./settings/volume";
-import { Watching } from "./settings/watching";
-import { Wizard } from "./setup/wizard";
+import type { Via } from "./settings/account";
 import { Today } from "./today/today";
 import type { RunTiming } from "./run";
 import { RunContext } from "./tab";
-import { isTab, Tuning } from "./tuning/page";
+import { isTab } from "./tuning/tabs";
 import { type Section, Shell } from "./shell";
 import { Tips } from "./tip";
 import { Toaster } from "./toast";
@@ -42,6 +39,55 @@ import { Button, type Kind, State, useTitle } from "./ui";
 
 // Given here, where every page is known, so that a link need import none.
 firstReads(firstReadsOf);
+pageCode((href) => {
+  const page = codeOf(href);
+  return page === null ? null : page.load;
+});
+
+// The page the app opens at is loaded beside the hub's first answer, rather
+// than after it.
+void codeOf(window.location.pathname)
+  ?.load()
+  .catch(() => undefined);
+
+// A page from code built apart, drawn only once `useCode` has said that its
+// code is in.
+function apart<M, P extends object>(
+  page: Code<M>,
+  pick: (module: M) => ComponentType<P>,
+): FunctionComponent<P> {
+  return (props: P) => {
+    const found = page.loaded();
+    if (found === null) throw new Error("A page was drawn before its code.");
+    const Drawn = pick(found);
+    return <Drawn {...props} />;
+  };
+}
+
+const IssuesPage = apart(ISSUES, (m) => m.IssuesPage);
+const ReviewPage = apart(REVIEW, (m) => m.ReviewPage);
+const HostsPage = apart(HOSTS, (m) => m.HostsPage);
+const Logs = apart(LOGS, (m) => m.Logs);
+const Digests = apart(DIGESTS, (m) => m.Digests);
+const Digest = apart(DIGESTS, (m) => m.Digest);
+const Tuning = apart(TUNING, (m) => m.Tuning);
+const SettingsLayout = apart(SETTINGS, (m) => m.SettingsLayout);
+const Status = apart(SETTINGS, (m) => m.Status);
+const ModelProviders = apart(SETTINGS, (m) => m.ModelProviders);
+const VolumePrivacy = apart(SETTINGS, (m) => m.VolumePrivacy);
+const Spending = apart(SETTINGS, (m) => m.Spending);
+const Notifications = apart(SETTINGS, (m) => m.Notifications);
+const HeartbeatPage = apart(SETTINGS, (m) => m.HeartbeatPage);
+const DryRun = apart(SETTINGS, (m) => m.DryRun);
+const Watching = apart(SETTINGS, (m) => m.Watching);
+const Diagnostics = apart(SETTINGS, (m) => m.Diagnostics);
+const AppearancePage = apart(SETTINGS, (m) => m.AppearancePage);
+const RebuildPage = apart(SETTINGS, (m) => m.RebuildPage);
+const AccountSettings = apart(SETTINGS, (m) => m.AccountSettings);
+const AccessPage = apart(SETTINGS, (m) => m.AccessPage);
+const Wizard = apart(SETUP, (m) => m.Wizard);
+const SignIn = apart(SIGN_IN, (m) => m.SignIn);
+const Connect = apart(CONNECT, (m) => m.Connect);
 
 type AuthState = {
   account: boolean;
@@ -505,6 +551,30 @@ function useAttention(
   }, [on, asked]);
 }
 
+// The code a screen needs before it can be drawn.
+function codeFor(
+  screen: Screen,
+  path: string,
+  connecting: boolean,
+): Code<unknown>[] {
+  switch (screen.kind) {
+    case "loading":
+    case "unavailable":
+      return [];
+    case "wizard":
+      return screen.from === 4 && match(ACCOUNT_PATH, path) !== null
+        ? [SETTINGS]
+        : [SETUP];
+    case "sign-in":
+      return [SIGN_IN];
+    case "home": {
+      if (connecting) return [CONNECT];
+      const page = codeOf(path);
+      return page === null ? [] : [page];
+    }
+  }
+}
+
 function Screens() {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
@@ -605,15 +675,24 @@ function Screens() {
     load();
   }
 
+  const ready = useCode(codeFor(screen, path, connecting));
+  // The last address drawn with its page's code in. While the next page's
+  // code is on its way, a few milliseconds from the service worker, the page
+  // before stays drawn, rather than an empty frame.
+  const drawn = useRef<string | null>(null);
+  if (ready && screen.kind === "home") drawn.current = path;
+  const checking = (
+    <GateColumn>
+      <p role="status" class="gate-wait">
+        Checking the hub.
+      </p>
+    </GateColumn>
+  );
+  if (!ready && screen.kind !== "home") return checking;
+
   switch (screen.kind) {
     case "loading":
-      return (
-        <GateColumn>
-          <p role="status" class="gate-wait">
-            Checking the hub.
-          </p>
-        </GateColumn>
-      );
+      return checking;
     case "unavailable":
       return (
         <Unavailable
@@ -648,19 +727,26 @@ function Screens() {
         />
       );
     case "home": {
-      if (connecting) return <Connect session={screen.session} />;
-      const page = pageFor(
-        path,
-        screen.session,
-        recoveryCodesLeft,
-        leave,
-        setNeeds,
-        setRun,
-        setSuggestions,
-        () => {
-          setAsked((n) => n + 1);
-        },
-      );
+      if (connecting) {
+        return ready ? <Connect session={screen.session} /> : checking;
+      }
+      const at = ready ? path : drawn.current;
+      // A first page whose code is not in yet: the frame alone, for as long.
+      const page: Page =
+        at === null
+          ? { current: null, body: null }
+          : pageFor(
+              at,
+              screen.session,
+              recoveryCodesLeft,
+              leave,
+              setNeeds,
+              setRun,
+              setSuggestions,
+              () => {
+                setAsked((n) => n + 1);
+              },
+            );
       return (
         <Shell
           current={page.current}

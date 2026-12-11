@@ -3,12 +3,9 @@
 // The conversion is done here, both ways, so that nothing depends on how far a
 // browser has got with `toJSON` and `parse*FromJSON`.
 
-export class PasskeyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PasskeyError";
-  }
-}
+import { PasskeyError } from "./passkey-error";
+
+export { PasskeyError };
 
 const HELD = "This device already has a passkey for Panoptes.";
 const FAILED = "The browser could not use a passkey.";

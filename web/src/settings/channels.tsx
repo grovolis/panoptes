@@ -19,6 +19,7 @@ import {
   useAction,
 } from "../ui";
 import { Tag } from "./parts";
+import { NOTIFICATIONS } from "./paths";
 
 export type Kind = "email" | "pushover" | "apprise";
 // A browser that subscribed, which only that browser can make or give an address.
@@ -85,7 +86,7 @@ export type NotificationsBody = {
   dry_run: boolean;
 };
 
-export const SETTINGS = "/api/settings/notifications";
+export const SETTINGS = NOTIFICATIONS;
 const CHANNELS = `${SETTINGS}/channels`;
 
 // The hub's own sentence, checked here too so that a form with no box ticked
