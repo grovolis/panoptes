@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "preact/hooks";
@@ -28,6 +29,7 @@ import {
 import type { IssueDetail, IssueRow } from "./issue";
 import { severityWord } from "./issue";
 import { type ListAction, MUTE_DAY } from "./list-actions";
+import { drawnOver } from "./pending";
 import { share, useShared } from "./shared";
 import { dayCells, dayClock, hhmm, stateOf } from "./words";
 
@@ -60,6 +62,9 @@ export function GroupPane(props: {
   onOpenOne: (id: number) => void;
   onClose: () => void;
   onAct: (issues: Member[], action: ListAction) => void;
+  // The issues as the page's actions have left them, drawn over what was
+  // read until the hub's answer is read again.
+  drawn?: ReadonlyMap<number, IssueRow>;
   // The group once read, so that the page's keys act on what it shows.
   onGroup: (group: Group | null) => void;
   // It turned out to be one issue alone, which opens as itself.
@@ -83,7 +88,7 @@ export function GroupPane(props: {
     props.seed !== undefined &&
     props.seed !== null &&
     String(props.seed.id) === id
-      ? props.seed
+      ? drawnOver(props.seed, props.drawn?.get(props.seed.id))
       : null;
 
   // The group, its lead's issue and its conversation are read together as
@@ -92,7 +97,20 @@ export function GroupPane(props: {
   const groupPath = `/api/issues/${encodeURIComponent(id)}/group`;
   const read = useShared<Group>(groupPath, retry);
   const gone = read.failed instanceof ApiError && read.failed.status === 404;
-  const group = gone ? null : (read.answer ?? null);
+  const answer = gone ? null : (read.answer ?? null);
+  const drawn = props.drawn;
+  const group = useMemo(
+    () =>
+      answer === null || drawn === undefined || drawn.size === 0
+        ? answer
+        : {
+            ...answer,
+            members: answer.members.map((member) =>
+              drawnOver(member, drawn.get(member.id)),
+            ),
+          },
+    [answer, drawn],
+  );
   const failure = group === null && !gone ? read.failed : null;
   // The assessment shown is the most urgent open issue's, or the first's.
   const leadId = group?.members[0]?.id ?? (seed === null ? null : seed.id);

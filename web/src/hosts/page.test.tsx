@@ -2065,3 +2065,26 @@ test("the lines an hour are one column the narrowed list can give up, and every 
     expect(of[0]?.colSpan, tr.textContent).toBe(1);
   }
 });
+
+test("a service's severity is drawn chosen at once, before the hub answers", async () => {
+  let release: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "POST /api/streams/1/pin": { body: { id: 1, pin: "alert" }, after },
+  });
+  const select = await within(pane()).findByLabelText(
+    "Severity for everything on postgres",
+  );
+  fireEvent.change(select, { target: { value: "alert" } });
+  await vi.waitFor(() => {
+    expect(within(pane()).getByText(/^Set by you\./)).toBeInTheDocument();
+  });
+  expect(select).toHaveValue("alert");
+  expect(
+    screen.getByText("Everything on postgres is now always alert."),
+  ).toBeInTheDocument();
+  release();
+});

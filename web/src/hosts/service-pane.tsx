@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { type BarMark, Bars, Strip } from "../charts";
@@ -6,8 +6,8 @@ import { clock, count, midnight, plural } from "../format";
 import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Link } from "../router";
-import { useToast } from "../toast";
-import { ErrorAlert, type Kind, SelectField, State, useAction } from "../ui";
+import { amendToast, useToast } from "../toast";
+import { ErrorAlert, type Kind, messageOf, SelectField, State } from "../ui";
 import {
   lastDay,
   spansOf,
@@ -404,29 +404,41 @@ const ORIGINS: Record<PinOrigin, string> = {
 
 function Severity(props: { stream: StreamView; context: ServiceContext }) {
   const { stream } = props;
-  // What the owner chose here, until the page reads the stream again.
+  // What the owner chose here, drawn at once and until the page reads the
+  // stream again; a refusal puts back what was there.
   const [chosen, setChosen] = useState<{ pin: Pin | null } | null>(null);
-  const action = useAction();
+  const [error, setError] = useState<string | null>(null);
+  // Each choice is sent after the one before has been answered.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const toast = useToast();
   const pin = chosen === null ? stream.pin : chosen.pin;
   const origin: PinOrigin | null =
     chosen === null ? stream.pin_origin : chosen.pin === null ? null : "owner";
 
   function change(value: string) {
-    if (action.busy) return;
     const next = value === "" ? null : (value as Pin);
-    void action.run(async () => {
-      await api("POST", `/api/streams/${String(stream.id)}/pin`, {
-        pin: next,
-      });
-      setChosen({ pin: next });
-      toast(
-        next === null
-          ? `${stream.name} is as assessed again.`
-          : `Everything on ${stream.name} is now ${(PINS.find(([v]) => v === next)?.[1] ?? next).toLowerCase()}.`,
-      );
-      props.context.onPinned();
-    });
+    const before = chosen;
+    setChosen({ pin: next });
+    setError(null);
+    const said =
+      next === null
+        ? `${stream.name} is as assessed again.`
+        : `Everything on ${stream.name} is now ${(PINS.find(([v]) => v === next)?.[1] ?? next).toLowerCase()}.`;
+    toast(said);
+    const sent = queue.current.then(() =>
+      api("POST", `/api/streams/${String(stream.id)}/pin`, { pin: next }),
+    );
+    queue.current = sent.catch(() => undefined);
+    sent.then(
+      () => {
+        props.context.onPinned();
+      },
+      (caught: unknown) => {
+        setChosen((now) => (now?.pin === next ? before : now));
+        setError(messageOf(caught));
+        amendToast(said, messageOf(caught), true);
+      },
+    );
   }
 
   return (
@@ -442,7 +454,7 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
         }
         onChange={change}
       />
-      <ErrorAlert message={action.error} />
+      <ErrorAlert message={error} />
     </section>
   );
 }

@@ -236,6 +236,9 @@ export function IssueActs(props: {
   const rest = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef<"idle" | "sent" | "running">("idle");
+  // The issue as it was drawn when a button was pressed: an action is drawn
+  // at once, so a new one is the press's outcome.
+  const pressedOn = useRef(issue);
   const menuId = useId();
   const askId = useId();
   const resolved = group === null && issue.status === "resolved";
@@ -252,24 +255,26 @@ export function IssueActs(props: {
     if ((props.askIgnore ?? 0) > 0 && !busy && ignorable) setOpen("ignore");
   }, [props.askIgnore]);
 
-  // A request closes whatever was open. Once it has ended, the button that
-  // was pressed may have gone, as Mute does once muted. The request counts
-  // as ended only after a render that showed it running, since an effect
-  // still pending from before the press would otherwise see the page not
-  // busy and look for the focus too soon.
+  // A request closes whatever was open. Once the issue is drawn as the
+  // action left it, or work under the page's lock has ended, the button that
+  // was pressed may have gone, as Mute does once muted. Work counts as ended
+  // only after a render that showed it running, since an effect still
+  // pending from before the press would otherwise see the page not busy and
+  // look for the focus too soon.
   useEffect(() => {
     if (busy) {
       if (sent.current === "sent") sent.current = "running";
       setOpen(null);
       return;
     }
-    if (sent.current !== "running") return;
+    if (sent.current === "idle") return;
+    if (sent.current === "sent" && issue === pressedOn.current) return;
     sent.current = "idle";
     const active = document.activeElement;
     if (active === null || active === document.body || !active.isConnected) {
       (rest.current ?? root.current?.querySelector("button"))?.focus();
     }
-  }, [busy]);
+  }, [busy, issue]);
 
   function close() {
     const trigger = open === "ignore" ? ignore.current : more.current;
@@ -282,6 +287,7 @@ export function IssueActs(props: {
     // Only a press from among these buttons has a focus to look after.
     if (root.current?.contains(document.activeElement) === true) {
       sent.current = "sent";
+      pressedOn.current = issue;
     }
     setOpen(null);
     setReason("");

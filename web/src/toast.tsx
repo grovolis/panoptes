@@ -25,7 +25,7 @@ type Toast = {
 // raise it and the one Toaster in App shows it.
 let current: Toast | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
-const listeners = new Set<(toast: Toast | null) => void>();
+const listeners = new Set<(toast: Toast | null, amended?: boolean) => void>();
 
 function set(toast: Toast | null, stay = false) {
   current = toast;
@@ -65,6 +65,20 @@ function show(
 
 // For what raises a message from outside any screen, such as a new version.
 export const raiseToast = show;
+
+// Corrects the message raised as `was`, if it is still the one shown, once
+// what it said at once turns out otherwise, as after an action the hub has
+// answered. Its time and a reason being typed into it stay; `bare` takes its
+// Undo and reason away, as when nothing was done.
+export function amendToast(was: string, message: string, bare = false): void {
+  if (current?.message !== was) return;
+  const next: Toast = bare
+    ? { message, announce: current.announce }
+    : { ...current, message };
+  if (bare && current.action !== undefined) next.action = current.action;
+  current = next;
+  for (const listener of listeners) listener(next, true);
+}
 
 // The toast holds still while a reason is typed into it.
 function ReasonForm(props: { reason: Reason }) {
@@ -126,8 +140,8 @@ export function Toaster(): JSX.Element {
   const [toast, setToast] = useState<Toast | null>(current);
   const [typing, setTyping] = useState(false);
   useEffect(() => {
-    const take = (next: Toast | null) => {
-      setTyping(false);
+    const take = (next: Toast | null, amended = false) => {
+      if (!amended || next?.reason === undefined) setTyping(false);
       setToast(next);
     };
     listeners.add(take);
