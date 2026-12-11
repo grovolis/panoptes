@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import MAX_ID, path_id
 from panoptes.learning import alone
 from panoptes.learning.producers import read_notes
@@ -96,6 +97,7 @@ async def _views(conn: AsyncConnection, shown: list[Suggestion]) -> list[dict[st
 
 
 @router.get("/api/suggestions")
+@remembered(60)
 async def list_suggestions(request: Request) -> JSONResponse:
     now_ms: int = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:

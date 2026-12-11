@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.api.answers import remembered
 from panoptes.model.preview import volume_preview
 from panoptes.pipeline.types import Level
 from panoptes.store.model import get_model_settings
@@ -74,6 +75,7 @@ async def _pipeline(request: Request, **extra: object) -> JSONResponse:
 
 
 @router.get("/api/settings/pipeline")
+@remembered(None)
 async def read_pipeline(request: Request) -> JSONResponse:
     return await _pipeline(request)
 

@@ -9,7 +9,7 @@ to a source applies to the open sources without a restart (see LiveSources).
 import ipaddress
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,8 +17,10 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
+from starlette.datastructures import State
 
 from panoptes.agent.keys import fingerprint
+from panoptes.api.answers import remembered
 from panoptes.api.params import choice, path_id, whole_number
 from panoptes.api.settings import INVALID_REQUEST, INVALID_SETTINGS, MAX_FIELDS, read_body
 from panoptes.crypto import SecretUnreadable
@@ -279,7 +281,14 @@ async def one_source(request: Request, source_id: int, status_code: int = 200) -
     return JSONResponse(status_code=status_code, content=found[0])
 
 
+def docker_apis(state: State) -> Hashable:
+    """Docker's API version each agent last gave, which the hub holds in memory alone."""
+    found: Mapping[int, str] = state.docker_apis
+    return tuple(sorted(found.items()))
+
+
 @router.get("/api/sources")
+@remembered(30, varies=docker_apis)
 async def list_sources(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await _bodies(conn, request.app.state.clock(), request.app.state.docker_apis)
@@ -289,6 +298,7 @@ async def list_sources(request: Request) -> JSONResponse:
 # Registered before the routes under /api/sources/{source_id}, which would otherwise take the path
 # and answer that GET is not allowed.
 @router.get("/api/sources/streams")
+@remembered(30)
 async def source_streams(request: Request) -> JSONResponse:
     """Every source with its streams, as the pages' pickers name them; with `rates=1`, each
     stream with its lines in the last hour too."""
@@ -299,6 +309,7 @@ async def source_streams(request: Request) -> JSONResponse:
 
 
 @router.get("/api/sources/lanes")
+@remembered(30)
 async def source_lanes(request: Request) -> JSONResponse:
     hours = whole_number(request, "hours", 1, MAX_LANE_HOURS, HOURS)
     async with request.app.state.engine.connect() as conn:
@@ -311,6 +322,7 @@ async def source_lanes(request: Request) -> JSONResponse:
 
 
 @router.get("/api/sources/reach")
+@remembered(30)
 async def source_reach(request: Request) -> JSONResponse:
     """Each host's periods out of reach and its windows of maintenance since `from_ms`, which the
     page sends as its own midnight of the first day it shows, the last seven days unless sent."""

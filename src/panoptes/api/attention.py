@@ -6,6 +6,7 @@ import dataclasses
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.api.answers import remembered, schedule
 from panoptes.api.dashboard import current_interval
 from panoptes.pipeline.scheduler import scheduled_next_ms
 from panoptes.store.views import read_attention
@@ -14,6 +15,7 @@ router = APIRouter()
 
 
 @router.get("/api/attention")
+@remembered(30, varies=schedule)
 async def attention(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await read_attention(

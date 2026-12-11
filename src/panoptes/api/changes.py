@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import whole_number
 from panoptes.store.changes import MAX_BACK_MS, Change, read_changes
 
@@ -21,6 +22,7 @@ def _body(change: Change) -> dict[str, Any]:
 
 
 @router.get("/api/changes")
+@remembered(30)
 async def changes(request: Request) -> JSONResponse:
     """The changes after `since_ms`, newest first and a page at most, each a `kind` with when it
     happened and what the page words it from; `more` says that older ones were left out."""

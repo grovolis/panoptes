@@ -7,6 +7,7 @@ import dataclasses
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.api.answers import remembered
 from panoptes.api.params import MAX_ID, path_id, whole_number
 from panoptes.store.activity import HOURS, first_hour
 from panoptes.store.history import (
@@ -57,6 +58,7 @@ async def issue_hours(request: Request) -> JSONResponse:
 
 
 @router.get("/api/issues/trouble")
+@remembered(30)
 async def trouble(request: Request) -> JSONResponse:
     """Where it hurts: every issue seen in the last `hours` clock hours, a month unless asked, with
     the hours it was seen in, and the maintenance that explained the rest."""
