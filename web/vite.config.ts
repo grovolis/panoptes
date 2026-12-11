@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, relative, resolve } from "node:path";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 import preact from "@preact/preset-vite";
 import type { Plugin } from "vite";
@@ -55,8 +56,48 @@ function serviceWorker(): Plugin {
   };
 }
 
+// Text that compresses; images and fonts are compressed already.
+const COMPRESSED = new Set([".js", ".css", ".svg", ".json", ".txt", ".map"]);
+
+// Writes a brotli and a gzip copy beside each of the built scripts and styles,
+// once at build time and at the strongest setting, so that the hub serves the
+// smaller copy a browser accepts without compressing anything as it answers.
+// After the bundle is written, so that the service worker's list holds only
+// the files a browser asks for by name.
+function precompressed(): Plugin {
+  let assets: string | null = null;
+  return {
+    name: "panoptes-precompressed",
+    apply: "build",
+    configResolved(config) {
+      // A build kept in memory, as the size test's, writes no copies.
+      assets = config.build.write
+        ? resolve(config.root, config.build.outDir, config.build.assetsDir)
+        : null;
+    },
+    closeBundle() {
+      if (assets === null) return;
+      for (const name of readdirSync(assets)) {
+        if (!COMPRESSED.has(extname(name))) continue;
+        const path = join(assets, name);
+        const bytes = readFileSync(path);
+        const br = brotliCompressSync(bytes, {
+          params: {
+            [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+            [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+          },
+        });
+        const gz = gzipSync(bytes, { level: constants.Z_BEST_COMPRESSION });
+        // A copy no smaller than the file would only cost the hub a look.
+        if (br.length < bytes.length) writeFileSync(`${path}.br`, br);
+        if (gz.length < bytes.length) writeFileSync(`${path}.gz`, gz);
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [preact(), serviceWorker()],
+  plugins: [preact(), serviceWorker(), precompressed()],
   build: {
     rolldownOptions: {
       input: {
