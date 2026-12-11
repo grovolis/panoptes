@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { kept, readKept } from "../kept";
 import { approx, costText, count, plural, usd } from "../format";
 import type { ModelSettings } from "./model";
 import {
@@ -15,6 +16,7 @@ import {
 import { LevelField, type Pipeline } from "./watching";
 import { ErrorAlert, SaveBar, TextField, messageOf, useAction } from "../ui";
 import { Section, Waiting } from "./parts";
+import { MODEL, PIPELINE, PREVIEW, VOLUME } from "./paths";
 
 export { PRESET_SETTINGS };
 
@@ -442,15 +444,34 @@ function CustomValues(props: {
   );
 }
 
+// The three answers the page draws from, when this session has all of them.
+function keptVolume(): { v: VolumeBody; p: Pipeline; m: ModelSettings } | null {
+  const v = kept<VolumeBody>(VOLUME);
+  const p = kept<Pipeline>(PIPELINE);
+  const m = kept<ModelSettings>(MODEL);
+  return v === undefined || p === undefined || m === undefined
+    ? null
+    : { v, p, m };
+}
+
 // What the settings page and the setup wizard share: the volume, the
 // pipeline it sets, the privacy level and the preview, and choosing each.
-export function useVolumePrivacy() {
-  const [volume, setVolume] = useState<Volume | null>(null);
-  const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const [privacy, setPrivacy] = useState<Privacy | null>(null);
+// The settings page draws what this session last read while it reads again;
+// the setup wizard, where nothing has been read before, starts empty.
+export function useVolumePrivacy(fromKept = false) {
+  const had = fromKept ? keptVolume() : null;
+  const [volume, setVolume] = useState<Volume | null>(had?.v.preset ?? null);
+  const [pipeline, setPipeline] = useState<Pipeline | null>(had?.p ?? null);
+  const [privacy, setPrivacy] = useState<Privacy | null>(
+    had?.m.privacy ?? null,
+  );
   // The month's cap on spending, null for none, undefined until read.
-  const [cap, setCap] = useState<string | null | undefined>(undefined);
-  const [preview, setPreview] = useState<PreviewBody | null>(null);
+  const [cap, setCap] = useState<string | null | undefined>(
+    had?.m.monthly_cap_usd,
+  );
+  const [preview, setPreview] = useState<PreviewBody | null>(
+    fromKept ? (kept<PreviewBody>(PREVIEW) ?? null) : null,
+  );
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -465,9 +486,9 @@ export function useVolumePrivacy() {
   useEffect(() => {
     setLoadError(null);
     Promise.all([
-      api<VolumeBody>("GET", "/api/settings/volume"),
-      api<Pipeline>("GET", "/api/settings/pipeline"),
-      api<ModelSettings>("GET", "/api/settings/model"),
+      readKept<VolumeBody>(VOLUME),
+      readKept<Pipeline>(PIPELINE),
+      readKept<ModelSettings>(MODEL),
     ]).then(
       ([v, p, m]) => {
         setVolume(v.preset);
@@ -479,12 +500,9 @@ export function useVolumePrivacy() {
         setLoadError(messageOf(failed));
       },
     );
-    api<PreviewBody>("GET", "/api/settings/volume/preview").then(
-      setPreview,
-      (failed: unknown) => {
-        setPreviewError(messageOf(failed));
-      },
-    );
+    readKept<PreviewBody>(PREVIEW).then(setPreview, (failed: unknown) => {
+      setPreviewError(messageOf(failed));
+    });
   }, [tries]);
 
   // Asked for again, as Try again does when the first read failed.
@@ -528,7 +546,7 @@ export function useVolumePrivacy() {
     setPipeline(answer);
     setChosen(null);
     // The hub decides which preset the values now match, if any.
-    const read = await api<VolumeBody>("GET", "/api/settings/volume");
+    const read = await readKept<VolumeBody>(VOLUME);
     setVolume(read.preset);
   }
 
@@ -553,7 +571,7 @@ export function useVolumePrivacy() {
 }
 
 export function VolumePrivacy() {
-  const v = useVolumePrivacy();
+  const v = useVolumePrivacy(true);
   const { volume, pipeline, privacy, preview } = v;
 
   if (volume === null || pipeline === null || privacy === null) {

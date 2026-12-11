@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import { clock } from "../format";
 import { press, signedInRoutes, stubApi } from "../test-helpers";
 
@@ -259,4 +260,10 @@ test("says so when the heartbeat cannot be read", async () => {
   expect(
     await screen.findByText("The hub could not read the heartbeat."),
   ).toBeInTheDocument();
+});
+
+test("draws the heartbeat this session last read while it reads again", async () => {
+  keep("/api/settings/heartbeat", stored());
+  await openPage({ "GET /api/settings/heartbeat": { hang: true } });
+  expect(await screen.findByText("Address set")).toBeInTheDocument();
 });

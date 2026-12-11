@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
 import {
   fill,
@@ -924,4 +925,14 @@ test("a key typed with a new address is sent after it even when none was stored"
   await waitFor(() => {
     expect(panel("Triage").getByText("A key is stored.")).toBeInTheDocument();
   });
+});
+
+test("draws the settings this session last read while it reads again", async () => {
+  keep("/api/settings/presets", { presets });
+  keep("/api/settings/model", settings());
+  await openModel({
+    "GET /api/settings/presets": { hang: true },
+    "GET /api/settings/model": { hang: true },
+  });
+  expect(screen.getAllByLabelText("Provider").length).toBeGreaterThan(0);
 });

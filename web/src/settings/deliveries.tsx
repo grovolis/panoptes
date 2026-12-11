@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { kept, readKept } from "../kept";
 import { clock, count } from "../format";
 import { ErrorAlert, messageOf, State } from "../ui";
 import { SETTINGS } from "./channels";
@@ -113,13 +113,16 @@ export function Deliveries(props: {
 }
 
 export function useDeliveries() {
-  const [deliveries, setDeliveries] = useState<Delivery[] | null>(null);
+  // What this session last read, drawn while the page reads again.
+  const [deliveries, setDeliveries] = useState<Delivery[] | null>(
+    () => kept<{ deliveries: Delivery[] }>(DELIVERIES)?.deliveries ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
 
   async function reload() {
     try {
-      const found = await api<{ deliveries: Delivery[] }>("GET", DELIVERIES);
+      const found = await readKept<{ deliveries: Delivery[] }>(DELIVERIES);
       if (!live.current) return;
       setDeliveries(found.deliveries);
       setError(null);

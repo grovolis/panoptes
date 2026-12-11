@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { kept, readKept } from "../kept";
 import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
@@ -15,6 +16,7 @@ import {
 } from "../ui";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
+import { SPEND } from "./paths";
 
 type SpendState = "ok" | "warning" | "capped";
 
@@ -249,7 +251,11 @@ export function Spending() {
     setTokens(caps.tokens);
   }
 
-  const first = useRead(() => api<Spend>("GET", "/api/settings/spend"), show);
+  const first = useRead(
+    () => readKept<Spend>(SPEND),
+    show,
+    () => kept<Spend>(SPEND),
+  );
 
   if (spend === null) {
     return (
@@ -289,7 +295,7 @@ export function Spending() {
       setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
-        show(await api<Spend>("GET", "/api/settings/spend"));
+        show(await readKept<Spend>(SPEND));
       } catch (failed) {
         setError(messageOf(failed));
       }

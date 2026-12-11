@@ -1,5 +1,11 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useState } from "preact/hooks";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import { Button, ErrorAlert, messageOf } from "../ui";
 
@@ -47,19 +53,33 @@ export function Waiting(props: {
 }
 
 // A page's first read: made on arrival, and again when Try again asks. A
-// slower answer to an earlier try never replaces a later one.
+// slower answer to an earlier try never replaces a later one. What this
+// session last read, `had`, is drawn before the first paint while the read
+// is made, and an answer the same as it is not taken again, so that a field
+// the owner has begun to change is left alone.
 export function useRead<T>(
   read: () => Promise<T>,
   take: (found: T) => void,
+  had?: () => T | undefined,
 ): { error: string | null; again: () => void } {
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+  const drawn = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const found = had?.();
+    if (found === undefined) return;
+    drawn.current = JSON.stringify(found);
+    take(found);
+  }, []);
   useEffect(() => {
     let current = true;
     setError(null);
     read().then(
       (found) => {
-        if (current) take(found);
+        if (!current) return;
+        const same = drawn.current === JSON.stringify(found);
+        drawn.current = null;
+        if (!same) take(found);
       },
       (failed: unknown) => {
         if (current) setError(messageOf(failed));

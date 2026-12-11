@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import {
   authState,
   fill,
@@ -296,3 +297,8 @@ function fireSelect(label: string, value: string) {
   select.dispatchEvent(new Event("change", { bubbles: true }));
   select.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+test("draws the settings this session last read while it reads again", async () => {
+  keep("/api/settings/pipeline", pipeline);
+  await openWatching({ "GET /api/settings/pipeline": { hang: true } });
+});

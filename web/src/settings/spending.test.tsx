@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import {
   deletedClassesIn,
   fill,
@@ -433,4 +434,11 @@ test("lists the earlier months the hub kept, newest first", async () => {
 test("shows no earlier months when there are none", async () => {
   await openSpending();
   expect(screen.queryByText("Earlier months")).not.toBeInTheDocument();
+});
+
+test("draws the spend this session last read while it reads again", async () => {
+  keep("/api/settings/spend", spend());
+  // The page's own read never answers, so what it shows was kept.
+  await openSpending(spend(), { "GET /api/settings/spend": { hang: true } });
+  expect(screen.getByText("Spent this month")).toBeInTheDocument();
 });

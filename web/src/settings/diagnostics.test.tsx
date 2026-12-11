@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import { clock } from "../format";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
@@ -445,4 +446,30 @@ test("the noise panel follows the runs and shows what each source raised", async
     "1",
     "3",
   ]);
+});
+
+test("draws the diagnostics this session last read while it reads again", async () => {
+  keep("/api/diagnostics", {
+    model: model(),
+    runs: [run()],
+    deliveries: { failed_24h: 0, latest: [] },
+    heartbeat: {
+      configured: false,
+      last_ms: null,
+      ok: null,
+      failing_since_ms: null,
+    },
+  });
+  stubApi(
+    signedInRoutes({
+      "GET /api/diagnostics": { hang: true },
+      "GET /api/settings/presets": { hang: true },
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/diagnostics");
+  render(<App />);
+  expect(
+    await screen.findByRole("region", { name: "Recent runs" }),
+  ).toBeInTheDocument();
 });

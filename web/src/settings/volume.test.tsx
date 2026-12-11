@@ -8,6 +8,7 @@ import {
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import {
   fill,
   press,
@@ -488,4 +489,18 @@ test("shows the estimate for the settings as they are on Custom", async () => {
       "Last 24 hours: about 9 sent in 5 requests, about $0.0020.",
     ) as string,
   );
+});
+
+test("draws the volume this session last read while it reads again", async () => {
+  keep("/api/settings/volume", { preset: "balanced" });
+  keep("/api/settings/pipeline", pipeline);
+  keep("/api/settings/model", model().body);
+  keep("/api/settings/volume/preview", preview().body);
+  await open({
+    "GET /api/settings/volume": { hang: true },
+    "GET /api/settings/pipeline": { hang: true },
+    "GET /api/settings/model": { hang: true },
+    "GET /api/settings/volume/preview": { hang: true },
+  });
+  expect(screen.getByRole("radio", { name: /Balanced/ })).toBeChecked();
 });

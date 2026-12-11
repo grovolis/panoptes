@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { kept, readKept } from "../kept";
 import {
   Button,
   ErrorAlert,
@@ -12,6 +13,7 @@ import {
 } from "../ui";
 import { SecretField, take } from "./channels";
 import { Section, Tag, Waiting, useRead } from "./parts";
+import { MODEL, PRESETS } from "./paths";
 
 type Capability = "json_schema" | "json_object" | "prompt_only";
 
@@ -784,14 +786,21 @@ export function ModelProviders() {
   const first = useRead(
     () =>
       Promise.all([
-        api<{ presets: Preset[] }>("GET", "/api/settings/presets"),
-        api<ModelSettings>("GET", "/api/settings/model"),
+        readKept<{ presets: Preset[] }>(PRESETS),
+        readKept<ModelSettings>(MODEL),
       ]),
     ([listed, loaded]) => {
       setPresets(listed.presets);
       setSaved(loaded);
       setForm(formOf(loaded));
       setKeys(keysOf(loaded));
+    },
+    () => {
+      const listed = kept<{ presets: Preset[] }>(PRESETS);
+      const loaded = kept<ModelSettings>(MODEL);
+      return listed === undefined || loaded === undefined
+        ? undefined
+        : ([listed, loaded] as [{ presets: Preset[] }, ModelSettings]);
     },
   );
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { keep } from "../kept";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
 const ON = {
@@ -127,3 +128,16 @@ test("says nothing more when a provider and model are chosen", async () => {
 function setting() {
   return within(screen.getByRole("region", { name: "Setting" }));
 }
+
+test("draws the setting this session last read while it reads again", async () => {
+  keep("/api/settings/model", { dry_run: true });
+  stubApi(
+    signedInRoutes({
+      "GET /api/settings/spend": { hang: true },
+      "GET /api/settings/model": { hang: true },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/dry-run");
+  render(<App />);
+  expect(await screen.findByLabelText("Dry run")).toBeChecked();
+});
