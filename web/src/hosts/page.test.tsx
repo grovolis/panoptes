@@ -2032,3 +2032,36 @@ test("the page keeps to the window: a phone's row keeps a strip of 120 px, and t
     /\.hs-open \{ display: inline-block; padding: 12px 0; margin: -12px 0; \}/,
   );
 });
+
+test("a row's state is cut to one line, the whole of it in its title, so that a narrowed list keeps its rows' height", async () => {
+  await openAt("/hosts");
+  await settled();
+  for (const name of ["db-1", "postgres", "web-1"]) {
+    const state = row(name).querySelector(".state") as HTMLElement;
+    const cell = state.closest("td") as HTMLElement;
+    expect(cell, name).toHaveClass("hs-cut");
+    expect(cell, name).toHaveAttribute("title", state.textContent);
+  }
+  // The heading over the names keeps to one line too.
+  expect(
+    within(matrix()).getByRole("columnheader", { name: "Host and service" }),
+  ).toHaveClass("hs-col-name");
+});
+
+test("the lines an hour are one column the narrowed list can give up, and every row spans the same columns", async () => {
+  await openAt("/hosts");
+  await settled();
+  const rate = within(matrix()).getByRole("columnheader", {
+    name: "Lines an hour",
+  });
+  expect(rate).toHaveClass("hs-col-rate");
+  for (const tr of matrix().querySelectorAll("tbody tr")) {
+    const cells = [...tr.children] as HTMLTableCellElement[];
+    const span = cells.reduce((sum, cell) => sum + cell.colSpan, 0);
+    expect(span, tr.textContent).toBe(5);
+    // The column's own cell, alone, so that it drops without the others.
+    const of = cells.filter((cell) => cell.classList.contains("hs-c-rate"));
+    expect(of, tr.textContent).toHaveLength(1);
+    expect(of[0]?.colSpan, tr.textContent).toBe(1);
+  }
+});

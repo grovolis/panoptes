@@ -17,6 +17,8 @@ export function IssueLink(props: {
   current?: boolean;
   // The link is a row's name, which the keys move between.
   row?: boolean;
+  // The whole name, where the link's own text may be cut.
+  title?: string;
   children: ComponentChildren;
 }) {
   const open = useContext(OpenIssue);
@@ -24,6 +26,7 @@ export function IssueLink(props: {
     <Link
       class={props.class}
       href={props.href}
+      title={props.title}
       data-row={props.row === true ? String(props.id) : undefined}
       aria-current={props.current === true ? "true" : undefined}
       onClick={(event) => {

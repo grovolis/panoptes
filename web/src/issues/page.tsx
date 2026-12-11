@@ -28,6 +28,7 @@ import {
 } from "./address";
 import type { Group } from "./group";
 import { openOf } from "./group";
+import { FilterFold } from "./filter-fold";
 import { GroupPane } from "./group-pane";
 import type { IssueDetail, IssueRow } from "./issue";
 import { OpenIssue } from "./issue-link";
@@ -65,6 +66,13 @@ import { issueName, tabOf } from "./words";
 
 // Under this width the frame has no sidebar and the pane covers the screen.
 const PHONE = "(max-width: 820px)";
+// Under this width the stylesheet lays the pane over the list.
+const OVER = "(max-width: 1180px)";
+// Under these widths the search and every filter do not fit on one line in
+// the list alone, and in the list narrowed for a pane beside it: the frame's
+// sidebar, the list's padding and, beside, the pane take the rest.
+const CRAMPED = "(max-width: 1111px)";
+const CRAMPED_BESIDE = "(max-width: 1611px)";
 const TYPING_MS = 300;
 
 const TAB_NAMES: Record<TabName, string> = {
@@ -425,6 +433,12 @@ export function IssuesPage(props: {
   const filters = filtersOf(query);
   const key = readKey(filters);
   const phone = useMedia(PHONE);
+  const over = useMedia(OVER);
+  const cramped = useMedia(CRAMPED);
+  const crampedBeside = useMedia(CRAMPED_BESIDE);
+  // Folded from the first frame of a pane, so that the line under the
+  // heading never takes a second one as the list narrows.
+  const folded = props.id !== undefined && !over ? crampedBeside : cramped;
   // On a phone the pane is all there is, and the list waits behind it unread.
   const covered = phone && props.id !== undefined;
   const [sourcesRead, setSourcesRead] = useState(0);
@@ -1243,6 +1257,87 @@ export function IssuesPage(props: {
       </Ask>
     );
 
+  // What the list is narrowed to, in one sentence.
+  const narrowWords = [
+    "Showing issues",
+    filters.source !== "" &&
+      ` on ${sources?.find((s) => String(s.id) === filters.source)?.name ?? "one host"}`,
+    filters.stream !== "" &&
+      ` on ${(() => {
+        for (const source of sources ?? []) {
+          const found = source.streams.find(
+            (stream) => String(stream.id) === filters.stream,
+          );
+          if (found !== undefined) {
+            return `${found.name} on ${source.name}`;
+          }
+        }
+        return "one service";
+      })()}`,
+    filters.severity !== "" &&
+      ` with ${(SEVERITY_NAMES.find(([value]) => value === filters.severity)?.[1] ?? filters.severity).toLowerCase()} severity`,
+    filters.topic !== "" && ` about “${filters.topic}”`,
+    filters.maintenance !== "" &&
+      ` ${(() => {
+        const found = windows.find((w) => String(w.id) === filters.maintenance);
+        return found === undefined
+          ? "after one window of maintenance"
+          : `after ${found.words}`;
+      })()}`,
+    ".",
+  ]
+    .filter((part) => typeof part === "string")
+    .join("");
+
+  // The filters, in the line or folded into one button, which counts those
+  // that narrow the list.
+  const filtersSet = [filters.source, filters.type, filters.severity].filter(
+    (value) => value !== "",
+  ).length;
+  const choices = (
+    <>
+      <Choice
+        label="Host"
+        value={filters.source}
+        options={[
+          ["", "Host: all"],
+          ...(sources ?? []).map((source): [string, string] => [
+            String(source.id),
+            source.name,
+          ]),
+        ]}
+        onChange={(source) => {
+          choose({ source, stream: "" });
+        }}
+      />
+      <Choice
+        label="Type"
+        value={filters.type}
+        options={[["", "Type: all"], ...types]}
+        onChange={(type) => {
+          choose({ type });
+        }}
+      />
+      <Choice
+        label="Severity"
+        value={filters.severity}
+        options={[["", "Severity: all"], ...SEVERITY_NAMES]}
+        onChange={(severity) => {
+          choose({ severity });
+        }}
+      />
+      <Choice
+        label="Sort by"
+        value={filters.sort.key}
+        options={SORTS}
+        onChange={(chosen) => {
+          const sortKey = chosen as SortKey;
+          choose({ sort: { key: sortKey, dir: firstDir(sortKey) } });
+        }}
+      />
+    </>
+  );
+
   const list = (
     <div class="list">
       <p class="sr" aria-live="polite">
@@ -1258,45 +1353,11 @@ export function IssuesPage(props: {
               choose({ q });
             }}
           />
-          <Choice
-            label="Host"
-            value={filters.source}
-            options={[
-              ["", "Host: all"],
-              ...(sources ?? []).map((source): [string, string] => [
-                String(source.id),
-                source.name,
-              ]),
-            ]}
-            onChange={(source) => {
-              choose({ source, stream: "" });
-            }}
-          />
-          <Choice
-            label="Type"
-            value={filters.type}
-            options={[["", "Type: all"], ...types]}
-            onChange={(type) => {
-              choose({ type });
-            }}
-          />
-          <Choice
-            label="Severity"
-            value={filters.severity}
-            options={[["", "Severity: all"], ...SEVERITY_NAMES]}
-            onChange={(severity) => {
-              choose({ severity });
-            }}
-          />
-          <Choice
-            label="Sort by"
-            value={filters.sort.key}
-            options={SORTS}
-            onChange={(chosen) => {
-              const sortKey = chosen as SortKey;
-              choose({ sort: { key: sortKey, dir: firstDir(sortKey) } });
-            }}
-          />
+          {folded ? (
+            <FilterFold set={filtersSet}>{choices}</FilterFold>
+          ) : (
+            choices
+          )}
         </div>
       </header>
       {offer !== null && id === undefined && offerAsk(offer)}
@@ -1379,7 +1440,9 @@ export function IssuesPage(props: {
         </div>
       ) : (
         <div class="iss-bar">
-          <p class="iss-w">{tabNote(tab, totals)}</p>
+          <p class="iss-w iss-cut" title={tabNote(tab, totals)}>
+            {tabNote(tab, totals)}
+          </p>
           <span class="iss-grow" />
           {tab === "quiet" && total > 0 && (
             <Act
@@ -1408,34 +1471,9 @@ export function IssuesPage(props: {
       {question}
       {narrowed(filters) && (
         <p class="iss-narrow">
-          Showing issues
-          {filters.source !== "" &&
-            ` on ${sources?.find((s) => String(s.id) === filters.source)?.name ?? "one host"}`}
-          {filters.stream !== "" &&
-            ` on ${(() => {
-              for (const source of sources ?? []) {
-                const found = source.streams.find(
-                  (stream) => String(stream.id) === filters.stream,
-                );
-                if (found !== undefined) {
-                  return `${found.name} on ${source.name}`;
-                }
-              }
-              return "one service";
-            })()}`}
-          {filters.severity !== "" &&
-            ` with ${(SEVERITY_NAMES.find(([value]) => value === filters.severity)?.[1] ?? filters.severity).toLowerCase()} severity`}
-          {filters.topic !== "" && ` about “${filters.topic}”`}
-          {filters.maintenance !== "" &&
-            ` ${(() => {
-              const found = windows.find(
-                (w) => String(w.id) === filters.maintenance,
-              );
-              return found === undefined
-                ? "after one window of maintenance"
-                : `after ${found.words}`;
-            })()}`}
-          {". "}
+          <span class="iss-cut" title={narrowWords}>
+            {narrowWords}
+          </span>{" "}
           <Link href={everything}>Show every open issue</Link>
         </p>
       )}

@@ -1487,7 +1487,7 @@ test("issues about one topic say so over the list, with the way back to every op
   const fetched = open("/issues?topic=Failed%20jobs&tab=ongoing");
   await listed("Failed jobs");
   expect(problemReads(fetched)[0]).toMatchObject({ topic: "Failed jobs" });
-  const line = screen.getByText(/^Showing issues/);
+  const line = screen.getByText(/^Showing issues/).closest("p") as HTMLElement;
   expect(line).toHaveTextContent(
     "Showing issues about “Failed jobs”. Show every open issue",
   );
@@ -1533,7 +1533,7 @@ test("the issues of one window of maintenance say which, and those of a host or 
     severity: "alert",
   });
   await waitFor(() => {
-    expect(screen.getByText(/^Showing issues/)).toHaveTextContent(
+    expect(screen.getByText(/^Showing issues/).closest("p")).toHaveTextContent(
       "Showing issues on nas on db on nas with alert severity after the Docker upgrade on web-1. Show every open issue",
     );
   });
@@ -2128,4 +2128,152 @@ test("a list read ahead is drawn at once when the page opens", async () => {
     "GET /api/stories": { hang: true },
   });
   expect(await listed()).toBeInTheDocument();
+});
+
+// A window that matches only the queries given, as the stylesheet's widths
+// would have it.
+function windowMatching(...queries: string[]) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: queries.includes(asked),
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+}
+
+test("with room the search and every filter sit in one line, and no Filters button", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
+});
+
+test("where one line has no room the filters fold into one button that opens the same choices", async () => {
+  windowMatching("(max-width: 1111px)");
+  const fetched = open("/issues?tab=ongoing&severity=digest");
+  await listed("Failed jobs");
+  expect(
+    screen.getByRole("searchbox", { name: "Search issues" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
+  const button = screen.getByRole("button", { name: "Filters, 1 set" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  const panel = screen.getByRole("group", { name: "Filters" });
+  expect(button).toHaveAttribute("aria-controls", panel.id);
+  expect(within(panel).getByRole("combobox", { name: "Severity" })).toHaveValue(
+    "digest",
+  );
+  expect(
+    within(panel)
+      .getAllByRole("combobox")
+      .map((select) => select.getAttribute("aria-label")),
+  ).toEqual(["Host", "Type", "Severity", "Sort by"]);
+  fireEvent.change(within(panel).getByRole("combobox", { name: "Host" }), {
+    target: { value: "1" },
+  });
+  await waitFor(() => {
+    expect(problemReads(fetched).at(-1)).toMatchObject({ source_id: "1" });
+  });
+  expect(
+    await screen.findByRole("button", { name: "Filters, 2 set" }),
+  ).toBeInTheDocument();
+});
+
+test("Escape closes the filters and gives the focus back to their button, and goes no further", async () => {
+  windowMatching("(max-width: 1111px)", "(max-width: 1611px)");
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  const button = screen.getByRole("button", { name: "Filters" });
+  fireEvent.click(button);
+  const host = screen.getByRole("combobox", { name: "Host" });
+  host.focus();
+  key("Escape", {}, host);
+  expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  // The pane is still open.
+  expect(
+    screen.getByRole("heading", {
+      level: 2,
+      name: "Upstream timeouts to the billing API",
+    }),
+  ).toBeInTheDocument();
+});
+
+test("a press outside the filters closes them", async () => {
+  windowMatching("(max-width: 1111px)");
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByRole("group", { name: "Filters" })).toBeInTheDocument();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+});
+
+test("beside a pane the filters fold where the narrowed list has no room for them, and stay out with the list alone", async () => {
+  windowMatching("(max-width: 1611px)");
+  open("/issues?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  fireEvent.click(await listed("Upstream timeouts to the billing API"));
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+  await waitFor(() => {
+    expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+  });
+});
+
+test("laid over the list, the pane leaves the filters as the list alone has them", async () => {
+  windowMatching("(max-width: 1611px)", "(max-width: 1180px)");
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Upstream timeouts to the billing API",
+  });
+  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
+});
+
+test("a row's name and where it is are cut to one line, the whole of each in its title", async () => {
+  open("/issues?tab=ongoing");
+  const link = await listed("Upstream timeouts to the billing API");
+  expect(link).toHaveClass("iss-t", "iss-cut");
+  expect(link).toHaveAttribute("title", "Upstream timeouts to the billing API");
+  const where = link.nextElementSibling as HTMLElement;
+  expect(where).toHaveClass("iss-w", "iss-cut");
+  expect(where.getAttribute("title")).toBe(where.textContent);
+  expect(link.closest("td")).toHaveClass("iss-name");
+});
+
+test("the line under the tabs is cut to one line, the whole of it in its title", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const note = document.querySelector(".iss-bar > p") as HTMLElement;
+  expect(note).toHaveClass("iss-cut");
+  expect(note.getAttribute("title")).toBe(note.textContent);
+});
+
+test("what the list is narrowed to is one line, cut before the way back to every issue", async () => {
+  open("/issues?tab=ongoing&severity=digest");
+  await listed("Failed jobs");
+  const narrowed = document.querySelector(".iss-narrow") as HTMLElement;
+  const words = narrowed.querySelector(".iss-cut") as HTMLElement;
+  expect(words.textContent).toBe("Showing issues with digest severity.");
+  expect(words).toHaveAttribute(
+    "title",
+    "Showing issues with digest severity.",
+  );
+  expect(
+    within(narrowed).getByRole("link", { name: "Show every open issue" }),
+  ).toBeInTheDocument();
 });
