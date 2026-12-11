@@ -56,6 +56,7 @@ from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
 from panoptes.api.oauth_gate import OAuthRates
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
+from panoptes.api.timing import ServerTiming, watch_engine
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
@@ -314,6 +315,9 @@ def create_app(
     # it.
     app.state.address_locks = weakref.WeakValueDictionary()
     app.add_middleware(Guard)
+    # Around the guard, so that the session's own read is counted, and on the hub's port alone.
+    watch_engine(engine)
+    app.add_middleware(ServerTiming)
     # Added after the guard, so that it is outermost and the guard sees the client it names.
     # The secret whenever it is valid, so that a half set up sign-in still keeps others on the
     # proxy's network from naming a client's address; without one, today's rule stands.
