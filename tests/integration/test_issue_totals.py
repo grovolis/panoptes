@@ -66,20 +66,6 @@ async def _old_counts(
             .where(p.c.placed != "aside", _suggested(now_ms))
         )
     ).scalar_one()
-    p = placed()
-    ignores = (
-        await conn.execute(
-            select(func.count())
-            .select_from(issues.join(p, p.c.id == c.id))
-            .where(
-                p.c.placed == "aside",
-                c.kind == "log",
-                c.stream_id.is_not(None),
-                c.hard_rule.is_(False),
-                func.json_extract(c.verdict, "$.action") == "ignore_pattern",
-            )
-        )
-    ).scalar_one()
     since = None
     if since_ms is not None:
         p = placed()
@@ -107,7 +93,6 @@ async def _old_counts(
     return {
         "buckets": counted,
         "suggestions": suggestions,
-        "suggested_ignores": ignores,
         "since": since,
     }
 
@@ -116,7 +101,6 @@ def _new_of(totals: views.Totals) -> dict[str, Any]:
     return {
         "buckets": totals.buckets,
         "suggestions": totals.suggestions,
-        "suggested_ignores": totals.suggested_ignores,
         "since": totals.since,
     }
 
@@ -318,7 +302,6 @@ async def test_every_case_counts_as_before(
     # Every group is reached, so that the comparison above is over each of them.
     assert all(page.totals.buckets[b] > 0 for b in BUCKETS), page.totals.buckets
     assert page.totals.suggestions > 0
-    assert page.totals.suggested_ignores > 0
 
 
 @contextmanager

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Ignore suggestions moved to Tuning. Set aside no longer offers to add every suggested ignore rule at once. Each night Panoptes gathers the patterns of one topic on one host that the model keeps judging harmless and suggesting to ignore, seen on at least 3 of the last 14 days and never alerting, into one suggestion on the Tuning page. It shows the model's reason, what you give up, every pattern with how often it is seen, and how many days it was seen on. You can ignore them all or choose which, and Undo takes the rules back. Panoptes never adds one by itself. Set aside links to them, and a single pattern's Ignore this pattern stays on its row.
+
 ## [0.3.0] - 2026-12-11
 
 You can now ask the model about a problem, a story or a group of problems in a short conversation kept with it. Panoptes also tells more of what happened around a problem: the lines it kept as the problem began, what changed just before, whether its stream was logging far more than usual, and, for a story, where to look first, with the hosts you say depend on one another told as one story.

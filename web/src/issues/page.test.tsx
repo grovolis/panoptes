@@ -45,7 +45,7 @@ const TOTALS = {
   can_wait: 7,
   unread: 0,
   down: 0,
-  suggested_ignores: 0,
+  ignore_suggestions: 0,
   suggestions: 0,
   next_digest_ms: new Date(2026, 11, 4, 8, 0).getTime(),
   types: {
@@ -1253,35 +1253,26 @@ test("cancelling Resolve all sends nothing, and so does Escape", async () => {
   expect(posts(fetched)).toEqual([]);
 });
 
-test("Set aside offers the suggested ignore rules, reads what is set aside and adds a rule for each that suggests one", async () => {
-  const fetched = open("/issues?tab=aside", {
-    "GET /api/issues": issuesOf({ ...TOTALS, suggested_ignores: 1 }),
-    "POST /api/issues/9/ignore": {
-      body: { ...NOISE, status: "resolved", rule_id: 3 },
-    },
+test("Set aside leads to the suggestions to ignore noise in Tuning, only while there are any", async () => {
+  open("/issues?tab=aside", {
+    "GET /api/issues": issuesOf({ ...TOTALS, ignore_suggestions: 2 }),
   });
   await listed("Set aside nine");
   expect(
     await screen.findByText(
-      "Judged harmless, muted, or on a host you turned off. They never alert. Panoptes suggests an ignore rule for 1 of them.",
+      "Judged harmless, muted, or on a host you turned off. They never alert.",
     ),
   ).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Add 1 suggested ignore rule" }),
-  );
-  const ask = await screen.findByRole("group", { name: "Add 1 ignore rule?" });
-  // The hub takes no `suggested` with what is set aside, so the page reads
-  // the group and keeps the rows that suggest a rule.
-  const whole = fetched.calls
-    .filter((c) => c.path.startsWith("/api/issues?"))
-    .map(query)
-    .find((q) => q.bucket === "aside");
-  expect(whole).toMatchObject({ status: "open", totals: "0" });
-  expect(whole?.suggested).toBeUndefined();
-  fireEvent.click(within(ask).getByRole("button", { name: "Add the rules" }));
-  await waitFor(() => {
-    expect(posts(fetched)).toEqual(["POST /api/issues/9/ignore"]);
-  });
+  expect(
+    screen.getByRole("link", { name: "2 ignore suggestions" }),
+  ).toHaveAttribute("href", "/tuning");
+  expect(screen.queryByRole("button", { name: /suggested ignore/ })).toBeNull();
+});
+
+test("Set aside says nothing of ignore suggestions when there are none", async () => {
+  open("/issues?tab=aside", { "GET /api/issues": issuesOf(TOTALS) });
+  await listed("Set aside nine");
+  expect(screen.queryByRole("link", { name: /ignore suggestion/ })).toBeNull();
 });
 
 test("issues with a suggested action lead to their review under the list's filters, only while there are any", async () => {

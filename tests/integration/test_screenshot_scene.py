@@ -216,8 +216,9 @@ async def test_the_issues_page_has_one_problem_of_two_patterns(
     body = (
         await client.get("/api/issues/problems", params={"tab": "ongoing", "limit": 200})
     ).json()
-    # The 48 issues that go on are 47 problems: two on web-1's app share a topic.
-    assert body["tabs"] == {"needs": 1, "ongoing": 47, "quiet": 6, "aside": 228, "resolved": 172}
+    # The 48 issues that go on are 47 problems: two on web-1's app share a topic. Of the 228 set
+    # aside, two retries on Home Assistant share one too.
+    assert body["tabs"] == {"needs": 1, "ongoing": 47, "quiet": 6, "aside": 227, "resolved": 172}
     [shared] = [problem for problem in body["problems"] if problem["members"] > 1]
     assert shared["lead"]["topic"] == "Requests retried after timeouts"
     assert (shared["lead"]["source"]["name"], shared["lead"]["stream"]["name"]) == ("web-1", "app")
@@ -293,8 +294,8 @@ async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
             await client.get("/api/issues", params={"bucket": bucket, "limit": len(told)})
         ).json()
         assert [names.get(i["id"]) for i in body["issues"]] == told, bucket
-    # Set aside holds the patterns the page offers to add ignore rules for together.
-    assert body["totals"]["suggested_ignores"] == 72
+    # Set aside points to the one topic of noise Tuning offers to ignore.
+    assert body["totals"]["ignore_suggestions"] == 1
 
 
 async def test_a_named_issue_has_its_type_its_name_and_its_lines(
@@ -467,16 +468,16 @@ async def test_the_overview_draws_the_issues_of_its_reference(
     assert body["first_hour_ms"] == MIDNIGHT - H
 
 
-async def test_the_sidebar_counts_eleven_suggestions_each_of_which_can_be_accepted(
+async def test_the_sidebar_counts_twelve_suggestions_each_of_which_can_be_accepted(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
     client, _ = scene_client
     listed = (await client.get("/api/suggestions")).json()
-    assert listed["open_total"] == 11
-    assert (await client.get("/api/attention")).json()["suggestions"] == 11
+    assert listed["open_total"] == 12
+    assert (await client.get("/api/attention")).json()["suggestions"] == 12
     # Every kind, the night's and the assistant's too: each was made as the hub makes it, over
     # history that holds what its applier asks about again.
-    assert len({suggestion["kind"] for suggestion in listed["open"]}) == 7
+    assert len({suggestion["kind"] for suggestion in listed["open"]}) == 8
     for suggestion in listed["open"]:
         accepted = await client.post(
             f"/api/suggestions/{suggestion['id']}/accept",
@@ -693,7 +694,7 @@ async def test_tuning_counts_something_under_every_tab_but_learning(
     client, _ = scene_client
     body = (await client.get("/api/tuning", params={"day_start_ms": MIDNIGHT})).json()
     assert body["counts"] == {
-        "suggestions": 11,
+        "suggestions": 12,
         "facts": 6,
         "rules": 5,
         "severity": 5,
@@ -708,11 +709,18 @@ async def test_the_suggestions_lead_with_one_of_each_kind_and_its_evidence(
 ) -> None:
     client, scene = scene_client
     listed = (await client.get("/api/suggestions")).json()
-    # The assistant's from 22:07, last night's four, then the facts of the nights before.
+    # The assistant's from 22:07, last night's five, then the facts of the nights before.
     kinds = [suggestion["kind"] for suggestion in listed["open"]]
-    assert kinds[:5] == ["mcp_ignore_rule", "routine", "quiet_hours", "calibration", "stale_rule"]
-    assert sorted(kinds[5:]) == [*["fact"] * 5, "upgrade"]
-    by_kind = {suggestion["kind"]: suggestion for suggestion in listed["open"][:5]}
+    assert kinds[:6] == [
+        "mcp_ignore_rule",
+        "ignore_topic",
+        "routine",
+        "quiet_hours",
+        "calibration",
+        "stale_rule",
+    ]
+    assert sorted(kinds[6:]) == [*["fact"] * 5, "upgrade"]
+    by_kind = {suggestion["kind"]: suggestion for suggestion in listed["open"][:6]}
     assert {kind: found["id"] for kind, found in by_kind.items()} == scene.suggestions
 
     rule = by_kind["mcp_ignore_rule"]
@@ -727,7 +735,15 @@ async def test_the_suggestions_lead_with_one_of_each_kind_and_its_evidence(
     }
 
     night = MIDNIGHT + 3 * H + 30 * MIN
-    assert {by_kind[kind]["created_ms"] for kind in kinds[1:5]} == {night}
+    assert {by_kind[kind]["created_ms"] for kind in kinds[1:6]} == {night}
+    noise = by_kind["ignore_topic"]
+    assert noise["title"] == "Ignore “Integration retries” on Home Assistant"
+    assert noise["proposal"] == {
+        "source_id": scene.sources["Home Assistant"],
+        "topic": "Integration retries",
+    }
+    assert noise["evidence"]["reason"] == "Each retry went through, and nothing failed after it."
+    assert len(noise["evidence"]["patterns"]) == 2
     routine = by_kind["routine"]
     assert routine["title"] == "Learn Registry as a routine, every night at 03:00"
     assert (routine["source"]["name"], routine["stream"]["name"]) == ("build-1", "registry")
@@ -771,7 +787,7 @@ async def test_the_suggestions_lead_with_one_of_each_kind_and_its_evidence(
     assert (stale["evidence"]["days"], stale["evidence"]["matches"]) == (30, 212)
 
     # A fact has the reasons it was drawn from, and the one after the update what changed.
-    for suggestion in listed["open"][5:]:
+    for suggestion in listed["open"][6:]:
         evidence = suggestion["evidence"]
         assert evidence["event_ids"] if suggestion["kind"] == "fact" else evidence["new"] == 3
 
@@ -989,13 +1005,13 @@ async def test_on_the_quiet_day_nothing_needs_the_owner(
     assert dashboard["needs"] == []
     assert {source["state"] for source in dashboard["sources"]} == {"healthy"}
     attention = (await client.get("/api/attention")).json()
-    assert (attention["needs"], attention["things"], attention["suggestions"]) == (0, 0, 11)
+    assert (attention["needs"], attention["things"], attention["suggestions"]) == (0, 0, 12)
     problems = (await client.get("/api/issues/problems")).json()
     assert problems["tabs"] == {
         "needs": 0,
         "ongoing": 46,
         "quiet": 6,
-        "aside": 228,
+        "aside": 227,
         "resolved": 172,
     }
     assert problems["problems"] == []
@@ -1015,7 +1031,7 @@ async def test_on_the_quiet_day_nothing_needs_the_owner(
     # Tuesday's story is the only one, and Tuning is as on any day.
     stories = (await client.get("/api/stories")).json()["stories"]
     assert [story["group"] for story in stories] == ["stopped"]
-    assert (await client.get("/api/tuning")).json()["counts"]["suggestions"] == 11
+    assert (await client.get("/api/tuning")).json()["counts"]["suggestions"] == 12
 
 
 async def test_on_the_quiet_day_the_backup_ran_as_usual(

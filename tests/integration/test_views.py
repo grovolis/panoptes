@@ -1310,7 +1310,7 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
     def whole(totals: Totals) -> Totals:
         # The counts by group follow the filters; the rest are the hub's.
         return dataclasses.replace(
-            totals, buckets={}, types={}, suggested_ignores=0, suggestions=0, unread=0, down=0
+            totals, buckets={}, types={}, ignore_suggestions=0, suggestions=0, unread=0, down=0
         )
 
     assert whole(await totals_of(seed)) == want
@@ -1471,7 +1471,7 @@ async def test_suggestions_leave_set_aside_out(seed: Seed) -> None:
         verdict=verdict("ignore_pattern"),
     )
     totals = await totals_of(seed)
-    assert (totals.suggestions, totals.suggested_ignores) == (3, 1)
+    assert totals.suggestions == 3
 
 
 async def test_a_suggested_page_keeps_each_row_in_its_group(seed: Seed) -> None:

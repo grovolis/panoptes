@@ -47,7 +47,8 @@ export type Totals = {
   // issue of their own.
   unread?: number;
   down?: number;
-  suggested_ignores?: number;
+  // Open suggestions in Tuning to ignore a topic's noise.
+  ignore_suggestions?: number;
   // Open issues outside Set aside whose assessment suggests something.
   suggestions?: number;
   next_digest_ms?: number | null;
@@ -148,17 +149,6 @@ export async function readGroup(
     if (after === null) return { rows, capped: false };
     if (rows.length >= cap) return { rows, capped: true };
   }
-}
-
-// The set aside log patterns whose assessment suggests an ignore rule, as
-// the hub counts them: of a stream, and never one a hard rule raised.
-export function suggestsIgnore(issue: IssueRow): boolean {
-  return (
-    issue.kind === "log" &&
-    issue.stream !== null &&
-    !issue.hard_rule &&
-    issue.action === "ignore_pattern"
-  );
 }
 
 // Each issue of the problems given, as a row an action can be taken on. A

@@ -15,6 +15,7 @@ from panoptes.model.base import Provider
 from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
+from panoptes.store.suggestions import IGNORE_TOPIC
 from panoptes.store.views import MUTED_FOREVER
 from panoptes.triage import assess
 from seed import DAY, MIN, H, Seed
@@ -1063,20 +1064,17 @@ async def test_a_filtered_list_counts_only_its_own_unread_streams_and_down_hosts
     assert one["needs"] == every["needs"] == 2
 
 
-async def test_totals_count_the_suggested_ignore_rules_set_aside(
+async def test_totals_count_the_open_suggestions_to_ignore_a_topic(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
-    source = await seed.source()
-    app = await seed.stream(source, "app")
-    suggest = {"by": "model", "base": "ignore", "summary": "s", "action": "ignore_pattern"}
-    for n in range(12):
-        await seed.issue(
-            source, app, f"noise {n}", status="open", severity="ignore", verdict=suggest
-        )
-    await seed.issue(source, app, "plain noise", status="open", severity="ignore")
-    await seed.observation(source, None, "x:y", status="open", severity="ignore", verdict=suggest)
-    totals = (await signed_in.get("/api/issues")).json()["totals"]
-    assert totals["suggested_ignores"] == 12
+    for n in range(3):
+        await seed.suggestion(IGNORE_TOPIC, f"{IGNORE_TOPIC}:1:topic {n}")
+    await seed.suggestion(IGNORE_TOPIC, f"{IGNORE_TOPIC}:1:decided", status="dismissed")
+    await seed.suggestion("dependency", "depends:1:2")
+    # Whatever the list's filters, as it is a count of the Tuning page's.
+    for params in ({}, {"q": "disk"}):
+        totals = (await signed_in.get("/api/issues", params=params)).json()["totals"]
+        assert totals["ignore_suggestions"] == 3
 
 
 async def test_the_list_gives_the_hubs_clock(signed_in: AsyncClient, seed: Seed) -> None:

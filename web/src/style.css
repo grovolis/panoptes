@@ -7209,6 +7209,80 @@ span.tu-dots {
   font-size: 13px;
 }
 
+/* A topic's noise: each pattern beside how often it is seen, a few beside
+   the card and every one, each with a box, when the owner chooses. */
+.tu-noise-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tu-noise-list > li,
+.tu-noise-pick label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.tu-noise-list > li + li {
+  margin-top: 6px;
+}
+
+.tu-noise-pat {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.tu-noise-rate {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tu-ev .tu-dots {
+  margin-top: 6px;
+}
+
+.tu-ev .tu-kv {
+  margin-top: 14px;
+}
+
+.tu-ev .tu-noise-list ~ h3 {
+  margin-top: 14px;
+}
+
+.tu-noise-pick {
+  margin: 14px 0 0;
+  padding: 4px 16px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
+.tu-noise-pick legend {
+  padding: 0 4px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.tu-noise-pick label {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.tu-noise-pick label:first-of-type {
+  border-top: 0;
+}
+
+.tu-noise-pick input {
+  accent-color: var(--ink);
+}
+
 /* Said once, until the owner puts it away. */
 .tu-told {
   display: flex;
