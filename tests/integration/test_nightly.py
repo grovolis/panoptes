@@ -103,6 +103,22 @@ async def test_housekeeping_runs_after_the_copy(
     assert calls == [(engine, clock(), True)]
 
 
+async def test_the_night_leaves_the_query_planner_its_statistics(
+    engine: AsyncEngine, settings: Settings, clock: Clock
+) -> None:
+    async with engine.connect() as conn:
+        before = (
+            await conn.exec_driver_sql(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_stat1'"
+            )
+        ).scalar()
+    assert before == 0
+    assert await Nightly(engine, settings.database_path)(clock()) is True
+    async with engine.connect() as conn:
+        stats = (await conn.exec_driver_sql("SELECT count(*) FROM sqlite_stat1")).scalar()
+    assert stats is not None and stats > 0
+
+
 async def test_learning_is_started_after_housekeeping(
     engine: AsyncEngine, settings: Settings, clock: Clock
 ) -> None:

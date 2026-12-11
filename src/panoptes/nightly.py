@@ -124,6 +124,18 @@ class Nightly:
                 marks += 1
                 self._mark()
 
+    async def _analyse(self) -> None:
+        """Refresh the statistics SQLite's planner chooses indexes by, once the night's pruning
+        has changed the tables, sampling a bounded number of rows of each index so that it stays
+        quick however large the database grows."""
+        try:
+            async with self._engine.begin() as conn:
+                await conn.exec_driver_sql("PRAGMA analysis_limit=1000")
+                await conn.exec_driver_sql("ANALYZE")
+        except Exception as exc:
+            # Only the planner's guesses go stale; the night's work is done.
+            log_unexpected(logger, "the nightly statistics", exc, level=logging.WARNING)
+
     async def __call__(self, now_ms: int) -> bool:
         """Run the step if it is due and say whether it ran."""
         async with self._engine.connect() as conn:
@@ -146,6 +158,7 @@ class Nightly:
                 log_unexpected(logger, "the nightly copy's notice", exc, level=logging.WARNING)
         if self._housekeep is not None:
             await self._housekeep(self._engine, now_ms, between_chunks=self._between_chunks)
+        await self._analyse()
         if self._learn is not None:
             try:
                 self._learn(now_ms)

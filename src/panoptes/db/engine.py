@@ -28,6 +28,15 @@ def create_engine(database_path: Path, *, read_only: bool = False) -> AsyncEngin
             cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")
+        # Under WAL, NORMAL syncs at checkpoints rather than at every commit: a crash may lose
+        # the last few commits, which the next pass reads again, but never corrupts the file.
+        if not read_only:
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        # Per connection, and the pool may hold several, so the cache stays modest; the map is
+        # the operating system's pages, shared and given back under pressure.
+        cursor.execute("PRAGMA cache_size=-8000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute(f"PRAGMA mmap_size={128 * 1024 * 1024}")
         cursor.close()
 
     return engine
