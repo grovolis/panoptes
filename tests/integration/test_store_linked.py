@@ -1,5 +1,6 @@
 """The changes linked to an issue, read from the changes and outages the passes recorded."""
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.db import schema
@@ -82,3 +83,56 @@ async def test_no_issues_link_nothing(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         assert await linked_changes(conn, []) == {}
         assert await linked_changes(conn, [999]) == {}
+
+
+async def test_many_issues_are_linked_as_each_alone_in_a_fixed_number_of_queries(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, 1_767_323_045_000)
+    hosts = [await seed.source(f"host-{n}") for n in range(4)]
+    streams = [await seed.stream(host, f"app-{n}") for n, host in enumerate(hosts)]
+    issues = []
+    for n in range(12):
+        host, stream = hosts[n % 4], streams[n % 4]
+        # Onsets days apart, so that each issue's lookback holds changes the others' do not.
+        onset = seed.now_ms - n * DAY - 10 * MIN
+        named = f"host-{(n + 1) % 4}"
+        issues.append(
+            await seed.issue(host, stream, f"ERROR {n} cannot reach {named}", onset_ms=onset)
+        )
+        await seed.insert(
+            schema.stream_changes,
+            stream_id=streams[(n + 1) % 4],
+            at_ms=onset - (n + 2) * MIN,
+            kind="image_changed",
+            detail={"image": f"example/app:{n}"},
+        )
+        await seed.insert(
+            schema.stream_changes,
+            stream_id=stream,
+            at_ms=onset - 3 * MIN,
+            kind="updated",
+            detail={},
+        )
+        await seed.insert(
+            schema.outages, source_id=host, start_ms=onset - 30 * MIN, end_ms=onset - 20 * MIN
+        )
+
+    async with engine.connect() as conn:
+        alone = {issue: (await linked_changes(conn, [issue]))[issue] for issue in issues}
+        statements: list[str] = []
+
+        def count(*args: object) -> None:
+            statements.append(str(args[2]))
+
+        sync = engine.sync_engine
+        event.listen(sync, "before_cursor_execute", count)
+        try:
+            together = await linked_changes(conn, issues)
+        finally:
+            event.remove(sync, "before_cursor_execute", count)
+
+    assert together == alone
+    assert any(found for found in together.values())
+    # The issues, the hosts, the samples, the changes and the outages: none read per issue.
+    assert len(statements) <= 5
