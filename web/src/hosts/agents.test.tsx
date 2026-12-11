@@ -123,8 +123,12 @@ function pane(): HTMLElement {
 }
 
 // The host chosen in the matrix, in the pane beside it.
-function manage(name: string): HTMLElement {
+// The host's pane once its parts have landed, which are drawn together.
+async function manage(name: string): Promise<HTMLElement> {
   fireEvent.click(within(row(name)).getByRole("link", { name }));
+  await waitFor(() => {
+    expect(pane().querySelector(".together[hidden]")).toBeNull();
+  });
   return pane();
 }
 
@@ -353,7 +357,7 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
   const fetched = await openPage(listOf([docker(), waiting()]), {
     "GET /api/sources/hosts/5/snippet": { body: { snippet: SNIPPET } },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   // Nothing is wrong with a host that waits, so it is quiet.
   const word = within(row("media-box")).getByText("Waiting for pairing");
   expect(word).toHaveClass("state", "s-quiet");
@@ -404,7 +408,7 @@ test("a snippet that answers after its row was closed is dropped", async () => {
       }),
     );
   }
-  const host = manage("media-box");
+  const host = await manage("media-box");
   const show = () =>
     within(host).getByRole("button", {
       name: "Show the snippet again for media-box",
@@ -453,7 +457,7 @@ test("a waiting host is paired with Continue", async () => {
     },
     "POST /api/sources/hosts/5/pin": { body: paired() },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Continue pairing media-box" }),
   );
@@ -485,7 +489,7 @@ test("an agent that cannot be read, or a pin that is refused, shows the hub's se
     ],
     "POST /api/sources/hosts/5/pin": { status: 409, body: { detail: notHeld } },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Continue pairing media-box" }),
   );
@@ -512,7 +516,7 @@ test("a waiting host is removed after asking", async () => {
   const fetched = await openPage(listOf([docker(), waiting()]), {
     "DELETE /api/sources/5": { status: 204 },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Remove media-box" }),
   );
@@ -525,7 +529,7 @@ test("a waiting host is removed after asking", async () => {
 
 test("a paired host shows where it is and who it is, and never offers its snippet", async () => {
   await openPage(listOf([docker(), paired({}, { docker_api: "1.47" })]));
-  const host = manage("media-box");
+  const host = await manage("media-box");
   expect(
     within(host).getByText("Docker, through an agent."),
   ).toBeInTheDocument();
@@ -552,7 +556,7 @@ test("a paired host shows where it is and who it is, and never offers its snippe
 
 test("Docker's API version is left out when the hub does not know it", async () => {
   await openPage(listOf([docker(), paired()]));
-  const host = manage("media-box");
+  const host = await manage("media-box");
   expect(said(host, "Docker API")).toBeNull();
   expect(said(host, "Address")).toBe(ADDRESS);
 });
@@ -569,7 +573,7 @@ test("a changed certificate makes the re-check prominent, and the new fingerprin
       },
     },
   );
-  const host = manage("media-box");
+  const host = await manage("media-box");
   expect(within(host).getByText(CERT_CHANGED)).toBeInTheDocument();
   const again = within(host).getByRole("button", {
     name: "Check the fingerprint again for media-box",
@@ -605,7 +609,7 @@ test("moving a paired host to another address asks for the password and a code",
       body: paired({}, { fingerprint: NEW_FINGERPRINT }),
     },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", {
       name: "Check the fingerprint again for media-box",
@@ -647,7 +651,7 @@ test("moving a paired host to another address asks for the password and a code",
 test("the re-check is offered quietly while the certificate is the pinned one", async () => {
   await openPage(listOf([docker(), paired()]));
   expect(
-    within(manage("media-box")).getByRole("button", {
+    within(await manage("media-box")).getByRole("button", {
       name: "Check the fingerprint again for media-box",
     }),
   ).not.toHaveClass("primary");
@@ -657,7 +661,7 @@ test("revoking warns that the streams and issues go, and is never a plain remova
   const fetched = await openPage(listOf([docker(), paired()]), {
     "POST /api/sources/hosts/5/revoke": { body: { agent_told: true } },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   fireEvent.click(
     within(host).getByRole("button", { name: "Revoke media-box" }),
   );
@@ -678,7 +682,7 @@ test("a revoke the agent did not hear tells the owner to stop its container", as
     "POST /api/sources/hosts/5/revoke": { body: { agent_told: false } },
   });
   fireEvent.click(
-    within(manage("media-box")).getByRole("button", {
+    within(await manage("media-box")).getByRole("button", {
       name: "Revoke media-box",
     }),
   );
@@ -696,7 +700,7 @@ test("a refused revoke keeps the host and shows why", async () => {
     },
   });
   fireEvent.click(
-    within(manage("media-box")).getByRole("button", {
+    within(await manage("media-box")).getByRole("button", {
       name: "Revoke media-box",
     }),
   );
@@ -708,7 +712,7 @@ test("a refused revoke keeps the host and shows why", async () => {
 test("a host's name and the hub's sentences are rendered as text", async () => {
   const hostile = '<img src=x onerror="alert(1)">';
   await openPage(listOf([docker(), paired({ name: hostile, error: hostile })]));
-  manage(hostile);
+  await manage(hostile);
   expect(screen.getAllByText(hostile).length).toBeGreaterThan(0);
   expect(document.querySelector("img")).toBeNull();
 });
@@ -785,7 +789,7 @@ test("choosing another host drops the snippet and the pairing", async () => {
   await openPage(listOf([docker(), waiting()]), {
     "GET /api/sources/hosts/5/snippet": { body: { snippet: SNIPPET } },
   });
-  const host = manage("media-box");
+  const host = await manage("media-box");
   const toggle = within(host).getByRole("button", {
     name: "Continue pairing media-box",
   });
@@ -800,9 +804,9 @@ test("choosing another host drops the snippet and the pairing", async () => {
   );
   await within(host).findByLabelText("Compose snippet");
   expect(holdsToken()).toBe(true);
-  manage("nas");
+  await manage("nas");
   expect(holdsToken()).toBe(false);
-  const again = manage("media-box");
+  const again = await manage("media-box");
   expect(within(again).queryByLabelText("Host address")).toBeNull();
   expect(
     within(again).getByRole("button", { name: "Continue pairing media-box" }),

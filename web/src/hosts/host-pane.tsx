@@ -4,6 +4,7 @@ import { Strip } from "../charts";
 import { clock, count, longDate } from "../format";
 import { Pane } from "../pane";
 import { State } from "../ui";
+import { PartsWaiting, Together, useLanded } from "../together";
 import {
   reachCells,
   spansOf,
@@ -74,6 +75,7 @@ function stateWords(context: HostContext): string {
 
 function Reach(props: { name: string; context: HostContext }) {
   const { reach, now, view } = props.context;
+  useLanded(reach.body !== null || reach.failed);
   if (reach.body === null) {
     return (
       <section>
@@ -108,6 +110,7 @@ function Reach(props: { name: string; context: HostContext }) {
 function Trouble(props: { context: HostContext }) {
   const { context } = props;
   const { now, trouble } = context;
+  useLanded(trouble.body !== null || trouble.failed);
   const spans = spansOf("24h", now);
   const cells = trouble.failed
     ? null
@@ -186,6 +189,7 @@ function Changed(props: { source: number; now: number; refresh: unknown }) {
     `/api/sources/${String(props.source)}/changes`,
     props.refresh,
   );
+  useLanded(changes.body !== null || changes.failed);
   return (
     <section>
       <h3>What changed here this week</h3>
@@ -238,6 +242,7 @@ export function HostPane(props: {
   const waiting = props.waiting === true;
   return (
     <Pane
+      key={source.id}
       label="The chosen host"
       title={source.name}
       onClose={context.onClose}
@@ -259,28 +264,30 @@ export function HostPane(props: {
       }
     >
       <div class="hs-boxes">{props.boxes}</div>
-      {waiting ? (
-        <section>
-          <h3>Services</h3>
-          <p class="hs-note">Nothing is read until the host is paired.</p>
-        </section>
-      ) : (
-        <>
-          <Reach name={source.name} context={context} />
-          <Trouble context={context} />
-          <Facts source={source} context={context} />
-          <Changed source={source.id} now={now} refresh={context.refresh} />
-          <Routines source={source.id} now={now} refresh={context.refresh} />
-        </>
-      )}
-      <section>
-        <h3>{props.connTitle}</h3>
-        <div class="hs-conn">{props.conn}</div>
-        {props.connActs !== undefined && (
-          <div class="hs-acts">{props.connActs}</div>
+      <Together subject={String(source.id)} waiting={<PartsWaiting />}>
+        {waiting ? (
+          <section>
+            <h3>Services</h3>
+            <p class="hs-note">Nothing is read until the host is paired.</p>
+          </section>
+        ) : (
+          <>
+            <Reach name={source.name} context={context} />
+            <Trouble context={context} />
+            <Facts source={source} context={context} />
+            <Changed source={source.id} now={now} refresh={context.refresh} />
+            <Routines source={source.id} now={now} refresh={context.refresh} />
+          </>
         )}
-        <div class="hs-boxes">{props.connBoxes}</div>
-      </section>
+        <section>
+          <h3>{props.connTitle}</h3>
+          <div class="hs-conn">{props.conn}</div>
+          {props.connActs !== undefined && (
+            <div class="hs-acts">{props.connActs}</div>
+          )}
+          <div class="hs-boxes">{props.connBoxes}</div>
+        </section>
+      </Together>
     </Pane>
   );
 }

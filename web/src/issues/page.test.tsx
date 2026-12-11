@@ -334,6 +334,14 @@ function open(path = "/issues", more: Parameters<typeof stubApi>[0] = {}) {
       "GET /api/issues/hours": {
         body: { first_hour_ms: 0, hours: 720, issues: [] },
       },
+      // A group's conversation, which its pane is drawn with.
+      "GET /api/topics/conversation": {
+        body: {
+          thread: null,
+          earlier: [],
+          limits: { questions: 12, question_chars: 2000, calls_per_hour: 30 },
+        },
+      },
       ...more,
     }),
   );
@@ -1075,6 +1083,41 @@ test("the head's box ticks every row, and every row that matches can be selected
   );
 });
 
+test("beside a pane where the bar would wrap, its rarer actions wait behind More, and their keys still act", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 1359px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open("/issues/3?tab=ongoing", {
+    "GET /api/issues/3": detail(JOBS),
+    "GET /api/issues/3/group": { status: 404, body: { detail: "Alone." } },
+  });
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Failed jobs" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  // Each button's words, without the key it is pressed by.
+  const names = () =>
+    within(bar)
+      .getAllByRole("button")
+      .map((b) => b.childNodes[0]?.textContent);
+  expect(names()).toEqual(["Resolve", "More", "Clear"]);
+  const more = within(bar).getByRole("button", { name: "More" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(
+    within(bar).getByRole("button", { name: /^Mute for a day/ }),
+  ).toBeInTheDocument();
+  expect(
+    within(bar).getByRole("button", { name: /^Add an ignore rule/ }),
+  ).toBeInTheDocument();
+});
+
 test("Clear takes every tick off", async () => {
   open("/issues?tab=ongoing");
   await listed("Failed jobs");
@@ -1762,6 +1805,33 @@ test("a group's row draws its pane at once, and starts the group, its lead and i
   expect(aside.querySelectorAll(".iss-wait")).toHaveLength(0);
   // Each was read once.
   expect(began()).toEqual(Array.from(new Set(began())));
+});
+
+test("a group's members wait for its lead's assessment, and are drawn with it", async () => {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  open("/issues?tab=ongoing&q=jobs", {
+    "GET /api/issues/3/group": jobsGroup(),
+    "GET /api/issues/3": { ...detail(JOBS), after },
+  });
+  await listed("Failed jobs");
+  fireEvent.click(screen.getByRole("link", { name: "Failed jobs" }));
+  await screen.findByRole("heading", { level: 2, name: "Failed jobs" });
+  const pane = () =>
+    screen.getByRole("complementary", { name: "The chosen group" });
+  // The group is read, but the lead's assessment drawn among its members is
+  // not: nothing is drawn that it would push down.
+  await waitFor(() => {
+    expect(document.querySelector(".pane .iss-wait")).not.toBeNull();
+  });
+  expect(
+    within(pane()).queryByRole("region", { name: "In this group" }),
+  ).toBeNull();
+  land();
+  await within(pane()).findByRole("region", { name: "In this group" });
+  expect(pane().querySelectorAll(".iss-wait")).toHaveLength(0);
 });
 
 test("a row of several opens its group's pane beside the list, whose issues each open in place, and Close goes back to the group and then to the list", async () => {

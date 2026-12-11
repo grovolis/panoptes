@@ -83,6 +83,10 @@ const OVER = "(max-width: 1180px)";
 // sidebar, the list's padding and, beside, the pane take the rest.
 const CRAMPED = "(max-width: 1111px)";
 const CRAMPED_BESIDE = "(max-width: 1611px)";
+// Under this width the bar of a selection does not fit on one line in the
+// list beside the pane, and its rarer actions wait behind More: a second
+// line would push the rows down as the first is ticked.
+const TIGHT_BESIDE = "(max-width: 1359px)";
 const TYPING_MS = 300;
 
 const TAB_NAMES: Record<TabName, string> = {
@@ -455,9 +459,11 @@ export function IssuesPage(props: {
   const over = useMedia(OVER);
   const cramped = useMedia(CRAMPED);
   const crampedBeside = useMedia(CRAMPED_BESIDE);
+  const tightBeside = useMedia(TIGHT_BESIDE);
   // Folded from the first frame of a pane, so that the line under the
   // heading never takes a second one as the list narrows.
   const folded = props.id !== undefined && !over ? crampedBeside : cramped;
+  const tight = props.id !== undefined && !over && tightBeside;
   // On a phone the pane is all there is, and the list waits behind it unread.
   const covered = phone && props.id !== undefined;
   const [sourcesRead, setSourcesRead] = useState(0);
@@ -473,6 +479,11 @@ export function IssuesPage(props: {
   const [fetching, setFetching] = useState(false);
   // The rows ticked, each by its lead.
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  // Whether the selection's rarer actions are shown where they wait behind
+  // More.
+  const [moreShown, setMoreShown] = useState(false);
+  // A new selection starts with them waiting again.
+  if (moreShown && picked.size === 0) setMoreShown(false);
   // Every row that matches is ticked, not only those on the page.
   const [allMatching, setAllMatching] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -1617,24 +1628,39 @@ export function IssuesPage(props: {
               >
                 Resolve<Key shown={keys}>E</Key>
               </Act>
-              <Act
-                small
-                busy={busy}
-                onClick={() => {
-                  bulk(MUTE_DAY);
-                }}
-              >
-                Mute for a day<Key shown={keys}>M</Key>
-              </Act>
-              <Act
-                small
-                busy={busy}
-                onClick={() => {
-                  askIgnore(chosenProblems());
-                }}
-              >
-                Add an ignore rule<Key shown={keys}>I</Key>
-              </Act>
+              {tight && (
+                <Act
+                  small
+                  expanded={moreShown}
+                  onClick={() => {
+                    setMoreShown((was) => !was);
+                  }}
+                >
+                  More
+                </Act>
+              )}
+              {(!tight || moreShown) && (
+                <>
+                  <Act
+                    small
+                    busy={busy}
+                    onClick={() => {
+                      bulk(MUTE_DAY);
+                    }}
+                  >
+                    Mute for a day<Key shown={keys}>M</Key>
+                  </Act>
+                  <Act
+                    small
+                    busy={busy}
+                    onClick={() => {
+                      askIgnore(chosenProblems());
+                    }}
+                  >
+                    Add an ignore rule<Key shown={keys}>I</Key>
+                  </Act>
+                </>
+              )}
             </>
           )}
           <Act

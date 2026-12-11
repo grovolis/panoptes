@@ -11,6 +11,7 @@ import { ApiError } from "../api";
 import { Strip } from "../charts";
 import { count, plural } from "../format";
 import { Pane } from "../pane";
+import { useTogether } from "../together";
 import { Link } from "../router";
 import { messageOf, State } from "../ui";
 import { Act, IssueActs } from "./acts";
@@ -30,7 +31,7 @@ import type { IssueDetail, IssueRow } from "./issue";
 import { severityWord } from "./issue";
 import { type ListAction, MUTE_DAY } from "./list-actions";
 import { drawnOver } from "./pending";
-import { share, useShared } from "./shared";
+import { landed, share, useShared } from "./shared";
 import { dayCells, dayClock, hhmm, stateOf } from "./words";
 
 // The lengths a member's own menu offers; the rest are on its own pane.
@@ -114,11 +115,9 @@ export function GroupPane(props: {
   const failure = group === null && !gone ? read.failed : null;
   // The assessment shown is the most urgent open issue's, or the first's.
   const leadId = group?.members[0]?.id ?? (seed === null ? null : seed.id);
-  const lead =
-    useShared<IssueDetail>(
-      leadId === null ? null : `/api/issues/${String(leadId)}`,
-      props.refresh,
-    ).answer ?? null;
+  const leadPath = leadId === null ? null : `/api/issues/${String(leadId)}`;
+  const leadRead = useShared<IssueDetail>(leadPath, props.refresh);
+  const lead = leadRead.answer ?? null;
   const topic =
     group !== null
       ? { source: group.source.id, topic: group.topic }
@@ -127,10 +126,16 @@ export function GroupPane(props: {
         : null;
   // Read here so that it lands with the rest; the conversation's part, drawn
   // once the group is, finds it read.
-  useShared(
+  const talkPath =
     topic === null
       ? null
-      : conversationPath({ kind: "topic", ...topic, members: 0 }),
+      : conversationPath({ kind: "topic", ...topic, members: 0 });
+  const talked = useShared(talkPath);
+  // The lead's assessment and the conversation are drawn among the members:
+  // each landing on its own would push down what was drawn under it.
+  const shown = useTogether(
+    id,
+    group !== null && landed(leadPath, leadRead) && landed(talkPath, talked),
   );
 
   // Before the next group is given to the page below, so that leaving this
@@ -171,17 +176,19 @@ export function GroupPane(props: {
     [],
   );
 
-  if (group === null) {
+  if (group === null || !shown) {
     const [kind, word] = seed === null ? [null, null] : stateOf(seed);
     return (
       <Pane
+        key={id}
+        holds="waiting"
         label="The chosen group"
         title={seed?.topic ?? "Group"}
         onClose={props.onClose}
         state={kind === null ? undefined : <State kind={kind}>{word}</State>}
         head={<div class="iss-wait iss-wait-head" aria-hidden="true" />}
       >
-        {failure !== null ? (
+        {group === null && failure !== null ? (
           <>
             <p role="alert" class="iss-error">
               {messageOf(failure)}
@@ -217,6 +224,7 @@ export function GroupPane(props: {
 
   return (
     <Pane
+      key={id}
       label="The chosen group"
       title={group.topic}
       onClose={props.onClose}

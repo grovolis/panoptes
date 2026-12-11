@@ -1691,9 +1691,10 @@ test("the severity of everything on a service is chosen in its pane, with where 
     },
     "POST /api/streams/1/pin": { body: { id: 1, pin: "alert" } },
   });
-  const select = await within(pane()).findByLabelText(
-    "Severity for everything on postgres",
-  );
+  // Drawn with the rest of the pane once its parts have landed.
+  const select = await within(pane()).findByRole("combobox", {
+    name: "Severity for everything on postgres",
+  });
   expect(select).toHaveValue("digest");
   expect(
     within(pane()).getByText(/^Set from a suggestion you accepted\./),
@@ -2087,4 +2088,30 @@ test("a service's severity is drawn chosen at once, before the hub answers", asy
     screen.getByText("Everything on postgres is now always alert."),
   ).toBeInTheDocument();
   release();
+});
+
+test("a host's parts wait for the week's changes, and are drawn together once they land", async () => {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  await openAt("/hosts/1", {
+    "GET /api/sources/1/changes": { ...CHANGES, after },
+  });
+  await screen.findByRole("heading", { level: 2, name: "db-1" });
+  // What changed is listed above its routines and how it is read: drawn
+  // before it, they would be pushed down as it lands.
+  expect(
+    within(pane()).queryByRole("heading", {
+      name: "What changed here this week",
+    }),
+  ).toBeNull();
+  expect(pane().querySelector(".pane-wait")).not.toBeNull();
+  land();
+  expect(
+    await within(pane()).findByRole("heading", {
+      name: "What changed here this week",
+    }),
+  ).toBeInTheDocument();
+  expect(pane().querySelector(".pane-wait")).toBeNull();
 });
