@@ -93,6 +93,56 @@ export const healthy: Reply = {
   body: { status: "ok", version: "0.1.0.dev0", checks: { database: "ok" } },
 };
 
+const BULK = "POST /api/issues/actions";
+
+// A call as the actions it stands for: one request on many issues is each
+// issue's own action, in the order it named them.
+export function perIssue(call: Call): string[] {
+  if (`${call.method} ${call.path}` !== BULK) {
+    return [`${call.method} ${call.path}`];
+  }
+  const { action, ids } = call.body as { action: string; ids: number[] };
+  return ids.map((id) => `POST /api/issues/${String(id)}/${action}`);
+}
+
+// The list's action on many, answered from the test's stubs of each issue's
+// own action, so that a test of a selection stubs each issue as before and
+// only says which request the page sent.
+function bulkFrom(
+  routes: Record<string, Route>,
+  turns: Map<string, number>,
+): Route {
+  return (call: Call): Reply => {
+    const { action, ids } = call.body as { action: string; ids: number[] };
+    const results = ids.map((id) => {
+      const key = `POST /api/issues/${String(id)}/${action}`;
+      const route = routes[key];
+      let reply: Reply = { status: 404, body: { detail: "No such issue." } };
+      if (typeof route === "function") reply = route(call);
+      else if (Array.isArray(route)) {
+        const turn = turns.get(key) ?? 0;
+        turns.set(key, turn + 1);
+        reply = route[Math.min(turn, route.length - 1)] ?? {};
+      } else if (route !== undefined) reply = route;
+      const body = reply.body as Record<string, unknown> | undefined;
+      if ((reply.status ?? 200) >= 400) {
+        const detail = body?.detail;
+        return {
+          id,
+          outcome: "failed",
+          detail: typeof detail === "string" ? detail : "Failed.",
+        };
+      }
+      return {
+        id,
+        outcome: body?.changed === false ? "skipped" : "done",
+        issue: body,
+      };
+    });
+    return { body: { results } };
+  };
+}
+
 /**
  * Stands in for fetch, one entry per "METHOD /path". A path with a query is
  * answered by its own entry, or else by the entry for the path without it. A
@@ -120,7 +170,9 @@ export function stubApi(routes: Record<string, Route>) {
       // moves with the clock, as Today's first hour does, still takes
       // its replies in order rather than starting them again.
       const routeKey = key in routes ? key : (key.split("?")[0] ?? key);
-      const route = routes[routeKey];
+      const route =
+        routes[routeKey] ??
+        (routeKey === BULK ? bulkFrom(routes, turns) : undefined);
       if (route === undefined) {
         unanswered.push(key);
         return Promise.reject(new TypeError(`nothing stubbed for ${key}`));

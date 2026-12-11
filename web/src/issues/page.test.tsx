@@ -18,6 +18,7 @@ import {
   stubApi,
   type Call,
   type Reply,
+  perIssue,
 } from "../test-helpers";
 import { readAhead } from "../kept";
 import { KEYS } from "./keys";
@@ -349,10 +350,12 @@ function problemReads(fetched: { calls: Call[] }): Record<string, string>[] {
     .map(query);
 }
 
+// A request on many is told as the action on each issue it named, in its
+// order, so that a test says what was acted on; `bulks` says how it was sent.
 function posts(fetched: { calls: Call[] }): string[] {
   return fetched.calls
     .filter((c) => c.method === "POST" || c.method === "DELETE")
-    .map((c) => `${c.method} ${c.path}`);
+    .flatMap((c) => perIssue(c));
 }
 
 async function listed(name = "Disk nearly full"): Promise<HTMLElement> {
@@ -1058,9 +1061,10 @@ test("the head's box ticks every row, and every row that matches can be selected
     offset: "0",
     limit: "200",
   });
-  expect(fetched.to("POST /api/issues/200/mute")[0]?.body).toEqual({
-    for_minutes: 1440,
-  });
+  // One request for the whole selection.
+  const [sent, ...more] = fetched.to("POST /api/issues/actions");
+  expect(more).toEqual([]);
+  expect(sent?.body).toMatchObject({ action: "mute", for_minutes: 1440 });
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
 });
 
@@ -1110,7 +1114,9 @@ test("an ignore rule for ticked rows asks first, says which it skips, and sends 
     "POST /api/issues/3/ignore",
     "POST /api/issues/31/ignore",
   ]);
-  expect(fetched.to("POST /api/issues/3/ignore")[0]?.body).toEqual({
+  expect(fetched.to("POST /api/issues/actions")[0]?.body).toEqual({
+    action: "ignore",
+    ids: [3, 31],
     reason: "Known and harmless",
   });
 });
@@ -1145,7 +1151,9 @@ test("Resolve all reads everything that has gone quiet, asks first and resolves 
       "POST /api/issues/7/resolve",
     ]);
   });
-  expect(toast()).toHaveTextContent("Resolved 2.");
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 2.");
+  });
 });
 
 test("cancelling Resolve all sends nothing, and so does Escape", async () => {
