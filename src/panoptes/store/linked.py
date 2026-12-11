@@ -52,10 +52,25 @@ async def linked_changes(
     s = issue_samples.c
     for sample in await conn.execute(select(s.issue_id, s.text).where(s.issue_id.in_(list(texts)))):
         texts[sample.issue_id].append(sample.text)
+    looked = {row.id: names_in(texts[row.id], compiled) - {row.source_id} for row in rows}
+    # One read of every host's changes over the lookbacks of all the issues, shared out below,
+    # rather than one for each issue: a page of stories asks for many at once.
+    every, names = await _seen(
+        conn,
+        {source for row in rows for source in (row.source_id, *looked[row.id])},
+        min(row.onset_ms for row in rows) - LOOKBACK_MS,
+        max(row.onset_ms for row in rows),
+    )
     found: dict[int, list[LinkedChange]] = {}
     for row in rows:
-        named = names_in(texts[row.id], compiled) - {row.source_id}
-        seen, names = await _seen(conn, {row.source_id, *named}, row.onset_ms)
+        named = looked[row.id]
+        hosts_of = {row.source_id, *named}
+        since_ms = row.onset_ms - LOOKBACK_MS
+        seen = [
+            one
+            for one in every
+            if one.source_id in hosts_of and since_ms <= one.at_ms <= row.onset_ms
+        ]
         found[row.id] = [
             LinkedChange(
                 one.change.at_ms,
@@ -96,10 +111,9 @@ async def nearby_changes(
 
 
 async def _seen(
-    conn: AsyncConnection, source_ids: set[int], onset_ms: int
+    conn: AsyncConnection, source_ids: set[int], since_ms: int, onset_ms: int
 ) -> tuple[list[Seen], dict[int, str]]:
-    """The changes on these hosts in the lookback before `onset_ms`, and their streams' names."""
-    since_ms = onset_ms - LOOKBACK_MS
+    """The changes on these hosts between `since_ms` and `onset_ms`, and their streams' names."""
     c, st = stream_changes.c, streams.c
     seen: list[Seen] = []
     names: dict[int, str] = {}
