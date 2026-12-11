@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
-import { keep, kept, keptMark } from "../kept";
+import { keep, kept, keptMark, readAheadAs } from "../kept";
 import { useBeside } from "../beside";
 import { useMaintenance } from "../maintenance";
 import { useMedia } from "../media";
@@ -344,6 +344,73 @@ function current(): Filters {
   return filtersOf(new URLSearchParams(window.location.search));
 }
 
+// The rows of the list at `asked`, read as the page reads them, or the last
+// page when `asked` is past it. `paneTab` is the tab of the issue in the
+// pane, for an address that names an issue and no tab.
+async function readList(
+  asked: Filters,
+  had: Data | null,
+  paneTab: (signal: AbortSignal) => Promise<TabName | null>,
+  signal: AbortSignal,
+): Promise<Data | { last: number }> {
+  const askedKey = readKey(asked);
+  const totalsRead = readTotals(asked, signal).catch(() => ({
+    totals: null,
+    now: null,
+  }));
+  // A tab the address names, else the one shown, else the page's choice:
+  // the pane's issue's own, or the first that holds anything.
+  let tab = asked.tab ?? (had?.key === askedKey ? had.body.tab : null);
+  let free = false;
+  if (tab === null) {
+    const ofPane = await paneTab(signal);
+    tab = ofPane ?? "needs";
+    free = ofPane === null;
+  }
+  let body = await readProblems(asked, tab, signal);
+  if (free && body.tabs[tab] === 0) {
+    const first = TABS.find((name) => body.tabs[name] > 0);
+    if (first !== undefined) body = await readProblems(asked, first, signal);
+  }
+  if (body.problems.length === 0 && body.total > 0 && body.offset > 0) {
+    // A page past the last steps back to the last.
+    return { last: Math.ceil(body.total / PAGE) };
+  }
+  const needs = body.tab === "needs";
+  const [totals, stories, needsFrom] = await Promise.all([
+    totalsRead,
+    needs ? readStories(signal) : Promise.resolve([]),
+    needs ? readNeedsFrom(signal) : Promise.resolve(null),
+  ]);
+  const now = body.now_ms;
+  return {
+    key: askedKey,
+    body,
+    totals: totals.totals,
+    stories,
+    needsFrom,
+    now,
+    offset: now - Date.now(),
+  };
+}
+
+// Reads the list at this address ahead, kept as the page keeps what it
+// read, so that the page opened next draws its rows at once.
+export function readIssuesAhead(query: URLSearchParams): Promise<void> {
+  const asked = filtersOf(query);
+  return readAheadAs(keptKey(readKey(asked)), async (signal) => {
+    const found = await readList(
+      asked,
+      null,
+      () => Promise.resolve(null),
+      signal,
+    );
+    // A page past the last is the page's own to step back from.
+    if ("last" in found) throw new Error("Past the last page.");
+    return found;
+  });
+}
+
 // Every problem, one row each, by what there is to do about it, with the
 // chosen issue's pane beside the list. `id` is the issue at `/issues/:id`.
 export function IssuesPage(props: {
@@ -520,47 +587,12 @@ export function IssuesPage(props: {
     signal: AbortSignal,
     had: Data | null,
   ): Promise<Data | null> {
-    const asked = current();
-    const askedKey = readKey(asked);
-    const totalsRead = readTotals(asked, signal).catch(() => ({
-      totals: null,
-      now: null,
-    }));
-    // A tab the address names, else the one shown, else the page's choice:
-    // the pane's issue's own, or the first that holds anything.
-    let tab = asked.tab ?? (had?.key === askedKey ? had.body.tab : null);
-    let free = false;
-    if (tab === null) {
-      const ofPane = await tabOfPane(signal);
-      tab = ofPane ?? "needs";
-      free = ofPane === null;
-    }
-    let body = await readProblems(asked, tab, signal);
-    if (free && body.tabs[tab] === 0) {
-      const first = TABS.find((name) => body.tabs[name] > 0);
-      if (first !== undefined) body = await readProblems(asked, first, signal);
-    }
-    if (body.problems.length === 0 && body.total > 0 && body.offset > 0) {
-      // A page past the last steps back to the last.
-      choose({ page: Math.ceil(body.total / PAGE) });
+    const found = await readList(current(), had, tabOfPane, signal);
+    if ("last" in found) {
+      choose({ page: found.last });
       return null;
     }
-    const needs = body.tab === "needs";
-    const [totals, stories, needsFrom] = await Promise.all([
-      totalsRead,
-      needs ? readStories(signal) : Promise.resolve([]),
-      needs ? readNeedsFrom(signal) : Promise.resolve(null),
-    ]);
-    const now = body.now_ms;
-    return {
-      key: askedKey,
-      body,
-      totals: totals.totals,
-      stories,
-      needsFrom,
-      now,
-      offset: now - Date.now(),
-    };
+    return found;
   }
 
   // The first read shows that it is reading; one for another address keeps

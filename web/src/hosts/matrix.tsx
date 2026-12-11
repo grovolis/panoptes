@@ -5,6 +5,7 @@ import {
 } from "preact";
 import { useState } from "preact/hooks";
 
+import { rowAhead } from "../ahead";
 import { Strip, type StripCell } from "../charts";
 import { count, plural } from "../format";
 import { ChevronRightIcon } from "../icons";
@@ -147,6 +148,7 @@ function NarrowRow(props: {
       class={props.look}
       data-row={props.href}
       onClick={rowClick(props.href, props.onChoose)}
+      {...rowAhead(props.href)}
     >
       <td>
         <div class="hs-first">{props.first}</div>
@@ -230,6 +232,7 @@ function ServiceRow(props: Shared & { host: HostRow; service: Service }) {
       class={chosen ? "hs-svc hs-sel" : "hs-svc"}
       data-row={href}
       onClick={rowClick(href, props.onChoose)}
+      {...rowAhead(href)}
     >
       <td>
         <div class="hs-first">
@@ -304,6 +307,7 @@ function GoneRow(props: Shared & { host: HostRow; service: Service }) {
       class={chosen ? "hs-svc hs-gone hs-sel" : "hs-svc hs-gone"}
       data-row={href}
       onClick={rowClick(href, props.onChoose)}
+      {...rowAhead(href)}
     >
       <td>
         <div class="hs-first">
@@ -433,6 +437,7 @@ function HostRows(props: Shared & { host: HostRow }) {
           class={chosen ? "hs-host hs-sel" : "hs-host"}
           data-row={href}
           onClick={rowClick(href, props.onChoose)}
+          {...rowAhead(href)}
         >
           <td>
             <div class="hs-first">

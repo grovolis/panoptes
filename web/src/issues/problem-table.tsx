@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
+import { rowAhead } from "../ahead";
 import { Strip } from "../charts";
 import { count } from "../format";
 import { State } from "../ui";
@@ -227,6 +228,7 @@ export function ProblemTable(props: {
       <tr
         key={lead.id}
         class={classes.filter(Boolean).join(" ")}
+        {...rowAhead(props.hrefOf(lead.id))}
         onClick={(event) => {
           // The row opens wherever it is pressed, but for its own controls.
           if (

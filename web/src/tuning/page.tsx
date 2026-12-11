@@ -67,6 +67,11 @@ function summaryPath(): string {
   return `/api/tuning?day_start_ms=${String(midnight(Date.now()))}`;
 }
 
+// What the page reads first on its default tab, the suggestions.
+export function tuningFirstReads(): string[] {
+  return [summaryPath(), NOISE, "/api/suggestions"];
+}
+
 // Everything that shapes what Panoptes tells the owner, as tabs of one page:
 // what it suggests, what it has been told, what is ignored, pinned and held,
 // the routines it knows and each host's first days.

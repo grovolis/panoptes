@@ -34,6 +34,7 @@ import {
 import { MAX_BLOCKS, NeedCard } from "./needs";
 import {
   type Loaded,
+  BESIDE,
   useBeside,
   useDashboard,
   useDetails,
@@ -219,40 +220,31 @@ export function Today(props: {
   // Nothing beside the dashboard is read for a hub that watches nothing yet.
   const watching = state !== undefined && state !== "empty";
   const attention = state === "attention";
-  const needs = useBeside<ProblemsBody>(
-    attention ? "/api/issues/problems?tab=needs&limit=50" : null,
-    round,
-  );
+  const needs = useBeside<ProblemsBody>(attention ? BESIDE.needs : null, round);
   const stories = useBeside<StoriesBody>(
-    attention ? "/api/stories" : null,
+    attention ? BESIDE.stories : null,
     round,
   );
   const ongoing = useBeside<ProblemsBody>(
-    watching ? "/api/issues/problems?tab=ongoing&limit=5" : null,
+    watching ? BESIDE.ongoing : null,
     round,
   );
   const handled = useBeside<HandledBody>(
-    watching ? "/api/handled" : null,
+    watching ? BESIDE.handled : null,
     round,
   );
-  const lanes = useBeside<LanesBody>(
-    watching ? "/api/sources/lanes?hours=24" : null,
-    round,
-  );
+  const lanes = useBeside<LanesBody>(watching ? BESIDE.lanes : null, round);
   const trouble = useBeside<TroubleBody>(
-    watching ? "/api/issues/trouble?hours=24" : null,
+    watching ? BESIDE.trouble : null,
     round,
   );
   const timeline = useBeside<TimelineBody>(
-    watching ? "/api/timeline?hours=24" : null,
+    watching ? BESIDE.timeline : null,
     round,
   );
-  const spend = useBeside<SpendBody>(
-    watching ? "/api/settings/spend" : null,
-    round,
-  );
+  const spend = useBeside<SpendBody>(watching ? BESIDE.spend : null, round);
   const suggestions = useBeside<SuggestionsBody>(
-    watching ? "/api/suggestions" : null,
+    watching ? BESIDE.suggestions : null,
     round,
   );
   const looked = useLooked();

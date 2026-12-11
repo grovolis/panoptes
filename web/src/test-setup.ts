@@ -3,6 +3,7 @@ import { act, cleanup } from "@testing-library/preact";
 import { options } from "preact";
 import { afterEach, beforeEach, vi } from "vitest";
 
+import { firstReads } from "./ahead";
 import { forgetKept, readAhead } from "./kept";
 
 // Preact runs passive effects, and the cleanups of unmounted components, after
@@ -23,6 +24,10 @@ options.requestAnimationFrame = (flush) => {
 };
 
 beforeEach(() => {
+  // No page is read ahead, so that neither the warm-up after sign-in nor a
+  // link a test presses adds reads to what it counts; a test of reading
+  // ahead gives the pages' first reads itself.
+  firstReads(() => []);
   // jsdom does not scroll, and says so on every call; navigating scrolls to the top.
   vi.stubGlobal("scrollTo", vi.fn());
 });

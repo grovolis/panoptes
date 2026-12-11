@@ -25,7 +25,7 @@ export type Listed =
   | { kind: "failed"; message: string }
   | { kind: "listed"; hosts: Host[] };
 
-const SERVICES = "/api/sources/streams?rates=1";
+export const SERVICES = "/api/sources/streams?rates=1";
 
 // Every host with its services and each one's lines an hour, read once when
 // the page opens and again when asked.

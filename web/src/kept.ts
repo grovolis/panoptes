@@ -77,7 +77,11 @@ export function readingAhead(): boolean {
   return open;
 }
 
-function fly(path: string): Flight {
+function fly(
+  path: string,
+  read: (signal: AbortSignal) => Promise<unknown> = (signal) =>
+    api<unknown>("GET", path, undefined, signal),
+): Flight {
   const had = flights.get(path);
   if (had !== undefined && had.era === era) return had;
   const began = era;
@@ -89,12 +93,10 @@ function fly(path: string): Flight {
     held: false,
     answer: Promise.resolve(),
   };
-  flight.answer = api<unknown>("GET", path, undefined, controller.signal).then(
-    (body) => {
-      keep(path, body, began);
-      return body;
-    },
-  );
+  flight.answer = read(controller.signal).then((body) => {
+    keep(path, body, began);
+    return body;
+  });
   const landed = () => {
     if (flights.get(path) === flight) flights.delete(path);
   };
@@ -155,6 +157,15 @@ export function readKept<T>(path: string, signal?: AbortSignal): Promise<T> {
 // all for an answer kept in the last few seconds; a failure says nothing,
 // since the page reads for itself. Settles when the read has, either way.
 export function prefetch(path: string): Promise<void> {
+  return readAheadAs(path);
+}
+
+// A read ahead whose answer a page keeps under its own key, made by `read`,
+// as a page does that draws from several of the hub's answers at once.
+export function readAheadAs(
+  path: string,
+  read?: (signal: AbortSignal) => Promise<unknown>,
+): Promise<void> {
   if (!open) return Promise.resolve();
   const flying = flights.get(path);
   if (flying !== undefined && flying.era === era) {
@@ -165,7 +176,7 @@ export function prefetch(path: string): Promise<void> {
   }
   const at = keptAt.get(path);
   if (at !== undefined && Date.now() - at < FRESH_MS) return Promise.resolve();
-  return fly(path).answer.then(
+  return fly(path, read).answer.then(
     () => undefined,
     () => undefined,
   );

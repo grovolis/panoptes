@@ -129,8 +129,8 @@ function CheckRow(props: { check: Check }) {
   );
 }
 
-const RUNS = "/api/diagnostics";
-const DOCTOR = "/api/doctor";
+export const RUNS = "/api/diagnostics";
+export const DOCTOR = "/api/doctor";
 
 function lastOf(runs: LastRun[]): LastRun | null {
   return runs.find((one) => one.finished_ms !== null) ?? null;

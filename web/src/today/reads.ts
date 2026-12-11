@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { midnight } from "../format";
-import { keep, kept, keptMark, readKept } from "../kept";
+import { kept, keptWhen, prefetch, readKept } from "../kept";
 import type { RunTiming } from "../run";
 import { messageOf } from "../ui";
 import { type DashboardBody, type IssueDetail, thingsOf } from "./model";
@@ -10,14 +10,49 @@ import { type DashboardBody, type IssueDetail, thingsOf } from "./model";
 export type Loaded = { body: DashboardBody; at: number };
 
 // The day's figures are of today where the page is, from its midnight.
-function dashboardPath(): string {
+export function dashboardPath(): string {
   return `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`;
 }
 
-// Kept with the time it was read, apart from the bare answer Hosts keeps
-// under the same address.
-function loadedKey(path: string): string {
-  return `Today ${path}`;
+// The dashboard this session last read, with when it was read.
+function keptLoaded(path: string): Loaded | null {
+  const body = kept<DashboardBody>(path);
+  const at = keptWhen(path);
+  return body === undefined || at === undefined ? null : { body, at };
+}
+
+// What the page reads beside the dashboard: some only when something needs
+// the owner, the rest whenever anything is watched.
+export const BESIDE = {
+  needs: "/api/issues/problems?tab=needs&limit=50",
+  stories: "/api/stories",
+  ongoing: "/api/issues/problems?tab=ongoing&limit=5",
+  handled: "/api/handled",
+  lanes: "/api/sources/lanes?hours=24",
+  trouble: "/api/issues/trouble?hours=24",
+  timeline: "/api/timeline?hours=24",
+  spend: "/api/settings/spend",
+  suggestions: "/api/suggestions",
+} as const;
+
+function besideOf(body: DashboardBody): string[] {
+  const state = body.verdict.state;
+  if (state === "empty") return [];
+  const { needs, stories, ...always } = BESIDE;
+  return [
+    ...(state === "attention" ? [needs, stories] : []),
+    ...Object.values(always),
+  ];
+}
+
+// Reads Today ahead, one read after another: the dashboard, then what its
+// verdict says the page will read beside it.
+export async function readTodayAhead(): Promise<void> {
+  const path = dashboardPath();
+  await prefetch(path);
+  const body = kept<DashboardBody>(path);
+  if (body === undefined) return;
+  for (const beside of besideOf(body)) await prefetch(beside);
 }
 
 // How long a read may take before it is given up, so that a hub that has
@@ -41,8 +76,8 @@ export function useDashboard(
 ) {
   // The last answer of this session, kept with the time it was read, so that
   // the page says how old it is until the fresh one comes.
-  const [loaded, setLoaded] = useState<Loaded | null>(
-    () => kept<Loaded>(loadedKey(dashboardPath())) ?? null,
+  const [loaded, setLoaded] = useState<Loaded | null>(() =>
+    keptLoaded(dashboardPath()),
   );
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -68,17 +103,10 @@ export function useDashboard(
     const timer = window.setTimeout(() => {
       controller.abort();
     }, READ_TIMEOUT_MS);
-    const mark = keptMark();
     try {
       const path = dashboardPath();
-      const body = await api<DashboardBody>(
-        "GET",
-        path,
-        undefined,
-        controller.signal,
-      );
+      const body = await readKept<DashboardBody>(path, controller.signal);
       const fresh = { body, at: Date.now() };
-      keep(loadedKey(path), fresh, mark);
       if (!live.current) return;
       setLoaded(fresh);
       setError(null);

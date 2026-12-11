@@ -3,9 +3,13 @@ import {
   type AnchorHTMLAttributes,
   type ComponentChildren,
   type JSX,
+  type TargetedFocusEvent,
   type TargetedMouseEvent,
+  type TargetedPointerEvent,
 } from "preact";
 import { useEffect, useState } from "preact/hooks";
+
+import { aheadOn } from "./ahead";
 
 // pushState fires no event of its own, so navigate announces the change.
 const CHANGED = "panoptes:navigate";
@@ -76,9 +80,35 @@ type LinkProps = Omit<AnchorHTMLAttributes, "href"> & {
 };
 
 export function Link(props: LinkProps): JSX.Element {
-  const { onClick, state, ...rest } = props;
+  const {
+    onClick,
+    state,
+    onPointerEnter,
+    onPointerLeave,
+    onPointerDown,
+    onFocus,
+    ...rest
+  } = props;
+  // The page the link opens is read ahead of the click.
+  const ahead = aheadOn(props.href);
   return h("a", {
     ...rest,
+    onPointerEnter: (event: TargetedPointerEvent<HTMLAnchorElement>) => {
+      onPointerEnter?.(event);
+      ahead.onPointerEnter(event);
+    },
+    onPointerLeave: (event: TargetedPointerEvent<HTMLAnchorElement>) => {
+      onPointerLeave?.(event);
+      ahead.onPointerLeave();
+    },
+    onPointerDown: (event: TargetedPointerEvent<HTMLAnchorElement>) => {
+      onPointerDown?.(event);
+      ahead.onPointerDown(event);
+    },
+    onFocus: (event: TargetedFocusEvent<HTMLAnchorElement>) => {
+      onFocus?.(event);
+      ahead.onFocus();
+    },
     onClick: (event: TargetedMouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
       // A modified or middle click opens a tab or a window, as on any link,

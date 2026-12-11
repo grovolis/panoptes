@@ -19,7 +19,9 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { readAhead } from "../kept";
 import { KEYS } from "./keys";
+import { readIssuesAhead } from "./page";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -2052,4 +2054,24 @@ test("on a phone a row opens the pane over the list, and the list is there again
   fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
   await listed("Failed jobs");
   expect(problemReads(fetched)).toHaveLength(reads);
+});
+
+test("a list read ahead is drawn at once when the page opens", async () => {
+  readAhead(true);
+  stubApi(
+    signedInRoutes({
+      "GET /api/issues/problems": problemsOf(),
+      "GET /api/issues": issuesOf(),
+      "GET /api/issues/trouble": { body: { issues: [] } },
+    }),
+  );
+  await readIssuesAhead(new URLSearchParams());
+  // The page's own reads never answer, so the rows it draws were read ahead.
+  open("/issues", {
+    "GET /api/issues/problems": { hang: true },
+    "GET /api/issues": { hang: true },
+    "GET /api/issues/trouble": { hang: true },
+    "GET /api/stories": { hang: true },
+  });
+  expect(await listed()).toBeInTheDocument();
 });
