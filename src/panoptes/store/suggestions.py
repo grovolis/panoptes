@@ -50,6 +50,10 @@ NOT_REOPENED = (
 NOT_ON_TRIAL = "This change is not on trial."
 TRIAL_CHANGED = "It has been changed since Panoptes made it, so it has been left as it is."
 
+# The kind of a suggestion to ignore a topic's noise (`learning/ignorable.py`), named here so that
+# the Issues page can count them without reaching into the learning step.
+IGNORE_TOPIC = "ignore_topic"
+
 # Who accepted a suggestion.
 OWNER = "owner"
 PANOPTES = "panoptes"
@@ -195,6 +199,10 @@ class TrialApplier(Protocol):
 
 # Each kind's module registers its applier here when it is imported.
 APPLIERS: dict[str, Applier] = {}
+# The kinds the owner may accept in part, each with the key of its proposal that Accept sets to
+# the ids the owner chose; its applier checks each again.
+CHOOSABLE: dict[str, str] = {}
+NOT_CHOOSABLE = "This suggestion can only be accepted whole."
 
 
 class Outcome(Enum):
@@ -596,14 +604,18 @@ async def accept(
     *,
     by: str = OWNER,
     trial_until_ms: int | None = None,
+    chosen: Sequence[int] | None = None,
 ) -> Decided:
     """Apply an open suggestion. `by` is who decided, the owner unless Panoptes made the change
-    alone, and `trial_until_ms` puts a change made alone on trial until then."""
+    alone, and `trial_until_ms` puts a change made alone on trial until then. `chosen` is the part
+    of a kind in `CHOOSABLE` that the owner chose, which its applier is given in the proposal."""
     try:
         async with engine.begin() as conn:
             found = await get(conn, suggestion_id)
             if found is None:
                 return Decided(Outcome.NO_SUCH)
+            if chosen is not None and found.kind not in CHOOSABLE:
+                return Decided(Outcome.NOT_APPLICABLE, NOT_CHOOSABLE)
             applier = APPLIERS.get(found.kind)
             if applier is None:
                 if await _move(
@@ -630,7 +642,12 @@ async def accept(
             ):
                 return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
             # The applier is told who decided and whether it is a trial, which it marks.
-            deciding = dataclasses.replace(found, decided_by=by, trial_until_ms=trial_until_ms)
+            proposal = found.proposal
+            if chosen is not None:
+                proposal = proposal | {CHOOSABLE[found.kind]: list(chosen)}
+            deciding = dataclasses.replace(
+                found, decided_by=by, trial_until_ms=trial_until_ms, proposal=proposal
+            )
             applied = await applier.apply(conn, deciding, now_ms)
             # Read back after the applier, whose own writes may have changed the row.
             row = (

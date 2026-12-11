@@ -28,6 +28,7 @@ from panoptes.db.schema import (
     stream_read_hours,
     streams,
 )
+from panoptes.db.schema import suggestions as suggestion_rows
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
@@ -79,7 +80,8 @@ from panoptes.store.read import (
 from panoptes.store.spikes import Spike
 from panoptes.store.spikes import for_issues as spikes_for
 from panoptes.store.stories import StoryRef, story_refs
-from panoptes.store.suggestions import open_count
+from panoptes.store.suggestions import IGNORE_TOPIC, open_count
+from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.store.windows import Window
 from panoptes.store.windows import for_issue as windows_for
 from panoptes.triage.actions import Action, fits
@@ -355,8 +357,8 @@ class Totals:
     unread: int = 0
     # Hosts out of reach whose issue is not raised yet, which the dashboard counts by the host.
     down: int = 0
-    # Set aside log patterns whose assessment suggests an ignore rule.
-    suggested_ignores: int = 0
+    # Open suggestions in Tuning to ignore a topic's noise, which Set aside points to.
+    ignore_suggestions: int = 0
     # Open issues under the list's filters, shown outside Set aside, whose assessment suggests
     # something the page can do.
     suggestions: int = 0
@@ -2393,7 +2395,6 @@ _SINCE = ("needs", "new", "stopped")
 class _PlacedCounts:
     buckets: dict[str, int]
     suggestions: int
-    suggested_ignores: int
     since: dict[str, int] | None
 
 
@@ -2405,8 +2406,7 @@ async def _placed_counts(
     and a statement for each count worked them out again each time.
 
     `suggestions` are those shown outside Set aside whose assessment suggests something the page
-    can do; `suggested_ignores` the set aside log patterns of a stream whose assessment suggests
-    ignoring them, which the page offers to add rules for together. With `since_ms`, what changed
+    can do. With `since_ms`, what changed
     since then, each issue in the first that fits: a need that is new or got worse, came back or
     alerted since; a new issue not set aside; an issue that crossed into Stopped since."""
     c = issues.c
@@ -2420,13 +2420,6 @@ async def _placed_counts(
         shown,
         func.count(),
         counting(shown != "aside", _suggested(now_ms)),
-        counting(
-            shown == "aside",
-            c.kind == "log",
-            c.stream_id.is_not(None),
-            c.hard_rule.is_(False),
-            func.json_extract(c.verdict, "$.action") == "ignore_pattern",
-        ),
     ]
     if since_ms is not None:
         news = (
@@ -2449,16 +2442,23 @@ async def _placed_counts(
         select(*columns).select_from(issues.join(placed, placed.c.id == c.id)).group_by(shown)
     )
     counted = dict.fromkeys(BUCKETS, 0)
-    suggestions = ignores = 0
+    suggestions = 0
     since = None if since_ms is None else dict.fromkeys(_SINCE, 0)
     for row in rows:
         counted[row[0]] = row[1]
         suggestions += row[2]
-        ignores += row[3]
         if since is not None:
             for n, name in enumerate(_SINCE):
-                since[name] += row[4 + n]
-    return _PlacedCounts(counted, suggestions, ignores, since)
+                since[name] += row[3 + n]
+    return _PlacedCounts(counted, suggestions, since)
+
+
+async def _ignore_suggestions(conn: AsyncConnection) -> int:
+    s = suggestion_rows.c
+    found = await conn.scalar(
+        select(func.count()).where(s.kind == IGNORE_TOPIC, s.status == SuggestionStatus.OPEN)
+    )
+    return int(found or 0)
 
 
 async def _type_counts(conn: AsyncConnection, filters: list[Any]) -> dict[str, int]:
@@ -2503,7 +2503,7 @@ async def _totals(
         unread=sum(1 for n in all_needs.unread if scope.takes(n)),
         down=await _down_without_issue(conn, all_needs, scope),
         buckets=placed.buckets,
-        suggested_ignores=placed.suggested_ignores,
+        ignore_suggestions=await _ignore_suggestions(conn),
         suggestions=placed.suggestions,
         types=await _type_counts(conn, filters if type_free is None else type_free),
         since=placed.since,

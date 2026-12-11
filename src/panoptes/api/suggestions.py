@@ -31,6 +31,22 @@ class Decision(BaseModel):
     revision: Annotated[StrictInt, Field(ge=0, le=MAX_ID)]
 
 
+# The most of a suggestion the owner may choose, far above what one holds.
+MAX_CHOSEN = 1000
+
+
+class Acceptance(Decision):
+    """A decision to accept, with the part chosen of a suggestion that may be accepted in part."""
+
+    issue_ids: (
+        Annotated[
+            list[Annotated[StrictInt, Field(ge=1, le=MAX_ID)]],
+            Field(min_length=1, max_length=MAX_CHOSEN),
+        ]
+        | None
+    ) = None
+
+
 class Acting(BaseModel):
     """The switch for changes made alone, or the notice of them put away; one or both."""
 
@@ -152,12 +168,13 @@ async def _decide(
 
 
 @router.post("/api/suggestions/{suggestion_id}/accept")
-async def accept(request: Request, suggestion_id: str, body: Decision) -> JSONResponse:
+async def accept(request: Request, suggestion_id: str, body: Acceptance) -> JSONResponse:
+    chosen = None if body.issue_ids is None else sorted(set(body.issue_ids))
     return await _decide(
         request,
         suggestion_id,
         lambda wanted, now_ms: suggestions.accept(
-            request.app.state.engine, wanted, body.revision, now_ms
+            request.app.state.engine, wanted, body.revision, now_ms, chosen=chosen
         ),
     )
 

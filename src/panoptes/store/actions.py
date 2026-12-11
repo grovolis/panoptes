@@ -482,10 +482,13 @@ async def ignore(
     now_ms: int,
     reason: str | None = None,
     why: str | None = None,
+    *,
+    proposal: int | None = None,
 ) -> tuple[Ignored, int | None]:
     """Ignore a log issue's pattern from now on, on its stream, and resolve it; with the id of
     the rule this call added, None when the rule was already there or nothing was done, so that
-    taking the ignore back removes only what it made."""
+    taking the ignore back removes only what it made. `proposal` is the accepted suggestion it
+    was done for, whose Undo reopens the issue as it was."""
     if not await _lock(conn, issue_id):
         return Ignored.NO_SUCH_ISSUE, None
     c = issues.c
@@ -518,8 +521,11 @@ async def ignore(
         ).scalar_one()
     # With the rule already there, an issue still open (one the owner reopened, or that a run
     # wrote just before the rule) is resolved all the same.
-    if await _resolve(conn, issue_id, now_ms) is not None or existing is None:
-        await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason, why))
+    before = await _resolve(conn, issue_id, now_ms)
+    if before is not None or existing is None:
+        made_by = {} if before is None else {"from": str(before)}
+        detail = BY_OWNER | _why(reason, why) | (made_by if proposal else {}) | _from(proposal)
+        await _event(conn, issue_id, now_ms, "ignored", detail)
     return Ignored.DONE, rule_id
 
 

@@ -28,6 +28,7 @@ from panoptes.doctor import Check, DoctorSnapshot
 from panoptes.learning import calibration, decisions, rhythms, upgrades
 from panoptes.learning.calibration import CALIBRATION
 from panoptes.learning.forgetting import FORGETTING
+from panoptes.learning.ignorable import IGNORABLE
 from panoptes.learning.producers import Producer
 from panoptes.learning.rhythms import RHYTHMS
 from panoptes.learning.routines import ROUTINES
@@ -2363,9 +2364,9 @@ async def _learning_call(seed: Seed, at_ms: int) -> int:
 
 
 async def _suggestions(seed: Seed, scene: Scene) -> None:
-    """The eleven open suggestions the sidebar counts: facts the model proposed from the owner's
-    reasons, and after Postgres was updated, each offered on the night the producer would have
-    and acceptable as it stands."""
+    """Of the twelve open suggestions the sidebar counts, the facts the model proposed from the
+    owner's reasons and the one after Postgres was updated, each offered on the night the
+    producer would have and acceptable as it stands."""
     now = seed.now_ms
     reasons: dict[str, list[int]] = {"db-1": [], "web-1": []}
     async with seed.engine.connect() as conn:
@@ -2674,8 +2675,9 @@ async def _night(seed: Seed, scene: Scene, phone: int) -> None:
                 if back != missed
             ],
         )
+    await _ignorable_noise(seed, scene)
     night = _at(now, "03:30")
-    producers: tuple[Producer, ...] = (FORGETTING, CALIBRATION, RHYTHMS, ROUTINES)
+    producers: tuple[Producer, ...] = (FORGETTING, CALIBRATION, RHYTHMS, ROUTINES, IGNORABLE)
     for producer in producers:
         produced = await producer(seed.engine, night)
         if len(produced.proposed) != 1:
@@ -2684,6 +2686,48 @@ async def _night(seed: Seed, scene: Scene, phone: int) -> None:
         async with seed.engine.begin() as conn:
             await suggestions_store.offer(conn, producer.kind, produced.proposed, night)
             scene.suggestions[producer.kind] = await _open_suggestion(conn, producer.kind)
+
+
+# The noise last night's step offers to ignore: Home Assistant's set-aside retries, which triage
+# named one problem and judged harmless each time it looked, on three days or more.
+_NOISE_TOPIC = "Integration retries"
+_NOISE_REASON = "Each retry went through, and nothing failed after it."
+
+
+async def _ignorable_noise(seed: Seed, scene: Scene) -> None:
+    i = schema.issues.c
+    async with seed.engine.connect() as conn:
+        found = list(
+            await conn.execute(
+                sa.select(i.id, i.verdict, i.last_seen_ms)
+                .where(
+                    i.source_id == scene.sources["Home Assistant"],
+                    i.severity == "ignore",
+                    sa.func.json_extract(i.verdict, "$.action") == "ignore_pattern",
+                    i.title.like("%: retry <n> of <n> after <n> s"),
+                )
+                .order_by(i.id)
+            )
+        )
+    if not found:
+        raise RuntimeError("The scene has no retries on Home Assistant to offer to ignore.")
+    for issue_id, verdict, seen in found:
+        await seed.update(
+            schema.issues,
+            issue_id,
+            topic=_NOISE_TOPIC,
+            verdict=verdict | {"action_reason": _NOISE_REASON},
+        )
+        async with seed.engine.begin() as conn:
+            await conn.execute(
+                sa.insert(schema.issue_hours).prefix_with("OR IGNORE"),
+                [
+                    {"issue_id": issue_id, "hour_ms": _hour(seen - back * DAY), "count": 4}
+                    for back in range(3)
+                ],
+            )
+        for back in range(1, 3):
+            await _event(seed, issue_id, seen - back * DAY, "verdict", severity="ignore")
 
 
 async def _open_suggestion(conn: AsyncConnection, kind: str) -> int:

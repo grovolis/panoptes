@@ -67,7 +67,6 @@ import {
   readGroup,
   readProblems,
   readTotals,
-  suggestsIgnore,
   type Totals,
 } from "./problems";
 import type { Story } from "./stories";
@@ -159,7 +158,6 @@ type Undo = {
 // A question the page asks before it sends anything.
 type Asking =
   | { what: "clear"; rows: IssueRow[]; capped: boolean; problems: number }
-  | { what: "rules"; rows: IssueRow[]; capped: boolean }
   | { what: "ignore"; rows: IssueRow[] };
 
 // The digest is daily, so its time alone says which one, even tomorrow's.
@@ -181,10 +179,8 @@ export function tabNote(tab: TabName, totals: Totals | null): string {
       return `Seen today and carrying on. ${digestCovers(totals?.next_digest_ms)}`;
     case "quiet":
       return "Nothing seen for twelve hours or more. Any that come back will say so.";
-    case "aside": {
-      const suggested = totals?.suggested_ignores ?? 0;
-      return `Judged harmless, muted, or on a host you turned off. They never alert.${suggested > 0 ? ` Panoptes suggests an ignore rule for ${count(suggested)} of them.` : ""}`;
-    }
+    case "aside":
+      return "Judged harmless, muted, or on a host you turned off. They never alert.";
     case "resolved":
       return "Resolved by you or by Panoptes. One that is seen again comes back.";
   }
@@ -1162,20 +1158,10 @@ export function IssuesPage(props: {
     });
   }
 
-  async function askWhole(what: "clear" | "rules") {
+  async function askWhole(what: "clear") {
     try {
-      const asked = current();
-      if (what === "clear") {
-        const found = await readGroup(asked, "stopped");
-        setAsking({ what, ...found, problems: data?.body.tabs.quiet ?? 0 });
-      } else {
-        const found = await readGroup(asked, "aside");
-        setAsking({
-          what,
-          rows: found.rows.filter(suggestsIgnore),
-          capped: found.capped,
-        });
-      }
+      const found = await readGroup(current(), "stopped");
+      setAsking({ what, ...found, problems: data?.body.tabs.quiet ?? 0 });
     } catch (caught) {
       toast(messageOf(caught));
     }
@@ -1419,7 +1405,7 @@ export function IssuesPage(props: {
     };
   }
 
-  const suggestedIgnores = totals?.suggested_ignores ?? 0;
+  const ignoreSuggestions = totals?.ignore_suggestions ?? 0;
   const pageTicked =
     problems.length > 0 && problems.every((p) => picked.has(p.lead.id));
   const ignoring =
@@ -1478,22 +1464,6 @@ export function IssuesPage(props: {
         }}
       >
         {`${asking.rows.length === asking.problems ? "" : `That is ${plural(asking.rows.length, "issue")}. `}Each is resolved, and comes back if it is seen again.${asking.capped ? ` Only the first ${count(MAX_BULK)} are taken.` : ""}`}
-      </Ask>
-    ) : asking.what === "rules" ? (
-      <Ask
-        title={`Add ${plural(asking.rows.length, "ignore rule")}?`}
-        confirm="Add the rules"
-        onConfirm={() => {
-          const rows = asking.rows;
-          setAsking(null);
-          act(rows, { kind: "ignore" });
-        }}
-        onCancel={() => {
-          setAsking(null);
-        }}
-      >
-        {`Panoptes stops raising each of these patterns on its service and resolves its issue.${asking.capped ? ` Only the first ${count(MAX_BULK)} set aside were looked through.` : ""} `}
-        <RulesWhere many />
       </Ask>
     ) : (
       <Ask
@@ -1749,16 +1719,16 @@ export function IssuesPage(props: {
               {`Resolve all ${count(data?.body.tabs.quiet ?? total)}`}
             </Act>
           )}
-          {tab === "aside" && suggestedIgnores > 0 && (
-            <Act
-              small
-              busy={busy}
-              onClick={() => {
-                void askWhole("rules");
-              }}
+          {tab === "aside" && ignoreSuggestions > 0 && (
+            // Each topic's noise is a suggestion in Tuning, with what it was
+            // judged from and the patterns to choose among.
+            <Link
+              class="iss-btn sm"
+              href="/tuning"
+              title="Review them in Tuning"
             >
-              {`Add ${count(suggestedIgnores)} suggested ignore ${suggestedIgnores === 1 ? "rule" : "rules"}`}
-            </Act>
+              {plural(ignoreSuggestions, "ignore suggestion")}
+            </Link>
           )}
         </div>
       )}

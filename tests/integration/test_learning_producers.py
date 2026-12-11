@@ -16,6 +16,7 @@ from panoptes.learning.calibration import CALIBRATION
 from panoptes.learning.decisions import Decisions
 from panoptes.learning.dependencies import DEPENDENCIES
 from panoptes.learning.forgetting import FORGETTING
+from panoptes.learning.ignorable import IGNORABLE
 from panoptes.learning.producers import (
     NOTES,
     PRODUCER_SECONDS,
@@ -244,7 +245,14 @@ def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Produc
 
 def test_the_registry_lists_the_producers(box: SecretBox) -> None:
     *statistical, stale, learned, relearned, reflected = registry.producers(box)
-    assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS, ROUTINES, DEPENDENCIES)
+    assert tuple(statistical) == (
+        FORGETTING,
+        CALIBRATION,
+        RHYTHMS,
+        ROUTINES,
+        DEPENDENCIES,
+        IGNORABLE,
+    )
     assert isinstance(stale, StaleFacts)
     assert stale.box is box
     assert isinstance(learned, Decisions)

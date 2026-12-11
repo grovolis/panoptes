@@ -15,6 +15,7 @@ from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
     NO_APPLIER,
+    NOT_CHOOSABLE,
     NOT_ON_TRIAL,
     NOT_REOPENED,
     NOTHING_LEFT,
@@ -138,6 +139,36 @@ async def test_accept_dismiss_undo_round_trip(
     r = await act(signed_in, dismissed, "undo", r.json()["revision"])
     assert (r.status_code, r.json()["status"], r.json()["revision"]) == (200, "open", 2)
     assert (fake.applied, fake.undone) == (1, 1)
+
+
+async def test_a_choice_is_refused_for_a_suggestion_taken_only_whole(
+    signed_in: AsyncClient, seed: Seed, fake: FakeApplier
+) -> None:
+    target = await seed.suggestion()
+
+    r = await signed_in.post(
+        f"/api/suggestions/{target}/accept",
+        json={"revision": 0, "issue_ids": [1]},
+        headers=await csrf_headers(signed_in),
+    )
+
+    assert (r.status_code, r.json()["detail"]) == (409, NOT_CHOOSABLE)
+    assert fake.applied == 0
+
+
+async def test_a_choice_must_name_at_least_one_issue(
+    signed_in: AsyncClient, seed: Seed, fake: FakeApplier
+) -> None:
+    target = await seed.suggestion()
+
+    r = await signed_in.post(
+        f"/api/suggestions/{target}/accept",
+        json={"revision": 0, "issue_ids": []},
+        headers=await csrf_headers(signed_in),
+    )
+
+    assert r.status_code == 422
+    assert fake.applied == 0
 
 
 async def test_accept_twice_is_409(signed_in: AsyncClient, seed: Seed, fake: FakeApplier) -> None:

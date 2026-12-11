@@ -12,6 +12,7 @@ import {
   type Status,
   type Suggestion,
 } from "./evidence";
+import { IGNORE_TOPIC, IgnoreTopicCard } from "./ignore-topic";
 import { Act, Empty, Failed, Reading } from "./parts";
 import { useRead } from "./read";
 import type { Rule } from "./rule";
@@ -62,6 +63,7 @@ const FROM: Record<string, string> = {
   stale_rule: "From a rule gone quiet",
   stale_fact: "From a fact gone unused",
   dependency: "From stories that keep pairing two hosts",
+  [IGNORE_TOPIC]: "From noise set aside",
 };
 
 const STILL_ALERT =
@@ -326,13 +328,20 @@ export function Suggestions(props: {
     };
   }, [ruled]);
 
-  async function post(url: string, view: Suggestion) {
+  async function post(
+    url: string,
+    view: Suggestion,
+    more: Record<string, unknown> = {},
+  ) {
     if (live.current) {
       setBusy(true);
       setError(null);
     }
     try {
-      return await api<Suggestion>("POST", url, { revision: view.revision });
+      return await api<Suggestion>("POST", url, {
+        revision: view.revision,
+        ...more,
+      });
     } catch (caught) {
       if (live.current) setError(messageOf(caught));
       return null;
@@ -391,11 +400,14 @@ export function Suggestions(props: {
       });
   }
 
-  function decide(view: Suggestion, decision: Decision) {
+  // `chosen` is the part of a suggestion the owner accepts, for a kind that
+  // can be accepted in part.
+  function decide(view: Suggestion, decision: Decision, chosen?: number[]) {
     if (busy || listing === null) return;
     const index = listing.open.indexOf(view);
     const next = listing.open[index + 1] ?? listing.open[index - 1];
-    void post(path(view.id, decision), view).then((decided) => {
+    const more = chosen === undefined ? {} : { issue_ids: chosen };
+    void post(path(view.id, decision), view, more).then((decided) => {
       if (decided !== null && live.current) {
         focusAfter.current = next === undefined ? "empty" : next.id;
         change((was) => ({
@@ -479,6 +491,26 @@ export function Suggestions(props: {
       {listing !== null && listing.open.length > 0 && (
         <ul class="tu-suggs">
           {cards.map((view) => {
+            if (view.kind === IGNORE_TOPIC) {
+              return (
+                <IgnoreTopicCard
+                  key={view.id}
+                  view={view}
+                  tag={from(view)}
+                  busy={busy}
+                  at={(el) => {
+                    if (el === null) accepts.current.delete(view.id);
+                    else accepts.current.set(view.id, el);
+                  }}
+                  onAccept={(chosen) => {
+                    decide(view, "accept", chosen ?? undefined);
+                  }}
+                  onDismiss={() => {
+                    decide(view, "dismiss");
+                  }}
+                />
+              );
+            }
             const evidence = evidenceOf(view, rules);
             return (
               <li
