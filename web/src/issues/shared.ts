@@ -24,6 +24,12 @@ export function share<T>(
   return readKept<T>(path, undefined, { afresh: force });
 }
 
+// Whether a read a pane waits for has an answer or has failed; a read not
+// asked for waits for nothing.
+export function landed(path: string | null, shared: Shared<unknown>): boolean {
+  return path === null || shared.answer !== undefined || shared.failed !== null;
+}
+
 export type Shared<T> = {
   // The last answer kept for the path, drawn while it is read afresh.
   answer: T | undefined;

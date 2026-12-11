@@ -1602,6 +1602,22 @@ svg.bars .mk-text {
   padding: 18px 24px 40px;
 }
 
+/* A pane's parts, out of the flow until they can be drawn together, and then
+   laid out as the body's own. */
+.together {
+  display: contents;
+}
+
+.together[hidden] {
+  display: none;
+}
+
+.pane-wait {
+  height: 96px;
+  border-radius: 8px;
+  background: var(--bg-sunk);
+}
+
 .pane h3 {
   margin-bottom: 8px;
   color: var(--ink-3);
@@ -1933,6 +1949,12 @@ svg.bars .mk-text {
 
   :root:has(.page.split > .pane) {
     overflow: hidden;
+  }
+
+  /* Under the pane, the hub's line would move up as the list under it goes:
+     unseen, but a shift all the same. */
+  :root:has(.page.split > .pane) .hub-foot {
+    display: none;
   }
 
   .pane > header.top,

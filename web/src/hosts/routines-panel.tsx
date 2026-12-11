@@ -4,6 +4,7 @@ import { api, ApiError } from "../api";
 import { Link } from "../router";
 import { UNDO_SHOWN_MS, useToast } from "../toast";
 import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
+import { useLanded } from "../together";
 import { reachFrame } from "./model";
 import {
   cadence,
@@ -204,6 +205,7 @@ export function Routines(props: {
   refresh?: unknown;
 }) {
   const [shown, reload] = useRoutines(props.source, props.now, props.refresh);
+  useLanded(shown.kind !== "loading");
   const [editing, setEditing] = useState<number | null>(null);
   const [forgotten, setForgotten] = useState<readonly number[]>([]);
   const toast = useToast();

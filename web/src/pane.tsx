@@ -18,6 +18,10 @@ export function Pane(props: {
   // Over the title, such as the way back to what the pane was opened from.
   above?: ComponentChildren;
   head?: ComponentChildren;
+  // What the body holds, such as the places it waits in or what landed in
+  // them: each is laid out anew, so that what replaces the places is not
+  // taken for the places moving.
+  holds?: string;
   children: ComponentChildren;
 }) {
   const pane = useRef<HTMLElement>(null);
@@ -66,7 +70,9 @@ export function Pane(props: {
         <h2 class="title">{props.title}</h2>
         {props.head}
       </header>
-      <div class="body">{props.children}</div>
+      <div class="body" key={props.holds}>
+        {props.children}
+      </div>
     </aside>
   );
 }

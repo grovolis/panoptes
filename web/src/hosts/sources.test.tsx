@@ -77,8 +77,12 @@ function pane(): HTMLElement {
 }
 
 // The host chosen in the matrix, in the pane beside it.
-function manage(name: string): HTMLElement {
+// The host's pane once its parts have landed, which are drawn together.
+async function manage(name: string): Promise<HTMLElement> {
   fireEvent.click(within(row(name)).getByRole("link", { name }));
+  await waitFor(() => {
+    expect(pane().querySelector(".together[hidden]")).toBeNull();
+  });
   return pane();
 }
 
@@ -120,9 +124,9 @@ test("lists both sources with their states and never a token", async () => {
     "state",
     "s-serious",
   );
-  const local = manage("nas");
+  const local = await manage("nas");
   expect(within(local).getByText("Docker, on the hub.")).toBeInTheDocument();
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   expect(within(ha).getByRole("heading", { level: 2 })).toHaveTextContent(
     "Home Assistant",
   );
@@ -145,7 +149,7 @@ test("the local Docker host can be turned off but not removed, renamed or tested
       }),
     }),
   });
-  const local = manage("nas");
+  const local = await manage("nas");
   // Besides the pane's own Close.
   const names = within(local)
     .getAllByRole("button")
@@ -193,7 +197,9 @@ test("adds Home Assistant after a passing test and empties the token", async () 
     url: URL_,
     token: TOKEN,
   });
-  expect(within(manage("Home Assistant")).getByText(URL_)).toBeInTheDocument();
+  expect(
+    within(await manage("Home Assistant")).getByText(URL_),
+  ).toBeInTheDocument();
   // Added, so the form gives way to the source.
   expect(screen.queryByRole("form", { name: "Add Home Assistant" })).toBeNull();
   expect(document.body.innerHTML).not.toContain(TOKEN);
@@ -320,7 +326,7 @@ test("replaces the token without ever showing it", async () => {
   const fetched = await openPage([home()], {
     "PUT /api/sources/2/token": { body: { token_set: true } },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Replace token of Home Assistant");
   const field = within(ha).getByLabelText("New access token");
   expect(field).toHaveAttribute("type", "password");
@@ -350,7 +356,7 @@ test("the row's state is read again after the token is replaced", async () => {
     ],
     "PUT /api/sources/2/token": { body: { token_set: true } },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   expect(within(ha).getByText("Old failure.")).toBeInTheDocument();
   press("Replace token of Home Assistant");
   fireEvent.input(within(ha).getByLabelText("New access token"), {
@@ -368,7 +374,7 @@ test("the row's state is read again after the token is replaced", async () => {
 
 test("Home Assistant without a token says to type one", async () => {
   await openPage([home({ token_set: false, enabled: false })]);
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   expect(
     within(ha).getByText(
       /Type one under Replace token to read Home Assistant\./,
@@ -387,7 +393,7 @@ test("a refused token stays out of the page and the box stays open", async () =>
       },
     },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Replace token of Home Assistant");
   const field = within(ha).getByLabelText("New access token");
   fireEvent.input(field, { target: { value: OTHER_TOKEN } });
@@ -405,7 +411,7 @@ test("replaces the address together with the token", async () => {
       body: home({ url: "https://ha2.example.org" }),
     },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Replace address of Home Assistant");
   fireEvent.input(within(ha).getByLabelText("New address"), {
     target: { value: "https://ha2.example.org" },
@@ -429,7 +435,7 @@ test("an address the hub could not connect to is refused with its sentence", asy
       body: { detail: "Panoptes could not reach it.", part: "config" },
     },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Replace address of Home Assistant");
   fireEvent.input(within(ha).getByLabelText("New address"), {
     target: { value: "https://ha2.example.org" },
@@ -447,7 +453,7 @@ test("changes the name", async () => {
   const fetched = await openPage([home()], {
     "PATCH /api/sources/2": { body: home({ name: "Cabin" }) },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Rename Home Assistant");
   expect(within(ha).getByLabelText("Name")).toHaveValue("Home Assistant");
   fireEvent.input(within(ha).getByLabelText("Name"), {
@@ -477,7 +483,7 @@ test("tests the stored connection and says how it went", async () => {
       },
     ],
   });
-  manage("Home Assistant");
+  await manage("Home Assistant");
   press("Test Home Assistant");
   expect(await screen.findByText(/The connection works/)).toBeInTheDocument();
   expect(fetched.to("POST /api/sources/2/test")[0]?.body).toBeUndefined();
@@ -497,7 +503,7 @@ test("turns Home Assistant off and on", async () => {
       }),
     }),
   });
-  manage("Home Assistant");
+  await manage("Home Assistant");
   press("Stop watching Home Assistant");
   expect(
     await within(row("Home Assistant")).findByText("Not watched"),
@@ -524,7 +530,7 @@ test("removes Home Assistant after asking, and offers to add it again", async ()
   const fetched = await openPage([docker(), home()], {
     "DELETE /api/sources/2": { status: 204 },
   });
-  manage("Home Assistant");
+  await manage("Home Assistant");
   press("Remove Home Assistant");
   expect(fetched.to("DELETE /api/sources/2")).toHaveLength(0);
   expect(
@@ -550,7 +556,7 @@ test("a removal the hub refuses leaves the source and shows why", async () => {
       body: { detail: "It cannot be removed." },
     },
   });
-  const ha = manage("Home Assistant");
+  const ha = await manage("Home Assistant");
   press("Remove Home Assistant");
   press("Remove the host");
   expect(await screen.findByText("It cannot be removed.")).toBeVisible();
@@ -563,7 +569,7 @@ test("text from the API is rendered as text", async () => {
     docker({ name: "<img src=x onerror=alert(1)>", error: "<b>refused</b>" }),
     home({ name: "<script>alert(1)</script>" }),
   ]);
-  const host = manage("<img src=x onerror=alert(1)>");
+  const host = await manage("<img src=x onerror=alert(1)>");
   expect(within(host).getByRole("heading", { level: 2 })).toHaveTextContent(
     "<img src=x onerror=alert(1)>",
   );
@@ -621,7 +627,7 @@ test("lists a Docker host with the other hosts and offers to add one", async () 
   // Nothing is chosen until a row is.
   expect(document.querySelector("aside.pane")).toBeNull();
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
-  manage("Home Assistant");
+  await manage("Home Assistant");
   openAdd("Add a Docker host");
   expect(pane()).toHaveAccessibleName("Add a host");
   expect(screen.getByRole("form", { name: "Add host" })).toBeInTheDocument();
@@ -716,7 +722,7 @@ test("lists the hosts by network with their words", async () => {
     "state",
     "s-serious",
   );
-  manage("ha-frontdesk");
+  await manage("ha-frontdesk");
   expect(window.location.pathname).toBe("/hosts/2");
   expect(row("ha-frontdesk")).toHaveClass("hs-sel");
   expect(row("web-1")).not.toHaveClass("hs-sel");
@@ -737,7 +743,7 @@ test("change network", async () => {
     ["Office", ["Home Assistant"]],
     ["No network", ["nas"]],
   ]);
-  manage("nas");
+  await manage("nas");
   press("Move nas to another network");
   fill("Network", "Office");
   press("Save network");
@@ -749,7 +755,7 @@ test("change network", async () => {
   });
   expect(byNetwork()).toEqual([["Office", ["Home Assistant", "nas"]]]);
 
-  manage("nas");
+  await manage("nas");
   press("Move nas to another network");
   expect(screen.getByLabelText("Network")).toHaveValue("Office");
   fill("Network", "  ");
@@ -770,7 +776,7 @@ test("change network", async () => {
 
 test("Escape closes the box that is open, and the pane only once none is", async () => {
   await openPage([docker()]);
-  const host = manage("nas");
+  const host = await manage("nas");
   const move = within(host).getByRole("button", {
     name: "Move nas to another network",
   });
@@ -795,7 +801,7 @@ test("a refused network is shown under its field and the box stays open", async 
       },
     },
   });
-  manage("nas");
+  await manage("nas");
   press("Move nas to another network");
   fill("Network", "x".repeat(61));
   press("Save network");
@@ -819,7 +825,7 @@ test("known networks are offered", async () => {
       o.getAttribute("value"),
     );
   }
-  const host = manage("nas");
+  const host = await manage("nas");
   press("Move nas to another network");
   expect(offered()).toEqual(["Office", "Warehouse"]);
   fireEvent.click(within(host).getByRole("button", { name: "Cancel" }));
@@ -833,7 +839,7 @@ test("the page stands without the hosts' figures or reach", async () => {
     "GET /api/sources/reach": { status: 500, body: { detail: "Busy." } },
   });
   expect(screen.getByText("2 hosts.")).toBeInTheDocument();
-  const host = manage("nas");
+  const host = await manage("nas");
   expect(row("Home Assistant")).toBeInTheDocument();
   expect(within(host).queryByText("Last read")).toBeNull();
   expect(
@@ -854,7 +860,7 @@ test("a host's boxes with nothing to show add no gap and keep their live regions
   );
   expect(plain).toMatch(/\.hs-said:empty \{ position: absolute;/);
   await openPage([docker(), home()]);
-  const boxes = manage("Home Assistant").querySelectorAll(".hs-boxes");
+  const boxes = (await manage("Home Assistant")).querySelectorAll(".hs-boxes");
   expect(boxes).toHaveLength(2);
   const regions = [...boxes].flatMap((b) => [
     ...b.querySelectorAll('[role="status"]'),

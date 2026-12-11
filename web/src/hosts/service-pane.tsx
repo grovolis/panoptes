@@ -8,6 +8,7 @@ import { Pane } from "../pane";
 import { Link } from "../router";
 import { amendToast, useToast } from "../toast";
 import { ErrorAlert, type Kind, messageOf, SelectField, State } from "../ui";
+import { PartsWaiting, Together, useLanded } from "../together";
 import {
   lastDay,
   spansOf,
@@ -91,6 +92,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
     `/api/sources/${String(context.host.id)}/hours?hours=24`,
     context.refresh,
   );
+  useLanded(hours.body !== null || hours.failed);
   const narrow = useMedia("(max-width: 820px)");
   const values = lastDay(hours.body ?? undefined, stream.id);
   const first = now - (now % H) - 23 * H;
@@ -136,6 +138,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
 function Trouble(props: { context: ServiceContext }) {
   const { context } = props;
   const { now, trouble } = context;
+  useLanded(trouble.body !== null || trouble.failed);
   if (trouble.failed) {
     return (
       <section>
@@ -168,6 +171,7 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
     context.refresh,
   );
   const body = read.body;
+  useLanded(body !== null || read.failed);
   return (
     <section>
       <h3>Open issues</h3>
@@ -211,6 +215,7 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
 function Routine(props: { stream: StreamView; context: ServiceContext }) {
   const { context } = props;
   const [shown] = useRoutines(context.host.id, context.now, context.refresh);
+  useLanded(shown.kind !== "loading");
   if (shown.kind !== "shown") return null;
   const own = shown.body.routines.filter(
     (r) => r.stream.id === props.stream.id,
@@ -339,6 +344,7 @@ function Told(props: { stream: StreamView; context: ServiceContext }) {
   const failed = facts.failed || rules.failed || quiet.failed;
   const read =
     facts.body !== null && rules.body !== null && quiet.body !== null;
+  useLanded(read || failed);
   const none =
     ownFacts.length === 0 && ownRules.length === 0 && ownQuiet.length === 0;
   const whole = (row: { stream_id: number | null }) =>
@@ -482,6 +488,7 @@ export function ServicePane(props: {
   const what = stream.version ?? stream.image;
   return (
     <Pane
+      key={stream.id}
       label="The chosen service"
       title={stream.name}
       onClose={context.onClose}
@@ -526,12 +533,14 @@ export function ServicePane(props: {
         </>
       }
     >
-      {!stream.gone && <Volume stream={stream} context={context} />}
-      <Trouble context={context} />
-      <Issues stream={stream} context={context} />
-      <Routine stream={stream} context={context} />
-      <Told stream={stream} context={context} />
-      {!stream.gone && <Severity stream={stream} context={context} />}
+      <Together subject={String(stream.id)} waiting={<PartsWaiting />}>
+        {!stream.gone && <Volume stream={stream} context={context} />}
+        <Trouble context={context} />
+        <Issues stream={stream} context={context} />
+        <Routine stream={stream} context={context} />
+        <Told stream={stream} context={context} />
+        {!stream.gone && <Severity stream={stream} context={context} />}
+      </Together>
     </Pane>
   );
 }

@@ -14,6 +14,7 @@ import { clock, count, dateOf, lasting, plural, rate, times } from "../format";
 import { afterWords, maintenanceHref } from "../maintenance";
 import { ModelLine } from "../model-status";
 import { Pane } from "../pane";
+import { useTogether } from "../together";
 import { Link } from "../router";
 import { statusWord } from "../states";
 import { useToast } from "../toast";
@@ -44,7 +45,7 @@ import {
 import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
 import { drawnOver } from "./pending";
-import { share, useShared } from "./shared";
+import { landed, share, useShared } from "./shared";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
 import {
   CAUSE_WORDS,
@@ -675,7 +676,11 @@ type MonthHours = { first_hour_ms: number; seen: number[] };
 // The hours the issue was seen in over thirty days. Its address moves with
 // the clock, so it is fixed when the pane opens or the page changed
 // something, and read again only then.
-function useMonth(id: number, now: number, refresh: number): MonthHours | null {
+function useMonth(
+  id: number,
+  now: number,
+  refresh: number,
+): { month: MonthHours | null; landed: boolean } {
   const at = useRef<{ id: number; refresh: number; path: string } | null>(null);
   if (
     at.current === null ||
@@ -689,14 +694,20 @@ function useMonth(id: number, now: number, refresh: number): MonthHours | null {
     };
   }
   // Without its month the pane shows the rest.
-  const read = useShared<{
+  const shared = useShared<{
     first_hour_ms: number;
     issues: { id: number; seen: number[] }[];
-  }>(at.current.path, refresh).answer;
-  if (read === undefined) return null;
+  }>(at.current.path, refresh);
+  const read = shared.answer;
+  if (read === undefined) {
+    return { month: null, landed: shared.failed !== null };
+  }
   return {
-    first_hour_ms: read.first_hour_ms,
-    seen: read.issues.find((issue) => issue.id === id)?.seen ?? [],
+    month: {
+      first_hour_ms: read.first_hour_ms,
+      seen: read.issues.find((issue) => issue.id === id)?.seen ?? [],
+    },
+    landed: true,
   };
 }
 
@@ -1558,20 +1569,34 @@ export function IssuePane(props: {
     props.onGroup !== undefined && known?.topic !== null && known?.topic !== ""
       ? `/api/issues/${encodeURIComponent(id)}/group`
       : null;
-  const grouped = useShared<Group>(groupPath, props.refresh);
+  const groupRead = useShared<Group>(groupPath, props.refresh);
   // A 404 is an issue alone in its topic, and anything else leaves the issue
   // whole without the way back.
-  const group = grouped.failed === null ? (grouped.answer ?? null) : null;
+  const group = groupRead.failed === null ? (groupRead.answer ?? null) : null;
   const storyId = known?.story?.id ?? null;
-  const storyRead = useShared<Story>(
-    storyId === null ? null : `/api/stories/${String(storyId)}`,
+  const storyPath = storyId === null ? null : `/api/stories/${String(storyId)}`;
+  const storyRead = useShared<Story>(storyPath, props.refresh);
+  const story = storyRead.answer ?? null;
+  const { month, landed: monthLanded } = useMonth(
+    Number(id),
+    props.now,
     props.refresh,
   );
-  const story = storyRead.answer ?? null;
-  const month = useMonth(Number(id), props.now, props.refresh);
   // Read here so that it lands with the rest; the conversation's part, drawn
   // once the issue is, finds it read.
-  useShared(conversationPath({ kind: "issue", id: Number(id) }));
+  const talkPath = conversationPath({ kind: "issue", id: Number(id) });
+  const talked = useShared(talkPath);
+  // The story's part is drawn above the assessment, the group's way back
+  // above the title, and the month and the conversation in between: each
+  // landing on its own would push down what was drawn under it.
+  const shown = useTogether(
+    id,
+    issue !== null &&
+      landed(groupPath, groupRead) &&
+      landed(storyPath, storyRead) &&
+      monthLanded &&
+      landed(talkPath, talked),
+  );
 
   // Before the next issue is given to the page below, so that leaving this
   // one never clears what the next one, drawn at once, has said.
@@ -1612,6 +1637,7 @@ export function IssuePane(props: {
     const missing = failure instanceof ApiError && failure.status === 404;
     return (
       <Pane
+        key={id}
         label="The chosen issue"
         title={missing ? "No such issue" : "Issue"}
         onClose={props.onClose}
@@ -1636,14 +1662,69 @@ export function IssuePane(props: {
     );
   }
 
-  if (issue === null) {
-    // The row's head, or its place, with the places of what the issue's read
-    // fills, so that nothing moves as it lands.
-    const [seedKind, seedWord] = seed === null ? [null, null] : stateOf(seed);
+  // The way back to the issue's topic group, over its title.
+  function back(issueId: number) {
+    if (group === null) return null;
+    return (
+      <Link
+        class="grp-back"
+        href={props.groupHrefOf?.(issueId) ?? props.hrefOf(issueId)}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey) {
+            return;
+          }
+          event.preventDefault();
+          props.onGroup?.(issueId);
+        }}
+      >
+        <span aria-hidden="true">←</span> {group.topic}{" "}
+        <span class="iss-w">{`· ${doneWords(group)}`}</span>
+      </Link>
+    );
+  }
+
+  if (issue === null || !shown) {
+    // The row's head, or its place, with the places of what the issue's
+    // reads fill, so that nothing moves as they land.
+    const head = seed ?? issue;
+    const [seedKind, seedWord] = head === null ? [null, null] : stateOf(head);
+    // Until its group is read, whether the issue is one of a group is told
+    // by others sharing its topic, so that the way back has its place, and
+    // the title its words, before the group lands.
+    const grouped =
+      group !== null ||
+      (head !== null &&
+        groupPath !== null &&
+        groupRead.failed === null &&
+        (head.related > 0 || (props.problem?.members ?? 0) > 1));
+    // The way to the surrounding logs, or its place where a pattern of a
+    // service will have lines kept.
+    const logsAt = issue === null ? null : surrounding(issue);
+    const waitingLogs =
+      logsAt !== null ? (
+        <Link class="iss-more" href={logsAt}>
+          Surrounding logs
+        </Link>
+      ) : issue === null && head?.kind === "log" && head.stream !== null ? (
+        <span class="iss-more" aria-hidden="true">
+          Surrounding logs
+        </span>
+      ) : null;
     return (
       <Pane
+        key={id}
+        holds="waiting"
         label="The chosen issue"
-        title={seed === null ? "Issue" : issueName(seed)}
+        title={head === null ? "Issue" : grouped ? head.title : issueName(head)}
+        above={
+          group !== null ? (
+            back(head?.id ?? Number(id))
+          ) : grouped && head !== null ? (
+            <span class="grp-back" aria-hidden="true">
+              <span>←</span> {head.topic}
+            </span>
+          ) : undefined
+        }
         onClose={props.onClose}
         state={
           seedKind === null ? undefined : (
@@ -1651,23 +1732,25 @@ export function IssuePane(props: {
           )
         }
         head={
-          seed === null ? (
+          head === null ? (
             <div class="iss-wait iss-wait-head" aria-hidden="true" />
           ) : (
             <>
-              <p class="iss-w">{firstLine(seed)}</p>
-              <Facts issue={seed} />
+              <p class="iss-w">{firstLine(head)}</p>
+              <Facts issue={head} />
               <IssueActs
-                issue={seed}
+                issue={head}
                 busy={props.busy}
                 keys={props.keys}
-                suggested={seed.action ?? null}
+                suggested={head.action ?? null}
                 askIgnore={askIgnore}
-                scope={{ kind: "alone" }}
+                scope={grouped ? { kind: "one" } : { kind: "alone" }}
                 onAct={(action) => {
-                  props.onAct([seed], action);
+                  props.onAct([head], action);
                 }}
-              />
+              >
+                {waitingLogs}
+              </IssueActs>
             </>
           )
         }
@@ -1776,29 +1859,13 @@ export function IssuePane(props: {
 
   return (
     <Pane
+      key={id}
       label="The chosen issue"
       // One of a group shares its name, so it goes by its own pattern.
       title={group === null ? issueName(issue) : issue.title}
       onClose={props.onClose}
       state={<State kind={kind}>{word}</State>}
-      above={
-        group !== null && (
-          <Link
-            class="grp-back"
-            href={props.groupHrefOf?.(issue.id) ?? props.hrefOf(issue.id)}
-            onClick={(event) => {
-              if (event.button !== 0 || event.metaKey || event.ctrlKey) {
-                return;
-              }
-              event.preventDefault();
-              props.onGroup?.(issue.id);
-            }}
-          >
-            <span aria-hidden="true">←</span> {group.topic}{" "}
-            <span class="iss-w">{`· ${doneWords(group)}`}</span>
-          </Link>
-        )
-      }
+      above={back(issue.id)}
       head={
         <>
           <p class="iss-w">{firstLine(issue)}</p>

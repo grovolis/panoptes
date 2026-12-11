@@ -1557,6 +1557,33 @@ test("an issue that began with others says so, with the story's words and each o
   ]);
 });
 
+test("the issue's parts wait for its story, and are drawn together once it lands", async () => {
+  let land: (value: unknown) => void = () => undefined;
+  const late = new Promise((resolve) => {
+    land = resolve;
+  });
+  open(
+    detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),
+    { "GET /api/stories/5": { body: story(), after: late } },
+  );
+  await screen.findByRole("heading", {
+    level: 2,
+    name: "Device not responding",
+  });
+  // The issue is read, but the story that is drawn above its activity is
+  // not: nothing is drawn that it would push down.
+  await waitFor(() => {
+    expect(
+      within(pane()).queryByRole("region", { name: "Activity, last 24 hours" }),
+    ).toBeNull();
+  });
+  expect(pane().querySelector(".iss-wait")).not.toBeNull();
+  land(undefined);
+  await shown();
+  expect(part("Began together")).toBeInTheDocument();
+  expect(part("Activity, last 24 hours")).toBeInTheDocument();
+});
+
 test("the member a story most likely began with comes first, saying why to look there", async () => {
   open(
     detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),

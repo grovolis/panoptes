@@ -209,3 +209,28 @@ test("under a forced palette the pane keeps a ring inside its edge, where the co
     /\.pane:focus-visible \{ outline: 2px solid Highlight; outline-offset: -2px; \}/,
   );
 });
+
+test("a body that holds something else is laid out anew, and the pane stays", () => {
+  const pane = (holds: string) => (
+    <Pane
+      label="The chosen issue"
+      title="Disk"
+      holds={holds}
+      onClose={() => undefined}
+    >
+      <p>{holds}</p>
+    </Pane>
+  );
+  const view = render(pane("waiting"));
+  const aside = screen.getByRole("complementary");
+  const body = aside.querySelector(".body");
+  view.rerender(pane("drawn"));
+  expect(screen.getByRole("complementary")).toBe(aside);
+  expect(aside.querySelector(".body")).not.toBe(body);
+});
+
+test("on a phone the hub's line is not laid out under a pane that covers the page", () => {
+  expect(withinMedia("(max-width: 820px)")).toContain(
+    ":root:has(.page.split > .pane) .hub-foot { display: none; }",
+  );
+});
