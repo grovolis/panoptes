@@ -129,6 +129,23 @@ test("two pages reading one address at once send one request", async () => {
   expect(fetched.to("GET /api/things")).toHaveLength(1);
 });
 
+test("a read afresh joins no read already on its way, and its answer is the one kept", async () => {
+  const before = held({ n: 1 });
+  const fetched = stubApi({
+    "GET /api/things": [before.reply, { body: { n: 2 } }],
+  });
+  const old = readKept<{ n: number }>("/api/things");
+  const fresh = readKept<{ n: number }>("/api/things", undefined, {
+    afresh: true,
+  });
+  expect(await fresh).toEqual({ n: 2 });
+  expect(fetched.to("GET /api/things")).toHaveLength(2);
+  before.release();
+  await old;
+  // The older read, landing last, does not put its answer back over it.
+  expect(kept("/api/things")).toEqual({ n: 2 });
+});
+
 test("one caller giving up leaves the read to another still waiting", async () => {
   const slow = held({ n: 1 });
   stubApi({ "GET /api/things": slow.reply });

@@ -29,6 +29,9 @@ type Flight = {
   held: boolean;
 };
 const flights = new Map<string, Flight>();
+// The latest read begun for each address: only its answer is kept, so that a
+// read afresh is never overwritten by an older one landing after it.
+const latest = new Map<string, Flight>();
 
 // How long an answer counts as fresh for a read ahead.
 export const FRESH_MS = 10_000;
@@ -66,6 +69,7 @@ export function forgetKept(): void {
     if (flight.waiting === 0 && !flight.held) flight.controller.abort();
   }
   flights.clear();
+  latest.clear();
 }
 
 // Whether reads ahead may be made: only while the frame is drawn signed in.
@@ -81,9 +85,10 @@ function fly(
   path: string,
   read: (signal: AbortSignal) => Promise<unknown> = (signal) =>
     api<unknown>("GET", path, undefined, signal),
+  afresh = false,
 ): Flight {
   const had = flights.get(path);
-  if (had !== undefined && had.era === era) return had;
+  if (!afresh && had !== undefined && had.era === era) return had;
   const began = era;
   const controller = new AbortController();
   const flight: Flight = {
@@ -93,12 +98,14 @@ function fly(
     held: false,
     answer: Promise.resolve(),
   };
+  latest.set(path, flight);
   flight.answer = read(controller.signal).then((body) => {
-    keep(path, body, began);
+    if (latest.get(path) === flight) keep(path, body, began);
     return body;
   });
   const landed = () => {
     if (flights.get(path) === flight) flights.delete(path);
+    if (latest.get(path) === flight) latest.delete(path);
   };
   flight.answer.then(landed, landed);
   flights.set(path, flight);
@@ -111,10 +118,15 @@ function aborted(): DOMException {
 
 // A GET of the hub's whose answer is kept by its address; a failure keeps the
 // answer before it. A caller that gives up stops waiting at once, and the
-// read itself stops when no one is left waiting for it.
-export function readKept<T>(path: string, signal?: AbortSignal): Promise<T> {
+// read itself stops when no one is left waiting for it. `afresh` joins no
+// read already on its way, as after the owner changed what it reads.
+export function readKept<T>(
+  path: string,
+  signal?: AbortSignal,
+  options: { afresh?: boolean } = {},
+): Promise<T> {
   if (signal?.aborted === true) return Promise.reject(aborted());
-  const flight = fly(path);
+  const flight = fly(path, undefined, options.afresh === true);
   if (signal === undefined) {
     flight.held = true;
     return flight.answer as Promise<T>;

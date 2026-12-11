@@ -1,50 +1,27 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { kept, keptMark, readKept } from "../kept";
+import { kept, keptWhen, readKept } from "../kept";
 
 // How long an answer that has landed stands for the parts of a pane that ask
 // for it after it was read, so that a part drawn once the issue is read uses
 // the answer read at the click rather than reading again.
 const FRESH_MS = 5_000;
 
-type Flight = { mark: number; read: Promise<unknown>; landed: number | null };
-
-// The pane's reads by path. Each is the session's (`keptMark`), so that one
-// begun before a sign-out is never joined after it.
-const flights = new Map<string, Flight>();
-
-// A read of the hub's through `readKept`, shared by everything that asks for
-// the same path while it is in flight or has just landed. It takes no signal:
-// one part leaving must not end a read another is waiting for, so each asker
-// checks it still wants the answer. `force` reads afresh, as after the owner
-// changed something.
+// A read of the hub's shared by everything that asks for the same path: one
+// on its way is joined (`readKept` does that), and one that landed a moment
+// ago is used as it is. It takes no signal: one part leaving must not end a
+// read another is waiting for, so each asker checks it still wants the
+// answer. `force` reads afresh, as after the owner changed something.
 export function share<T>(
   path: string,
   options: { force?: boolean } = {},
 ): Promise<T> {
-  const mark = keptMark();
-  const had = flights.get(path);
-  if (
-    options.force !== true &&
-    had !== undefined &&
-    had.mark === mark &&
-    (had.landed === null || Date.now() - had.landed < FRESH_MS)
-  ) {
-    return had.read as Promise<T>;
+  const force = options.force === true;
+  const at = keptWhen(path);
+  if (!force && at !== undefined && Date.now() - at < FRESH_MS) {
+    return Promise.resolve(kept<T>(path) as T);
   }
-  const read = readKept<T>(path);
-  const flight: Flight = { mark, read, landed: null };
-  flights.set(path, flight);
-  read.then(
-    () => {
-      flight.landed = Date.now();
-    },
-    () => {
-      // A failure is asked again by the next part that wants it.
-      if (flights.get(path) === flight) flights.delete(path);
-    },
-  );
-  return read;
+  return readKept<T>(path, undefined, { afresh: force });
 }
 
 export type Shared<T> = {
