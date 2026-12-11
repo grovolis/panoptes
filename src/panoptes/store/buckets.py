@@ -101,20 +101,27 @@ def shares_topic(table: Any) -> ColumnElement[bool]:
     source and neither of a source as a whole, have one topic in any case. Counted over the whole
     hub, whatever a list's filters, so that a row's key, its placement and the folds agree."""
     t = table.c
-    alias = issues.alias("same_topic")
-    other = alias.c
-    sibling = (
-        select(1)
+    other = issues.alias("same_topic").c
+    # The topics two or more such issues have, read once for a statement: an issue that is one of
+    # them itself has another. A search for each row walked every issue of its topic, the resolved
+    # ones too, and SQLite repeats it wherever a query names the column.
+    shared = (
+        select(func.lower(other.topic))
         .where(
-            func.lower(other.topic) == func.lower(t.topic),
+            other.topic.is_not(None),
+            other.topic != "",
             other.status != _RESOLVED,
-            other.id != t.id,
             not_(source_wide(other)),
         )
-        .exists()
+        .group_by(func.lower(other.topic))
+        .having(func.count() >= 2)
     )
     return and_(
-        t.topic.is_not(None), t.topic != "", t.status != _RESOLVED, not_(source_wide(t)), sibling
+        t.topic.is_not(None),
+        t.topic != "",
+        t.status != _RESOLVED,
+        not_(source_wide(t)),
+        func.lower(t.topic).in_(shared),
     )
 
 

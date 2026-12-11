@@ -35,10 +35,10 @@ from panoptes.pipeline.types import Level
 from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
     ACTIVITY,
+    BUCKETS,
     HOSTS_PREFIX,
     STOPPED_MS,
     bucket_case,
-    bucket_counts,
     decode_cursor,
     encode_cursor,
     order_key,
@@ -2384,78 +2384,81 @@ def _suggested(now_ms: int) -> ColumnElement[bool]:
     )
 
 
-async def _suggestions(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
-    placed = placed_subquery(filters, now_ms)
-    return int(
-        (
-            await conn.execute(
-                select(func.count())
-                .select_from(issues.join(placed, placed.c.id == issues.c.id))
-                .where(placed.c.placed != "aside", _suggested(now_ms))
-            )
-        ).scalar_one()
-    )
-
-
 # What counts as news about an issue that is already a need.
 _NEWS_EVENTS = ("escalated", "returned", "alert_sent")
+_SINCE = ("needs", "new", "stopped")
 
 
-async def since_counts(
-    conn: AsyncConnection, filters: list[Any], now_ms: int, since_ms: int
-) -> dict[str, int]:
-    """What changed since `since_ms` among the open issues under `filters`, each issue counted in
-    the first that fits: a need that is new or got worse, came back or alerted since; a new issue
-    not set aside; an issue that crossed into Stopped since."""
+@dataclass(frozen=True)
+class _PlacedCounts:
+    buckets: dict[str, int]
+    suggestions: int
+    suggested_ignores: int
+    since: dict[str, int] | None
+
+
+async def _placed_counts(
+    conn: AsyncConnection, filters: list[Any], now_ms: int, since_ms: int | None
+) -> _PlacedCounts:
+    """The open issues under `filters` counted by the group they are shown under, with each count
+    the page draws from that placement, in one statement: the placement's windows are what cost,
+    and a statement for each count worked them out again each time.
+
+    `suggestions` are those shown outside Set aside whose assessment suggests something the page
+    can do; `suggested_ignores` the set aside log patterns of a stream whose assessment suggests
+    ignoring them, which the page offers to add rules for together. With `since_ms`, what changed
+    since then, each issue in the first that fits: a need that is new or got worse, came back or
+    alerted since; a new issue not set aside; an issue that crossed into Stopped since."""
     c = issues.c
     placed = placed_subquery(filters, now_ms)
-    news = (
-        select(1)
-        .where(
-            issue_events.c.issue_id == c.id,
-            issue_events.c.type.in_(_NEWS_EVENTS),
-            issue_events.c.at_ms > since_ms,
-        )
-        .exists()
-    )
-    kind = case(
-        (and_(placed.c.placed == "needs", or_(c.first_seen_ms > since_ms, news)), "needs"),
-        (and_(placed.c.placed != "aside", c.first_seen_ms > since_ms), "new"),
-        (and_(placed.c.placed == "stopped", c.last_seen_ms + STOPPED_MS > since_ms), "stopped"),
-        else_=None,
-    )
-    counted = dict.fromkeys(("needs", "new", "stopped"), 0)
-    rows = await conn.execute(
-        select(kind, func.count())
-        .select_from(issues.join(placed, placed.c.id == c.id))
-        .group_by(kind)
-    )
-    for name, n in rows:
-        if name is not None:
-            counted[name] = n
-    return counted
+    shown = placed.c.placed
 
+    def counting(*when: Any) -> Any:
+        return func.sum(case((and_(*when), 1), else_=0))
 
-async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
-    """Set aside log patterns of a stream whose assessment suggests ignoring them, which the page
-    offers to add rules for together."""
-    c = issues.c
-    placed = placed_subquery(filters, now_ms)
-    return int(
-        (
-            await conn.execute(
-                select(func.count())
-                .select_from(issues.join(placed, placed.c.id == c.id))
-                .where(
-                    placed.c.placed == "aside",
-                    c.kind == "log",
-                    c.stream_id.is_not(None),
-                    c.hard_rule.is_(False),
-                    func.json_extract(c.verdict, "$.action") == "ignore_pattern",
-                )
+    columns = [
+        shown,
+        func.count(),
+        counting(shown != "aside", _suggested(now_ms)),
+        counting(
+            shown == "aside",
+            c.kind == "log",
+            c.stream_id.is_not(None),
+            c.hard_rule.is_(False),
+            func.json_extract(c.verdict, "$.action") == "ignore_pattern",
+        ),
+    ]
+    if since_ms is not None:
+        news = (
+            select(1)
+            .where(
+                issue_events.c.issue_id == c.id,
+                issue_events.c.type.in_(_NEWS_EVENTS),
+                issue_events.c.at_ms > since_ms,
             )
-        ).scalar_one()
+            .exists()
+        )
+        kind = case(
+            (and_(shown == "needs", or_(c.first_seen_ms > since_ms, news)), "needs"),
+            (and_(shown != "aside", c.first_seen_ms > since_ms), "new"),
+            (and_(shown == "stopped", c.last_seen_ms + STOPPED_MS > since_ms), "stopped"),
+            else_=None,
+        )
+        columns += [counting(kind == name) for name in _SINCE]
+    rows = await conn.execute(
+        select(*columns).select_from(issues.join(placed, placed.c.id == c.id)).group_by(shown)
     )
+    counted = dict.fromkeys(BUCKETS, 0)
+    suggestions = ignores = 0
+    since = None if since_ms is None else dict.fromkeys(_SINCE, 0)
+    for row in rows:
+        counted[row[0]] = row[1]
+        suggestions += row[2]
+        ignores += row[3]
+        if since is not None:
+            for n, name in enumerate(_SINCE):
+                since[name] += row[4 + n]
+    return _PlacedCounts(counted, suggestions, ignores, since)
 
 
 async def _type_counts(conn: AsyncConnection, filters: list[Any]) -> dict[str, int]:
@@ -2491,6 +2494,7 @@ async def _totals(
         await conn.execute(select(func.count()).select_from(joined).where(*can_wait_filter(now_ms)))
     ).scalar_one()
     all_needs = await _all_needs(conn, await _sources(conn), now_ms)
+    placed = await _placed_counts(conn, filters, now_ms, since)
     return Totals(
         open=open_,
         hosts=hosts,
@@ -2498,11 +2502,11 @@ async def _totals(
         can_wait=can_wait,
         unread=sum(1 for n in all_needs.unread if scope.takes(n)),
         down=await _down_without_issue(conn, all_needs, scope),
-        buckets=await bucket_counts(conn, filters, now_ms),
-        suggested_ignores=await _suggested_ignores(conn, filters, now_ms),
-        suggestions=await _suggestions(conn, filters, now_ms),
+        buckets=placed.buckets,
+        suggested_ignores=placed.suggested_ignores,
+        suggestions=placed.suggestions,
         types=await _type_counts(conn, filters if type_free is None else type_free),
-        since=None if since is None else await since_counts(conn, filters, now_ms, since),
+        since=placed.since,
     )
 
 
