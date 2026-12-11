@@ -728,64 +728,129 @@ async def _offer(request: Request, issue_id: int) -> dict[str, Any]:
     }
 
 
-@router.post("/api/issues/{issue_id}/mute")
-async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    minutes = body.for_minutes
+ActionKind = Literal["resolve", "mute", "unmute", "pin", "ignore", "reopen"]
+
+
+@dataclasses.dataclass(frozen=True)
+class _What:
+    """One action as the owner asked it, for one issue or for many."""
+
+    kind: ActionKind
+    until_ms: int | None = None
+    pin: Literal["alert", "digest", "ignore"] | None = None
+    reason: str | None = None
+    why: str | None = None
+    turn: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _Applied:
+    outcome: Literal["done", "skipped", "no_such_issue", "not_a_log_pattern"]
+    rule_id: int | None = None
+
+
+async def _apply(conn: AsyncConnection, wanted: int, what: _What, now_ms: int) -> _Applied:
+    """The one place an owner's action on an issue is written, whether the issue's own route or
+    the list's acting on many asked for it, so that both write exactly the same."""
+    if what.kind == "mute":
+        done = await actions.set_mute(
+            conn, wanted, what.until_ms, now_ms=now_ms, reason=what.reason, why=what.why
+        )
+        if done:
+            await _after(conn, what.turn, wanted, set(_MUTE_OFFERS), "muted")
+        return _Applied("done" if done else "no_such_issue")
+    if what.kind == "unmute":
+        done = await actions.set_mute(conn, wanted, None, now_ms=now_ms)
+        return _Applied("done" if done else "no_such_issue")
+    if what.kind == "pin":
+        done = await actions.set_pin(conn, wanted, what.pin, now_ms)
+        if done and what.pin is not None:
+            await _after(conn, what.turn, wanted, {f"pin_{what.pin}"}, "pinned")
+        return _Applied("done" if done else "no_such_issue")
+    if what.kind == "resolve":
+        was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
+        done = await actions.resolve(conn, wanted, now_ms, reason=what.reason, why=what.why)
+        if not done:
+            return _Applied("no_such_issue")
+        await _after(conn, what.turn, wanted, {"resolve"}, "resolved")
+        # Whether this request resolved it, so that a list acting on many does not count one a
+        # pass or another tab resolved first.
+        return _Applied("skipped" if was == "resolved" else "done")
+    if what.kind == "reopen":
+        reopened = await actions.reopen(conn, wanted, now_ms)
+        if reopened is None:
+            return _Applied("no_such_issue")
+        return _Applied("done" if reopened else "skipped")
+    outcome, rule_id = await actions.ignore(conn, wanted, now_ms, reason=what.reason, why=what.why)
+    if outcome is actions.Ignored.NO_SUCH_ISSUE:
+        return _Applied("no_such_issue")
+    if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
+        return _Applied("not_a_log_pattern")
+    if outcome is actions.Ignored.DONE:
+        await _after(conn, what.turn, wanted, {"ignore_pattern"}, "ignored")
+    return _Applied("done", rule_id)
+
+
+def _offers(what: _What) -> bool:
+    """Whether the action may have made calibration's condition true for the issue's stream."""
+    if what.kind == "mute":
+        # A mute that says the owner is dealing with it is no sign of noise.
+        return what.why not in actions.ACTING_ON_IT
+    if what.kind == "pin":
+        return what.pin in ("digest", "ignore")
+    return what.kind == "ignore"
+
+
+def _until(now_ms: int, minutes: int | None) -> int:
     if minutes is not None and not actions.mute_minutes_ok(minutes):
         raise HTTPException(status_code=422, detail=MUTE_RANGE)
-    now_ms: int = request.app.state.clock()
-    until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
-    reason = _reason(body)
+    return MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
+
+
+async def _one(request: Request, issue_id: str, what: _What) -> dict[str, Any]:
+    wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
-        _found(
-            await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason, why=body.why)
-        )
-        await _after(conn, body.conversation_turn, wanted, set(_MUTE_OFFERS), "muted")
-    # A mute that says the owner is dealing with it is no sign of noise.
-    offer = {} if body.why in actions.ACTING_ON_IT else await _offer(request, wanted)
-    return JSONResponse(await _row_body(request, wanted) | offer)
+        applied = await _apply(conn, wanted, what, request.app.state.clock())
+    _found(applied.outcome != "no_such_issue")
+    if applied.outcome == "not_a_log_pattern":
+        raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)
+    body = await _row_body(request, wanted)
+    if what.kind in ("resolve", "reopen"):
+        body["changed"] = applied.outcome == "done"
+    if what.kind == "ignore":
+        body["rule_id"] = applied.rule_id
+    return body | (await _offer(request, wanted) if _offers(what) else {})
+
+
+@router.post("/api/issues/{issue_id}/mute")
+async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
+    until = _until(request.app.state.clock(), body.for_minutes)
+    what = _What(
+        "mute", until_ms=until, reason=_reason(body), why=body.why, turn=body.conversation_turn
+    )
+    return JSONResponse(await _one(request, issue_id, what))
 
 
 @router.post("/api/issues/{issue_id}/unmute")
 async def unmute(request: Request, issue_id: str) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, None, now_ms=request.app.state.clock()))
-    return await _answer(request, wanted)
+    return JSONResponse(await _one(request, issue_id, _What("unmute")))
 
 
 @router.post("/api/issues/{issue_id}/pin")
 async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_pin(conn, wanted, body.pin, request.app.state.clock()))
-        if body.pin is not None:
-            await _after(conn, body.conversation_turn, wanted, {f"pin_{body.pin}"}, "pinned")
-    offer = await _offer(request, wanted) if body.pin in ("digest", "ignore") else {}
-    return JSONResponse(await _row_body(request, wanted) | offer)
+    what = _What("pin", pin=body.pin, turn=body.conversation_turn)
+    return JSONResponse(await _one(request, issue_id, what))
 
 
 @router.post("/api/issues/{issue_id}/resolve")
 async def resolve(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    reason = _reason(body)
-    async with request.app.state.engine.begin() as conn:
-        was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
-        _found(
-            await actions.resolve(
-                conn,
-                wanted,
-                request.app.state.clock(),
-                reason=reason,
-                why=None if body is None else body.why,
-            )
-        )
-        if body is not None:
-            await _after(conn, body.conversation_turn, wanted, {"resolve"}, "resolved")
-    # Whether this request resolved it, so that a list acting on many does not count one a pass
-    # or another tab resolved first.
-    return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
+    what = _What(
+        "resolve",
+        reason=_reason(body),
+        why=None if body is None else body.why,
+        turn=None if body is None else body.conversation_turn,
+    )
+    return JSONResponse(await _one(request, issue_id, what))
 
 
 NO_ACTION_FOR_REASON = "There is no resolve, mute or ignore of yours to give a reason for."
@@ -808,33 +873,98 @@ async def reason(request: Request, issue_id: str, body: Reason) -> JSONResponse:
 
 @router.post("/api/issues/{issue_id}/reopen")
 async def reopen(request: Request, issue_id: str) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    async with request.app.state.engine.begin() as conn:
-        done = await actions.reopen(conn, wanted, request.app.state.clock())
-    _found(done is not None)
-    return JSONResponse(await _row_body(request, wanted) | {"changed": done is True})
+    return JSONResponse(await _one(request, issue_id, _What("reopen")))
 
 
 @router.post("/api/issues/{issue_id}/ignore")
 async def ignore(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
-    reason = _reason(body)
-    async with request.app.state.engine.begin() as conn:
-        outcome, rule_id = await actions.ignore(
-            conn,
-            wanted,
-            request.app.state.clock(),
-            reason=reason,
-            why=None if body is None else body.why,
-        )
-        if body is not None and outcome is actions.Ignored.DONE:
-            await _after(conn, body.conversation_turn, wanted, {"ignore_pattern"}, "ignored")
-    _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
-    if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
-        raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)
-    return JSONResponse(
-        await _row_body(request, wanted) | {"rule_id": rule_id} | await _offer(request, wanted)
+    what = _What(
+        "ignore",
+        reason=_reason(body),
+        why=None if body is None else body.why,
+        turn=None if body is None else body.conversation_turn,
     )
+    return JSONResponse(await _one(request, issue_id, what))
+
+
+# The most a selection holds, as the Issues list lets the owner select at most this many.
+MAX_BULK = 1000
+_FAILED = {"no_such_issue": NO_SUCH_ISSUE, "not_a_log_pattern": NOT_A_LOG_PATTERN}
+
+
+class Bulk(_Body):
+    action: ActionKind
+    ids: list[StrictInt]
+    for_minutes: StrictInt | None = None
+    pin: Literal["alert", "digest", "ignore"] | None = None
+    reason: StrictStr | None = None
+    why: Literal["expected", "noise", "will_fix", "not_mine"] | None = None
+
+
+def _bulk_what(body: Bulk, now_ms: int) -> _What:
+    if not 0 < len(body.ids) <= MAX_BULK or len(set(body.ids)) != len(body.ids):
+        raise HTTPException(status_code=422, detail=f"Give 1 to {MAX_BULK} issues, each once.")
+    given = body.model_fields_set
+    # Required, as on the issue's own route, so that a page that forgets it does not mute for
+    # ever or unpin.
+    if body.action == "mute" and "for_minutes" not in given:
+        raise HTTPException(status_code=422, detail=MUTE_RANGE)
+    if body.action == "pin" and "pin" not in given:
+        raise HTTPException(status_code=422, detail="Choose a pin.")
+    reason = _reason(Reason(reason=body.reason))
+    return _What(
+        body.action,
+        until_ms=_until(now_ms, body.for_minutes) if body.action == "mute" else None,
+        pin=body.pin,
+        reason=reason,
+        why=body.why,
+    )
+
+
+def _stream_of(found: IssueRow) -> int | None:
+    return None if found.stream is None else found.stream.id
+
+
+@router.post("/api/issues/actions")
+async def act_on_many(request: Request, body: Bulk) -> JSONResponse:
+    """The list's action on a selection, in one request and one transaction: each issue in a
+    savepoint of its own, so that one that cannot be acted on stops nothing after it."""
+    now_ms: int = request.app.state.clock()
+    what = _bulk_what(body, now_ms)
+    applied: list[tuple[int, _Applied]] = []
+    async with request.app.state.engine.begin() as conn:
+        for wanted in body.ids:
+            if not 0 < wanted <= MAX_ID:
+                applied.append((wanted, _Applied("no_such_issue")))
+                continue
+            async with conn.begin_nested():
+                applied.append((wanted, await _apply(conn, wanted, what, now_ms)))
+    results: list[dict[str, Any]] = []
+    offered: set[int] = set()
+    async with request.app.state.engine.connect() as conn:
+        rows = {
+            wanted: await issue_row(conn, wanted, now_ms=now_ms)
+            for wanted, done in applied
+            if done.outcome in ("done", "skipped")
+        }
+    for wanted, done in applied:
+        found = rows.get(wanted)
+        if found is None:
+            failed = _FAILED.get(done.outcome, NO_SUCH_ISSUE)
+            results.append({"id": wanted, "outcome": "failed", "detail": failed})
+            continue
+        issue = issue_body(found)
+        if what.kind == "ignore":
+            issue["rule_id"] = done.rule_id
+        # Asked once for each stream, so that a selection of one service's issues brings the
+        # offer once and not once for each.
+        if done.outcome == "done" and _offers(what) and _stream_of(found) not in offered:
+            offer = await _offer(request, wanted)
+            if offer:
+                offered.add(offer["offer"]["stream"]["id"])
+                issue |= offer
+        results.append({"id": wanted, "outcome": done.outcome, "issue": issue})
+    return JSONResponse({"results": results})
 
 
 # --- ignore rules ------------------------------------------------------------------------------

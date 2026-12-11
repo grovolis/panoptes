@@ -128,17 +128,33 @@ describe("outcomeText", () => {
 });
 
 describe("runAction", () => {
-  test("acts on each issue in turn, skipping what does not fit and carrying on past a failure", async () => {
+  test("acts on every issue that fits in one request, skipping what does not fit and carrying on past a failure", async () => {
     const fetched = stubApi({
-      "POST /api/issues/1/ignore": {
-        body: issue({ id: 1, status: "resolved" }),
-      },
-      "POST /api/issues/2/ignore": {
-        status: 409,
-        body: { detail: "The pattern changed." },
-      },
-      "POST /api/issues/4/ignore": {
-        body: issue({ id: 4, status: "resolved" }),
+      "POST /api/issues/actions": {
+        body: {
+          results: [
+            {
+              id: 1,
+              outcome: "done",
+              issue: issue({ id: 1, status: "resolved" }),
+            },
+            {
+              id: 2,
+              outcome: "failed",
+              detail: "Only a log pattern can be ignored.",
+            },
+            {
+              id: 4,
+              outcome: "skipped",
+              issue: issue({ id: 4, status: "resolved" }),
+            },
+            {
+              id: 5,
+              outcome: "done",
+              issue: issue({ id: 5, status: "resolved" }),
+            },
+          ],
+        },
       },
     });
     const outcome = await runAction(
@@ -147,31 +163,87 @@ describe("runAction", () => {
         issue({ id: 2 }),
         issue({ id: 3, kind: "observation" }),
         issue({ id: 4 }),
+        issue({ id: 5 }),
       ],
       IGNORE,
     );
-    expect(fetched.calls.map((c) => c.path)).toEqual([
-      "/api/issues/1/ignore",
-      "/api/issues/2/ignore",
-      "/api/issues/4/ignore",
+    expect(fetched.calls.map((c) => [c.path, c.body])).toEqual([
+      ["/api/issues/actions", { action: "ignore", ids: [1, 2, 4, 5] }],
     ]);
-    expect(outcome.done.map((i) => i.id)).toEqual([1, 4]);
-    expect(outcome.skipped).toBe(1);
+    expect(outcome.done.map((i) => i.id)).toEqual([1, 5]);
+    // The observation, which does not fit, and the one already done.
+    expect(outcome.skipped).toBe(2);
     expect(outcome.failed.map((f) => [f.issue.id, f.message])).toEqual([
-      [2, "The pattern changed."],
+      [2, "Only a log pattern can be ignored."],
     ]);
   });
 
-  test("a mute sends its minutes, or null for until unmuted", async () => {
+  test("a refusal of the whole request fails every issue it named", async () => {
+    stubApi({
+      "POST /api/issues/actions": {
+        status: 403,
+        body: { detail: "This page is out of date." },
+      },
+    });
+    const outcome = await runAction(
+      [issue({ id: 1 }), issue({ id: 2 })],
+      RESOLVE,
+    );
+    expect(outcome.done).toEqual([]);
+    expect(outcome.failed.map((f) => [f.issue.id, f.message])).toEqual([
+      [1, "This page is out of date."],
+      [2, "This page is out of date."],
+    ]);
+  });
+
+  test("nothing that fits sends nothing", async () => {
+    const fetched = stubApi({});
+    const outcome = await runAction(
+      [issue({ id: 3, kind: "observation" })],
+      IGNORE,
+    );
+    expect(fetched.calls).toEqual([]);
+    expect(outcome.skipped).toBe(1);
+  });
+
+  test("a mute sends its minutes, or null for until unmuted, and a why or a reason with it", async () => {
+    const fetched = stubApi({
+      "POST /api/issues/actions": {
+        body: {
+          results: [
+            { id: 1, outcome: "done", issue: issue({ id: 1, muted: true }) },
+          ],
+        },
+      },
+    });
+    const two = [issue({ id: 1 }), issue({ id: 2 })];
+    await runAction(two, DAY);
+    await runAction(two, FOREVER);
+    await runAction(two, { ...DAY, why: "noise", reason: "chatty" });
+    await runAction(two, { kind: "pin", pin: "digest", label: "Digest" });
+    expect(fetched.calls.map((c) => c.body)).toEqual([
+      { action: "mute", ids: [1, 2], for_minutes: 1440 },
+      { action: "mute", ids: [1, 2], for_minutes: null },
+      {
+        action: "mute",
+        ids: [1, 2],
+        for_minutes: 1440,
+        reason: "chatty",
+        why: "noise",
+      },
+      { action: "pin", ids: [1, 2], pin: "digest" },
+    ]);
+  });
+
+  test("one issue alone goes to its own route, with the hub's answer as it is", async () => {
     const fetched = stubApi({
       "POST /api/issues/1/mute": { body: issue({ id: 1, muted: true }) },
     });
-    await runAction([issue({ id: 1 })], DAY);
-    await runAction([issue({ id: 1 })], FOREVER);
-    expect(fetched.calls.map((c) => c.body)).toEqual([
-      { for_minutes: 1440 },
-      { for_minutes: null },
+    const outcome = await runAction([issue({ id: 1 })], DAY);
+    expect(fetched.calls.map((c) => [c.path, c.body])).toEqual([
+      ["/api/issues/1/mute", { for_minutes: 1440 }],
     ]);
+    expect(outcome.done.map((i) => i.id)).toEqual([1]);
   });
 });
 

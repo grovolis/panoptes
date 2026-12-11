@@ -717,3 +717,152 @@ async def test_a_hard_rule_or_a_problem_of_the_host_brings_no_offer(
     # The stream's own condition holds, but neither of these says anything of its log issues.
     assert "offer" not in (await act(signed_in, hard, "mute", {"for_minutes": 60})).json()
     assert "offer" not in (await act(signed_in, host, "mute", {"for_minutes": 60})).json()
+
+
+# --- many at once, as the list acts on a selection ------------------------------------------
+
+BULK = "/api/issues/actions"
+
+
+async def bulk(client: AsyncClient, body: dict[str, Any]) -> Response:
+    return await client.post(BULK, json=body, headers=await csrf_headers(client))
+
+
+async def three(seed: Seed) -> list[int]:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    return [await seed.issue(source, stream, f"ERROR job {n} failed") for n in range(3)]
+
+
+def comparable(issue_row: Any) -> tuple[Any, ...]:
+    # Everything an action writes to the issue itself.
+    return (issue_row.status, issue_row.pin, issue_row.muted_until_ms, issue_row.resolved_ms)
+
+
+def without_ids(found: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    return [(t, {k: v for k, v in d.items() if k != "rule_id"}) for t, d in found]
+
+
+@pytest.mark.parametrize(
+    ("action", "extra"),
+    [
+        ("resolve", {"reason": "fixed the cron", "why": "will_fix"}),
+        ("mute", {"for_minutes": 60, "why": "noise"}),
+        ("mute", {"for_minutes": None}),
+        ("pin", {"pin": "digest"}),
+        ("ignore", {"reason": "harmless"}),
+    ],
+)
+async def test_many_at_once_fare_as_each_would_alone(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    seed: Seed,
+    action: str,
+    extra: dict[str, Any],
+) -> None:
+    alone = await three(seed)
+    together = await three(seed)
+    for issue in alone:
+        r = await act(signed_in, issue, action, extra)
+        assert r.status_code == 200, r.text
+    r = await bulk(signed_in, {"action": action, "ids": together, **extra})
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    assert [res["id"] for res in results] == together
+    assert all(res["outcome"] == "done" for res in results)
+    for one, other in zip(alone, together, strict=True):
+        assert comparable(await row(engine, other)) == comparable(await row(engine, one))
+        assert without_ids(await events(engine, other)) == without_ids(await events(engine, one))
+    # Each result carries the row as it is now, as a single action's answer does.
+    assert all(res["issue"]["id"] == res["id"] for res in results)
+
+
+async def test_unmute_and_reopen_in_bulk(signed_in: AsyncClient, seed: Seed) -> None:
+    ids = await three(seed)
+    assert (await bulk(signed_in, {"action": "mute", "ids": ids, "for_minutes": 60})).is_success
+    r = await bulk(signed_in, {"action": "unmute", "ids": ids})
+    assert [res["issue"]["muted"] for res in r.json()["results"]] == [False] * 3
+    assert (await bulk(signed_in, {"action": "resolve", "ids": ids})).is_success
+    r = await bulk(signed_in, {"action": "reopen", "ids": ids})
+    assert [res["outcome"] for res in r.json()["results"]] == ["done"] * 3
+    # Back as each was before the resolve.
+    assert [res["issue"]["status"] for res in r.json()["results"]] == ["untriaged"] * 3
+
+
+async def test_one_already_done_is_skipped_and_one_unknown_fails_alone(
+    signed_in: AsyncClient, engine: AsyncEngine, seed: Seed
+) -> None:
+    ids = await three(seed)
+    assert (await act(signed_in, ids[1], "resolve")).status_code == 200
+    r = await bulk(signed_in, {"action": "resolve", "ids": [ids[0], ids[1], 999_999, ids[2]]})
+    assert r.status_code == 200, r.text
+    outcomes = [(res["id"], res["outcome"], res.get("detail")) for res in r.json()["results"]]
+    assert outcomes == [
+        (ids[0], "done", None),
+        (ids[1], "skipped", None),
+        (999_999, "failed", "No such issue."),
+        (ids[2], "done", None),
+    ]
+    assert [(await row(engine, i)).status for i in ids] == ["resolved"] * 3
+
+
+async def test_an_observation_cannot_be_ignored_and_stops_nothing(
+    signed_in: AsyncClient, engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    observation = await seed.observation(source, stream, "restart_loop")
+    pattern = await seed.issue(source, stream, "ERROR x")
+    r = await bulk(signed_in, {"action": "ignore", "ids": [observation, pattern]})
+    assert [(res["outcome"], res.get("detail")) for res in r.json()["results"]] == [
+        ("failed", "Only a log pattern can be ignored. Mute this issue instead."),
+        ("done", None),
+    ]
+    assert (await row(engine, observation)).status != "resolved"
+    assert await events(engine, observation) == []
+    assert (await row(engine, pattern)).status == "resolved"
+
+
+async def test_the_offer_comes_once_for_its_stream(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source("build-1")
+    stream = await seed.stream(source, "runner-1")
+    issues = [await alerted(seed, source, stream, f"cache pruned {n}") for n in range(4)]
+    r = await bulk(signed_in, {"action": "mute", "ids": issues, "for_minutes": 60})
+    offers = [res["issue"]["offer"] for res in r.json()["results"] if "offer" in res["issue"]]
+    assert len(offers) == 1
+    assert offers[0]["stream"] == {"id": stream, "name": "runner-1"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": "resolve", "ids": []},
+        {"action": "resolve", "ids": list(range(1, 1002))},
+        {"action": "explode", "ids": [1]},
+        {"action": "mute", "ids": [1]},
+        {"action": "pin", "ids": [1]},
+        {"action": "mute", "ids": [1], "for_minutes": 0},
+        {"action": "resolve", "ids": [1, 1]},
+        {"action": "resolve", "ids": ["1"]},
+        {"action": "resolve", "ids": [1], "reason": "x" * 301},
+    ],
+)
+async def test_a_request_that_is_not_right_changes_nothing(
+    signed_in: AsyncClient, engine: AsyncEngine, seed: Seed, body: dict[str, Any]
+) -> None:
+    ids = await three(seed)
+    before = [comparable(await row(engine, i)) for i in ids]
+    r = await bulk(signed_in, body)
+    assert r.status_code == 422, (body, r.text)
+    assert [comparable(await row(engine, i)) for i in ids] == before
+
+
+async def test_bulk_needs_a_session_and_the_csrf_token(
+    client: AsyncClient, account: Owner, seed: Seed
+) -> None:
+    ids = await three(seed)
+    body = {"action": "resolve", "ids": ids}
+    assert (await client.post(BULK, json=body)).status_code in (401, 403)
+    assert (await sign_in(client, account)).status_code == 200
+    r = await client.post(BULK, json=body)
+    assert r.status_code == 403

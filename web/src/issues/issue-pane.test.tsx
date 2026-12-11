@@ -18,6 +18,7 @@ import {
   stubApi,
   type Call,
   type Reply,
+  perIssue,
 } from "../test-helpers";
 import type { IssueDetail } from "./issue";
 import { marksOf } from "./issue-pane";
@@ -213,10 +214,12 @@ function part(name: string): HTMLElement {
   return within(pane()).getByRole("region", { name });
 }
 
+// A request on many is told as the action on each issue it named, in its
+// order, so that a test says what was acted on; `bulks` says how it was sent.
 function posts(fetched: { calls: Call[] }): string[] {
   return fetched.calls
     .filter((c) => c.method === "POST" || c.method === "DELETE")
-    .map((c) => `${c.method} ${c.path}`);
+    .flatMap((c) => perIssue(c));
 }
 
 function toast(): HTMLElement {

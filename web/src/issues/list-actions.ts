@@ -66,44 +66,87 @@ export function fits(issue: IssueRow, action: ListAction): boolean {
   return true;
 }
 
-function path(issue: IssueRow, action: ListAction): string {
-  return `/api/issues/${String(issue.id)}/${action.kind}`;
+// The hub's answer for each issue of a request on many, in the order sent.
+type Result =
+  | { id: number; outcome: "done" | "skipped"; issue: Answer }
+  | { id: number; outcome: "failed"; detail: string };
+
+// What an action sends besides the issues it is for.
+function optionsOf(action: ListAction): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (action.kind === "mute") body.for_minutes = action.minutes;
+  if (action.kind === "pin") body.pin = action.pin;
+  if (action.kind === "mute" || action.kind === "ignore") {
+    if (action.reason !== undefined) body.reason = action.reason;
+    if (action.why !== undefined) body.why = action.why;
+  }
+  return body;
 }
 
-// One request at a time, in the order shown, so that a failure stops nothing
-// after it and each answer is the hub's own.
+// The issue's own route, for one alone: its answer is the row itself, with
+// the offer the hub may ask in return.
+async function actOnOne(
+  issue: IssueRow,
+  action: ListAction,
+  outcome: Outcome,
+): Promise<void> {
+  const body = optionsOf(action);
+  try {
+    const after = await api<Answer>(
+      "POST",
+      `/api/issues/${String(issue.id)}/${action.kind}`,
+      Object.keys(body).length > 0 ? body : undefined,
+    );
+    if (after.changed === false) outcome.skipped += 1;
+    else outcome.done.push(after);
+  } catch (caught) {
+    outcome.failed.push({ issue, message: messageOf(caught) });
+  }
+}
+
+// One request for every issue that fits, however many are chosen, so that a
+// selection costs one round trip; the hub acts on each as its own action
+// would, and a failure of one stops nothing after it.
 export async function runAction(
   issues: IssueRow[],
   action: ListAction,
 ): Promise<Outcome> {
   const outcome: Outcome = { done: [], skipped: 0, failed: [] };
-  for (const issue of issues) {
-    if (!fits(issue, action)) {
-      outcome.skipped += 1;
-      continue;
-    }
-    const why =
-      action.kind === "mute" || action.kind === "ignore"
-        ? {
-            ...(action.reason !== undefined ? { reason: action.reason } : {}),
-            ...(action.why !== undefined ? { why: action.why } : {}),
-          }
-        : {};
-    const body =
-      action.kind === "mute"
-        ? { for_minutes: action.minutes, ...why }
-        : action.kind === "pin"
-          ? { pin: action.pin }
-          : action.kind === "ignore" && Object.keys(why).length > 0
-            ? why
-            : undefined;
-    try {
-      const after = await api<Answer>("POST", path(issue, action), body);
+  const fitting = issues.filter((issue) => fits(issue, action));
+  outcome.skipped = issues.length - fitting.length;
+  if (fitting.length === 0) return outcome;
+  const [only] = fitting;
+  if (fitting.length === 1 && only !== undefined) {
+    await actOnOne(only, action, outcome);
+    return outcome;
+  }
+  const byId = new Map(fitting.map((issue) => [issue.id, issue]));
+  let results: Result[];
+  try {
+    ({ results } = await api<{ results: Result[] }>(
+      "POST",
+      "/api/issues/actions",
+      {
+        action: action.kind,
+        ids: fitting.map((issue) => issue.id),
+        ...optionsOf(action),
+      },
+    ));
+  } catch (caught) {
+    const message = messageOf(caught);
+    for (const issue of fitting) outcome.failed.push({ issue, message });
+    return outcome;
+  }
+  for (const result of results) {
+    const issue = byId.get(result.id);
+    if (issue === undefined) continue;
+    if (result.outcome === "failed") {
+      outcome.failed.push({ issue, message: result.detail });
+    } else if (result.outcome === "skipped") {
       // Resolved by a pass or another tab before this request came.
-      if (after.changed === false) outcome.skipped += 1;
-      else outcome.done.push(after);
-    } catch (caught) {
-      outcome.failed.push({ issue, message: messageOf(caught) });
+      outcome.skipped += 1;
+    } else {
+      outcome.done.push(result.issue);
     }
   }
   return outcome;
