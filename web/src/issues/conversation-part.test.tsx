@@ -264,7 +264,7 @@ test("a fact offered can be edited and added through the facts route", async () 
   await screen.findByText(/Offered: Add this fact\. You took it\./);
 });
 
-test("an action offered for all is taken on each through its own route", async () => {
+test("an action offered for all is taken on all in one request that names the turn", async () => {
   const offer = {
     kind: "action" as const,
     action: "mute_day",
@@ -275,8 +275,14 @@ test("an action offered for all is taken on each through its own route", async (
   };
   const fetched = stubApi({
     [`GET ${PATH}`]: { body: read(offered(offer)) },
-    "POST /api/issues/7/mute": { body: {} },
-    "POST /api/issues/8/mute": { body: {} },
+    "POST /api/issues/actions": {
+      body: {
+        results: [
+          { id: 7, outcome: "done", issue: { id: 7 } },
+          { id: 8, outcome: "done", issue: { id: 8 } },
+        ],
+      },
+    },
     "POST /api/conversations/turns/2/decide": { body: {} },
   });
   draw();
@@ -285,13 +291,47 @@ test("an action offered for all is taken on each through its own route", async (
   );
   await screen.findByText("Done.");
   await waitFor(() => {
-    expect(fetched.to("POST /api/issues/8/mute")).toHaveLength(1);
+    expect(fetched.to("POST /api/issues/actions")).toHaveLength(1);
   });
-  expect(fetched.to("POST /api/issues/7/mute")[0]?.body).toEqual({
+  expect(fetched.to("POST /api/issues/actions")[0]?.body).toEqual({
+    action: "mute",
+    ids: [7, 8],
     for_minutes: 1440,
     conversation_turn: 2,
   });
-  expect(fetched.to("POST /api/issues/8/mute")).toHaveLength(1);
+  expect(fetched.to("POST /api/issues/7/mute")).toEqual([]);
+});
+
+test("an offer one of whose issues the hub refuses says so and is not recorded as taken", async () => {
+  const offer = {
+    kind: "action" as const,
+    action: "ignore_pattern",
+    issue_ids: [7, 8],
+    why: "Noise.",
+    state: "open" as const,
+    stale: null,
+  };
+  const fetched = stubApi({
+    [`GET ${PATH}`]: { body: read(offered(offer)) },
+    "POST /api/issues/actions": {
+      body: {
+        results: [
+          { id: 7, outcome: "done", issue: { id: 7 } },
+          {
+            id: 8,
+            outcome: "failed",
+            detail:
+              "Only a log pattern can be ignored. Mute this issue instead.",
+          },
+        ],
+      },
+    },
+    "POST /api/conversations/turns/2/decide": { body: {} },
+  });
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: /Ignore/ }));
+  await screen.findByText(/Only a log pattern can be ignored/);
+  expect(fetched.to("POST /api/conversations/turns/2/decide")).toEqual([]);
 });
 
 test("Not now declines, and a stale offer says why with no button", async () => {
