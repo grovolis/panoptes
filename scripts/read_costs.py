@@ -6,7 +6,10 @@ sends them. It prints the median time of each read, split as the hub's `Server-T
 (database, the hub's own work), and its size. Times depend on the machine, so they are not
 documented; the figures are for comparing a change against the code before it on one machine.
 
-`--self-test` checks that every read answers and says where its time went.
+With `--fresh`, the answers the hub remembers between writes are forgotten before each read, so
+that every read is worked out anew: what the owner waits for after acting, rather than what a
+read the hub remembers costs. `--self-test` checks that every read answers and says where its time
+went, both ways.
 """
 
 import argparse
@@ -16,7 +19,7 @@ import re
 import statistics
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -72,10 +75,11 @@ def _split(header: str) -> dict[str, float]:
     return {name: float(ms) for name, ms in TIMING.findall(header)}
 
 
-async def _read(client: httpx.AsyncClient, path: str) -> Read:
+async def _read(client: httpx.AsyncClient, path: str, forget: Callable[[], None]) -> Read:
     totals, dbs, apps = [], [], []
     status, size = 0, 0
     for _ in range(TIMES):
+        forget()
         answer = await client.get(path)
         status, size = answer.status_code, len(answer.content)
         split = _split(answer.headers.get("server-timing", ""))
@@ -92,15 +96,21 @@ async def _read(client: httpx.AsyncClient, path: str) -> Read:
     )
 
 
-async def measure(data: Path) -> list[Page]:
+async def measure(data: Path, *, fresh: bool = False) -> list[Page]:
     app, _ = await hub(data, scene=True, web=False)
+
+    def forget() -> None:
+        if fresh:
+            app.state.answers.clear()
+
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
         await _signed_in(client)
         pages = []
         for name, paths in PAGES.items():
-            reads = [await _read(client, path) for path in paths]
+            reads = [await _read(client, path, forget) for path in paths]
             together = []
             for _ in range(TIMES):
+                forget()
                 began = time.perf_counter()
                 await asyncio.gather(*(client.get(path) for path in paths))
                 together.append((time.perf_counter() - began) * 1000)
@@ -119,9 +129,9 @@ def _print(pages: list[Page]) -> None:
             )
 
 
-async def run(*, as_json: bool) -> None:
+async def run(*, as_json: bool, fresh: bool) -> None:
     with tempfile.TemporaryDirectory() as data:
-        pages = await measure(Path(data))
+        pages = await measure(Path(data), fresh=fresh)
     if as_json:
         print(json.dumps([asdict(page) for page in pages], indent=2))
     else:
@@ -129,23 +139,32 @@ async def run(*, as_json: bool) -> None:
 
 
 async def self_test() -> None:
-    with tempfile.TemporaryDirectory() as data:
-        pages = await measure(Path(data))
-    for page in pages:
+    ways = []
+    for fresh in (False, True):
+        with tempfile.TemporaryDirectory() as data:
+            ways.append(await measure(Path(data), fresh=fresh))
+    pages = ways[0]
+    for page in [p for way in ways for p in way]:
         for read in page.reads:
             if read.status != 200:
                 raise SystemExit(f"{read.path} answered {read.status}")
             if read.total_ms <= 0:
                 raise SystemExit(f"{read.path} did not say where its time went")
-    print(f"Self-test passed: {sum(len(p.reads) for p in pages)} reads on {len(pages)} pages.")
+    print(
+        f"Self-test passed: {sum(len(p.reads) for p in pages)} reads on {len(pages)} pages,"
+        " remembered and fresh."
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--json", action="store_true", help="print the figures as data")
+    parser.add_argument(
+        "--fresh", action="store_true", help="forget the remembered answers before each read"
+    )
     parser.add_argument("--self-test", action="store_true", help="check the measurement")
     args = parser.parse_args(argv)
-    asyncio.run(self_test() if args.self_test else run(as_json=args.json))
+    asyncio.run(self_test() if args.self_test else run(as_json=args.json, fresh=args.fresh))
 
 
 if __name__ == "__main__":
