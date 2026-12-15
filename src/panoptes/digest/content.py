@@ -10,8 +10,15 @@ The maintenance windows settled in the period lead the digest, each with how man
 it and how many stopped. An issue that the maintenance rule resolved early, whose window is one of
 those, is counted in its window's line and not listed as fixed, so that the list does not repeat
 what the line says; its source's counts leave it out too, so that they agree with the list.
+
+A line of the list is a problem, not an issue: within each category the issues that share a
+topic, whatever its case, are one line, told by the first of them in the list's order, with how
+many issues, hosts and streams it holds and their occurrences added up, so that a topic never
+repeats in a category. An issue with no topic is a line of its own. The sources' counts still
+count issues, and a category's lines hold every issue those counts give it.
 """
 
+import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -67,6 +74,16 @@ class DigestItem:
     kind: str = "log"
     # The model's name for the underlying problem, None until it has given one.
     topic: str | None = None
+    # A line for several issues of one topic: how many, on how many hosts and streams (the host
+    # as a whole counting as none), and every one of them, this line's `issue_id` first.
+    issues: int = 1
+    hosts: int = 1
+    streams: int = 1
+    issue_ids: tuple[int, ...] = ()
+
+    @property
+    def members(self) -> tuple[int, ...]:
+        return self.issue_ids or (self.issue_id,)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -82,6 +99,10 @@ class DigestItem:
             "already_there": self.already_there,
             "kind": self.kind,
             "topic": self.topic,
+            "issues": self.issues,
+            "hosts": self.hosts,
+            "streams": self.streams,
+            "issue_ids": list(self.members),
         }
 
 
@@ -310,6 +331,37 @@ async def _upgrades(conn: AsyncConnection, start_ms: int, end_ms: int) -> tuple[
     return tuple(newest.values())
 
 
+def by_problem(each: Sequence[DigestItem]) -> list[DigestItem]:
+    """The items of one issue each, ranked, as lines of problems: those of a category sharing a
+    topic joined into the first of them, which keeps its place in the ranking."""
+    groups: dict[tuple[str, ...], list[DigestItem]] = {}
+    for item in each:
+        topic = (item.topic or "").strip().casefold()
+        key = (item.category, topic) if topic else ("issue", str(item.issue_id))
+        groups.setdefault(key, []).append(item)
+    lines = []
+    for members in groups.values():
+        first = members[0]
+        if len(members) == 1:
+            lines.append(dataclasses.replace(first, issue_ids=(first.issue_id,)))
+            continue
+        logs = [item for item in members if item.kind != "observation"]
+        lines.append(
+            dataclasses.replace(
+                first,
+                count=sum(item.count for item in logs),
+                flapping=any(item.flapping for item in members),
+                already_there=all(item.already_there for item in members),
+                kind="log" if logs else first.kind,
+                issues=len(members),
+                hosts=len({item.source for item in members}),
+                streams=len({(item.source, item.stream) for item in members if item.stream}),
+                issue_ids=tuple(item.issue_id for item in members),
+            )
+        )
+    return lines
+
+
 async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestInput:
     windows = await _windows(conn, start_ms, end_ms)
     i = issues.c
@@ -403,11 +455,12 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         )
         found.append((order, item))
     found.sort(key=lambda pair: pair[0])
-    items = [item for _, item in found]
+    each = [item for _, item in found]
     counts: dict[str, dict[str, dict[str, int]]] = {}
-    for item in items:
+    for item in each:
         by_stream = counts.setdefault(item.source, {}).setdefault(item.stream or "", {})
         by_stream[item.category] = by_stream.get(item.category, 0) + 1
+    items = by_problem(each)
     return DigestInput(
         start_ms,
         end_ms,

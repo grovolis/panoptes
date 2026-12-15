@@ -29,6 +29,11 @@ type Item = {
   // The model's name for the problem; none on an observation, on an issue it
   // has not named, or in a digest stored before the name was kept.
   topic?: string | null;
+  // A line for several issues of one topic: how many, on how many hosts and
+  // streams. A digest stored before lines were problems has none.
+  issues?: number;
+  hosts?: number;
+  streams?: number;
 };
 
 type Counts = Record<string, Record<string, Record<string, number>>>;
@@ -142,10 +147,23 @@ function Said(props: { title: string; text: string }) {
   );
 }
 
+function plural(n: number, one: string): string {
+  return `${count(n)} ${one}${n === 1 ? "" : "s"}`;
+}
+
 function wherever(item: Item): string {
-  return item.stream === null
-    ? item.source
-    : `${item.stream} on ${item.source}`;
+  const where =
+    item.stream === null ? item.source : `${item.stream} on ${item.source}`;
+  const issues = item.issues ?? 1;
+  if (issues <= 1) return where;
+  // The first issue's place would stand for all of them, so they are counted.
+  const hosts = item.hosts ?? 1;
+  const streams = item.streams ?? 0;
+  const across = streams > 1 ? `, ${plural(streams, "stream")}` : "";
+  if (hosts > 1) {
+    return `${plural(issues, "issue")} on ${plural(hosts, "host")}${across}`;
+  }
+  return `${plural(issues, "issue")} on ${streams > 1 ? item.source : where}${across}`;
 }
 
 function ItemRow(props: { item: Item }) {

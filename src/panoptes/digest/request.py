@@ -101,6 +101,14 @@ def build_digest_request(
         # An observation is not counted by the hour; its 0 would reach the summary as a fact.
         if item.kind == "observation":
             del fields["count"]
+        # A line of several issues of one topic says so; one of a single issue is sent as it was.
+        if item.issues > 1:
+            fields |= {
+                "topic": None if item.topic is None else text(item.topic),
+                "issues": item.issues,
+                "hosts": item.hosts,
+                "streams": item.streams,
+            }
         return fields
 
     def window(found: DigestWindow) -> dict[str, Any]:

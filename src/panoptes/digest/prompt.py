@@ -33,13 +33,16 @@ null for a problem of the host as a whole.
 - "flapping": true for a problem that keeps stopping and coming back.
 - "already_there": true for a problem that was already going on when Panoptes started watching \
 its source; the owner was told of it then, so it is not news.
+- "topic", "issues", "hosts" and "streams", only for a problem seen as several issues: its name, \
+how many issues it is, and on how many hosts and streams; the title, summary, source and stream \
+are those of its first issue, and the count is of all of them. Tell it as one problem.
 "maintenance", when present, lists the changes Panoptes saw on the hosts it watches, such as a \
 Docker upgrade or a reboot, each window with its "events" in words, how many issues "began" after \
 it, how many have "stopped" and how many are "still" going; "more_events" and "more_maintenance" \
 are how many were left out. List maintenance first, as one line each, with how many issues \
 followed and how many stopped.
 "more", when present, is how many further problems were left out to keep the request short. \
-"counts" gives, for each source and stream, how many problems of each category there are (the \
+"counts" gives, for each source and stream, how many issues of each category there are (the \
 empty name is the source as a whole). "muted" and "ignored" are how many problems the owner has \
 muted or marked as not worth reporting; they are not listed and need no comment beyond, at most, \
 a mention.

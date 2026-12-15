@@ -160,6 +160,31 @@ test("says how often a log item was seen and nothing of an observation's count",
   expect(rows[2]).toHaveTextContent("Seen 3 times");
 });
 
+test("says how many issues, hosts and streams a problem's line holds", async () => {
+  open(
+    digest({
+      items: [
+        item({
+          topic: "Camera stream dropped",
+          issues: 13,
+          hosts: 2,
+          streams: 3,
+          issue_ids: [4, 5, 6],
+        }),
+        item({ issue_id: 9, title: "Disk is full", issues: 1, hosts: 1 }),
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const rows = screen
+    .getByRole("region", { name: "New" })
+    .querySelectorAll("li");
+  expect(rows[0]).toHaveTextContent("13 issues on 2 hosts, 3 streams");
+  expect(rows[0]).not.toHaveTextContent("web on nas");
+  expect(rows[1]).toHaveTextContent("web on nas");
+  expect(rows[1]).not.toHaveTextContent("issues");
+});
+
 test("groups the items by category, each linking to its issue", async () => {
   open(
     digest({

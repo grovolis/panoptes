@@ -233,6 +233,72 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     }
 
 
+async def test_a_topic_is_one_line_in_each_category(engine: AsyncEngine, seed: Seed) -> None:
+    a = await seed.source("nas-a")
+    b = await seed.source("box-b")
+    cams = [await seed.stream(a, "bridge"), await seed.stream(a, "recorder")]
+    cams.append(await seed.stream(b, "bridge"))
+    new = dict(status="open", severity="digest", episode_started_ms=T - H)
+    dropped = [
+        await seed.issue(source, stream, f"camera {n} dropped", topic=topic, **new)
+        for n, (source, stream, topic) in enumerate(
+            [
+                (a, cams[0], "Camera stream dropped"),
+                (a, cams[1], "camera stream DROPPED"),
+                (b, cams[2], "Camera stream dropped"),
+                (a, cams[0], "Camera stream dropped"),
+            ]
+        )
+    ]
+    # The same topic in another category is a line of its own there.
+    still = await seed.issue(
+        a,
+        cams[0],
+        "camera old",
+        status="open",
+        severity="digest",
+        topic="Camera stream dropped",
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+    )
+    # Without a topic, each issue is its own line.
+    lone = [
+        await seed.issue(
+            a,
+            cams[0],
+            f"untold {n}",
+            status="open",
+            severity="digest",
+            **{"episode_started_ms": T - H},
+        )
+        for n in range(2)
+    ]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.issue_hours),
+            [{"issue_id": i, "hour_ms": T - H, "count": 5} for i in dropped],
+        )
+    async with engine.connect() as conn:
+        found = await digest_input(conn, START, T)
+    lines = [(item.category, item.topic) for item in found.items]
+    assert lines.count(("new", "Camera stream dropped")) == 1
+    assert len(found.items) == 4
+    [line] = [item for item in found.items if item.category == "new" and item.topic]
+    assert set(line.issue_ids) == set(dropped) and line.issue_id in dropped
+    assert (line.issues, line.hosts, line.streams, line.count) == (4, 2, 3, 20)
+    [old] = [item for item in found.items if item.category == "open"]
+    assert old.issue_id == still and (old.issues, old.hosts, old.streams) == (1, 1, 1)
+    assert {item.issue_id for item in found.items if item.topic is None} == set(lone)
+    stored = line.to_json()
+    assert (stored["issues"], stored["hosts"], stored["streams"]) == (4, 2, 3)
+    assert sorted(stored["issue_ids"]) == sorted(dropped)
+    # The sources' counts still count issues, and the lines account for every one of them.
+    assert sum(item.issues for item in found.items) == sum(
+        n for streams in found.counts.values() for by in streams.values() for n in by.values()
+    )
+    assert found.counts["nas-a"]["bridge"] == {"new": 4, "open": 1}
+
+
 async def test_the_first_digest_after_the_first_read_lists_its_baseline_as_already_there(
     engine: AsyncEngine, seed: Seed
 ) -> None:
@@ -845,11 +911,12 @@ async def test_the_also_line_takes_topics_once_in_rank_order(
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     message = await message_of(engine)
     assert message.title == "Digest for 15 January 2027: nothing needs you"
-    assert message.needs == () and message.subline == "6 can wait"
+    # Three problems, each a line however many issues it holds.
+    assert message.needs == () and message.subline == "3 can wait"
     [also] = [section for section in message.sections if section.text.startswith("Also")]
     assert also == Section(None, "Also: Disk filling, Backup fails, Cron ran late 5.", True)
     [digest] = await rows(engine, schema.digests)
-    assert [item["topic"] for item in digest.items][:2] == ["Disk filling", "Backup fails"]
+    assert [item["topic"] for item in digest.items] == ["Disk filling", "Backup fails", None]
 
 
 async def test_fixed_items_are_only_counted(

@@ -246,3 +246,18 @@ def test_request_bounds_maintenance() -> None:
 
 def test_a_request_without_maintenance_has_no_key_for_it() -> None:
     assert "maintenance" not in json.loads(build(digest(item())).request.data)
+
+
+def test_a_line_of_several_issues_is_sent_with_its_counts() -> None:
+    grouped = item(1, issues=13, hosts=2, streams=3, issue_ids=tuple(range(1, 14)), topic="Drops")
+    built = build(digest(grouped, item(20)))
+    first, second = json.loads(built.request.data)["items"]
+    assert (first["issues"], first["hosts"], first["streams"]) == (13, 2, 3)
+    assert first["topic"] == "Drops"
+    assert "issue_ids" not in first
+    # A line of one issue says nothing more than it did.
+    assert not {"issues", "hosts", "streams", "topic"} & set(second)
+
+
+def test_the_instructions_explain_a_line_of_several_issues() -> None:
+    assert '"issues"' in FIXED and '"hosts"' in FIXED and '"streams"' in FIXED
