@@ -82,6 +82,8 @@ WAITING = "This host is waiting for pairing, so it can be turned on only once it
 NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
 NO_TEST = "Only a Home Assistant source has a connection test."
 ALREADY_ADDED = "Home Assistant is already added. Change it on the Hosts page."
+NAME_TAKEN = "Another host has this name."
+URL_WATCHED = "Home Assistant at this address is already watched."
 # Said of the token field.
 ADDRESS_WITHOUT_IT = (
     "Needed with a new address: the token is sent only to the address it was entered for, and "
@@ -418,36 +420,60 @@ async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     if problems or url is None or token is None:
         return refused(problems)
     state = request.app.state
-    if sole:
-        # Before the test, which can take a while, so that the answer is not long in coming.
-        async with state.engine.connect() as conn:
-            if await store.ha_source_urls(conn):
-                raise HTTPException(status_code=409, detail=ALREADY_ADDED)
+    name = str(raw_name).strip()
+    # Before the test, which can take a while, so that the answer is not long in coming.
+    async with state.engine.connect() as conn:
+        if sole and await store.ha_source_urls(conn):
+            raise HTTPException(status_code=409, detail=ALREADY_ADDED)
+        if held := await _taken(conn, name=name, url=url):
+            return refused(held)
     failure = await check_connection(url, token)
     if failure is not None:
         return JSONResponse(
             status_code=422, content={"detail": failure.sentence, "part": failure.part}
         )
-    add = store.add_sole_home_assistant_source if sole else store.add_home_assistant_source
-    async with state.engine.begin() as conn:
-        source_id = await add(
-            conn,
-            state.box,
-            name=str(raw_name).strip(),
-            url=url,
-            token=token,
-            now_ms=state.clock(),
-            **({} if sole else {"network": network}),
-        )
+    try:
+        async with state.engine.begin() as conn:
+            if sole:
+                source_id = await store.add_sole_home_assistant_source(
+                    conn, state.box, name=name, url=url, token=token, now_ms=state.clock()
+                )
+            else:
+                source_id = await store.add_home_assistant_source(
+                    conn,
+                    state.box,
+                    name=name,
+                    url=url,
+                    token=token,
+                    now_ms=state.clock(),
+                    network=network,
+                    unique=True,
+                )
+    except store.NameTaken:
+        return refused({"name": NAME_TAKEN})
+    except store.AddressTaken:
+        return refused({"url": URL_WATCHED})
     if source_id is None:
         raise HTTPException(status_code=409, detail=ALREADY_ADDED)
     await _live(request).changed(source_id)
     return await one_source(request, source_id, status_code=201)
 
 
+async def _taken(
+    conn: AsyncConnection, *, name: str | None, url: str | None, other_than: int | None = None
+) -> dict[str, str]:
+    """The fields another source already holds, checked again where each is written."""
+    taken: dict[str, str] = {}
+    if name is not None and await store.name_taken(conn, name, other_than=other_than):
+        taken["name"] = NAME_TAKEN
+    if url is not None and await store.ha_url_taken(conn, url, other_than=other_than):
+        taken["url"] = URL_WATCHED
+    return taken
+
+
 @router.post("/api/sources/home-assistant")
 async def create_home_assistant(request: Request) -> JSONResponse:
-    # The API allows several instances; the web app and the wizard offer one.
+    # Any number of instances; the setup wizard's own route adds the first.
     return await add_home_assistant(request, sole=False)
 
 
@@ -508,24 +534,33 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
             # Turned on, it would be opened only to fail for want of a token.
             raise HTTPException(status_code=409, detail=TYPE_TOKEN)
     state = request.app.state
+    new_name = changes["name"].strip() if "name" in changes else None
+    async with state.engine.connect() as conn:
+        if held := await _taken(conn, name=new_name, url=url, other_than=found_id):
+            return refused(held)
     if url is not None and token is not None:
         failure = await check_connection(url, token)
         if failure is not None:
             return JSONResponse(
                 status_code=422, content={"detail": failure.sentence, "part": failure.part}
             )
-    async with state.engine.begin() as conn:
-        if "name" in changes:
-            await store.rename_source(conn, found_id, changes["name"].strip())
-        if "network" in changes:
-            await store.set_source_network(conn, found_id, network)
-        if url is not None and token is not None:
-            await store.set_ha_url(conn, found_id, url)
-            await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
-        # After the token, which turns a restored source on as the file had it, so that what the
-        # owner asks for in the same request wins.
-        if "enabled" in changes:
-            await store.set_source_enabled(conn, found_id, changes["enabled"], state.clock())
+    try:
+        async with state.engine.begin() as conn:
+            if new_name is not None:
+                await store.rename_source(conn, found_id, new_name, unique=True)
+            if "network" in changes:
+                await store.set_source_network(conn, found_id, network)
+            if url is not None and token is not None:
+                await store.set_ha_url(conn, found_id, url, unique=True)
+                await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
+            # After the token, which turns a restored source on as the file had it, so that what
+            # the owner asks for in the same request wins.
+            if "enabled" in changes:
+                await store.set_source_enabled(conn, found_id, changes["enabled"], state.clock())
+    except store.NameTaken:
+        return refused({"name": NAME_TAKEN})
+    except store.AddressTaken:
+        return refused({"url": URL_WATCHED})
     if "enabled" in changes or url is not None:
         await _live(request).changed(found_id)
     return await one_source(request, found_id)

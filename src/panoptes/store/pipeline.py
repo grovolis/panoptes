@@ -1319,8 +1319,57 @@ async def ensure_local_source(conn: AsyncConnection, name: str | None, now_ms: i
     return source_id
 
 
-async def rename_source(conn: AsyncConnection, source_id: int, name: str) -> None:
-    await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
+class NameTaken(ValueError):
+    """Another host already has the name. Export refuses two hosts of one name, so the routes
+    refuse to make them."""
+
+
+class AddressTaken(ValueError):
+    """Another Home Assistant source already reads this address, so every finding of it would
+    come twice."""
+
+
+def _same_name(name: str) -> Any:
+    # Both sides through SQLite's own lower(), so that the check is the same however the stored
+    # name was written.
+    return func.lower(func.trim(sources.c.name)) == func.lower(name.strip())
+
+
+def _name_taken(name: str, *, other_than: int | None = None) -> Any:
+    held = select(sources.c.id).where(_same_name(name))
+    if other_than is not None:
+        held = held.where(sources.c.id != other_than)
+    return held.exists()
+
+
+def _url_taken(url: str, *, other_than: int | None = None) -> Any:
+    held = select(sources.c.id).where(
+        sources.c.kind == HA_KIND, sources.c.config["url"].as_string() == url
+    )
+    if other_than is not None:
+        held = held.where(sources.c.id != other_than)
+    return held.exists()
+
+
+async def name_taken(conn: AsyncConnection, name: str, *, other_than: int | None = None) -> bool:
+    return bool(await conn.scalar(select(_name_taken(name, other_than=other_than))))
+
+
+async def ha_url_taken(conn: AsyncConnection, url: str, *, other_than: int | None = None) -> bool:
+    return bool(await conn.scalar(select(_url_taken(url, other_than=other_than))))
+
+
+async def rename_source(
+    conn: AsyncConnection, source_id: int, name: str, *, unique: bool = False
+) -> None:
+    """With `unique`, raise `NameTaken` and change nothing when another host has the name. The
+    local Docker's name is its daemon's, so the hub renames it without asking."""
+    rename = update(sources).where(sources.c.id == source_id)
+    if unique:
+        rename = rename.where(~_name_taken(name, other_than=source_id))
+    result = await conn.execute(rename.values(name=name))
+    if unique and result.rowcount == 0 and await source_exists(conn, source_id):
+        raise NameTaken(name)
 
 
 async def set_source_network(conn: AsyncConnection, source_id: int, network: str | None) -> None:
@@ -1358,14 +1407,24 @@ async def add_home_assistant_source(
     token: str,
     now_ms: int,
     network: str | None = None,
+    unique: bool = False,
 ) -> int:
     """Add a Home Assistant source with its token sealed. It learns for as long as a new install
-    does, so that adding it causes no burst of alerts or spend."""
+    does, so that adding it causes no burst of alerts or spend. With `unique`, raise `NameTaken`
+    or `AddressTaken` and add nothing when another source has the name or the address."""
     source_id = await _insert_home_assistant(
-        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=False, network=network
+        conn,
+        box,
+        name=name,
+        url=url,
+        token=token,
+        now_ms=now_ms,
+        sole=False,
+        network=network,
+        unique=unique,
     )
     if source_id is None:
-        # Only a sole insert can add nothing.
+        # Only a sole or unique insert can add nothing.
         raise RuntimeError("The Home Assistant source was not added.")
     return source_id
 
@@ -1376,7 +1435,7 @@ async def add_sole_home_assistant_source(
     """As add_home_assistant_source, unless there is a Home Assistant source already, when it
     adds nothing and gives None."""
     return await _insert_home_assistant(
-        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=True
+        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=True, unique=True
     )
 
 
@@ -1390,6 +1449,7 @@ async def _insert_home_assistant(
     now_ms: int,
     sole: bool,
     network: str | None = None,
+    unique: bool = False,
 ) -> int | None:
     values = select(
         literal(HA_KIND),
@@ -1401,6 +1461,9 @@ async def _insert_home_assistant(
     if sole:
         # One statement, so that two requests at once cannot both find there is none.
         values = values.where(~select(sources.c.id).where(sources.c.kind == HA_KIND).exists())
+    if unique:
+        # In the insert itself, so that two requests at once cannot both find the name free.
+        values = values.where(~_name_taken(name), ~_url_taken(url))
     result = await conn.execute(
         insert(sources)
         .from_select(["kind", "name", "config", "network", "created_ms"], values)
@@ -1408,6 +1471,10 @@ async def _insert_home_assistant(
     )
     found = result.scalar()
     if found is None:
+        if unique and not (sole and await ha_source_urls(conn)):
+            if await name_taken(conn, name):
+                raise NameTaken(name)
+            raise AddressTaken(url)
         return None
     source_id = int(found)
     await put_secret(conn, box, ha_token_name(source_id), token, now_ms)
@@ -1534,12 +1601,16 @@ async def ha_source_urls(conn: AsyncConnection) -> dict[int, object]:
     return {row.id: row.config.get("url") if isinstance(row.config, dict) else None for row in rows}
 
 
-async def set_ha_url(conn: AsyncConnection, source_id: int, url: str) -> None:
-    await conn.execute(
-        update(sources)
-        .where(sources.c.id == source_id, sources.c.kind == HA_KIND)
-        .values(config={"url": url})
-    )
+async def set_ha_url(
+    conn: AsyncConnection, source_id: int, url: str, *, unique: bool = False
+) -> None:
+    """With `unique`, raise `AddressTaken` and change nothing when another source reads it."""
+    change = update(sources).where(sources.c.id == source_id, sources.c.kind == HA_KIND)
+    if unique:
+        change = change.where(~_url_taken(url, other_than=source_id))
+    result = await conn.execute(change.values(config={"url": url}))
+    if unique and result.rowcount == 0 and await source_exists(conn, source_id):
+        raise AddressTaken(url)
 
 
 # --- Docker hosts paired with an agent ---------------------------------------------------------
@@ -1574,23 +1645,34 @@ async def add_pending_host(
     network: str | None = None,
     *,
     restore_enabled: bool | None = None,
+    unique: bool = False,
 ) -> tuple[int, str]:
     """Add a host waiting for pairing, turned off, with a new token sealed in the same
-    transaction. It is first read once it is paired and turned on."""
+    transaction. It is first read once it is paired and turned on. With `unique`, raise
+    `NameTaken` and add nothing when another host has the name."""
+    values = select(
+        literal(AGENT_KIND),
+        literal(name),
+        literal(network),
+        literal(json.dumps({"address": None, "port": port, "cert": None})),
+        literal(False),
+        literal(restore_enabled),
+        literal(now_ms),
+    )
+    if unique:
+        values = values.where(~_name_taken(name))
     result = await conn.execute(
         insert(sources)
-        .values(
-            kind=AGENT_KIND,
-            name=name,
-            network=network,
-            config={"address": None, "port": port, "cert": None},
-            enabled=False,
-            restore_enabled=restore_enabled,
-            created_ms=now_ms,
+        .from_select(
+            ["kind", "name", "network", "config", "enabled", "restore_enabled", "created_ms"],
+            values,
         )
         .returning(sources.c.id)
     )
-    source_id = int(result.scalar_one())
+    found = result.scalar()
+    if found is None:
+        raise NameTaken(name)
+    source_id = int(found)
     token = secrets.token_urlsafe(32)
     await put_secret(conn, box, agent_token_name(source_id), token, now_ms)
     return source_id, token

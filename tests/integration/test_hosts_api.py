@@ -25,6 +25,7 @@ from panoptes.api.hosts import NO_SUCH_HOST, NOT_HELD, PAIRED_ALREADY, PORT, Pen
 from panoptes.api.sources import (
     HOST_FIXED,
     NAME,
+    NAME_TAKEN,
     NEEDED,
     NETWORK,
     NO_TEST,
@@ -743,3 +744,30 @@ async def test_a_bad_network_refuses_the_new_host_and_adds_nothing(
     assert r.json() == {"detail": INVALID, "fields": {"network": NETWORK}}
     async with engine.connect() as conn:
         assert (await conn.execute(sa.select(schema.sources))).all() == []
+
+
+# --- one name for each host ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["media-box", "MEDIA-BOX", " media-box "])
+async def test_adding_a_host_with_a_name_taken_is_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, unused_tcp_port: int, name: str
+) -> None:
+    await add_host(signed_in, unused_tcp_port)
+    r = await send(signed_in, "POST", HOSTS, {"name": name, "port": unused_tcp_port})
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+    async with engine.connect() as conn:
+        kinds = await conn.scalars(sa.select(schema.sources.c.kind))
+        assert list(kinds) == [store.AGENT_KIND]
+
+
+async def test_renaming_a_host_to_a_name_taken_is_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, unused_tcp_port: int
+) -> None:
+    await add_host(signed_in, unused_tcp_port)
+    other, _ = await add_host(signed_in, unused_tcp_port, name="db-1")
+    r = await send(signed_in, "PATCH", f"/api/sources/{other}", {"name": "Media-Box"})
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+    async with engine.connect() as conn:
+        host = await store.host_config(conn, other)
+    assert host is not None and host.name == "db-1"
