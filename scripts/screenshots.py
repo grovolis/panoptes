@@ -9,6 +9,7 @@ hub is the same one on a quiet day, and a third, fresh one gives the setup wizar
 
 import argparse
 import asyncio
+import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -51,6 +52,9 @@ async def _add_host(page: Page) -> None:
     await page.get_by_role("button", name="Add a host").first.click()
     await page.get_by_label("Name").first.fill("mail-1")
 
+
+_ALONE = re.compile(r"/api/issues/\d+/group$")
+_FAILED_LOAD = "Failed to load resource: the server responded with a status of 404 (Not Found)"
 
 SHOTS = [
     # Today on the evening the disk on db-1 needs the owner: the verdict, the disk with what
@@ -98,8 +102,13 @@ async def _take(
     await context.clock.set_fixed_time(NOW)
     page = await context.new_page()
     errors: list[str] = []
+    # An issue alone in its topic answers its group's read with 404, which the pane takes as no
+    # group; the browser logs any failed load as an error, so those are told apart by their
+    # address and every other failure still stops the run.
+    failed: list[str] = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("response", lambda r: failed.append(r.url) if r.status >= 400 else None)
     await page.goto(base + shot.path(scene))
     await settle(page)
     if shot.prepare is not None:
@@ -108,6 +117,9 @@ async def _take(
     path = out / f"{shot.name}-{scheme}.png"
     await page.screenshot(path=str(path), animations="disabled")
     await context.close()
+    for _ in [url for url in failed if _ALONE.search(url)]:
+        if _FAILED_LOAD in errors:
+            errors.remove(_FAILED_LOAD)
     if errors:
         raise SystemExit(f"{shot.name} ({scheme}) logged errors: {errors}")
     print(f"  {path}")
