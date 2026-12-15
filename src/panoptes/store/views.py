@@ -1361,6 +1361,78 @@ async def stream_volume(
     ]
 
 
+# --- a stream's routine lines -----------------------------------------------------------------
+
+# How many of a stream's routine patterns are named, the busiest first; the rest are counted.
+ROUTINE_SHOWN = 3
+# An issue in one of these is still going, so its pattern is not yet routine, whatever its
+# verdict. Any other status (resolved, or settled as routine) has stopped asking for anything.
+_GOING = tuple(
+    str(s) for s in (Status.NEW, Status.UNTRIAGED, Status.OPEN, Status.WORSE, Status.RETURNED)
+)
+
+
+@dataclass(frozen=True)
+class RoutinePattern:
+    issue_id: int
+    # Lines of the stream's log, redacted: shown only as text.
+    template: str
+    count: int
+    last_seen_ms: int
+
+
+@dataclass(frozen=True)
+class RoutineLines:
+    kinds: int
+    lines: int
+    # The first sighting of the oldest routine pattern still in the index, which forgets a
+    # pattern long unseen: the counts run from then.
+    since_ms: int | None
+    top: list[RoutinePattern]
+
+
+async def routine_lines(conn: AsyncConnection, stream_id: int) -> RoutineLines | None:
+    """What the stream writes that asks nothing of the owner, from its pattern index, or None
+    for no such stream: every pattern that never became an issue, and every one whose issue
+    the model judged noise and that is no longer going. The overflow row is no one kind of
+    line, so it is left out. Only a pattern that is an issue's keeps its template, so only those
+    are named, each with its issue."""
+    if (await conn.execute(select(streams.c.id).where(streams.c.id == stream_id))).first() is None:
+        return None
+    p, i = patterns.c, issues.c
+    joined = patterns.outerjoin(
+        issues, and_(i.stream_id == p.stream_id, i.kind == "log", i.key == p.fingerprint)
+    )
+    routine = and_(
+        p.stream_id == stream_id,
+        p.fingerprint != OVERFLOW,
+        or_(i.id.is_(None), and_(i.severity == "ignore", i.status.not_in(_GOING))),
+    )
+    kinds, lines, since = (
+        await conn.execute(
+            select(func.count(), func.coalesce(func.sum(p.count), 0), func.min(p.first_seen_ms))
+            .select_from(joined)
+            .where(routine)
+        )
+    ).one()
+    rows = await conn.execute(
+        select(i.id, p.template, p.count, p.last_seen_ms)
+        .select_from(joined)
+        .where(routine, i.id.is_not(None), p.template.is_not(None))
+        .order_by(p.count.desc(), p.last_seen_ms.desc(), i.id)
+        .limit(ROUTINE_SHOWN)
+    )
+    return RoutineLines(
+        kinds=int(kinds),
+        lines=int(lines),
+        since_ms=None if since is None else int(since),
+        top=[
+            RoutinePattern(issue_id=int(a), template=str(t), count=int(n), last_seen_ms=int(s))
+            for a, t, n, s in rows
+        ],
+    )
+
+
 _CAPS = ("needs", "error", "warning")
 
 
