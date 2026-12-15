@@ -225,8 +225,14 @@ async def test_this_time_is_measured_to_its_end_once_it_has_ended(
 
 
 def episode(began_ms: int = 0, minutes: int = 60, **flags: bool) -> Episode:
-    values = {"alerted": False, "muted": False, "ignored": False, "by_owner": False} | flags
-    return Episode(began_ms=began_ms, ended_ms=began_ms + minutes * MIN, **values)
+    return Episode(
+        began_ms=began_ms,
+        ended_ms=began_ms + minutes * MIN,
+        alerted=flags.get("alerted", False),
+        muted=flags.get("muted", False),
+        ignored=flags.get("ignored", False),
+        by_owner=flags.get("by_owner", False),
+    )
 
 
 def test_the_sum_counts_the_times_each_thing_happened() -> None:
