@@ -58,8 +58,9 @@ async def history_ms(conn: AsyncConnection, now_ms: int) -> int:
 async def _daily(
     conn: AsyncConnection, column: ColumnElement[Any], now_ms: int, *where: ColumnElement[bool]
 ) -> Daily:
-    # Day 0 is the last 24 hours, day 1 the 24 before them, and so on.
-    day = (now_ms - column) / DAY_MS
+    # Day 0 is the last 24 hours, day 1 the 24 before them, and so on. Floor division: `/` is
+    # true division, which would make each row a day of its own.
+    day = (now_ms - column) // DAY_MS
     rows = await conn.execute(
         select(day, func.count())
         .where(column > now_ms - (BASELINE_DAYS + 1) * DAY_MS, column <= now_ms, *where)

@@ -224,3 +224,19 @@ async def test_a_host_with_more_new_streams_than_old_warns(engine: AsyncEngine) 
         f"nas: {doctor.CHURN_FLOOR} new streams in the last 7 days, beside 5 older."
     )
     fixes_name_a_settings_page(churn)
+
+
+async def test_a_day_counts_what_happened_at_any_time_in_it(engine: AsyncEngine) -> None:
+    # Calls and issues come through the day, not at one moment: each day is counted whole.
+    seed, source, stream = await a_hub_of(engine, 30)
+    for day in range(1, 8):
+        for minute in range(20):
+            await seed.call(NOW - day * DAY - minute * 60_000, None, "provider")
+    for minute in range(30):
+        await seed.call(NOW - H - minute * 60_000, None, "provider")
+        await issues_on(seed, source, stream, NOW - H - minute * 60_000, 1)
+    found = await checks(engine)
+    assert found["model use"].summary.startswith(
+        "30 calls in the last 24 hours; on the median day of the week before, 20."
+    )
+    assert found["issue rate"].summary.startswith("30 ")
