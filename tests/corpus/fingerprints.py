@@ -497,4 +497,42 @@ GROUPS: list[list[str]] = [
         "backup failed: rsync error: some files/attrs were not transferred (code 23) at main.c(1651) [sender=3.4.1]",
         "backup failed: rsync error: some files/attrs were not transferred (code 24) at main.c(1338) [sender=3.2.7]",
     ],
+    # --- identifiers in routine lines -------------------------------------------------------
+    # A controller that names each exchange by short hex runs, either side of non-ASCII marks.
+    [
+        "2026-01-02 03:04:05.123 INFO (MainThread) [matter.controller] <Exchange @27:1\u2022a1b2\u21f5c3d4 #e5f6> Invoke started",
+        "2026-01-02 03:09:41.003 INFO (MainThread) [matter.controller] <Exchange @3:2\u2022fe01\u21f50d9a #b7c1> Invoke started",
+        "2026-01-02 04:00:00.900 INFO (MainThread) [matter.controller] <Exchange @118:4\u20229c2e\u21f5ab07 #12fd> Invoke started",
+        "2026-01-02 04:00:07.000 INFO (MainThread) [matter.controller] <Exchange @9:3\u2022bcca\u21f5fade #a0c1> Invoke started",
+    ],
+    [
+        "2026-01-02 03:04:05.130 INFO (MainThread) [matter.controller] <Exchange @27:1\u2022a1b2\u21f5c3d4 #e5f6> Invoke finished",
+        "2026-01-02 03:09:41.010 INFO (MainThread) [matter.controller] <Exchange @3:2\u2022fe01\u21f50d9a #b7c1> Invoke finished",
+        "2026-01-02 04:00:00.912 INFO (MainThread) [matter.controller] <Exchange @118:4\u20229c2e\u21f5ab07 #12fd> Invoke finished",
+    ],
+    [
+        "2026-01-02 03:04:05.140 INFO Transaction setStateOf<node-1-a1b2c3d4.@1:2.ep1>#eaca committed and unlocked 1 resource",
+        "2026-01-02 03:04:06.002 INFO Transaction setStateOf<node-1-a1b2c3d4.@1:2.ep1>#b8e committed and unlocked 1 resource",
+        "2026-01-02 03:04:09.310 INFO Transaction setStateOf<node-1-a1b2c3d4.@1:2.ep1>#f87 committed and unlocked 2 resource",
+    ],
+    [
+        "session x7Kq9zP2 opened for client 4c1e on port 51234",
+        "session Qm3nB8vR opened for client a0f9 on port 40001",
+        "session p2L9wX4c opened for client 77be on port 3999",
+    ],
+    [
+        "request 6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c finished in 12ms",
+        "request 00000000-1111-4222-8333-444444444444 finished in 1203ms",
+        "request ABCDEF01-2345-4678-9ABC-DEF012345678 finished in 7ms",
+    ],
+    [
+        "rx frame 0a1b 2c3d ff00 e1e2 crc ok",
+        "rx frame 7f00 00a1 b33f c0de crc ok",
+        "rx frame 1a34 ab12 9f9f 00e0 crc ok",
+    ],
+    [
+        'Traceback (most recent call last):\n  File "/app/worker.py", line 42, in run\n    handle(job)\n  File "/app/jobs.py", line 118, in handle\n    raise TimeoutError(f"job {job.id} timed out")\nTimeoutError: job a1b2c3 timed out',
+        'Traceback (most recent call last):\n  File "/app/worker.py", line 44, in run\n    handle(job)\n  File "/app/jobs.py", line 121, in handle\n    raise TimeoutError(f"job {job.id} timed out")\nTimeoutError: job 9e8d7c timed out',
+        'Traceback (most recent call last):\n  File "/app/worker.py", line 42, in run\n    handle(job)\nTimeoutError: job f00d12 timed out',
+    ],
 ]

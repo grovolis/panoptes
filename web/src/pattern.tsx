@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 
 // What fingerprint.py masks a varying part with, and what Strict privacy
 // numbers its own placeholders as (email-2).
-const SLOT = /<((?:n|str|key|ip|hex|uuid|ts|mac|email)(?:-\d+)?)>/g;
+const SLOT = /<((?:n|str|key|ip|hex|id|uuid|ts|mac|email)(?:-\d+)?)>/g;
 
 export type PatternPart = string | { slot: string };
 

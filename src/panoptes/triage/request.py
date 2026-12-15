@@ -47,12 +47,12 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # and container ids have no upper case, and are kept.
 # The masks a title's template writes for digits and hex runs are read as part of the run, since
 # a key line masked that way would otherwise reach the request in pieces too short to match.
-_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>){12,}+={0,2}+")
+_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>|<id>){12,}+={0,2}+")
 # A run of a key on its own is long; one cut by a mask can leave a tail of a few characters, so
 # a masked run is read as a key from a shorter length.
 _KEY_RUN = 40
 _MASKED_KEY_RUN = 16
-_MASKED_DIGITS = ("<n>", "<hex>")
+_MASKED_DIGITS = ("<n>", "<hex>", "<id>")
 _UPPER = re.compile(r"[A-Z]")
 _LOWER = re.compile(r"[a-z]")
 _DIGIT = re.compile(r"[0-9]")
