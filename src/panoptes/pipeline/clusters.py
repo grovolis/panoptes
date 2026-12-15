@@ -5,9 +5,10 @@ matter everywhere else; a stream's own history can, since a place that varies th
 
 The rule is narrow on purpose, since joining two problems hides one of them: the templates must
 have the same number of tokens, at least `MIN_TOKENS`; at most one token in `_PER_DIFFERENCE`
-may differ; each token that differs must look like an identifier on both sides, never a plain
-word; and a logger in brackets or a level word never varies. Pure, so that every case can be
-tested; the pipeline keeps each stream's templates in its pattern index.
+may differ, or ever be wild in a template; each token that differs must look like an identifier
+on both sides, never a plain word; and a logger in brackets or a level word never varies. Pure,
+so that every case can be tested; the pipeline keeps each stream's templates in its pattern
+index.
 """
 
 import re
@@ -46,7 +47,9 @@ def _variable(token: str) -> bool:
 def _differing(new: list[str], known: list[str]) -> list[int] | None:
     if len(new) != len(known) or len(new) < MIN_TOKENS:
         return None
-    room = max(1, len(new) // _PER_DIFFERENCE)
+    # Counted with the places already wild, so that a template cannot widen pass after pass
+    # until it would take any line of its length.
+    room = max(1, len(new) // _PER_DIFFERENCE) - known.count(WILD)
     places: list[int] = []
     for place, (a, b) in enumerate(zip(new, known, strict=True)):
         if a == b:

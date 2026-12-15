@@ -115,7 +115,14 @@ async def test_a_verdict_opens_the_issue_and_is_kept(seed: Seed) -> None:
     assert await events(seed.engine, issue) == [
         (
             "verdict",
-            {"severity": "alert", "by": "model", "reason": "new", "baseline": False, "alert": True},
+            {
+                "severity": "alert",
+                "model_severity": "alert",
+                "by": "model",
+                "reason": "new",
+                "baseline": False,
+                "alert": True,
+            },
         )
     ]
 

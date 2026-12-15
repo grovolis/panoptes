@@ -532,6 +532,8 @@ async def write_verdict(
     alert = severity is Severity.ALERT and not baseline and not muted and queue_alert
     detail = {
         "severity": str(severity),
+        # What the model said before any pin, which a later pass may reuse (`reusable_verdicts`).
+        "model_severity": None if verdict.model_severity is None else str(verdict.model_severity),
         "by": verdict.by,
         "reason": reason,
         "baseline": baseline,
@@ -552,6 +554,116 @@ async def write_verdict(
         # something would have alerted even if the issue is resolved meanwhile.
         await mark_alert_held(conn, issue_id, now_ms)
     return Written(severity, alert)
+
+
+ROUTINE = {"by": "routine"}
+
+
+async def settle_routine(conn: AsyncConnection, issue_ids: Collection[int], now_ms: int) -> int:
+    """Resolve those of these issues, each a first sighting below the triage level, that were
+    judged noise; return how many. Its lines are candidates only the first time, so it would
+    otherwise wait open a day for no one, and they go on being counted in the stream's pattern
+    index. A resolve of its own, not the owner's, which the owner's reasons and learning never
+    read as theirs."""
+    settled = 0
+    i = issues.c
+    for chunk in _chunks(issue_ids):
+        ids = (
+            (
+                await conn.execute(
+                    update(issues)
+                    .where(
+                        i.id.in_(chunk),
+                        i.kind == "log",
+                        i.status == str(Status.OPEN),
+                        i.severity == str(Severity.IGNORE),
+                    )
+                    .values(status=str(Status.RESOLVED), resolved_ms=now_ms, clear_runs=0)
+                    .returning(i.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if ids:
+            await conn.execute(
+                insert(issue_events),
+                [
+                    {"issue_id": issue_id, "at_ms": now_ms, "type": "resolved", "detail": ROUTINE}
+                    for issue_id in ids
+                ],
+            )
+        settled += len(ids)
+    return settled
+
+
+@dataclass(frozen=True)
+class Reusable:
+    """An issue's last verdict, which the model gave alike the last two times it was asked."""
+
+    severity: Severity
+    summary: str
+    cause: str
+    next_step: str
+    action: str | None
+    action_reason: str
+    topic: str
+    model: str | None
+
+
+# The model's verdicts are the ones that agree or not; a reused one says nothing new.
+_ASKED = "model"
+REUSE_AFTER = 2
+
+
+async def reusable_verdicts(
+    conn: AsyncConnection, issue_ids: Collection[int]
+) -> dict[int, Reusable]:
+    """Of these issues, those whose last `REUSE_AFTER` verdicts from the model agree, each with
+    the last verdict's words. A verdict from before the model's own severity was recorded is read
+    by the severity it set, which is the model's unless a pin changed it."""
+    found: dict[int, Reusable] = {}
+    e = issue_events.c
+    for chunk in _chunks(issue_ids):
+        said: dict[int, list[str | None]] = {}
+        rows = await conn.execute(
+            select(e.issue_id, e.detail)
+            .where(e.issue_id.in_(chunk), e.type == "verdict")
+            .order_by(e.issue_id, e.at_ms.desc(), e.id.desc())
+        )
+        for issue_id, detail in rows:
+            if detail.get("by") != _ASKED:
+                continue
+            kept = said.setdefault(issue_id, [])
+            if len(kept) < REUSE_AFTER:
+                kept.append(detail.get("model_severity") or detail.get("severity"))
+        agreed = {
+            issue_id
+            for issue_id, severities in said.items()
+            if len(severities) == REUSE_AFTER and len(set(severities)) == 1 and severities[0]
+        }
+        if not agreed:
+            continue
+        i = issues.c
+        for issue_id, body, topic in await conn.execute(
+            select(i.id, i.verdict, i.topic).where(i.id.in_(agreed))
+        ):
+            if not body or body.get("by") not in (_ASKED, "reused"):
+                continue
+            model_severity = body.get("model_severity")
+            if model_severity is None or model_severity != said[issue_id][0]:
+                continue
+            found[issue_id] = Reusable(
+                severity=Severity(model_severity),
+                summary=body.get("summary") or "",
+                cause=body.get("cause") or "",
+                next_step=body.get("next_step") or "",
+                action=body.get("action"),
+                action_reason=body.get("action_reason") or "",
+                topic=topic or "",
+                model=body.get("model"),
+            )
+    return found
 
 
 async def refresh_severity(conn: AsyncConnection, issue_ids: Collection[int]) -> None:

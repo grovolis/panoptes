@@ -276,6 +276,13 @@ function provenance(verdict: Assessment): string[] {
     case "owner":
       lines.push(`Decided by your pin.${when(verdict.at_ms)}`);
       break;
+    // The model said the same twice in a row, so its last verdict stood without asking; the
+    // hub's note says what this line already does.
+    case "reused":
+      lines.push(
+        `As ${verdict.model ?? "the model"} judged it the last two times.${when(verdict.at_ms)}`,
+      );
+      return lines;
     case "fallback":
       lines.push(
         note ?? "The assessment failed, so this was put in the digest.",

@@ -679,6 +679,65 @@ async def retitle_issues(
         )
 
 
+async def routine_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int, keys: Sequence[str]
+) -> dict[str, int]:
+    """Of these patterns, those whose log issue the model judged noise as a first sighting and
+    the pass settled as routine (`store.triage.settle_routine`), by key, with the issue's id."""
+    c = issues.c
+    e = issue_events.c
+    settled = (
+        select(e.issue_id)
+        .where(e.type == "resolved", func.json_extract(e.detail, "$.by") == "routine")
+        .scalar_subquery()
+    )
+    found: dict[str, int] = {}
+    for start in range(0, len(keys), _CHUNK):
+        rows = await conn.execute(
+            select(c.key, c.id).where(
+                c.source_id == source_id,
+                c.stream_id == stream_id,
+                c.kind == "log",
+                c.key.in_(keys[start : start + _CHUNK]),
+                c.status == "resolved",
+                c.severity == "ignore",
+                c.id.in_(settled),
+            )
+        )
+        found.update({key: issue_id for key, issue_id in rows})
+    return found
+
+
+async def surge_issue(
+    conn: AsyncConnection, issue_id: int, now_ms: int, lines: int, times: int
+) -> None:
+    """Make a routine issue worse, so that triage judges it again and never reuses its verdict:
+    its lines came at `times` their usual rate."""
+    c = issues.c
+    await conn.execute(
+        update(issues)
+        .where(c.id == issue_id, c.status == "resolved")
+        .values(
+            status="worse",
+            resolved_ms=None,
+            escalated_ms=now_ms,
+            episode_started_ms=now_ms,
+            onset_ms=now_ms,
+            last_seen_ms=now_ms,
+            count=c.count + lines,
+            clear_runs=0,
+        )
+    )
+    await conn.execute(
+        insert(issue_events).values(
+            issue_id=issue_id,
+            at_ms=now_ms,
+            type="escalated",
+            detail={"by": "surge", "lines": lines, "times_usual": times},
+        )
+    )
+
+
 async def _known_patterns(
     conn: AsyncConnection, stream_id: int, fingerprints: Sequence[str]
 ) -> dict[str, Burst | None]:

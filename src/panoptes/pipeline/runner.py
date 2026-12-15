@@ -1498,6 +1498,7 @@ async def _record_logs(
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     await _judge_spike(conn, run, stream_id, sorted_)
+    await _surges(conn, run, source, stream_id, sorted_)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
     now_hour = _hour(run.now_ms)
     past = await store.hour_counts(
@@ -1564,6 +1565,35 @@ async def _judge_spike(conn: AsyncConnection, run: _Run, stream_id: int, sorted_
     rates = await spike_store.pattern_rates(conn, stream_id, counts, run.now_ms)
     top = grew(counts, usual_per_hour=rates, examples=sorted_.examples)
     await spike_store.keep(conn, stream_id, spiking, top, hour_ms=hour, now_ms=run.now_ms)
+
+
+# A routine line, one the model judged noise when it was new, is news again when one read holds
+# more of it than `SURGE_TIMES` of its usual hours did, and at least `SURGE_MIN` lines: its lines
+# are not candidates, so nothing else would ever send it again.
+SURGE_TIMES = 20
+SURGE_MIN = 50
+
+
+async def _surges(
+    conn: AsyncConnection, run: _Run, source: StoredSource, stream_id: int, sorted_: _Sorted
+) -> None:
+    counts = {
+        fp: count.count
+        for fp, count in sorted_.patterns.items()
+        if count.count >= SURGE_MIN and fp not in sorted_.groups
+    }
+    if not counts:
+        return
+    routine = await store.routine_issues(conn, source.id, stream_id, list(counts))
+    if not routine:
+        return
+    rates = await spike_store.pattern_rates(conn, stream_id, counts, run.now_ms)
+    for fp, issue_id in routine.items():
+        rate = rates.get(fp)
+        if rate is not None and counts[fp] >= SURGE_TIMES * rate:
+            await store.surge_issue(
+                conn, issue_id, run.now_ms, counts[fp], round(counts[fp] / rate)
+            )
 
 
 def _resolved_since(stored: store.StoredIssue, group: _Group) -> bool:

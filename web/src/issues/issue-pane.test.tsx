@@ -640,6 +640,10 @@ test.each([
   ],
   [{ ...VERDICT, by: "owner" }, "Decided by your pin. 11 Nov 14:05."],
   [
+    { ...VERDICT, by: "reused", note: "Ignored note." },
+    "As example-model judged it the last two times. 11 Nov 14:05.",
+  ],
+  [
     { ...VERDICT, by: "fallback", note: null },
     "The assessment failed, so this was put in the digest.",
   ],

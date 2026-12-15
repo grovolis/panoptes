@@ -91,6 +91,15 @@ def test_a_stream_of_ever_new_lines_is_compared_a_bounded_number_of_times() -> N
     # Untrusted text: each new shape of one length costs at most MAX_COMPARED comparisons.
     templates = Templates({})
     for n in range(MAX_COMPARED * 5):
-        templates.place(f"fp-{n}", f"word{n} plain words here {chr(97 + n % 26)}")
-    assert templates.place("fp-last", "lastword plain words here z")[0] == "fp-last"
+        templates.place(f"fp-{n}", f"word{n} plain words here tail{n}")
+    assert templates.place("fp-last", "lastword plain words here tail")[0] == "fp-last"
     assert sum(len(fps) for fps in templates._by_length.values()) == MAX_COMPARED
+
+
+def test_a_template_never_holds_more_wild_places_than_one_in_five() -> None:
+    # Ten tokens: two may vary, ever, however the differences arrive.
+    templates = Templates({"fp-a": "copy a.1 to b.1 then report it was all done"})
+    assert templates.place("fp-b", "copy a.2 to b.1 then report it was all done")[0] == "fp-a"
+    assert templates.place("fp-c", "copy a.3 to b.2 then report it was all done")[0] == "fp-a"
+    assert templates.template("fp-a") == "copy <*> to <*> then report it was all done"
+    assert templates.place("fp-d", "copy a.4 to b.3 then report it.2 was all done")[0] == "fp-d"
