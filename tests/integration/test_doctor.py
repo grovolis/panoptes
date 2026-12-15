@@ -157,6 +157,11 @@ async def test_all_ok_over_the_fakes(world: World) -> None:
         ("channel Phone", "ok"),
         ("heartbeat", "ok"),
         ("registration", "ok"),
+        ("issue rate", "ok"),
+        ("ignore verdicts", "ok"),
+        ("model use", "ok"),
+        ("triage backlog", "ok"),
+        ("stream churn", "ok"),
         ("free space", "ok"),
         ("database size", "ok"),
     ], doctor.render(checks)
@@ -512,7 +517,7 @@ def test_every_settings_page_a_fix_names_is_one_of_the_web_apps() -> None:
     # With string literals split over lines joined again.
     source = re.sub(r'"\n\s*"', "", Path(doctor.__file__).read_text())
     named = [source[at.end() :] for at in re.finditer("in Settings, ", source)]
-    assert len(named) == 8
+    assert len(named) == 15
     for rest in named:
         assert any(rest.startswith(title) for title in titles), rest[:40]
 
@@ -568,11 +573,17 @@ async def test_low_space_fails(world: World, monkeypatch: pytest.MonkeyPatch) ->
     assert space.status == "fail" and space.fix
 
 
-async def test_a_heartbeat_not_set_is_ok(settings: Settings, engine: AsyncEngine, box: Any) -> None:
+async def test_a_heartbeat_not_set_warns_naming_its_page(
+    settings: Settings, engine: AsyncEngine, box: Any
+) -> None:
     async with engine.begin() as conn:
         await check_key(conn, box)
     heartbeat = by_name(await doctor.run_checks(settings, now_ms=now_ms()))["heartbeat"]
-    assert (heartbeat.status, heartbeat.summary) == ("ok", "Not set.")
+    assert (heartbeat.status, heartbeat.summary) == (
+        "warn",
+        "Not set, so nothing would notice if the hub stopped.",
+    )
+    assert heartbeat.fix is not None and "Settings, Heartbeat" in heartbeat.fix
 
 
 async def test_registration_left_on_is_a_warning_naming_the_access_page(

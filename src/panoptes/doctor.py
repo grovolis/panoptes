@@ -38,7 +38,7 @@ from panoptes.display import shown
 from panoptes.errors import StartupError
 from panoptes.model.base import ProviderError, error_sentence
 from panoptes.model.factory import build_provider
-from panoptes.model.spend import Gate, digest_gate, triage_gate
+from panoptes.model.spend import Gate, cap_micro, digest_gate, triage_gate
 from panoptes.model.status import GATE_SENTENCES, NO_MODEL
 from panoptes.notify.addresses import check_url
 from panoptes.notify.heartbeat import SENTENCES as HEARTBEAT_SENTENCES
@@ -46,8 +46,10 @@ from panoptes.notify.webpush import Subscription
 from panoptes.sources import local
 from panoptes.sources.base import Source, SourceUnreachable
 from panoptes.store import pipeline as store
+from panoptes.store import vitals as figures
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.heartbeat import read_state
+from panoptes.store.model import get_model_settings
 from panoptes.store.notify import SERVER_KEY, WEBPUSH, channel_url, list_channels
 from panoptes.store.oauth_clients import list_registered, registration_open
 from panoptes.store.secrets import has_secret
@@ -66,6 +68,36 @@ FREE_FLOOR = 256 * MIB
 FREE_WARN = GIB
 DATABASE_WARN = 2 * GIB
 HEARTBEAT_GRACE_MS = 10 * 60_000
+
+# The hub's own figures are held against its own last week, which a hub younger than this has not
+# had: one day to compare and the seven before it.
+VITALS_HISTORY_MS = (figures.BASELINE_DAYS + 1) * figures.DAY_MS
+# Issues begun in a day warn past this many times the median day, and never under the floor, so
+# that a quiet hub's ten after its usual two is no alarm. Three times is past what a day of
+# upgrades makes on a small setup, which mostly brings back issues already known.
+RATE_MULTIPLE = 3
+RATE_FLOOR = 50
+# A week of verdicts in which this share or more were `ignore` means the model is mostly being
+# shown noise: fingerprints that split one line into many issues, or rules that leak. Fewer than
+# `VERDICTS_MIN` verdicts are too few to tell from chance.
+VERDICT_DAYS = 7
+VERDICTS_MIN = 20
+IGNORE_SHARE = 0.7
+# Calls in a day warn past this many times the median day, never under the floor: a busy pass
+# of the default 25 groups, eight times over, is still an ordinary day.
+CALLS_MULTIPLE = 3
+CALLS_FLOOR = 200
+# A month as a cap is counted against, at its longest, for what a day's rate would come to.
+MONTH_DAYS = 31
+# A pass sends at most `triage_max_groups` (25 by default) and runs every few minutes, so this
+# many waiting, or one waiting this long, means triage is not keeping up or not running.
+BACKLOG_COUNT = 100
+BACKLOG_AGE_MS = 6 * 3_600_000
+# A host that gained more streams in a week than it had before, and at least this many, is
+# making containers of passing names (one-off jobs, a name with a random part), each a new
+# stream whose every line is new; a deploy that recreates containers keeps their names.
+CHURN_DAYS = 7
+CHURN_FLOOR = 10
 
 # The source's own sentence says what is wrong and, where known, what to do.
 _SOURCE_FIX = "Open it on the Hosts page to test it or change how it is reached."
@@ -418,7 +450,171 @@ async def _watched(
         checks += await _channels(conn, box)
         checks.append(await _heartbeat(conn, now_ms))
         checks.append(await _registration(conn))
+        checks += await vitals(conn, now_ms, triage_off=_off(gates[0]))
     return checks
+
+
+def _off(gate: Gate) -> bool:
+    # Off by the owner's choice, or a dry run: in either nothing is waiting to be judged.
+    return not gate.available and (
+        gate.reason == "dry_run" or (gate.reason == "no_provider" and gate.preset is None)
+    )
+
+
+async def vitals(conn: AsyncConnection, now_ms: int, *, triage_off: bool) -> list[Check]:
+    """The hub's own figures against their usual range. Each only warns: a figure out of its
+    range says where to look, not that something is broken."""
+    young = await figures.history_ms(conn, now_ms) < VITALS_HISTORY_MS
+    return [
+        await _issue_rate(conn, now_ms, young=young),
+        await _ignore_verdicts(conn, now_ms),
+        await _model_use(conn, now_ms, young=young),
+        await _backlog(conn, now_ms, triage_off=triage_off),
+        await _churn(conn, now_ms),
+    ]
+
+
+_TOO_YOUNG = "The hub is too young for a week to compare with"
+
+
+def _median(value: float) -> str:
+    return f"{value:g}"
+
+
+def _plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else (many or one + 's')}"
+
+
+async def _issue_rate(conn: AsyncConnection, now_ms: int, *, young: bool) -> Check:
+    name = "issue rate"
+    daily = await figures.issues_begun(conn, now_ms)
+    if young:
+        return Check(
+            name, "ok", f"{_TOO_YOUNG}; {_plural(daily.last, 'issue')} began in the last 24 hours."
+        )
+    summary = (
+        f"{_plural(daily.last, 'issue')} began in the last 24 hours; on the median day of the "
+        f"week before, {_median(daily.median)} did."
+    )
+    if daily.last >= RATE_FLOOR and daily.last > RATE_MULTIPLE * daily.median:
+        return Check(
+            name,
+            "warn",
+            summary,
+            "Look on the Issues page for the host or stream they come from: an upgrade explains a "
+            "day, but a rise that lasts needs an ignore rule in Tuning, or a higher level for a "
+            "line to become an issue in Settings, Watching.",
+        )
+    return Check(name, "ok", summary)
+
+
+async def _ignore_verdicts(conn: AsyncConnection, now_ms: int) -> Check:
+    name = "ignore verdicts"
+    total, ignored = await figures.verdicts(conn, now_ms, VERDICT_DAYS)
+    if total < VERDICTS_MIN:
+        return Check(
+            name,
+            "ok",
+            f"{_plural(total, 'verdict')} in the last {VERDICT_DAYS} days, too few to judge.",
+        )
+    share = ignored / total
+    summary = (
+        f"{ignored} of the last {VERDICT_DAYS} days' {total} verdicts ({round(share * 100)} %) "
+        "were ignore."
+    )
+    if share >= IGNORE_SHARE:
+        return Check(
+            name,
+            "warn",
+            summary,
+            "The model is mostly shown noise. Accept the suggestions to ignore it in Tuning, add "
+            "ignore rules there, or send it less in Settings, Volume and privacy.",
+        )
+    return Check(name, "ok", summary)
+
+
+def _dollars(micro: int) -> str:
+    return f"${micro / 1_000_000:,.2f}"
+
+
+async def _model_use(conn: AsyncConnection, now_ms: int, *, young: bool) -> Check:
+    name = "model use"
+    use = await figures.model_use(conn, now_ms)
+    settings = await get_model_settings(conn)
+    calls = use.calls
+    if young:
+        summary = f"{_TOO_YOUNG}; {_plural(calls.last, 'call')} in the last 24 hours."
+    else:
+        summary = (
+            f"{_plural(calls.last, 'call')} in the last 24 hours; on the median day of the week "
+            f"before, {_median(calls.median)}."
+        )
+    over = []
+    cap = cap_micro(settings)
+    if cap is not None and use.cost_micro * MONTH_DAYS > cap:
+        over.append(
+            f"At the last day's rate a month would cost {_dollars(use.cost_micro * MONTH_DAYS)}, "
+            f"past the cap of {_dollars(cap)}."
+        )
+    tokens_cap = settings.monthly_token_cap
+    if tokens_cap is not None and use.tokens * MONTH_DAYS > tokens_cap:
+        over.append(
+            f"At the last day's rate a month would use {use.tokens * MONTH_DAYS:,} tokens, past "
+            f"the cap of {tokens_cap:,}."
+        )
+    risen = not young and calls.last >= CALLS_FLOOR and calls.last > CALLS_MULTIPLE * calls.median
+    if over or risen:
+        return Check(
+            name,
+            "warn",
+            " ".join([summary, *over]),
+            "See what the calls were for in Settings, Spending, and send the model less in "
+            "Settings, Volume and privacy if the rise is not one you expect.",
+        )
+    return Check(name, "ok", summary)
+
+
+async def _backlog(conn: AsyncConnection, now_ms: int, *, triage_off: bool) -> Check:
+    name = "triage backlog"
+    waiting = await figures.backlog(conn)
+    waits = f"{_plural(waiting.count, 'issue')} {'waits' if waiting.count == 1 else 'wait'}"
+    if triage_off:
+        return Check(name, "ok", f"Triage is off; {waits} for a verdict.")
+    if waiting.oldest_ms is None:
+        return Check(name, "ok", "No issue waits for a verdict.")
+    age_ms = now_ms - waiting.oldest_ms
+    summary = f"{waits} for a verdict; the oldest has waited {_age(age_ms)}."
+    if waiting.count >= BACKLOG_COUNT or age_ms > BACKLOG_AGE_MS:
+        return Check(
+            name,
+            "warn",
+            summary,
+            "Check the model's check above and that passes are running; if they are, let a pass "
+            "send more groups in Settings, Volume and privacy.",
+        )
+    return Check(name, "ok", summary)
+
+
+async def _churn(conn: AsyncConnection, now_ms: int) -> Check:
+    name = "stream churn"
+    hosts = await figures.churn(conn, now_ms, CHURN_DAYS)
+    over = [host for host in hosts if host.new >= CHURN_FLOOR and host.new > host.older]
+    if not over:
+        found = sum(host.new for host in hosts)
+        return Check(name, "ok", f"{_plural(found, 'new stream')} in the last {CHURN_DAYS} days.")
+    summary = " ".join(
+        f"{host.source}: {_plural(host.new, 'new stream')} in the last {CHURN_DAYS} days, beside "
+        f"{host.older} older."
+        for host in over
+    )
+    return Check(
+        name,
+        "warn",
+        summary,
+        "Containers whose names change with each run make a new stream each time. Ignore the "
+        "ones that say nothing with a rule in Tuning, and let a gone container be forgotten "
+        "sooner in Settings, Watching.",
+    )
 
 
 async def _registration(conn: AsyncConnection) -> Check:
@@ -613,7 +809,13 @@ async def _browser(conn: AsyncConnection, name: str, stored: str) -> Check:
 async def _heartbeat(conn: AsyncConnection, now_ms: int) -> Check:
     name = "heartbeat"
     if not await has_secret(conn, HEARTBEAT_SECRET):
-        return Check(name, "ok", "Not set.")
+        # Without one, nothing outside the hub notices it stop, which no alert of its own can say.
+        return Check(
+            name,
+            "warn",
+            "Not set, so nothing would notice if the hub stopped.",
+            "Give an outside monitor's address in Settings, Heartbeat.",
+        )
     state = await read_state(conn)
     interval_ms = (await get_pipeline_settings(conn)).interval_seconds * 1000
     if state.last_ms is None:
