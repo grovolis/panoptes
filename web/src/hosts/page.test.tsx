@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { KEYS } from "../issues/keys";
+import { forgetKept } from "../kept";
 import css from "../style.css?raw";
 import {
   deletedClassesIn,
@@ -1638,6 +1639,121 @@ test("a service's pane shows its routine and what Panoptes has been told about i
       "/tuning/quiet-hours",
     ],
   ]);
+});
+
+test("a service's pane counts its routine lines and names the busiest that were once an issue", async () => {
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "GET /api/streams/1/routine-lines": {
+      body: {
+        kinds: 7,
+        lines: 6629,
+        since_ms: at(27, 9),
+        top: [
+          {
+            issue_id: 52,
+            template: "GET /health <*> 200",
+            count: 1200,
+            last_seen_ms: at(3, 22, 46),
+          },
+          {
+            issue_id: 53,
+            // From the logs: never markup.
+            template: "<b>synced</b> <n> entities",
+            count: 80,
+            last_seen_ms: at(2, 7, 5),
+          },
+        ],
+      },
+    },
+  });
+  const shown = pane();
+  const section = (
+    await within(shown).findByRole("heading", { name: "Routine activity" })
+  ).closest("section");
+  if (section === null) throw new Error("no section");
+  expect(
+    within(section).getByText(
+      "7 kinds of routine line, 6,629 lines since 27 Nov.",
+    ),
+  ).toBeInTheDocument();
+  const rows = [...section.querySelectorAll("li")];
+  expect(
+    rows.map((li) => [
+      li.querySelector("a")?.textContent,
+      li.querySelector("a")?.getAttribute("href"),
+      li.querySelector("p")?.textContent,
+      li.querySelector(".hs-many")?.textContent,
+    ]),
+  ).toEqual([
+    ["GET /health * 200", "/issues/52", "Last seen 22:46", "1,200 lines"],
+    [
+      "<b>synced</b> n entities",
+      "/issues/53",
+      "Last seen 2 Dec 07:05",
+      "80 lines",
+    ],
+  ]);
+  expect(section.querySelector("b")).toBeNull();
+  expect(rows[0]?.querySelector(".tok")).toHaveTextContent("*");
+  // It asks nothing of the owner, so it carries no state.
+  expect(section.querySelector(".state")).toBeNull();
+  expect(
+    within(section).getByText("And 5 more kinds, counted only."),
+  ).toBeInTheDocument();
+  expect(deletedClassesIn()).toEqual([]);
+  cleanup();
+  forgetKept();
+});
+
+test("routine lines with no text are counted only, none is no section, and a failed read says so", async () => {
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "GET /api/streams/1/routine-lines": {
+      body: { kinds: 1, lines: 1, since_ms: at(3, 9), top: [] },
+    },
+  });
+  let shown = pane();
+  const heading = await within(shown).findByRole("heading", {
+    name: "Routine activity",
+  });
+  const section = heading.closest("section");
+  expect(section?.querySelector("p")).toHaveTextContent(
+    "1 kind of routine line, 1 line since 3 Dec.",
+  );
+  expect(section?.querySelector("ul")).toBeNull();
+  expect(section).toHaveTextContent(
+    "Panoptes keeps the text of a line only once it became an issue.",
+  );
+  cleanup();
+  forgetKept();
+
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "GET /api/streams/1/routine-lines": {
+      body: { kinds: 0, lines: 0, since_ms: null, top: [] },
+    },
+  });
+  shown = pane();
+  await within(shown).findByText("Vacuum, every night at 03:30.");
+  await settled();
+  expect(within(shown).queryByText("Routine activity")).toBeNull();
+  cleanup();
+  forgetKept();
+
+  await openAt("/hosts/1/services/1", {
+    ...TOLD,
+    "GET /api/streams/1/routine-lines": {
+      status: 500,
+      body: { detail: "Busy." },
+    },
+  });
+  shown = pane();
+  expect(
+    await within(shown).findByText("Its routine lines could not be read."),
+  ).toBeInTheDocument();
+  cleanup();
+  forgetKept();
 });
 
 test("a service nothing was said about says so, and one without a routine has no such section", async () => {
