@@ -75,7 +75,7 @@ from panoptes.sources.base import (
     UsesSettings,
 )
 from panoptes.store import bursts as burst_store
-from panoptes.store import maintenance, quiet_hours, stories
+from panoptes.store import maintenance, quiet_hours, spells, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
 from panoptes.store import spikes as spike_store
@@ -1648,11 +1648,18 @@ async def _observe_issue(
     *,
     hard_rule: bool = False,
     began_ms: int | None = None,
+    lasting: bool = True,
 ) -> tuple[list[Transition], bool] | None:
     """Count a group into its issue; return the transitions and whether the issue is muted, or
-    None if the issue was left alone because the clock is behind it."""
+    None if the issue was left alone because the clock is behind it. An observation counts its
+    episodes, not the passes that see it, and `lasting` says whether it is a state, whose episode
+    goes on while passes find it, or an event, each sighting of which is one."""
     if _clock_behind(run, stored, tally):
         return None
+    observation = key.kind == "observation"
+    if observation:
+        begins = await spells.begins(conn, None if stored is None else stored.id, lasting=lasting)
+        group.count = 1 if begins else 0
     rate, this_hour = _rates(run, past, group) if key.kind == "log" else (None, 0)
     state = None if stored is None else replace(stored.state, baseline_per_hour=rate)
     observed, transitions = observe(
@@ -1666,6 +1673,15 @@ async def _observe_issue(
         first_line_ms=group.earliest_ms if key.kind == "log" else began_ms,
     )
     observed = replace(observed, baseline_per_hour=rate)
+    if stored is not None and observation and group.count and not observed.flapping:
+        # An observation that comes and goes between passes need never resolve to be seen
+        # coming back, so its episodes tell flapping as well as its returns do.
+        since = await spells.began_since(
+            conn, stored.id, run.now_ms - run.policy.flapping_window_ms
+        )
+        if since + 1 > run.policy.flapping_returns:
+            observed = replace(observed, flapping=True)
+            transitions = [*transitions, Transition.FLAPPING]
     if stored is None:
         issue_id = await store.create_issue(
             conn,
@@ -1680,6 +1696,14 @@ async def _observe_issue(
     else:
         issue_id = stored.id
         await store.update_issue(conn, issue_id, observed, level=group.level)
+    if observation:
+        await spells.seen(
+            conn,
+            issue_id,
+            run.now_ms,
+            started_ms=run.now_ms if began_ms is None else began_ms,
+            lasting=lasting,
+        )
     if key.kind == "log":
         await store.add_issue_hours(conn, issue_id, group.hours)
     first, recent = group.samples()
@@ -1785,6 +1809,9 @@ async def _quiet(
     if _clock_behind(run, issue, tally):
         return
     observation = issue.kind == "observation"
+    if observation:
+        # A pass that does not find it ends its episode, even one too soon to count it clear.
+        await spells.end(conn, issue.id)
     quieted, transitions = quiet(
         issue.state,
         now_ms=run.now_ms,
@@ -1850,6 +1877,7 @@ async def _raise_observation(
         tally,
         hard_rule=observation.hard_rule,
         began_ms=observation.began_ms,
+        lasting=observation.lasting,
     )
     if seen is not None and _NEW.intersection(seen[0]):
         tally.new_issues += 1

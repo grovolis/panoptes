@@ -481,10 +481,20 @@ def test_a_plain_repeat_keeps_flapping(status: Status) -> None:
     assert (repeated.flapping, repeated.returns, t) == (True, s.returns, [])
 
 
-@pytest.mark.parametrize("occurrences", [0, -1])
-def test_observe_needs_an_occurrence(occurrences: int) -> None:
+def test_observe_refuses_fewer_than_no_occurrences() -> None:
     with pytest.raises(ValueError, match="occurrences"):
-        observe(open_, now_ms=T0, occurrences=occurrences, last_hour_count=1, policy=P)
+        observe(open_, now_ms=T0, occurrences=-1, last_hour_count=1, policy=P)
+
+
+def test_a_new_issue_needs_an_occurrence() -> None:
+    with pytest.raises(ValueError, match="occurrences"):
+        observe(None, now_ms=T0, occurrences=0, last_hour_count=0, policy=P)
+
+
+def test_a_sighting_that_begins_nothing_new_is_seen_without_counting() -> None:
+    # An observation still in the episode it was in last pass.
+    seen, t = observe(open_, now_ms=T0 + H, occurrences=0, last_hour_count=0, policy=P)
+    assert (seen.count, seen.last_seen_ms, t) == (open_.count, T0 + H, [])
 
 
 # Random sequences against a policy with short times, so that resolving, returning, flapping and

@@ -300,6 +300,21 @@ issue_samples = Table(
     sqlite_autoincrement=True,
 )
 
+# The episodes of an observation: from the pass that first saw what it observes to the last pass
+# that did, `open` while it lasts. An observation's `count` is how many it has had, never how many
+# passes saw it. Those that ended more than `store/spells.py`'s `KEEP_MS` ago are dropped.
+observation_spells = Table(
+    "observation_spells",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("started_ms", BigInteger, nullable=False),
+    Column("last_seen_ms", BigInteger, nullable=False),
+    Column("open", Boolean, nullable=False),
+    Index("ix_observation_spells_issue_id_started_ms", "issue_id", "started_ms"),
+    sqlite_autoincrement=True,
+)
+
 # The redacted lines of a stream kept around the first line of a log issue that began, one row
 # for each of its newest beginnings (`pipeline/windows.py`). `lines` is a list of `[at_ms, text]`,
 # `before` and `after` how many come before and after the line it began with; `last_ms` is the

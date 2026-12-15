@@ -939,7 +939,61 @@ async def test_exit_code_and_oom_observations(env: Env) -> None:
     await env.run(T0 + 10 * MIN)
     status = {(streams[i.stream_id], i.key): (i.status, i.count) for i in await env.issues()}
     assert status[("db", "obs:oom_killed")] == ("resolved", 1)
-    assert status[("db", "obs:exited")] == ("untriaged", 3)
+    # Seen on three passes, the exit is still one episode.
+    assert status[("db", "obs:exited")] == ("untriaged", 1)
+
+
+async def spells(env: Env, issue_id: int) -> list[tuple[int, int, bool]]:
+    table = schema.observation_spells
+    rows = await env.rows(table, table.c.issue_id == issue_id)
+    return [(r.started_ms - T0, r.last_seen_ms - T0, r.open) for r in rows]
+
+
+async def test_an_observation_counts_its_episodes_and_flaps_when_they_keep_coming(
+    env: Env,
+) -> None:
+    worker = env.fake.add(
+        "worker", status="exited", exit_code=1, finished_at=docker_ts(T0 * 1_000_000)
+    )
+    await env.run(T0)
+    await env.run(T0 + 5 * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.flapping) == (1, False)
+    assert await spells(env, exited.id) == [(0, 5 * MIN, True)]
+    # Running again for one pass ends the episode, though not yet the issue.
+    for minutes, status in ((10, "running"), (15, "exited"), (20, "running"), (25, "running")):
+        worker.status = status
+        await env.run(T0 + minutes * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.status) == (2, "resolved")
+    for minutes, status in ((30, "exited"), (35, "running"), (40, "exited")):
+        worker.status = status
+        await env.run(T0 + minutes * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.flapping) == (4, True)
+    assert await spells(env, exited.id) == [
+        (0, 5 * MIN, False),
+        (15 * MIN, 15 * MIN, False),
+        (30 * MIN, 30 * MIN, False),
+        (40 * MIN, 40 * MIN, True),
+    ]
+    assert (await env.events(exited.id)).count("flapping") == 1
+
+
+async def test_a_kill_seen_again_is_one_more_event_with_no_length(env: Env) -> None:
+    db = env.fake.add(
+        "db",
+        status="exited",
+        exit_code=137,
+        oom_killed=True,
+        finished_at=docker_ts((T0 - MIN) * 1_000_000),
+    )
+    await env.run(T0)
+    db.finished_at = docker_ts((T0 + 2 * MIN) * 1_000_000)
+    await env.run(T0 + 5 * MIN)
+    killed = await env.issue("obs:oom_killed")
+    assert killed.count == 2
+    assert await spells(env, killed.id) == [(0, 0, False), (5 * MIN, 5 * MIN, False)]
 
 
 async def test_flood_is_truncated_bounded_and_observed(env: Env) -> None:
@@ -1259,7 +1313,10 @@ async def test_unreachable_source_is_recorded_then_observed_then_recovers_withou
     # No information is not quiet: a day without the source resolves none of its issues.
     await env.run(T0 + DAY + MIN)
     assert (await env.issue(fp_of("ERROR job 4 failed", env))).status == "untriaged"
-    assert (await env.issue("obs:unreachable")).count == 2
+    # A day out of reach is one episode of it, however many passes found it so.
+    unreachable = await env.issue("obs:unreachable")
+    assert unreachable.count == 1
+    assert await spells(env, unreachable.id) == [(16 * MIN, DAY + MIN, True)]
 
     env.fake.fail(None)
     s = await env.run(T0 + DAY + 5 * MIN)
