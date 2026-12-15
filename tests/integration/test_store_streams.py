@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.pipeline.observations import docker_observations
@@ -48,3 +49,22 @@ async def test_a_streams_start_time_is_stored_and_read_back(engine: AsyncEngine)
         await store.save_stream(conn, source_id, _info(None), again, T0 + 1)
         stored = await store.get_stream(conn, source_id, "app")
     assert stored is not None and stored.snapshot.started_ms is None
+
+
+async def test_saving_a_known_stream_again_takes_no_new_id(engine: AsyncEngine) -> None:
+    # An upsert takes a value of the table's sequence even when it updates, so a hub that saved
+    # every stream on every pass ran its ids up by the hundred thousand.
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "local", T0)
+        info = _info(5)
+        _, snapshot = docker_observations(None, info, now_ms=T0, settings=PipelineSettings())
+        first = await store.save_stream(conn, source_id, info, snapshot, T0)
+        for n in range(1, 6):
+            again = await store.save_stream(conn, source_id, info, snapshot, T0 + n)
+            assert again == first
+        other = await store.save_stream(conn, source_id, replace(info, key="db"), snapshot, T0)
+        sequence = (
+            await conn.execute(text("SELECT seq FROM sqlite_sequence WHERE name = 'streams'"))
+        ).scalar_one()
+    assert other == first + 1
+    assert sequence == other

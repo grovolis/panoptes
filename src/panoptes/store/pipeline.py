@@ -324,9 +324,13 @@ async def save_stream(
             )
         )
     ).first()
-    new = existing is None
-    if existing is not None and _watched_again(existing, info, error, now_ms):
-        await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
+    if existing is not None:
+        if _watched_again(existing, info, error, now_ms):
+            await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
+        # An update by id, not an upsert: SQLite takes a value of the sequence for every upsert,
+        # whether it inserts or not, and a stream is saved on every pass.
+        await conn.execute(update(streams).where(c.id == existing.id).values(values))
+        return int(existing.id)
     statement = insert(streams).values(
         source_id=source_id,
         key=info.key,
@@ -339,8 +343,7 @@ async def save_stream(
         ).returning(streams.c.id)
     )
     stream_id = int(result.scalar_one())
-    if new:
-        await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
+    await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
     return stream_id
 
 
