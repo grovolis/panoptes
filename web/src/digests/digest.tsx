@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
-import { clock, count, dateOf, times } from "../format";
+import { clock, count, dateOf, lasting, times } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
@@ -19,7 +19,12 @@ type Item = {
   category: string;
   kind?: string;
   severity: string | null;
+  // For an observation, the episodes that began in the period, and of its
+  // time in the period how long the longest and all of them held; a digest
+  // stored before these were kept has none, and its observation's count is 0.
   count: number;
+  longest_ms?: number;
+  held_ms?: number;
   summary: string;
   flapping: boolean;
   // Found by its host's first read: there when Panoptes started watching.
@@ -166,6 +171,18 @@ function wherever(item: Item): string {
   return `${plural(issues, "issue")} on ${streams > 1 ? item.source : where}${across}`;
 }
 
+// An observation is counted by its episodes, never by the passes that saw
+// it: an event such as a kill has no length, and one episode, or one that
+// began before the period, says only how long it held.
+function episodesOf(item: Item): string | null {
+  const { held_ms: held, longest_ms: longest = 0 } = item;
+  if (held === undefined) return null;
+  if (held === 0)
+    return item.count > 0 ? `Happened ${times(item.count)}` : null;
+  if (item.count <= 1) return `Held ${lasting(0, held)}`;
+  return `Began ${times(item.count)}, the longest ${lasting(0, longest)}, ${lasting(0, held)} in all`;
+}
+
 function ItemRow(props: { item: Item }) {
   const { item } = props;
   const [kind, word] = itemState(item.category, item.severity);
@@ -174,7 +191,9 @@ function ItemRow(props: { item: Item }) {
     item.severity === null
       ? null
       : (SEVERITIES[item.severity] ?? item.severity),
-    item.kind === "observation" ? null : `Seen ${times(item.count)}`,
+    item.kind === "observation"
+      ? episodesOf(item)
+      : `Seen ${times(item.count)}`,
     item.flapping ? "Keeps coming back" : null,
     (item.already_there ?? item.known_since_learning) === true
       ? "There when Panoptes started"
