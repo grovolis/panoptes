@@ -4,7 +4,8 @@ Starts the hub of `tests/scene.py` with its MCP server and nothing else (no web 
 nothing read but the made-up hosts' logs), and runs a fixed session through the official SDK's
 client over the app itself: the two handshakes, the tool list for each set of scopes, and then
 overview, list_issues, a get of an issue, a story and a digest, read_logs, the streams listed,
-the figures of the last week, the resources and the prompt. It reports the bytes of every JSON-RPC body each way, per message and for the session.
+the figures of the last week, the resources and the prompt. It reports the bytes of every
+JSON-RPC body each way, per message and for the session.
 The hub's clock is fixed, so every run gives the same figures.
 
 Headers are left out: they depend on the client and the proxy, not on Panoptes. A model's tokens

@@ -421,19 +421,25 @@ def _event(event: Any, zone: tzinfo) -> IssueEvent | None:
     if event_type is None:
         return None
     detail = event.detail if isinstance(event.detail, Mapping) else {}
-    severities = choice(IssueEvent, "severity")
-    # Only a verdict's words are shown: the owner's reasons on other events stay theirs.
-    said = event_type == "verdict" and (_text(detail.get("model")) or _text(detail.get("said")))
-    return IssueEvent(
+    shown = IssueEvent(
         at_ms=event.at_ms,
         at=iso(event.at_ms, zone),
         type=event_type,
-        severity=known(detail.get("severity"), severities) if event_type == "verdict" else None,
-        before=known(detail.get("before"), severities) if event_type == "verdict" else None,
         by=known(detail.get("by"), choice(IssueEvent, "by")),
-        untrusted=EventText(model=_text(detail.get("model")), reason=_text(detail.get("said")))
-        if said
-        else None,
+    )
+    if event_type != "verdict":
+        # Only a verdict's words are given: the owner's reasons on other events stay theirs.
+        return shown
+    severities = choice(IssueEvent, "severity")
+    model, said = _text(detail.get("model")), _text(detail.get("said"))
+    return shown.model_copy(
+        update={
+            "severity": known(detail.get("severity"), severities),
+            "before": known(detail.get("before"), severities),
+            "untrusted": None
+            if model is None and said is None
+            else EventText(model=model, reason=said),
+        }
     )
 
 
