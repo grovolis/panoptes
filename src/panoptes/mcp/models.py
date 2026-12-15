@@ -368,9 +368,12 @@ class IssueDetail(Result):
     hard_rule: bool = Field(default=False, exclude_if=_unset)
     muted: bool = Field(default=False, exclude_if=_unset)
     pin: Severity | None = Field(default=None, exclude_if=_unset)
+    # A log pattern's lines; an observation's episodes, never the passes that found it.
     count: int
     first_seen_ms: int
     last_seen_ms: int
+    # For an observation that began more than once in the last 24 hours, how often and how long.
+    episodes: Sentence | None = Field(default=None, exclude_if=_unset)
     story_id: int | None = Field(default=None, exclude_if=_unset)
     # What the assessment suggests doing, when it suggests something.
     action: SuggestedAction | None = Field(default=None, exclude_if=_unset)
@@ -393,8 +396,11 @@ class IssueDetail(Result):
             said += f": {self.status}"
         if self.severity is not None:
             said += f", {self.severity}"
-        seen = "once" if self.count == 1 else f"{self.count} times"
-        said += f", seen {seen}, {_plural(len(self.events), 'event')}."
+        if self.issue_kind == "observation":
+            seen = _plural(self.count, "episode")
+        else:
+            seen = "seen " + ("once" if self.count == 1 else f"{self.count} times")
+        said += f", {seen}, {_plural(len(self.events), 'event')}."
         if self.story_id is not None:
             said += f" Part of story {self.story_id}."
         return said

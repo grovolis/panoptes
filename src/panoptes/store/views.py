@@ -32,7 +32,7 @@ from panoptes.db.schema import suggestions as suggestion_rows
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
-from panoptes.pipeline.observations import Episodes
+from panoptes.pipeline.observations import Episodes, episode_sentence
 from panoptes.pipeline.types import Level
 from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
@@ -441,6 +441,8 @@ class IssueDetail:
     spike: Spike | None = None
     # An observation's episodes in the last day and the last week, by those names; None for a log.
     episodes: dict[str, Episodes] | None = None
+    # For an observation that began more than once in the last day, how often and for how long.
+    episode_sentence: str | None = None
 
 
 def source_label(kind: str, name: str) -> str:
@@ -2860,6 +2862,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
             sources.c.kind.label("source_kind"),
             sources.c.network,
             streams.c.image,
+            issues.c.key,
         )
         .where(issues.c.id == issue_id)
     )
@@ -2939,6 +2942,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
             .limit(MAX_RELATED)
         )
         related = [_issue_row(r, now_ms) for r in found_related]
+    episodes = await _episodes(conn, issue_id, now_ms) if row.kind == "observation" else None
     return IssueDetail(
         issue=(await _with_activity(conn, [_issue_row(row, now_ms)], now_ms))[0],
         samples=samples,
@@ -2957,7 +2961,12 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         windows=await windows_for(conn, issue_id),
         linked=(await linked_changes(conn, [issue_id])).get(issue_id, []),
         spike=(await spikes_for(conn, [issue_id])).get(issue_id),
-        episodes=await _episodes(conn, issue_id, now_ms) if row.kind == "observation" else None,
+        episodes=episodes,
+        episode_sentence=None
+        if episodes is None
+        else episode_sentence(
+            row.key.removeprefix("obs:"), episodes["day"], "in the last 24 hours"
+        ),
     )
 
 

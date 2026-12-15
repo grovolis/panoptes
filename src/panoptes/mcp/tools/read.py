@@ -362,6 +362,7 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         count=row.count,
         first_seen_ms=row.first_seen_ms,
         last_seen_ms=row.last_seen_ms,
+        episodes=detail.episode_sentence,
         story_id=None if row.story is None else row.story["id"],
         action=known(row.action, IssueDetail.model_fields["action"].annotation),
         last_day=list(row.last_day),

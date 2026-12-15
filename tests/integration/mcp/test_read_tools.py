@@ -424,6 +424,31 @@ async def test_get_gives_an_issue_with_its_history_and_samples_only_with_logs(
     assert all(s["untrusted"]["origin"] == "log" for s in structured["samples"])
 
 
+async def test_get_gives_an_observation_s_episodes_and_how_often_it_came_back(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    house = await seed.source("house")
+    now = clock.now_ms
+    flapping = await seed.observation(house, None, "device_offline:d1", status="open", count=4)
+    for hours_ago in (6, 4, 2):
+        await seed.spell(flapping, now - hours_ago * H, now - hours_ago * H + 30 * MIN)
+    await seed.spell(flapping, now - 10 * MIN, now, open=True)
+    steady = await seed.observation(house, None, "unreachable", status="open")
+    await seed.spell(steady, now - 5 * H, now, open=True)
+    async with connect(mcp_app, await token_for(engine, clock)) as client:
+        structured, summary = await answer(client, "get", kind="issue", id=flapping)
+        quiet, quiet_summary = await answer(client, "get", kind="issue", id=steady)
+    assert structured["count"] == 4
+    assert structured["episodes"] == (
+        "Went offline 4 times in the last 24 hours, the longest for 30 minutes, "
+        "1 hour 40 minutes in all."
+    )
+    assert "4 episodes" in summary and "seen" not in summary
+    assert "episodes" not in quiet
+    assert "1 episode," in quiet_summary
+
+
 async def test_get_gives_the_newest_window_around_its_trigger_only_with_logs(
     mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
 ) -> None:
