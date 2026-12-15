@@ -302,6 +302,35 @@ async def test_restored_items_are_off_and_listed_in_needs(
         }
 
 
+async def test_two_home_assistants_are_restored_each_with_its_own_need(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    cabin = HostEntry(
+        "home_assistant", "Cabin", False, None, None, None, "http://cabin.example.test:8123"
+    )
+    document = everything()
+    document = replace(document, hosts=(*document.hosts, cabin))
+    await local_source(engine)
+    await restored(engine, box, document)
+    rows = await source_rows(engine)
+    async with engine.connect() as conn:
+        found = [n for n in await needs(conn) if n.kind == "home_assistant"]
+        again, _ = await export_document(conn)
+    assert [(n.id, n.name, n.turns_on, n.address) for n in found] == [
+        (rows["House"].id, "House", True, "https://ha.example.test:8123"),
+        (rows["Cabin"].id, "Cabin", False, "http://cabin.example.test:8123"),
+    ]
+    assert [(h.name, h.url) for h in again.hosts if h.kind == "home_assistant"] == [
+        ("House", "https://ha.example.test:8123"),
+        ("Cabin", "http://cabin.example.test:8123"),
+    ]
+    # A token turns on only the instance it was typed for, as its file had it.
+    async with engine.begin() as conn:
+        await store.replace_ha_token(conn, box, rows["House"].id, "synthetic-token-0002", NOW)
+    rows = await source_rows(engine)
+    assert (rows["House"].enabled, rows["Cabin"].enabled) == (True, False)
+
+
 async def test_a_preset_without_a_key_is_not_a_need(engine: AsyncEngine, box: SecretBox) -> None:
     document = replace(
         everything(),

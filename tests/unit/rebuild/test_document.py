@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from panoptes.api.sources import URL_WATCHED
 from panoptes.api.routines import NAME as ROUTINE_NAME
 from panoptes.api.routines import NAME_LOOKS_PRIVATE as ROUTINE_NAME_PRIVATE
 from panoptes.pipeline.patterns import UNREADABLE
@@ -321,8 +322,20 @@ def test_two_home_assistants() -> None:
     data = mapping()
     hosts = data["hosts"]
     assert isinstance(hosts, list)
-    hosts.append({**hosts[3], "name": "Second"})
-    assert places(dump(data)) == ["hosts[4]"]
+    hosts.append({**hosts[3], "name": "Cabin", "url": "http://cabin.example.test:8123"})
+    document = read_document(dump(data))
+    assert [h.name for h in document.hosts if h.kind == "home_assistant"] == [
+        "Home Assistant",
+        "Cabin",
+    ]
+
+
+def test_two_home_assistants_at_one_address() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts.append({**hosts[3], "name": "Cabin", "url": "HTTPS://HA.example.test/"})
+    assert [(p.place, p.sentence) for p in refused(dump(data))] == [("hosts[4].url", URL_WATCHED)]
 
 
 def test_two_local_dockers() -> None:

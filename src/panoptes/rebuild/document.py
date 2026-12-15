@@ -17,7 +17,15 @@ import yaml
 from panoptes.api.hosts import ADDRESS, PORT, agent_address, agent_port
 from panoptes.api.issues import MAX_NOTE_CHARS, MAX_REASON
 from panoptes.api.routines import name_problem as routine_name_problem
-from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, network_of
+from panoptes.api.sources import (
+    NEEDED,
+    SWITCH,
+    URL,
+    URL_WATCHED,
+    ha_url,
+    name_problem,
+    network_of,
+)
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
 from panoptes.pipeline.routines import WEEK_MINUTES
 from panoptes.store import dependencies as dependency_store
@@ -80,7 +88,6 @@ HOST_KIND = "Must be docker_local, docker_agent or home_assistant."
 HOST_NAME_TAKEN = "Another host in this file has this name."
 ONE_LOCAL = "A hub has one local Docker host."
 NOTE_TOO_LONG = f"Keep the note to {MAX_NOTE} characters."
-ONE_HOME_ASSISTANT = "A hub keeps one Home Assistant instance."
 UNKNOWN_HOST = "Must be the name of a host in this file."
 STREAM_KEY = f"Must be 1 to {MAX_STREAM_KEY} printable characters."
 PIN = "Must be alert, digest, ignore or null."
@@ -566,7 +573,8 @@ def _hosts(value: object, problems: _Problems) -> tuple[tuple[HostEntry, ...], s
     a host with some other fault is not refused a second time for naming it."""
     hosts: list[HostEntry] = []
     names: set[str] = set()
-    local = home_assistant = False
+    local = False
+    urls: set[str] = set()
     for place, entry in _entries(value, "hosts", problems):
         _only(entry, _HOST_FIELDS, place, problems)
         kind = entry.get("kind")
@@ -608,12 +616,13 @@ def _hosts(value: object, problems: _Problems) -> tuple[tuple[HostEntry, ...], s
                 problems.add(f"{place}.port", NEEDED if "port" not in entry else PORT)
         elif kind == "home_assistant":
             unused = ("address", "port")
-            if home_assistant:
-                problems.add(place, ONE_HOME_ASSISTANT)
-            home_assistant = True
             url = ha_url(entry.get("url"))
             if url is None:
                 problems.add(f"{place}.url", NEEDED if "url" not in entry else URL)
+            elif url in urls:
+                problems.add(f"{place}.url", URL_WATCHED)
+            else:
+                urls.add(url)
         if any(entry.get(field) is not None for field in unused):
             problems.add(place, NOT_USED_HERE)
         quiet = _quiet_hours(entry.get("quiet_hours"), place, problems)
