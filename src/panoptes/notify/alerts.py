@@ -2,10 +2,13 @@
 
 Everything on one place (a stream, or the source for an issue of the source as a whole) that
 alerts in one pass is one message, and places whose issues share a topic, on any host, are one
-message together, since a topic names one problem. Within the cool-down after a message about a
-place, what else alerts there is added to that message without a new one, and so is a place on
-the same host whose every waiting issue has a topic the message holds there; a host the message
-does not name yet always gets a message. A merged message names every host and place first.
+message together, since a topic names one problem; so are places whose issues are members of one
+story, since a story is one incident. Within the cool-down after a message about a place, what
+else alerts there is added to that message without a new one, and so is an issue of a story a
+message in the cool-down already told, wherever it is; a topic alone never cools a place. A
+merged message names every host and place first. A message is told as its problems, not its
+issues: those sharing a topic, or with none those of one place, are one line, counted, with its
+issues named compactly.
 At most `alerts_per_hour` messages are made in any rolling hour; places past that are held, and
 the first pass with room makes one roll-up message covering every held place. What the owner
 changed after the verdict is read again first: an issue now muted, no longer an alert or resolved
@@ -30,6 +33,7 @@ from panoptes.db.schema import (
     notification_issues,
     notifications,
     sources,
+    story_members,
     streams,
 )
 from panoptes.digest.schedule import digest_zone
@@ -315,6 +319,16 @@ class _Place:
     # The topics, in lower case, of its issues that are not of the source as a whole: what links
     # it to places on other hosts.
     topics: set[str] = field(default_factory=set)
+    # The stories each of its issues is a member of at its present onset: one incident, whichever
+    # place or topic its members have.
+    stories: dict[int, set[int]] = field(default_factory=dict)
+
+    def links(self) -> list[tuple[str, str]]:
+        """What joins it to other places in one message: its topics and its issues' stories."""
+        held = {story for issue in self.issues for story in self.stories.get(issue.id, ())}
+        return sorted(
+            [("topic", topic) for topic in self.topics] + [("story", str(story)) for story in held]
+        )
 
     @property
     def where(self) -> ColumnElement[bool]:
@@ -349,8 +363,9 @@ class _Group:
         return [issue_id for place in self.places for issue_id in place.ids()]
 
 
-def _merge_by_topic(places: list[_Place]) -> list[_Group]:
-    """The places joined, directly or through a chain, by a topic their issues share, each group
+def _merge(places: list[_Place]) -> list[_Group]:
+    """The places joined, directly or through a chain, by a topic or a story their issues share,
+    each group
     in the order its first place came and its places in theirs: the queue's order, hard rules
     first, so that a merged message never buries one."""
     parent = list(range(len(places)))
@@ -361,10 +376,10 @@ def _merge_by_topic(places: list[_Place]) -> list[_Group]:
             n = parent[n]
         return n
 
-    first_with: dict[str, int] = {}
+    first_with: dict[tuple[str, str], int] = {}
     for n, place in enumerate(places):
-        for topic in sorted(place.topics):
-            other = first_with.setdefault(topic, n)
+        for link in place.links():
+            other = first_with.setdefault(link, n)
             parent[root(n)] = root(other)
     groups: dict[int, _Group] = {}
     for n, place in enumerate(places):
@@ -421,9 +436,23 @@ async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally
                 await _attach(conn, notification_id, place.ids())
                 cool_down += len(place.issues)
                 places.remove(place)
+        # Then each issue of a story that an alert in the cool-down already told: it is the same
+        # incident, so it joins that message rather than making another.
+        for place in list(places):
+            for issue in list(place.issues):
+                notification_id = await _story_cooling(
+                    conn, sorted(place.stories.get(issue.id, ())), since
+                )
+                if notification_id is None:
+                    continue
+                await _attach(conn, notification_id, [issue.id])
+                cool_down += 1
+                place.issues.remove(issue)
+            if not place.issues:
+                places.remove(place)
     # Merged before the held and fresh are told apart, so that a place sharing a topic with a held
     # one goes in the roll-up with it rather than ahead of it.
-    groups = _merge_by_topic(places)
+    groups = _merge(places)
     room = settings.alerts_per_hour - await _sent_in_hour(conn, now_ms)
     held = [group for group in groups if group.held]
     fresh = sorted((group for group in groups if not group.held), key=lambda g: g.order)
@@ -635,7 +664,13 @@ async def _read_queue(
         # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
         if row.topic_key and not row.source_wide:
             place.topics.add(row.topic_key)
-    return list(places.values()), dropped
+    found = list(places.values())
+    stories = await _stories(conn, [issue.id for place in found for issue in place.issues])
+    for place in found:
+        place.stories = {
+            issue.id: stories[issue.id] for issue in place.issues if issue.id in stories
+        }
+    return found, dropped
 
 
 def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) -> AlertIssue:
@@ -668,6 +703,39 @@ async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int |
     )
     notification_id = found.scalar()
     return None if notification_id is None else int(notification_id)
+
+
+async def _story_cooling(
+    conn: AsyncConnection, story_ids: Sequence[int], since_ms: int
+) -> int | None:
+    """The latest alert message made after `since_ms` that names a member of one of the stories."""
+    if not story_ids:
+        return None
+    n, ni, sm = notifications.c, notification_issues.c, story_members.c
+    found = await conn.execute(
+        select(n.id)
+        .join(notification_issues, ni.notification_id == n.id)
+        .join(story_members, sm.issue_id == ni.issue_id)
+        .where(n.kind == "alert", n.created_ms > since_ms, sm.story_id.in_(story_ids))
+        .order_by(n.created_ms.desc(), n.id.desc())
+        .limit(1)
+    )
+    notification_id = found.scalar()
+    return None if notification_id is None else int(notification_id)
+
+
+async def _stories(conn: AsyncConnection, issue_ids: Sequence[int]) -> dict[int, set[int]]:
+    """The stories each issue is a member of at its present onset."""
+    sm = story_members.c
+    rows = await conn.execute(
+        select(sm.issue_id, sm.story_id)
+        .join(issues, and_(issues.c.id == sm.issue_id, issues.c.onset_ms == sm.onset_ms))
+        .where(sm.issue_id.in_(issue_ids))
+    )
+    found: dict[int, set[int]] = {}
+    for row in rows:
+        found.setdefault(row.issue_id, set()).add(row.story_id)
+    return found
 
 
 async def _attach(conn: AsyncConnection, notification_id: int, issue_ids: Sequence[int]) -> None:

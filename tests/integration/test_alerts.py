@@ -1217,3 +1217,88 @@ async def test_a_settling_window_carries_what_quiet_hours_would_hold(
     assert (await plan(engine, SETTLE)).messages == 1
     [message] = await alerts(engine)
     assert await covered(engine, message.id) == {held: "sent"}
+
+
+# --- stories -------------------------------------------------------------------------------------
+
+
+async def story(engine: AsyncEngine, *issue_ids: int) -> int:
+    """A story of the issues, each a member at its present onset."""
+    i = schema.issues.c
+    async with engine.begin() as conn:
+        story_id = (
+            await conn.execute(
+                sa.insert(schema.stories)
+                .values(began_ms=T - H, created_ms=T)
+                .returning(schema.stories.c.id)
+            )
+        ).scalar_one()
+        onsets = await conn.execute(sa.select(i.id, i.onset_ms).where(i.id.in_(issue_ids)))
+        await conn.execute(
+            sa.insert(schema.story_members),
+            [
+                {
+                    "story_id": story_id,
+                    "issue_id": row.id,
+                    "onset_ms": row.onset_ms,
+                    "joined_by": "together",
+                }
+                for row in onsets
+            ],
+        )
+    return int(story_id)
+
+
+async def test_a_story_in_one_pass_is_one_alert(engine: AsyncEngine) -> None:
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused", topic="Connections")
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", topic="Errors")
+    alone = await web.alerting(await web.stream("cron"), "ERROR alone", topic="Cron")
+    await story(engine, refused, failing)
+    assert (await plan(engine)).messages == 2
+    together, other = await alerts(engine)
+    assert await covered(engine, together.id) == {refused: "sent", failing: "sent"}
+    assert together.title == "2 problems on 2 hosts"
+    assert await covered(engine, other.id) == {alone: "sent"}
+
+
+async def test_a_story_member_in_the_cool_down_joins_the_storys_alert(
+    engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    await channel(engine, box, fake_webhook.url())
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused", topic="Connections")
+    await plan(engine)
+    later = T + 10 * MIN
+    app = await web.stream("app")
+    failing = await web.alerting(app, "ERROR failing", at_ms=later)
+    other = await web.alerting(app, "ERROR other", at_ms=later)
+    await story(engine, refused, failing)
+    tally = await plan(engine, later)
+    assert (tally.messages, tally.cool_down) == (1, 1)
+    first, second = await alerts(engine)
+    assert await covered(engine, first.id) == {refused: "sent", failing: "cool_down"}
+    # What is not of the story on the same place still gets its own message.
+    assert await covered(engine, second.id) == {other: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_story_member_after_the_cool_down_gets_a_new_alert(engine: AsyncEngine) -> None:
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused")
+    await plan(engine)
+    later = T + 31 * MIN
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", at_ms=later)
+    await story(engine, refused, failing)
+    tally = await plan(engine, later)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+
+
+async def test_no_cool_down_joins_no_story(engine: AsyncEngine) -> None:
+    await settings(engine, cool_down_minutes=0)
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused")
+    await plan(engine)
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", at_ms=T + MIN)
+    await story(engine, refused, failing)
+    assert (await plan(engine, T + MIN)).messages == 1
