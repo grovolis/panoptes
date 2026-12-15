@@ -37,6 +37,7 @@ import {
   linesOf,
   type Pin,
   Redacted,
+  type Episodes,
   type KeptWindow,
   type LinkedChange,
   type Sample,
@@ -339,6 +340,21 @@ function Facts(props: { issue: IssueRow }) {
   );
 }
 
+// How often an observation began in a period and how long it held, so that
+// one that keeps coming back is told from one that stays.
+function episodeWords(found: Episodes): string {
+  if (found.times === 0 && found.held_ms === 0) return "None";
+  const began =
+    found.times === 0 ? "Began before" : plural(found.times, "time");
+  const words = [
+    began,
+    `the longest ${lasting(0, found.longest_ms)}`,
+    `${lasting(0, found.held_ms)} in all`,
+  ];
+  if (found.ongoing) words.push("going on now");
+  return words.join(", ");
+}
+
 // A row has no first logged line, which its issue's read then adds.
 function firstLine(
   issue: IssueRow & { first_logged_ms?: number | null },
@@ -348,10 +364,14 @@ function firstLine(
     logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
       ? logged
       : null;
+  // An observation's count is of the times it began, never of the passes
+  // that found it.
   const seen =
-    backlog === null
-      ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
-      : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
+    issue.kind === "observation"
+      ? `First seen ${clock(issue.first_seen_ms)}, ${plural(issue.count, "episode")} in all.`
+      : backlog === null
+        ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
+        : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
   return `${placeOf(issue)}. ${kindText(issue)}. ${seen}`;
 }
 
@@ -865,7 +885,11 @@ function Lines(props: { issue: IssueDetail }) {
   return (
     <Section
       title="Lines, redacted on the hub"
-      aside={`${count(samples.length)} of ${count(props.issue.count)} kept`}
+      aside={
+        props.issue.kind === "observation"
+          ? `${count(samples.length)} kept`
+          : `${count(samples.length)} of ${count(props.issue.count)} kept`
+      }
     >
       {samples.length === 0 ? (
         <p class="iss-w">No lines were kept.</p>
@@ -1155,8 +1179,25 @@ function Details(props: {
             <dd>{LEVELS[issue.level] ?? String(issue.level)}</dd>
           </>
         )}
-        <dt>Occurrences</dt>
-        <dd>{count(issue.count)}</dd>
+        {issue.kind === "observation" ? (
+          <>
+            <dt>Episodes</dt>
+            <dd>{count(issue.count)}</dd>
+            {issue.episodes && (
+              <>
+                <dt>Last 24 hours</dt>
+                <dd>{episodeWords(issue.episodes.day)}</dd>
+                <dt>Last 7 days</dt>
+                <dd>{episodeWords(issue.episodes.week)}</dd>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <dt>Occurrences</dt>
+            <dd>{count(issue.count)}</dd>
+          </>
+        )}
         {issue.kind === "log" && (
           <>
             <dt>Usual rate</dt>

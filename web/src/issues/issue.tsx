@@ -167,6 +167,18 @@ export type IssueDetail = IssueRow & {
   linked_changes?: LinkedChange[];
   // The spike its stream was in when it last began.
   spike?: Spike | null;
+  // An observation's episodes in the last day and week; null for a log
+  // pattern, whose count is of lines.
+  episodes?: { day: Episodes; week: Episodes } | null;
+};
+
+// The episodes of an observation that began in a period, and of its time in
+// the period how long the longest held and all of them together.
+export type Episodes = {
+  times: number;
+  longest_ms: number;
+  held_ms: number;
+  ongoing: boolean;
 };
 
 export const LEVELS: Record<number, string> = {

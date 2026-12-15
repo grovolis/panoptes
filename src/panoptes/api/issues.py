@@ -422,6 +422,9 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         ],
         linked_changes=[_linked_body(c) for c in found.linked],
         spike=None if found.spike is None else _spike_body(found.spike),
+        episodes=None
+        if found.episodes is None
+        else {name: dataclasses.asdict(e) for name, e in found.episodes.items()},
     )
     return JSONResponse(body)
 

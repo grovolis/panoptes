@@ -32,6 +32,7 @@ from panoptes.db.schema import suggestions as suggestion_rows
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
+from panoptes.pipeline.observations import Episodes
 from panoptes.pipeline.types import Level
 from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
@@ -77,6 +78,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.spells import summaries as spell_summaries
 from panoptes.store.spikes import Spike
 from panoptes.store.spikes import for_issues as spikes_for
 from panoptes.store.stories import StoryRef, story_refs
@@ -437,6 +439,8 @@ class IssueDetail:
     linked: list[LinkedChange] = field(default_factory=list)
     # The spike its stream was in when it last began.
     spike: Spike | None = None
+    # An observation's episodes in the last day and the last week, by those names; None for a log.
+    episodes: dict[str, Episodes] | None = None
 
 
 def source_label(kind: str, name: str) -> str:
@@ -2953,7 +2957,19 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         windows=await windows_for(conn, issue_id),
         linked=(await linked_changes(conn, [issue_id])).get(issue_id, []),
         spike=(await spikes_for(conn, [issue_id])).get(issue_id),
+        episodes=await _episodes(conn, issue_id, now_ms) if row.kind == "observation" else None,
     )
+
+
+async def _episodes(conn: AsyncConnection, issue_id: int, now_ms: int) -> dict[str, Episodes]:
+    # An episode seen this very pass ends at now, which the period holds.
+    end_ms = now_ms + 1
+    return {
+        name: (await spell_summaries(conn, [issue_id], end_ms - span, end_ms)).get(
+            issue_id, Episodes()
+        )
+        for name, span in (("day", 24 * _HOUR_MS), ("week", 7 * 24 * _HOUR_MS))
+    }
 
 
 @dataclass(frozen=True)

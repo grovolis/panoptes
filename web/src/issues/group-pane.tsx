@@ -365,7 +365,11 @@ function MemberRow(props: {
   const resolved = member.status === "resolved";
   const [kind, word] = stateOf(member);
   const service = member.stream?.name ?? member.source.name;
-  const seen = `${plural(member.count, "time")}, since ${dayClock(member.first_seen_ms, now)}.`;
+  const counted =
+    member.kind === "observation"
+      ? plural(member.count, "episode")
+      : plural(member.count, "time");
+  const seen = `${counted}, since ${dayClock(member.first_seen_ms, now)}.`;
   return (
     <li class={resolved ? "grp-m done" : "grp-m"}>
       <Link

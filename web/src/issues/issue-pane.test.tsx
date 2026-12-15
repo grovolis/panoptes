@@ -1301,6 +1301,43 @@ test("the details name the host and the service, and say every figure", async ()
   ]);
 });
 
+test("an observation counts its episodes and says how long they held", async () => {
+  open(
+    detail({
+      kind: "observation",
+      level: null,
+      stream: null,
+      count: 9,
+      samples: [{ at_ms: Date.now() - MIN, slot: "first", text: "Offline." }],
+      hours: [],
+      episodes: {
+        day: {
+          times: 9,
+          longest_ms: 40 * MIN,
+          held_ms: 130 * MIN,
+          ongoing: true,
+        },
+        week: { times: 0, longest_ms: 0, held_ms: 0, ongoing: false },
+      },
+    }),
+  );
+  const here = await shown();
+  expect(here).toHaveTextContent("9 episodes in all.");
+  expect(part("Lines, redacted on the hub")).toHaveTextContent("1 kept");
+  const details = part("Details");
+  const said = [...details.querySelectorAll("dt")].map((dt, at) => [
+    dt.textContent,
+    details.querySelectorAll("dd")[at]?.textContent,
+  ]);
+  expect(said).toContainEqual(["Episodes", "9"]);
+  expect(said).toContainEqual([
+    "Last 24 hours",
+    "9 times, the longest 40 min, 2 h in all, going on now",
+  ]);
+  expect(said).toContainEqual(["Last 7 days", "None"]);
+  expect(said.map(([dt]) => dt)).not.toContain("Occurrences");
+});
+
 test("the two severity choices say what each applies to, and each asks the hub and says so", async () => {
   const fetched = open(detail(), {
     "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },

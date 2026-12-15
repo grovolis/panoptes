@@ -391,6 +391,25 @@ async def test_detail_without_samples_has_no_logged_times(
     assert body["last_logged_ms"] is None
 
 
+async def test_an_observation_s_detail_tells_its_episodes_of_the_day_and_the_week(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.observation(source, None, "device_offline:d1", count=3)
+    now = seed.now_ms
+    await seed.spell(issue, now - 3 * DAY, now - 3 * DAY + 30 * MIN)
+    await seed.spell(issue, now - 5 * H, now - 5 * H + 40 * MIN)
+    await seed.spell(issue, now - H, now, open=True)
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["count"] == 3
+    assert body["episodes"] == {
+        "day": {"times": 2, "longest_ms": 60 * MIN, "held_ms": 100 * MIN, "ongoing": True},
+        "week": {"times": 3, "longest_ms": 60 * MIN, "held_ms": 130 * MIN, "ongoing": True},
+    }
+    log = await seed.issue(source, None, "ERROR x")
+    assert (await signed_in.get(f"/api/issues/{log}")).json()["episodes"] is None
+
+
 async def test_a_change_at_a_containers_creation_time_shows_for_an_issue_first_seen_later(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
