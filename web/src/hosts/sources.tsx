@@ -63,6 +63,19 @@ type Changes = {
 export const SOURCES = "/api/sources";
 const HOME_ASSISTANT = `${SOURCES}/home-assistant`;
 export const HOME_ASSISTANT_KIND = "home_assistant";
+// The hub's own word for a field left empty.
+const NEEDED = "Needed.";
+// The name the hub gives an instance added without one.
+export const DEFAULT_HOME_NAME = "Home Assistant";
+
+// As the hub compares host names: spaces around and case do not count. The
+// hub lowers only ASCII letters, so this does too, and leaves it to the hub
+// to refuse what differs only past them.
+export function sameName(a: string, b: string): boolean {
+  const lower = (text: string) =>
+    text.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return lower(a) === lower(b);
+}
 
 function sourcePath(id: number): string {
   return `${SOURCES}/${String(id)}`;
@@ -217,6 +230,8 @@ export function HomeAssistantForm(props: {
   // route that is theirs.
   add: (body: NewHomeAssistant) => Promise<Source>;
   onAdded: (source: Source) => void;
+  // Another host already has the name an empty field would give.
+  nameNeeded?: boolean;
   // The Hosts page asks for a network; the setup wizard does not.
   network?: boolean;
   networks?: string[];
@@ -268,6 +283,11 @@ export function HomeAssistantForm(props: {
     setErrors({});
     setOutcome(null);
     testing.setError(null);
+    if (props.nameNeeded === true && name.trim() === "") {
+      // Refused here, so that the token typed is kept for the next try.
+      setErrors({ name: NEEDED });
+      return;
+    }
     const body = typed(take(token));
     void adding.run(async () => {
       let created: Source;
@@ -295,8 +315,12 @@ export function HomeAssistantForm(props: {
       <TextField
         label="Name"
         value={name}
-        placeholder="Home Assistant"
-        hint="How the host is listed. Leave it empty to call it Home Assistant."
+        placeholder={props.nameNeeded === true ? undefined : DEFAULT_HOME_NAME}
+        hint={
+          props.nameNeeded === true
+            ? "How the host is listed. Another host is called Home Assistant, so give this one a name of its own."
+            : "How the host is listed. Leave it empty to call it Home Assistant."
+        }
         error={errors.name}
         onInput={setName}
       />
