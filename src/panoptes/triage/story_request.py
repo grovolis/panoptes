@@ -15,6 +15,7 @@ from typing import Any
 
 from panoptes.model.base import THINKING_TOKENS, ModelRequest
 from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.stories import states_cause
 from panoptes.triage.request import cut_bytes, hidden_with_names, iso_utc, redact_for_model
 from panoptes.triage.response import InvalidVerdicts, strict_json, tidy, too_deep
 
@@ -49,6 +50,11 @@ look at first ("look_first"), with why: "unreachable" (its host was out of reach
 stopped), "depended_on" (the others' hosts depend on its host, as the owner said), "named" (the \
 others name its host), "changed" (something changed on it just before) or "first" (it began \
 first). Lead with that member when it fits the problems; it is where the owner should look. \
+"evidence" is what Panoptes found that ties that member to another, or null: "restart" (its \
+container stopped and errors followed on the same stream), "depends" (the owner said another \
+member's host depends on its host), "names" (another member's lines name its host), "chain" \
+(another member's lines name its stream) or "entity" (it and another name the same host, device \
+or entity). Beginning at the same time is not evidence. \
 "members" holds the problems by when they began, each \
 with a label ("id") such as m1, its host, stream and image, its kind and level, its title (a log \
 pattern with the parts that vary masked, or the name of a check), when it began and was last \
@@ -68,8 +74,13 @@ What to write
 "title": a title for the story of at most 70 characters, in plain British English, naming what \
 happened and where, such as "Tonight's backup is filling the disk on db-1".
 "cause": one sentence of at most 240 characters on what the members most likely share: the one \
-cause that would explain them together, as far as the data shows it. Say only what the data \
-supports, and say "likely" where you are not sure.
+cause that would explain them together, as far as the data and the evidence show it. Say only \
+what the data supports, and say "likely" where you are not sure.
+When "evidence" is null, the members only began at the same time as far as Panoptes can tell: \
+do not say or imply that one caused another or that they share a cause, in the title or anywhere \
+else. Write a title that names what happened and where and nothing about why, such as "Backup \
+running long and a nearly full disk on db-1", and give "cause" as an empty string. The owner is \
+told the issues began together, and is not shown a cause.
 "related": true when the members plausibly share a cause, and false when they only began at the \
 same time. When it is false, the owner is shown the rule's own words instead of yours.
 Never use the labels such as m1 in the title or the cause: the owner does not see them. Write \
@@ -121,6 +132,9 @@ class StoryFacts:
     # with, and why.
     cause_index: int | None = None
     cause_by: str | None = None
+    # What ties that member to another, by `pipeline/stories.py`'s `evidence`; None when nothing
+    # does, and the words may then claim no cause.
+    evidence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +200,7 @@ def build_story_request(
                 for label, m in zip(labels, sent, strict=True)
                 if m.joined_by == "late"
             ],
+            "evidence": facts.evidence,
             **(
                 {"look_first": {"id": labels[facts.cause_index], "why": facts.cause_by}}
                 if facts.cause_index is not None
@@ -250,10 +265,12 @@ def _kept(
 
 
 def parse_story(
-    text: str, labels: Collection[str], *, reveal: Callable[[str], str] = str
+    text: str, labels: Collection[str], *, caused: bool, reveal: Callable[[str], str] = str
 ) -> StoryWords:
     """The words of an answer, or `InvalidVerdicts` for one that is not exactly the schema's. A
-    string that names one of `labels` is dropped, since the labels mean nothing to the owner."""
+    string that names one of `labels` is dropped, since the labels mean nothing to the owner.
+    For a story with no evidence of a cause (`caused` false) the cause is dropped, and so is a
+    title that states one, whatever the model was told: the request asks, and this enforces."""
     if len(text) > _MAX_REPLY:
         raise InvalidVerdicts("The answer is too long to be a story's words.")
     if too_deep(text, _MAX_DEPTH):
@@ -267,11 +284,13 @@ def parse_story(
     title, cause, related = document["title"], document["cause"], document["related"]
     if not isinstance(title, str) or not isinstance(cause, str) or not isinstance(related, bool):
         raise InvalidVerdicts("The answer has a value of the wrong type.")
-    return StoryWords(
-        _kept(title, labels, TITLE_LIMIT, reveal),
-        _kept(cause, labels, CAUSE_LIMIT, reveal),
-        related,
-    )
+    kept_title = _kept(title, labels, TITLE_LIMIT, reveal)
+    kept_cause = _kept(cause, labels, CAUSE_LIMIT, reveal)
+    if not caused:
+        kept_cause = None
+        if kept_title is not None and states_cause(kept_title):
+            kept_title = None
+    return StoryWords(kept_title, kept_cause, related)
 
 
 __all__ = [
