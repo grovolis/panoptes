@@ -1408,6 +1408,10 @@ async def test_detail_lists_the_earlier_times_and_their_counts(
         "cleared_alone": 7,
         "usual_minutes": 240,
         "this_time_minutes": (now - began[7]) // MIN,
+        "said_expected": 0,
+        "said_noise": 0,
+        "said_will_fix": 0,
+        "said_not_mine": 0,
     }
     # The latest five, oldest first.
     assert [one["began_ms"] for one in latest] == began[2:7]
@@ -1418,4 +1422,5 @@ async def test_detail_lists_the_earlier_times_and_their_counts(
         "muted": True,
         "ignored": False,
         "by_owner": False,
+        "why": None,
     }
