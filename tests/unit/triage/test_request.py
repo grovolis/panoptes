@@ -24,6 +24,7 @@ from panoptes.triage.request import (
     SpikeRef,
     StreamRef,
     TriageGroup,
+    _told,
     build_request,
 )
 
@@ -780,3 +781,10 @@ def test_a_group_that_began_in_a_spike_says_so_in_numbers() -> None:
         "times_usual": 100,
     }
     assert '"during_spike"' in FIXED
+
+
+def test_what_the_owner_said_of_earlier_times_is_told_only_when_they_said_something() -> None:
+    quiet = Before(3, 0, 0, 0, 1, 2, 30, 5)
+    assert not any(key.startswith("said_") for key in _told(quiet))
+    spoke = Before(3, 0, 0, 0, 1, 2, 30, 5, said_expected=2)
+    assert _told(spoke)["said_expected"] == 2 and "said_noise" not in _told(spoke)

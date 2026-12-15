@@ -288,3 +288,24 @@ async def test_a_plain_mute_in_the_same_time_still_counts(
     await event(seed, issue, "resolved", now - 28 * DAY)
     await event(seed, issue, "returned", now - H)
     assert [e.muted for e in await of(engine, issue)] == [True]
+
+
+async def test_what_the_owner_said_of_the_earlier_times_is_counted(
+    engine: AsyncEngine, seed: Seed, issue: int, now: int
+) -> None:
+    # The owner's reason at one tap is a fixed choice, so a later verdict can be told it as a
+    # count without any text of theirs.
+    start = now - 30 * DAY
+    await event(seed, issue, "created", start)
+    await event(seed, issue, "resolved", start + H, by="owner", why="expected")
+    await event(seed, issue, "returned", start + DAY)
+    await event(seed, issue, "muted", start + DAY + H, by="owner", why="noise")
+    await event(seed, issue, "resolved", start + DAY + 2 * H)
+    await event(seed, issue, "returned", start + 2 * DAY)
+    await event(seed, issue, "resolved", start + 2 * DAY + H, by="owner", why="expected")
+    await event(seed, issue, "returned", now - H)
+    found = await times(engine, issue, now)
+    assert found is not None
+    before = summed(found)
+    assert (before.said_expected, before.said_noise, before.said_will_fix) == (2, 1, 0)
+    assert before.said_not_mine == 0
