@@ -350,8 +350,11 @@ async def test_every_event_is_counted_in_the_pattern_index(env: Env) -> None:
     served = next(p for p in patterns if p.level == 20)
     assert served.fingerprint == fingerprint(env.source_id, "app", "INFO request served")
     assert served.last_seen_ms > served.first_seen_ms
-    # The index holds hashes and counts only: there is no column a line could be kept in.
+    # The index holds hashes and counts, and the template only of a pattern that is an issue's,
+    # whose title holds it already: a line that is no candidate is never kept as text.
+    assert {p.level: p.template for p in patterns} == {20: None, 40: "ERROR job <n> failed"}
     assert set(schema.patterns.c.keys()) == {
+        "template",
         "stream_id",
         "fingerprint",
         "level",
@@ -936,7 +939,61 @@ async def test_exit_code_and_oom_observations(env: Env) -> None:
     await env.run(T0 + 10 * MIN)
     status = {(streams[i.stream_id], i.key): (i.status, i.count) for i in await env.issues()}
     assert status[("db", "obs:oom_killed")] == ("resolved", 1)
-    assert status[("db", "obs:exited")] == ("untriaged", 3)
+    # Seen on three passes, the exit is still one episode.
+    assert status[("db", "obs:exited")] == ("untriaged", 1)
+
+
+async def spells(env: Env, issue_id: int) -> list[tuple[int, int, bool]]:
+    table = schema.observation_spells
+    rows = await env.rows(table, table.c.issue_id == issue_id)
+    return [(r.started_ms - T0, r.last_seen_ms - T0, r.open) for r in rows]
+
+
+async def test_an_observation_counts_its_episodes_and_flaps_when_they_keep_coming(
+    env: Env,
+) -> None:
+    worker = env.fake.add(
+        "worker", status="exited", exit_code=1, finished_at=docker_ts(T0 * 1_000_000)
+    )
+    await env.run(T0)
+    await env.run(T0 + 5 * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.flapping) == (1, False)
+    assert await spells(env, exited.id) == [(0, 5 * MIN, True)]
+    # Running again for one pass ends the episode, though not yet the issue.
+    for minutes, status in ((10, "running"), (15, "exited"), (20, "running"), (25, "running")):
+        worker.status = status
+        await env.run(T0 + minutes * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.status) == (2, "resolved")
+    for minutes, status in ((30, "exited"), (35, "running"), (40, "exited")):
+        worker.status = status
+        await env.run(T0 + minutes * MIN)
+    exited = await env.issue("obs:exited")
+    assert (exited.count, exited.flapping) == (4, True)
+    assert await spells(env, exited.id) == [
+        (0, 5 * MIN, False),
+        (15 * MIN, 15 * MIN, False),
+        (30 * MIN, 30 * MIN, False),
+        (40 * MIN, 40 * MIN, True),
+    ]
+    assert (await env.events(exited.id)).count("flapping") == 1
+
+
+async def test_a_kill_seen_again_is_one_more_event_with_no_length(env: Env) -> None:
+    db = env.fake.add(
+        "db",
+        status="exited",
+        exit_code=137,
+        oom_killed=True,
+        finished_at=docker_ts((T0 - MIN) * 1_000_000),
+    )
+    await env.run(T0)
+    db.finished_at = docker_ts((T0 + 2 * MIN) * 1_000_000)
+    await env.run(T0 + 5 * MIN)
+    killed = await env.issue("obs:oom_killed")
+    assert killed.count == 2
+    assert await spells(env, killed.id) == [(0, 0, False), (5 * MIN, 5 * MIN, False)]
 
 
 async def test_flood_is_truncated_bounded_and_observed(env: Env) -> None:
@@ -1256,7 +1313,10 @@ async def test_unreachable_source_is_recorded_then_observed_then_recovers_withou
     # No information is not quiet: a day without the source resolves none of its issues.
     await env.run(T0 + DAY + MIN)
     assert (await env.issue(fp_of("ERROR job 4 failed", env))).status == "untriaged"
-    assert (await env.issue("obs:unreachable")).count == 2
+    # A day out of reach is one episode of it, however many passes found it so.
+    unreachable = await env.issue("obs:unreachable")
+    assert unreachable.count == 1
+    assert await spells(env, unreachable.id) == [(16 * MIN, DAY + MIN, True)]
 
     env.fake.fail(None)
     s = await env.run(T0 + DAY + 5 * MIN)
@@ -2728,3 +2788,35 @@ async def test_a_miss_inside_a_window_of_maintenance_is_held_like_any_issue(env:
     )
     await hourly(env, T0 + H, T0 + 5 * H)
     assert (await env.issue(f"obs:routine_missed:{routine}")).maintenance_id == window
+
+
+async def test_lines_that_differ_only_in_what_they_name_are_one_issue(env: Env) -> None:
+    # The second stage of telling lines apart: an entity is a value of the stream's own template.
+    def unit(entity: str) -> str:
+        return err(f"The unit of {entity} (m) cannot be converted to the unit of statistics")
+
+    app = env.fake.add("app", lines=[unit("sensor.hall_temperature")])
+    await env.run(T0)
+    env.fake.log(
+        app, [unit("sensor.kitchen_humidity"), unit("sensor.loft_pressure")], at_ms=T0 + MIN
+    )
+    s = await env.run(T0 + 5 * MIN)
+    assert s.new_issues == 0
+    issues = [i for i in await env.issues() if i.kind == "log"]
+    assert len(issues) == 1 and issues[0].count == 3
+    # The issue is named by what its lines share, not by the first entity it saw.
+    assert (
+        issues[0].title == "ERROR The unit of <*> (m) cannot be converted to the unit of statistics"
+    )
+    stream_id = (await env.stream("app")).id
+    rows = await env.rows(schema.patterns, schema.patterns.c.stream_id == stream_id)
+    assert [r.template for r in rows] == [
+        "ERROR The unit of <*> (m) cannot be converted to the unit of statistics"
+    ]
+
+
+async def test_a_word_that_differs_is_another_issue(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("bridge connection lost to the camera hub")])
+    await env.run(T0)
+    env.fake.log(app, [err("bridge connection restored to the camera hub")], at_ms=T0 + MIN)
+    assert (await env.run(T0 + 5 * MIN)).new_issues == 1

@@ -131,8 +131,9 @@ async def world(
 
 
 def together(world: World) -> None:
+    """Two issues on one host, the second naming the first's container: evidence of a chain."""
     world.add("app", T0 - 20 * MIN, ["ERROR could not reach the database at 10.0.0.7"])
-    world.add("worker", T0 - 19 * MIN, ["ERROR pausing all queues"])
+    world.add("worker", T0 - 19 * MIN, ["ERROR pausing all queues: app is not answering"])
 
 
 async def test_a_pass_that_tells_a_story_asks_for_its_words_after_its_alerts(
@@ -149,6 +150,7 @@ async def test_a_pass_that_tells_a_story_asks_for_its_words_after_its_alerts(
     data = json.loads(world.story_data())
     assert [m["id"] for m in data["members"]] == ["m1", "m2"]
     assert data["rule"]["hosts"] == ["nas-a"]
+    assert data["rule"]["evidence"] == "chain"
     story = await world.story()
     assert (story.title, story.cause, story.related) == (
         "The database went away for the app and the worker",
@@ -318,3 +320,24 @@ async def test_a_story_left_with_one_member_shown_is_not_asked_about(world: Worl
     await world.configure()
     await world.run(T0 + 5 * MIN)
     assert world.model.story_requests == []
+
+
+async def test_a_story_with_no_evidence_keeps_no_cause_and_no_causal_title(world: World) -> None:
+    await world.configure()
+    world.add("app", T0 - 20 * MIN, ["ERROR could not reach the database at 10.0.0.7"])
+    world.add("worker", T0 - 19 * MIN, ["ERROR pausing all queues"])
+    world.model.script_story(
+        words("Queues paused because the app lost the database", "The app took the worker down.")
+    )
+    summary = await world.run(T0)
+    assert summary.errors == ()
+    assert json.loads(world.story_data())["rule"]["evidence"] is None
+    story = await world.story()
+    assert (story.title, story.cause, story.written_ms) == (None, None, T0)
+    async with world.engine.connect() as conn:
+        [view] = await stories.list_stories(conn, now_ms=T0)
+    assert (view.link, view.title, view.cause) == (
+        "related",
+        "2 issues began together on nas-a",
+        None,
+    )

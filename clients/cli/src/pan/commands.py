@@ -184,15 +184,24 @@ def _issues(parser: ArgumentParser) -> None:
     parser.add_argument("--stream", type=int, help="only this stream, by id")
     parser.add_argument("--status", choices=["open", "resolved", "all"])
     parser.add_argument("--severity", choices=["alert", "digest", "ignore"])
+    parser.add_argument(
+        "--min-severity", choices=["digest", "alert"], help="leave out what was judged below"
+    )
     parser.add_argument("--kind", choices=["log", "observation"])
+    parser.add_argument("--topic", help="only this topic, whatever its case")
+    parser.add_argument("--story", type=int, help="only this story's issues, by id")
+    parser.add_argument("--grep", help="only issues whose title or topic holds this")
     parser.add_argument("--since", type=since, help="last seen since: 30m, 2h, 1d or epoch ms")
     parser.add_argument("--limit", type=int, help="at most this many, 25 at most")
+    parser.add_argument("--sort", choices=["newest", "last_seen", "count"])
     parser.add_argument("--cursor", help="the page after this cursor")
 
 
 def _issues_arguments(args: Namespace, _output: Output) -> dict[str, Any]:
-    names = ("host", "stream", "status", "severity", "kind", "since", "limit", "cursor")
-    return given({name: getattr(args, name) for name in names})
+    names = ("host", "stream", "status", "severity", "kind", "topic", "story", "since", "limit")
+    found = {name: getattr(args, name) for name in names}
+    found |= {"min_severity": args.min_severity, "q": args.grep, "sort": args.sort}
+    return given(found | {"cursor": args.cursor})
 
 
 _DETAIL: dict[str, type[models.Result]] = {
@@ -210,6 +219,7 @@ _DETAIL_SHOWN: dict[str, Shown] = {
 def _show(parser: ArgumentParser) -> None:
     parser.add_argument("kind", choices=sorted(_DETAIL))
     parser.add_argument("id", type=identifier, help="an id; for a digest also latest or a day")
+    parser.add_argument("--cursor", help="a story's members or a digest's items from here")
 
 
 async def _show_run(session: Session, args: Namespace, output: Output) -> int:
@@ -218,10 +228,44 @@ async def _show_run(session: Session, args: Namespace, output: Output) -> int:
         session,
         output,
         "get",
-        {"kind": args.kind, "id": args.id},
+        given({"kind": args.kind, "id": args.id, "cursor": args.cursor}),
         lambda structured: parsed(model, structured),
         _DETAIL_SHOWN[args.kind],
     )
+
+
+_LISTS: dict[str, tuple[type[models.Result], Shown]] = {
+    "streams": (models.StreamList, render.stream_list),
+    "stories": (models.StoryList, render.story_list),
+    "digests": (models.DigestList, render.digest_list),
+}
+
+
+def _list(parser: ArgumentParser) -> None:
+    parser.add_argument("kind", choices=list(_LISTS))
+    parser.add_argument("--host", type=int, help="streams: only this host's, by id")
+    parser.add_argument("--limit", type=int, help="at most this many, 50 at most")
+    parser.add_argument("--cursor", help="the page after this cursor")
+
+
+async def _list_run(session: Session, args: Namespace, output: Output) -> int:
+    model, shown = _LISTS[args.kind]
+    arguments = {"kind": args.kind, "host": args.host, "limit": args.limit, "cursor": args.cursor}
+    return await answered(
+        session,
+        output,
+        "list",
+        given(arguments),
+        lambda structured: parsed(model, structured),
+        shown,
+    )
+
+
+def _stats(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "--days", type=int, help="this many days to today, 30 at most; 7 by default"
+    )
+    parser.add_argument("--host", type=int, help="only this host, by id")
 
 
 def _logs(parser: ArgumentParser) -> None:
@@ -375,6 +419,16 @@ TABLE: tuple[Command, ...] = (
         render.issue_list,
     ),
     Command("show", ("get",), "an issue, a story or a digest in detail", _show, _show_run),
+    Command("list", ("list",), "the streams, stories or digests, with their ids", _list, _list_run),
+    tool_command(
+        "stats",
+        "stats",
+        "figures per day: new issues, verdicts, templates seen most, model calls",
+        _stats,
+        lambda args, _output: given({"days": args.days, "host": args.host}),
+        models.Stats,
+        render.stats,
+    ),
     tool_command(
         "logs",
         "read_logs",

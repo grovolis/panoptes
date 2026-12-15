@@ -215,3 +215,62 @@ def test_an_assessment_shows_its_verdict() -> None:
     ):
         assert said in shown
     assert "\x1b" not in shown
+
+
+def test_a_verdict_event_shows_its_severities_model_and_words_cleaned() -> None:
+    event = models.IssueEvent(
+        at_ms=TIME,
+        type="verdict",
+        severity="alert",
+        before="digest",
+        untrusted=models.EventText(model="example-model", reason="disk \x1b[31mfull"),
+    )
+    assert render._verdict(event) == "digest -> alert, example-model, disk full"
+    assert render._verdict(models.IssueEvent(at_ms=TIME, type="created")) == "-"
+
+
+def test_lists_and_stats_are_tables_with_the_next_page() -> None:
+    streams = models.StreamList(
+        streams=[
+            models.StreamLine(
+                id=4,
+                host_id=1,
+                open=2,
+                gone=True,
+                untrusted=models.StreamText(host="nas", stream="web‮"),
+            )
+        ],
+        omitted=3,
+        cursor="1.4",
+    )
+    shown = render.stream_list(streams)
+    assert "gone" in shown and "web" in shown and "‮" not in shown
+    assert shown.endswith("pan list streams --cursor 1.4")
+    stats = models.Stats(
+        days=2,
+        first_day="2027-01-14",
+        issues=[3, 2],
+        verdicts=models.VerdictSplit(alert=1),
+        model=models.ModelUse(calls=2, cost_micro=1_500_000),
+        templates=[
+            models.TemplateLine(
+                issue_id=9,
+                host_id=1,
+                seen=40,
+                untrusted=models.TemplateText(title="disk <n>% full", host="nas"),
+            )
+        ],
+        streams=[
+            models.StreamDays(
+                host_id=1,
+                stream_id=4,
+                issues=[3, 0],
+                lines=[500, 0],
+                untrusted=models.Place(host="nas", stream="web"),
+            )
+        ],
+    )
+    shown = render.stats(stats)
+    assert "new issues each day 3 2" in shown
+    assert "disk <n>% full" in shown and "500 0" in shown
+    assert "$1.50" in shown

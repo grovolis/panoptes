@@ -402,8 +402,8 @@ ACT_TOOLS = (
         name="run_pass",
         scope=frozenset({Scope.READ, Scope.ACT}),
         description=(
-            "Ask for a pass now; it runs in the background and overview shows what it found. "
-            "Refused as busy within a minute of the last pass and past ten in an hour."
+            "Ask for a pass now; overview shows what it found. Refused as busy within a minute "
+            "of the last pass and past ten in an hour."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_PASS,

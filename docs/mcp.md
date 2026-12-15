@@ -16,7 +16,7 @@ A token carries one or more scopes. Every token has **read**; the other two are 
 
 | Scope | What it allows |
 | --- | --- |
-| `read` | `overview`, `list_issues`, `get` and `doctor`, and the resources and the prompt |
+| `read` | `overview`, `list_issues`, `get`, `list`, `stats` and `doctor`, and the resources and the prompt |
 | `logs` | `read_logs`, and the stored sample lines and the lines kept as it last began in `get`'s answer for an issue |
 | `act` | `note_issue` and `acknowledge_issue`, which add to an issue's history and change nothing an alert depends on (see [Notes and acknowledgements](#notes-and-acknowledgements)), and `run_pass`, which asks for a pass now (see [`run_pass`](#run_pass)); with `logs` too, `assess_issue`, which previews the model's verdict on an issue at your expense (see [`assess_issue`](#assess_issue)); and `propose`, which leaves a change for you to accept or dismiss on the Tuning page (see [Proposals](#proposals)) |
 
@@ -317,8 +317,10 @@ What a profile holds is kept with the address it was issued by, and `pan` sends 
 | Command | Asks the hub for | Needs |
 | --- | --- | --- |
 | `pan status` | `overview`: what needs attention | `read` |
-| `pan issues` | `list_issues`, with `--status`, `--severity`, `--host`, `--stream`, `--since 2h` and pages by `--cursor` | `read` |
-| `pan show issue 42` | `get`: an issue, a story (`story`) or a digest (`digest latest`, or its day) | `read` |
+| `pan issues` | `list_issues`, with `--status`, `--severity`, `--min-severity`, `--host`, `--stream`, `--topic`, `--story`, `--grep`, `--since 2h`, `--sort` and pages by `--cursor` | `read` |
+| `pan show issue 42` | `get`: an issue, a story (`story`) or a digest (`digest latest`, or its day), with `--cursor` for a story's or digest's next page | `read` |
+| `pan list streams` | `list`: the streams (`--host`), the stories or the digests, with their ids, paged by `--cursor` | `read` |
+| `pan stats` | `stats`: the figures for each of the last days, with `--days` and `--host` | `read` |
 | `pan logs 7` | `read_logs` for stream 7, with `--since`, `--grep` and `--limit` | `logs` |
 | `pan doctor` | `doctor`: the hub's checks | `read` |
 | `pan note 42 "text"` | `note_issue`; `-` reads the note from standard input | `act` |
@@ -376,13 +378,15 @@ Give the full path of `pan`, such as the one `which pan` prints, to a client tha
 
 ## What the tools answer
 
-Every tool answers with a structured result and a short summary in words, with counts and the next step, never a copy of the result. Ids are numbers: an issue, story, digest, host or stream is named by its id, as `overview` and `list_issues` give them.
+Every tool answers with a structured result and a short summary in words, with counts and the next step, never a copy of the result. Ids are numbers: an issue, story, digest, host or stream is named by its id, as `overview`, `list_issues` and `list` give them. Times are in milliseconds since the epoch; the main ones are given again beside them, in a field ending `_at` (or `at` for an event), as ISO 8601 in the hub's time zone, which is the digest's (Settings, Notifications), to the second.
 
 | Tool | Scope | What it answers | At most |
 | --- | --- | --- | --- |
-| `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host | 6 KiB |
-| `list_issues(host?, stream?, status?, severity?, kind?, since?, limit?, cursor?)` | `read` | Issues as compact rows, newest first: open by default, filtered by host, stream, status, severity, kind (`log` or `observation`) or `since`, last seen at or after a time in milliseconds since the epoch; 10 a page by default and 25 at most, with a `cursor` to pass back for the next | 8 KiB |
-| `get(kind, id)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts | 8 KiB |
+| `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host. When nothing needs you but 10 or more issues are open, the three streams holding most of them (`noisy`), with how many the model judged harmless and the issue seen most on each | 6 KiB |
+| `list_issues(host?, stream?, status?, severity?, min_severity?, kind?, topic?, story?, q?, since?, limit?, sort?, cursor?)` | `read` | Issues as rows, each with its topic and story when it has them (see below) | 8 KiB |
+| `get(kind, id, cursor?)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts; an observation's `count` is of its episodes, never of the passes that found it, with `episodes`, a sentence, when it began more than once in the last 24 hours. A story says whether anything shows that one of its issues caused the others (`link`, `caused` or `related`) and, when it does, what (`evidence`); one that is only `related` began together and states no cause. A story gives 25 members and a digest 200 items a page, with a `cursor` to pass back for the rest | 8 KiB |
+| `list(kind, host?, limit?, cursor?)` | `read` | The streams, the stories or the digests as rows with their ids (see below); 20 a page by default and 50 at most | 8 KiB |
+| `stats(days?, host?)` | `read` | The hub's figures for each of the last days (see below), 7 by default and 30 at most; for the hub or one host | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
 | `read_logs(stream, since?, grep?, limit?)` | `logs` | A stream's recent lines, read from its source as you call it (see below) | 16 KiB |
 | `note_issue(id, text, key?)` | `act` | Adds a note to the issue's history, and answers with when it was kept, never with its words (see below) | 2 KiB |
@@ -402,6 +406,22 @@ A result over its budget is cut at whole items and says how many were left out (
 | `budget_spent` | The month's spending on the model has reached 80 % of either cap, or this request would take it past that: the rest is kept for the passes |
 | `scope` | The token's scopes do not allow it |
 | `busy` | Try again shortly: the logs are being read by others, the source did not answer in time, a pass is running, ended less than a minute ago or has been asked for ten times in the last hour, or ten assessments have been previewed in the last hour, the issue is being assessed already, the provider did not answer, was busy or failed, or its answer could not be used |
+
+### `list_issues`, `list` and `stats`
+
+`list_issues` lists open issues by default (`status`: `open`, `resolved` or `all`), 10 a page and 25 at most, with a `cursor` to pass back, with the same arguments, for the next.
+
+- **Narrowing.** By host, stream, `kind` (`log` or `observation`), `severity` (exactly one), `min_severity` (`digest` leaves out what the model judged harmless, `alert` what it judged worth only the digest too; an issue not judged yet is always kept), `topic` (the model's name for the problem, whole, whatever its case), `story` (the issues of a story as they began this time), `q` (text the title or the topic holds, as typed, whatever its case, 200 characters at most) and `since` (last seen at or after a time in milliseconds since the epoch). An issue settled as routine is one the model judged harmless and that was resolved at once: `status` `resolved` with `severity` `ignore` lists them.
+- **Order.** `sort` is `newest` (by id, the default), `last_seen` or `count`, the greatest first. A cursor is read only under the sort that gave it.
+- **What a row holds.** Its ids, kind, status, severity, story, when it was first and last seen, and `count`, every sighting since it was first seen rather than the lines stored, with its title, topic, host and stream inside `untrusted`. A log issue's title is its template: its first line, with the parts that vary (numbers, ids, addresses, times) masked as `<n>`, `<hex>`, `<ts>` and the like, and the time it opens with left out. Every line of the issue has that template; the issue's samples, with `logs`, are lines it stood for.
+
+`list` lists the `streams`, by host and then by id, each with its host's id, its open issues, whether its container is gone, its logs cannot be read or you ignore it, and when its last line was read; the ids are the ones `read_logs` and the filters take. `host` narrows it to one host's streams. It lists the `stories`, newest first, each with when it began, whether it is over, how many issues it holds and the issue Panoptes says to look at first, and the `digests`, newest first, each with its period, kind, how far it was delivered and how many items it holds; `get` gives one in full.
+
+`stats` gives, for each of the last `days` days in the hub's time zone, today the last: the new issues across the hub; for the 15 streams with the most new issues, their new issues and the lines read from them each day; the verdicts given in those days by severity after your pins; the 10 issues seen most often in those days, each with its template; and the requests made to a model, with how many failed, their tokens and their cost in millionths of a dollar, as far as it is known. Under `host`, only that host's issues, lines, verdicts and the requests made for its streams are counted.
+
+### What an issue's history says
+
+`get` gives an issue's newest 20 events, each with its time and type. A verdict also gives its severity after your pins, the severity the issue had before it, who asked for it, and, inside `untrusted`, the model that gave it and the first 200 characters of its summary, when a model gave it. The reasons you type when you resolve, mute or pin an issue are never given; only who did it. Verdicts made before this release have their severity alone.
 
 ### `read_logs`
 
@@ -497,7 +517,7 @@ An assistant pays for Panoptes twice: for the bytes that cross the network, and 
 
 ### Measured on the wire
 
-Measured on 7 December 2026, on Panoptes as it stood that day, after release 0.1.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
+Measured on 15 December 2026, on Panoptes as it stood that day, after release 0.3.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
 
 Opening the conversation, and the tool list for each set of scopes:
 
@@ -506,51 +526,55 @@ Opening the conversation, and the tool list for each set of scopes:
 | `server/discover`, as clients on revision 2026-07-28 of the protocol open | 245 | 711 |
 | `initialize`, as clients on earlier revisions open | 152 | 616 |
 | `notifications/initialized`, which follows it | 54 | 0 |
-| `tools/list` for `read` | 240 | 1,996 |
-| `tools/list` for `read` and `logs` | 240 | 2,616 |
-| `tools/list` for `read` and `act` | 240 | 4,273 |
-| `tools/list` for every scope | 240 | 5,309 |
+| `tools/list` for `read` | 240 | 2,921 |
+| `tools/list` for `read` and `logs` | 240 | 3,495 |
+| `tools/list` for `read` and `act` | 240 | 5,168 |
+| `tools/list` for every scope | 240 | 6,158 |
 
 A session as an assistant might hold it, asking what is wrong, then for the detail, then reading the resources and the prompt as a client that offers them would:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
 | `server/discover` | 245 | 711 |
-| `tools/list` | 240 | 5,309 |
-| `overview` | 273 | 1,190 |
-| `list_issues` | 276 | 2,953 |
-| `get` an issue, the first `overview` names | 289 | 1,342 |
-| `get` a story | 289 | 1,242 |
-| `get` the latest digest | 297 | 8,188 |
-| `read_logs` of that issue's stream | 284 | 1,565 |
-| `resources/list` | 244 | 682 |
+| `tools/list` | 240 | 6,158 |
+| `overview` | 273 | 1,274 |
+| `list_issues` | 276 | 3,383 |
+| `get` an issue, the first `overview` names | 289 | 1,495 |
+| `get` a story | 289 | 1,317 |
+| `get` the latest digest | 297 | 8,287 |
+| `read_logs` of that issue's stream | 284 | 1,639 |
+| `list` the streams | 285 | 2,559 |
+| `stats` of the last seven days | 271 | 4,764 |
+| `resources/list` | 245 | 683 |
 | `resources/templates/list` | 255 | 380 |
-| `resources/read` of `panoptes://digest/latest` | 278 | 9,187 |
+| `resources/read` of `panoptes://digest/latest` | 278 | 9,250 |
 | `resources/read` of `panoptes://facts` | 270 | 1,955 |
 | `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,025** | **36,925** |
+| **The session** | **4,582** | **46,076** |
 
-A client that uses only the tools stops after `read_logs`: 2,193 bytes sent and 22,500 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and said one was left out. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
+A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,551 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
 | Result | Counted | Budget | Summary alone |
 | --- | ---: | ---: | ---: |
-| The tool list for every scope, as compact JSON | 5,123 | 6,144 | |
-| `overview` | 973 | 6,144 | 69 |
-| `list_issues` | 2,736 | 8,192 | 55 |
-| `get` an issue | 1,125 | 8,192 | 63 |
-| `get` a story | 1,025 | 8,192 | 48 |
-| `get` the latest digest | 7,971 | 8,192 | 32 |
-| `read_logs` | 1,348 | 16,384 | 46 |
+| The tool list for every scope, as compact JSON | 5,972 | 6,144 | |
+| `overview` | 1,057 | 6,144 | 69 |
+| `list_issues` | 3,166 | 8,192 | 55 |
+| `get` an issue | 1,278 | 8,192 | 63 |
+| `get` a story | 1,064 | 8,192 | 48 |
+| `get` the latest digest | 8,070 | 8,192 | 76 |
+| `read_logs` | 1,422 | 16,384 | 46 |
+| `list` the streams | 2,342 | 8,192 | 60 |
+| `stats` | 4,546 | 8,192 | 102 |
 
 The resources and the prompt are given as sent, the resource's text or the prompt's message. Their budget also counts a summary the server keeps to itself, so what it counts is a little larger:
 
 | Result | As sent | Budget |
 | --- | ---: | ---: |
-| `panoptes://digest/latest` | 7,937 | 8,192 |
+| `panoptes://digest/latest` | 7,992 | 8,192 |
 | `panoptes://facts` | 1,495 | 8,192 |
 | `panoptes://rules` | 885 | 8,192 |
 | `what-needs-attention` | 348 | 1,024 |
@@ -575,11 +599,11 @@ What a client sends its model depends on the client. This estimate assumes the c
 
 | What | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| The instruction and the tool list for every scope, on every turn | 5,473 | 1,400 to 2,200 |
-| The six tool results of the session, structured result and summary | 15,139 | 3,800 to 6,100 |
-| The six summaries alone | 313 | 80 to 130 |
+| The instruction and the tool list for every scope, on every turn | 6,322 | 1,600 to 2,500 |
+| The eight tool results of the session, structured result and summary | 22,945 | 5,700 to 9,200 |
+| The eight summaries alone | 519 | 130 to 210 |
 
-A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is about a third of the one for every scope.
+A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is a little under half of the one for every scope.
 
 ## Privacy
 

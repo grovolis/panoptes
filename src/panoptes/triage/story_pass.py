@@ -89,6 +89,8 @@ class _Asked:
     members: int
     built: StoryRequest
     placeholders: Placeholders | None
+    # Whether the story has evidence of a cause, which the answer's words may then state.
+    caused: bool
 
 
 async def story_pass(
@@ -158,6 +160,7 @@ def facts_of(detail: store.StoryDetail) -> StoryFacts:
         began_ms=view.began_ms,
         cause_index=index,
         cause_by=view.cause_by if index is not None else None,
+        evidence=view.evidence if index is not None else None,
     )
 
 
@@ -194,6 +197,7 @@ async def _tell(
         facts = facts_of(detail)
         if len(facts.members) < 2:
             continue
+        caused = facts.evidence is not None
         build = functools.partial(
             build_story_request,
             facts,
@@ -203,7 +207,7 @@ async def _tell(
             hide_names=names,
         )
         if gate.settings.privacy != "strict":
-            asked.append(_Asked(detail.view.id, len(facts.members), build(), None))
+            asked.append(_Asked(detail.view.id, len(facts.members), build(), None, caused))
             continue
         try:
             built, placeholders = await build_hidden(engine, build, now_ms=now_ms)
@@ -211,7 +215,7 @@ async def _tell(
             if TOO_MANY_PLACEHOLDERS not in count.errors:
                 count.errors.append(TOO_MANY_PLACEHOLDERS)
             continue
-        asked.append(_Asked(detail.view.id, len(facts.members), built, placeholders))
+        asked.append(_Asked(detail.view.id, len(facts.members), built, placeholders, caused))
     if dry:
         if sink is not None:
             for one in asked:
@@ -285,7 +289,7 @@ async def _ask(
     if reply.stop == "done":
         reveal = str if one.placeholders is None else one.placeholders.reveal_in_words
         try:
-            words = parse_story(reply.text, one.built.labels, reveal=reveal)
+            words = parse_story(reply.text, one.built.labels, caused=one.caused, reveal=reveal)
         except InvalidVerdicts as exc:
             # The parser's sentence is Panoptes's own and quotes nothing of the answer.
             logger.debug("A story's words were not used: %s", exc)

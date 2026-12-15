@@ -1850,8 +1850,13 @@ test("a group's members wait for its lead's assessment, and are drawn with it", 
     within(pane()).queryByRole("region", { name: "In this group" }),
   ).toBeNull();
   land();
-  await within(pane()).findByRole("region", { name: "In this group" });
+  const members = await within(pane()).findByRole("region", {
+    name: "In this group",
+  });
   expect(pane().querySelectorAll(".iss-wait")).toHaveLength(0);
+  // A pattern's count is of its lines, an observation's of its episodes.
+  expect(members).toHaveTextContent("5 times, since");
+  expect(members).toHaveTextContent("5 episodes, since");
 });
 
 test("a row of several opens its group's pane beside the list, whose issues each open in place, and Close goes back to the group and then to the list", async () => {

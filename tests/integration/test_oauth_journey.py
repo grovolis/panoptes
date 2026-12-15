@@ -151,6 +151,8 @@ async def every_tool(app: FastAPI, base: str, token: str, journey: Journey, ids:
         "list_issues": {"status": "all"},
         "get": {"kind": "issue", "id": ids.issue},
         "doctor": {},
+        "list": {"kind": "streams"},
+        "stats": {},
         "read_logs": {"stream": ids.stream},
         "note_issue": {"id": ids.issue, "text": "restarted by hand"},
         "acknowledge_issue": {"id": ids.issue},

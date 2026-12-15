@@ -18,6 +18,7 @@ import ipaddress
 import json
 import re
 from collections.abc import Callable
+from itertools import pairwise
 
 from panoptes.pipeline.redact import REDACTED
 
@@ -109,14 +110,45 @@ _IPV6 = re.compile(
     _ASCII_I,
 )
 
-# A hexadecimal number, or a run of eight or more that has a digit, so that it is not a word
-# (`deadbeef`), and a letter, so that it is not a decimal number: a size of seven digits and
-# one of eight are the same shape. An underscore bounds a run (`mqttjs_a1b2c3d4`), as it does a
-# number.
+# A hexadecimal number, or a run of four or more that has a digit, so that it is not a word
+# (`deadbeef`, `cafe`), and a letter, so that it is not a decimal number: a size of seven digits
+# and one of eight are the same shape. Four, because controllers name an exchange by runs that
+# short (`a1b2`), and one that starts with a letter would otherwise stay while one that starts
+# with a digit became a number, so that every exchange made an issue of its own. An underscore
+# bounds a run (`mqttjs_a1b2c3d4`), as it does a number.
 _HEX = re.compile(
-    r"(?<![A-Za-z0-9])(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{4,})(?![A-Za-z0-9])",
     _ASCII_I,
 )
+# A run of hex letters alone is a word, unless it touches a mark that is neither ASCII nor part
+# of a word: controllers write `@3:2•bcca⇵fade` for an exchange, and a word is not written so.
+# Without the ASCII flag `\w` takes every letter, so `café` is still a word. The second
+# alternative steps back through a run at most once, and starts only at the beginning of one.
+_MARKED_HEX = re.compile(
+    r"(?<=[^\w\s\x00-\x7f])[0-9a-f]{4,}(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9])[0-9a-f]{4,}(?=[^\w\s\x00-\x7f])",
+    re.IGNORECASE,
+)
+# A counter after a `#` (`#b8e`, `#eaca`), from three characters, as long as it has a hex letter:
+# `#31` is a number, which `_NUMBER` takes.
+_TAGGED_HEX = re.compile(r"(?<=#)(?=\d*[a-f])[0-9a-f]{3,}(?![A-Za-z0-9])", _ASCII_I)
+# A run of letters and digits that is not hex but is made up, a session's or a client's
+# identifier (`x7Kq9zP2`): its letters and digits change places at least `_ID_CHANGES` times. A
+# name changes once or twice (`zigbee2mqtt`, `sha256sum`, `aarch64`) and stays. A run that starts
+# with a digit is left to `_NUMBER`, which takes it whole. The look-aheads start only at the
+# beginning of a run, so a run is read a bounded number of times.
+_MIXED = re.compile(
+    r"(?<![A-Za-z0-9])(?=[A-Za-z]+\d)[A-Za-z0-9]{6,}(?![A-Za-z0-9])",
+    _ASCII,
+)
+_ID_CHANGES = 3
+
+
+def _mixed(found: re.Match[str]) -> str:
+    run = found.group(0)
+    changes = sum(1 for a, b in pairwise(run) if a.isdigit() != b.isdigit())
+    return "<id>" if changes >= _ID_CHANGES else run
+
 
 # --- strings, queries and numbers --------------------------------------------------------------
 
@@ -244,6 +276,9 @@ _MASKS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...]
     (_IPV6, _ipv6),
     (_IPV4, "<ip>"),
     (_HEX, "<hex>"),
+    (_MARKED_HEX, "<hex>"),
+    (_TAGGED_HEX, "<hex>"),
+    (_MIXED, _mixed),
     (_QUOTED, _quoted),
     (_QUERY, "?<q>"),
     (_NUMBER, "<n>"),

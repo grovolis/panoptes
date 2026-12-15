@@ -41,6 +41,8 @@ BUDGETS = {
     "list_issues": LIST_BYTES,
     "get": GET_BYTES,
     "doctor": DOCTOR_BYTES,
+    "list": LIST_BYTES,
+    "stats": LIST_BYTES,
 }
 
 HOST = "zqhost"
@@ -345,6 +347,8 @@ async def test_list_issues_filters_each_row(
     assert [row["id"] for row in structured["issues"]] == [elsewhere, recent]
     assert structured["omitted"] == 0
     row = structured["issues"][1]
+    # The same time in the hub's zone, whatever it is.
+    assert datetime.fromisoformat(row.pop("last_seen_at")).timestamp() * 1000 == clock.now_ms - H
     assert row == {
         "id": recent,
         "host_id": nas,
@@ -422,6 +426,31 @@ async def test_get_gives_an_issue_with_its_history_and_samples_only_with_logs(
         "sample line 2",
     ]
     assert all(s["untrusted"]["origin"] == "log" for s in structured["samples"])
+
+
+async def test_get_gives_an_observation_s_episodes_and_how_often_it_came_back(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    house = await seed.source("house")
+    now = clock.now_ms
+    flapping = await seed.observation(house, None, "device_offline:d1", status="open", count=4)
+    for hours_ago in (6, 4, 2):
+        await seed.spell(flapping, now - hours_ago * H, now - hours_ago * H + 30 * MIN)
+    await seed.spell(flapping, now - 10 * MIN, now, open=True)
+    steady = await seed.observation(house, None, "unreachable", status="open")
+    await seed.spell(steady, now - 5 * H, now, open=True)
+    async with connect(mcp_app, await token_for(engine, clock)) as client:
+        structured, summary = await answer(client, "get", kind="issue", id=flapping)
+        quiet, quiet_summary = await answer(client, "get", kind="issue", id=steady)
+    assert structured["count"] == 4
+    assert structured["episodes"] == (
+        "Went offline 4 times in the last 24 hours, the longest for 30 minutes, "
+        "1 hour 40 minutes in all."
+    )
+    assert "4 episodes" in summary and "seen" not in summary
+    assert "episodes" not in quiet
+    assert "1 episode," in quiet_summary
 
 
 async def test_get_gives_the_newest_window_around_its_trigger_only_with_logs(
@@ -591,6 +620,8 @@ async def test_get_gives_a_story_with_its_members(
     assert summary == f"Story {story}, going on: 2 issues that began together."
     # Neither went down, depends, is named or changed, so the first to begin is where to look.
     assert (structured["cause_issue_id"], structured["cause_by"]) == (one, "first")
+    # Begun at the same time and nothing more, so no cause is claimed.
+    assert structured["link"] == "related" and "evidence" not in structured
 
 
 async def test_get_finds_a_digest_by_id_latest_and_its_day_in_the_hub_s_zone(
@@ -626,9 +657,11 @@ async def test_get_finds_a_digest_by_id_latest_and_its_day_in_the_hub_s_zone(
     assert structured["id"] == dated
     assert structured["items"][0]["untrusted"]["title"] == "disk full"
     assert structured["untrusted"] == {"origin": "model", "broke": "The disk filled."}
-    # The entry that does not read as one is counted, never shown.
-    assert structured["omitted"] == 1
-    assert summary == f"Digest {dated} (summary, none): 2 items."
+    # The entry that does not read as one is left out before the items are paged, so that a
+    # cursor counts only what can be shown.
+    assert structured["omitted"] == 0
+    assert structured["created_at"] == "2027-01-15T09:00:00+13:00"
+    assert summary == f"Digest {dated} (summary, none): 1 item."
     missing = await reader.call_tool("get", {"kind": "digest", "id": "2027-01-14"})
     assert parts(missing)[0]["code"] == "not_found"
     assert (await answer(reader, "get", kind="digest", id="latest"))[0]["id"] == newer
@@ -808,6 +841,11 @@ CALLS = [
     ("get", lambda ids: {"kind": "story", "id": ids["story"]}),
     ("get", lambda ids: {"kind": "digest", "id": ids["digest"]}),
     ("doctor", lambda ids: {}),
+    ("list_issues", lambda ids: {"status": "all", "q": "on"}),
+    ("list", lambda ids: {"kind": "streams"}),
+    ("list", lambda ids: {"kind": "stories"}),
+    ("list", lambda ids: {"kind": "digests"}),
+    ("stats", lambda ids: {}),
 ]
 
 
@@ -835,13 +873,17 @@ async def test_no_sentinel_leaves_untrusted_and_strict_hides_every_name(
     async with connect(mcp_app, await token_for(engine, clock, Scope.LOGS, privacy=privacy)) as c:
         structured, summary = await answer(c, tool, **arguments(ids))
     whole = json.dumps(structured) + summary
-    assert "untrusted" in whole
+    # A digest's row holds no text at all, and a stream's and the figures only names.
+    kind = arguments(ids).get("kind")
+    texts = tool != "list" or kind != "digests"
+    prose = texts and tool != "stats" and kind != "streams"
+    assert ("untrusted" in whole) == texts
     assert HELD not in whole
     for sentinel in (*NAMES, PROSE):
         assert sentinel not in outside_untrusted(structured)
         assert sentinel not in summary
     if level == "standard":
-        assert PROSE in whole
+        assert (PROSE in whole) == prose
     else:
         for name in NAMES:
             assert name not in whole

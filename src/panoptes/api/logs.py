@@ -17,12 +17,14 @@ from starlette.datastructures import State
 
 from panoptes.api.params import MAX_ID, path_id, whole_number
 from panoptes.pipeline.became import IGNORED, ISSUE, WORTH, Shape, made_of, shape_of
+from panoptes.pipeline.clusters import Templates
 from panoptes.pipeline.ignore import RuleUse
 from panoptes.pipeline.normalise import KEY_BLOCK_LINES, may_be_inside_key, to_events
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 from panoptes.sources.base import ContainerGone, LogRead, Source, SourceUnreachable
 from panoptes.store.became import Stored, stored_for
+from panoptes.store.pipeline import stream_templates
 from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import LogTarget, log_target
@@ -202,6 +204,7 @@ def _matching(
     levels: frozenset[int] | None = None,
     view: Callable[[str], str] | None = None,
     cpu_s: float | None = None,
+    templates: Templates | None = None,
 ) -> tuple[list[Line], bool, bool, float]:
     """Every event that begins after `start_ns`, whose text as shown holds `query` and whose level
     is among `levels` when given, oldest first, each with its fingerprint; whether any were left
@@ -242,7 +245,7 @@ def _matching(
         if wanted and wanted not in shown.casefold():
             continue
         level = None if event.level is None else int(event.level)
-        shape = shape_of(target.source_id, target.stream_key, text)
+        shape = shape_of(target.source_id, target.stream_key, text, templates)
         found.append(Line(event.ts_ns, stderr, level, text, shape, shown))
     found.reverse()
     return found, out_skipped or err_skipped, spent, time.thread_time() - began
@@ -451,6 +454,7 @@ async def read_stream(
     async with state.engine.connect() as conn:
         target = await log_target(conn, stream_id)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
+        templates = Templates(await stream_templates(conn, stream_id))
     if target is None:
         raise LogsRefused("no_stream", 404, NO_SUCH_STREAM)
     if live and target.source_kind in _NO_LIVE_KINDS:
@@ -497,6 +501,7 @@ async def read_stream(
         levels=levels,
         view=view,
         cpu_s=cpu_s,
+        templates=templates,
     )
     async with state.engine.connect() as conn:
         stored = await stored_for(

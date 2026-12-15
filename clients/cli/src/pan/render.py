@@ -159,11 +159,22 @@ def issue(result: models.IssueDetail) -> str:
     if result.action:
         said.append(f"Suggested: {result.action}")
     if result.events:
-        rows = [[when(event.at_ms), event.type] for event in result.events]
-        said += ["", table(["WHEN", "EVENT"], rows)]
+        rows = [[when(event.at_ms), event.type, _verdict(event)] for event in result.events]
+        said += ["", table(["WHEN", "EVENT", "WHAT"], rows)]
     for sample in result.samples:
         said += ["", f"Sample at {when(sample.at_ms)}:", clean(sample.untrusted.text)]
     return "\n".join(said)
+
+
+def _verdict(event: models.IssueEvent) -> str:
+    """A verdict's severities, the model that gave it and its words, on one line."""
+    parts = []
+    if event.severity is not None:
+        moved = f"{event.before} -> " if event.before is not None else ""
+        parts.append(moved + event.severity)
+    if event.untrusted is not None:
+        parts += [clean(text) for text in (event.untrusted.model, event.untrusted.reason) if text]
+    return ", ".join(parts) or "-"
 
 
 def story(result: models.StoryDetail) -> str:
@@ -272,3 +283,86 @@ def assessment(result: models.AssessmentPreview) -> str:
 def nothing(_result: models.Result) -> str:
     # An act's summary says all there is.
     return ""
+
+
+def stream_list(result: models.StreamList) -> str:
+    rows = [
+        [
+            line.id,
+            line.host_id,
+            line.untrusted.host,
+            line.open,
+            "gone"
+            if line.gone
+            else "no logs"
+            if line.no_logs
+            else "ignored"
+            if line.ignored
+            else "",
+            when(line.last_line_ms),
+            line.untrusted.stream,
+        ]
+        for line in result.streams
+    ]
+    headers = ["ID", "HOST ID", "HOST", "OPEN", "STATE", "LAST LINE", "STREAM"]
+    return _paged(table(headers, rows) if rows else "", result.cursor, "streams")
+
+
+def story_list(result: models.StoryList) -> str:
+    rows = [
+        [
+            line.id,
+            when(line.began_ms),
+            "over" if line.resolved_ms is not None else line.group or "-",
+            line.members,
+            line.untrusted.title,
+        ]
+        for line in result.stories
+    ]
+    text = table(["ID", "BEGAN", "STATE", "MEMBERS", "TITLE"], rows) if rows else ""
+    return _paged(text, result.cursor, "stories")
+
+
+def digest_list(result: models.DigestList) -> str:
+    rows = [
+        [line.id, when(line.period_end_ms), line.digest_kind, line.delivered, line.items]
+        for line in result.digests
+    ]
+    text = table(["ID", "ENDED", "KIND", "DELIVERED", "ITEMS"], rows) if rows else ""
+    return _paged(text, result.cursor, "digests")
+
+
+def _paged(text: str, cursor: str | None, kind: str) -> str:
+    if cursor is None:
+        return text
+    return "\n".join([text, f"Next page: pan list {kind} --cursor {clean(cursor)}"])
+
+
+def stats(result: models.Stats) -> str:
+    said = [f"From {clean(result.first_day)}, {result.days} days: new issues each day "]
+    said[0] += " ".join(str(count) for count in result.issues) + "."
+    if result.streams:
+        rows = [
+            [
+                line.stream_id,
+                line.untrusted.host,
+                " ".join(str(count) for count in line.issues),
+                " ".join(str(count) for count in line.lines),
+                line.untrusted.stream,
+            ]
+            for line in result.streams
+        ]
+        said += ["", table(["STREAM", "HOST", "NEW ISSUES", "LINES", "NAME"], rows)]
+    if result.templates:
+        rows = [
+            [line.issue_id, line.seen, _severity(line.severity), line.untrusted.title]
+            for line in result.templates
+        ]
+        said += ["", table(["ISSUE", "SEEN", "SEVERITY", "TEMPLATE"], rows)]
+    use = result.model
+    said += [
+        "",
+        f"Model: {use.calls} calls, {use.failed} failed, {use.input_tokens} tokens in, "
+        f"{use.output_tokens} out, ${use.cost_micro / 1_000_000:.2f}.",
+    ]
+    return "\n".join(said)

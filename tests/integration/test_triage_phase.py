@@ -265,12 +265,17 @@ async def test_a_crashing_container_is_triaged_once(world: World) -> None:
     assert issue.verdict["summary"] == "A synthetic problem."
     assert issue.verdict["model"] == "claude-haiku-5-5"
     [event] = await world.verdict_events(issue.id)
+    # A model's verdict keeps which model gave it and its words, cut short, for the history; an
+    # issue with no severity before has no `before`.
     assert event == {
         "severity": "digest",
+        "model_severity": "digest",
         "by": "model",
         "reason": "new",
         "baseline": False,
         "alert": False,
+        "model": "claude-haiku-5-5",
+        "said": "A synthetic problem.",
     }
     world.log(app, [err("worker crashed: queue refused the connection")] * 3, at_ms=T0 + MIN)
     s = await world.run(T0 + 5 * MIN)
@@ -428,6 +433,7 @@ async def test_no_provider_is_milestone_two_behaviour(world: World) -> None:
     assert killed.verdict["summary"] == "The container was stopped for running out of memory."
     assert (await world.verdict_events(killed.id))[0] == {
         "severity": "alert",
+        "model_severity": None,
         "by": "template",
         "reason": "new",
         "baseline": False,
@@ -1453,9 +1459,10 @@ async def alert_rows(world: World) -> list[Any]:
 async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
     # Without a model, so that only the hard rules alert, by template.
     oom(world, "db")
-    oom(world, "web")
     s = await world.run(T0)
-    assert s.errors == () and s.alerts == 2
+    oom(world, "web")
+    s = await world.run(T0 + 2 * H)
+    assert s.errors == ()
     db, web = await world.stream_id("db"), await world.stream_id("web")
     found = {m.stream_id: m for m in await alert_rows(world)}
     assert set(found) == {db, web}
@@ -1466,6 +1473,22 @@ async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
         )
         killed = [i.id for i in await world.issues() if i.stream_id == stream_id and i.hard_rule]
         assert [r.issue_id for r in covered] == killed
+    assert await world.rows(schema.alert_queue) == []
+
+
+async def test_streams_that_fail_together_are_one_alert(world: World) -> None:
+    # Two hard rules that begin in one pass are one story, so one incident and one message.
+    oom(world, "db")
+    oom(world, "web")
+    s = await world.run(T0)
+    assert s.errors == () and s.alerts == 2
+    [message] = await alert_rows(world)
+    assert (message.source_id, message.stream_id) == (None, None)
+    covered = await world.rows(
+        schema.notification_issues,
+        schema.notification_issues.c.notification_id == message.id,
+    )
+    assert {r.issue_id for r in covered} == {i.id for i in await world.issues() if i.hard_rule}
     assert await world.rows(schema.alert_queue) == []
 
 
@@ -2197,3 +2220,126 @@ async def test_a_request_tells_a_change_to_another_service_on_its_host(world: Wo
         "stream": "db",
         "detail": {"image": "example/db:2"},
     } in group["nearby_changes"]
+
+
+async def _return(world: World, app: FakeContainer, issue_id: int, at_ms: int) -> RunSummary:
+    async with world.engine.begin() as conn:
+        assert await actions.resolve(conn, issue_id, at_ms)
+    world.log(app, [err("disk usage is high on the cache volume")], at_ms=at_ms + MIN)
+    return await world.run(at_ms + 5 * MIN)
+
+
+async def test_a_problem_judged_alike_twice_is_judged_so_again_without_the_model(
+    world: World,
+) -> None:
+    await world.configure()
+    app = world.add("app", [err("disk usage is high on the cache volume")])
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0)
+    [issue] = await world.issues()
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await _return(world, app, issue.id, T0 + H)
+    assert len(world.model.requests) == 2
+    s = await _return(world, app, issue.id, T0 + 2 * H)
+    # The same problem, the same verdict: no call, and the words the model gave last time.
+    assert s.errors == () and len(world.model.requests) == 2
+    again = await world.issue(issue.key)
+    assert (again.status, again.severity) == ("open", "digest")
+    assert again.verdict["by"] == "reused" and again.verdict["summary"] == "A synthetic problem."
+    assert again.topic == "Topic g1"
+    last = (await world.verdict_events(issue.id))[-1]
+    assert (last["by"], last["severity"], last["model_severity"]) == ("reused", "digest", "digest")
+
+
+async def test_verdicts_that_disagree_are_asked_again(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("disk usage is high on the cache volume")])
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0)
+    [issue] = await world.issues()
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await _return(world, app, issue.id, T0 + H)
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await _return(world, app, issue.id, T0 + 2 * H)
+    assert len(world.model.requests) == 3
+    # Now two agree, and it flaps, which the severity's own rules raise it for.
+    await _return(world, app, issue.id, T0 + 3 * H)
+    assert len(world.model.requests) == 3
+    again = await world.issue(issue.key)
+    assert again.flapping and again.verdict["by"] == "reused"
+
+
+async def test_a_verdict_is_never_reused_for_a_hard_rule(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("panic: runtime error: index out of range")])
+    for hour in range(4):
+        world.model.script(Verdicts([verdict("g1", "alert")]))
+        if hour == 0:
+            await world.run(T0)
+            [issue] = await world.issues()
+            continue
+        async with world.engine.begin() as conn:
+            assert await actions.resolve(conn, issue.id, T0 + hour * H)
+        world.log(app, [err("panic: runtime error: index out of range")], at_ms=T0 + hour * H + MIN)
+        await world.run(T0 + hour * H + 5 * MIN)
+    assert len(world.model.requests) == 4
+
+
+async def test_a_first_sighting_judged_ignore_is_routine_and_leaves_the_open_issues(
+    world: World,
+) -> None:
+    # A line below the level is sent once, as a new pattern; judged noise, it is not left open
+    # for the owner, and is counted from then on in the stream's pattern index alone.
+    await world.volume("thorough")
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, [info("cache warmed in 3s"), info("session renewed for the client")], T0 + MIN)
+    world.model.script(Verdicts([verdict("g1", "ignore"), verdict("g2", "digest")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    by_title = {i.title: i for i in await world.issues()}
+    routine = by_title["INFO cache warmed in <n>"]
+    assert (routine.status, routine.severity) == ("resolved", "ignore")
+    events = await world.rows(schema.issue_events, schema.issue_events.c.issue_id == routine.id)
+    assert [(e.type, e.detail.get("by")) for e in events][-1] == ("resolved", "routine")
+    assert by_title["INFO session renewed for the client"].status == "open"
+    # Its lines go on being counted, and never open it again.
+    world.log(app, [info("cache warmed in 4s")] * 5, at_ms=T0 + 6 * MIN)
+    s = await world.run(T0 + 10 * MIN)
+    assert s.new_issues == 0 and len(world.model.requests) == 1
+    assert (await world.issue(routine.key)).status == "resolved"
+
+
+async def test_an_ignore_verdict_at_the_level_stays_where_the_owner_sees_it(world: World) -> None:
+    # Above the level its lines keep coming as candidates: resolved, it would return every pass.
+    await world.configure()
+    world.add("app", [err("retrying the upstream once more")])
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert (issue.status, issue.severity) == ("open", "ignore")
+
+
+async def test_a_routine_line_far_above_its_usual_rate_is_judged_again(world: World) -> None:
+    await world.volume("thorough")
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await world.run(T0 + 5 * MIN)
+    routine = await world.issue("INFO cache warmed in <n>")
+    assert routine.status == "resolved"
+    world.log(app, [info("cache warmed in 2s")] * 2, at_ms=T0 + 2 * H)
+    await world.run(T0 + 2 * H + 5 * MIN)
+    assert len(world.model.requests) == 1
+    # Three lines in four hours, then two hundred in one read.
+    world.log(app, [info("cache warmed in 9s")] * 200, at_ms=T0 + 4 * H)
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    s = await world.run(T0 + 4 * H + 5 * MIN)
+    assert s.errors == () and len(world.model.requests) == 2
+    [group] = world.data(1)["groups"]
+    assert group["reason"] == "worse"
+    again = await world.issue(routine.key)
+    assert (again.status, again.severity) == ("open", "digest")

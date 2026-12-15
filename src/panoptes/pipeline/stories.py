@@ -27,6 +27,14 @@ JoinedBy = Literal["together", "names", "depends", "late"]
 # Pairs of hosts, (dependent, depended on), as the owner set them or accepted them.
 Depends = Collection[tuple[int, int]]
 CauseBy = Literal["unreachable", "depended_on", "named", "changed", "first"]
+# What ties the member a story most likely began with to another member, and so lets the story
+# claim a cause: its container stopped before errors on the same stream, a host the owner said
+# depends on its host, another host naming its host, another stream's lines naming its stream,
+# or a host, device or entity it names that another names too.
+EvidenceBy = Literal["restart", "depends", "names", "chain", "entity"]
+# A story with evidence is told as caused, and one without as related: its issues began together
+# and nothing more is known.
+Link = Literal["caused", "related"]
 
 
 @dataclass(frozen=True)
@@ -209,6 +217,11 @@ class CauseFacts:
     # A change linked to it by `pipeline/linked.py`'s rule, on its own stream or host.
     changed: bool
     names: frozenset[int]
+    stream_id: int | None = None
+    # The other members' streams its lines name, by id.
+    streams: frozenset[int] = frozenset()
+    # The Home Assistant entities its lines name, as `entities_in` finds them.
+    entities: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -248,6 +261,65 @@ def cause(members: Sequence[CauseFacts], depends: Depends = ()) -> Cause | None:
         if pool:
             return Cause(first(pool).issue_id, by)
     return Cause(first(members).issue_id, "first")
+
+
+def evidence(
+    members: Sequence[CauseFacts], found: Cause, depends: Depends = ()
+) -> EvidenceBy | None:
+    """What ties `found`, the member `cause()` picked, to another member, or None. Evidence that
+    ties two other members together is none: a story may say what it began with only where the
+    rule's choice is part of what was found."""
+    lead = next((m for m in members if m.issue_id == found.issue_id), None)
+    if lead is None:
+        return None
+    others = [m for m in members if m.issue_id != lead.issue_id]
+    elsewhere = [m for m in others if m.source_id != lead.source_id]
+    if (
+        lead.down
+        and lead.stream_id is not None
+        and any(m.stream_id == lead.stream_id and m.onset_ms >= lead.onset_ms for m in others)
+    ):
+        return "restart"
+    if any((m.source_id, lead.source_id) in depends for m in elsewhere):
+        return "depends"
+    if any(lead.source_id in m.names for m in elsewhere):
+        return "names"
+    if lead.stream_id is not None and any(
+        lead.stream_id in m.streams and m.stream_id != lead.stream_id for m in others
+    ):
+        return "chain"
+    if any(lead.entities & m.entities or lead.names & m.names for m in others):
+        return "entity"
+    return None
+
+
+# Home Assistant's own domains, so that `config.yaml` or `db-1.lan` is never taken for an entity.
+_DOMAINS = (
+    "alarm_control_panel|automation|binary_sensor|button|camera|climate|cover|device_tracker|"
+    "fan|humidifier|input_boolean|input_number|input_select|light|lock|media_player|number|"
+    "person|remote|scene|script|select|sensor|siren|switch|update|vacuum|valve|water_heater|"
+    "weather|zone"
+)
+_ENTITY = re.compile(rf"(?<![a-z0-9_.])(?:{_DOMAINS})\.[a-z0-9_]+(?![a-z0-9_])")
+
+
+def entities_in(texts: Iterable[str]) -> set[str]:
+    """The Home Assistant entity ids, such as `climate.boiler`, that `texts` name, case aside."""
+    return {match.group(0) for text in texts for match in _ENTITY.finditer(text.lower())}
+
+
+# The words a title states a cause with. A title of a story with no evidence that has one of them
+# is not shown; a verb that claims a cause by itself is left to the model's instructions.
+_CAUSAL = re.compile(
+    r"\b(?:because|caus(?:e|es|ed|ing)|due to|owing to|after|therefore|so|"
+    r"lead(?:s|ing)? to|led to|trigger(?:s|ed|ing)?|result(?:s|ed|ing)?|knock-on|"
+    r"cascad(?:e|es|ed|ing)|behind)\b|->|\u2192",
+    re.IGNORECASE,
+)
+
+
+def states_cause(text: str) -> bool:
+    return _CAUSAL.search(text) is not None
 
 
 def _listed(names: Sequence[str]) -> str:

@@ -84,6 +84,7 @@ def test_the_request_carries_the_rules_facts_and_each_member_by_label() -> None:
         "hosts": ["db-1"],
         "all_name": "web-1",
         "late": [{"id": "m3", "minutes_after": 55}],
+        "evidence": None,
     }
     first = data["members"][0]
     assert first == {
@@ -157,6 +158,7 @@ def test_under_strict_no_source_name_and_no_address_is_sent() -> None:
             }
         ),
         built.labels,
+        caused=True,
         reveal=placeholders.reveal_in_words,
     )
     assert words.title == "The backup fills the disk on db-1"
@@ -173,7 +175,7 @@ def answer(**changes: object) -> str:
 
 
 def test_the_answer_is_read() -> None:
-    words = parse_story(answer(), ("m1", "m2"))
+    words = parse_story(answer(), ("m1", "m2"), caused=True)
     assert (words.title, words.cause, words.related) == (
         "Tonight's backup is filling the disk on db-1",
         "The backup is writing a second full copy, which is what is filling the disk.",
@@ -208,17 +210,21 @@ def test_the_answer_is_read() -> None:
 )
 def test_an_answer_that_cannot_be_read_is_refused(reply: str) -> None:
     with pytest.raises(InvalidVerdicts):
-        parse_story(reply, ("m1", "m2"))
+        parse_story(reply, ("m1", "m2"), caused=True)
 
 
 def test_a_string_that_names_a_label_is_dropped() -> None:
-    words = parse_story(answer(title="m1 fills the disk", cause="See M2."), ("m1", "m2"))
+    words = parse_story(
+        answer(title="m1 fills the disk", cause="See M2."), ("m1", "m2"), caused=True
+    )
     assert (words.title, words.cause) == (None, None)
 
 
 def test_too_long_is_cut_on_a_word_and_control_characters_go() -> None:
     words = parse_story(
-        answer(title="word " * 30, cause="\x1b[31mred\x1b[0m " + "long " * 80), ("m1",)
+        answer(title="word " * 30, cause="\x1b[31mred\x1b[0m " + "long " * 80),
+        ("m1",),
+        caused=True,
     )
     assert words.title is not None and len(words.title) <= 70
     assert not words.title.endswith(" ") and words.title.endswith("word")
@@ -227,7 +233,7 @@ def test_too_long_is_cut_on_a_word_and_control_characters_go() -> None:
 
 
 def test_related_false_is_kept_with_the_words() -> None:
-    words = parse_story(answer(related=False), ("m1",))
+    words = parse_story(answer(related=False), ("m1",), caused=True)
     assert words.related is False
 
 
@@ -240,6 +246,7 @@ def test_with_one_shown_that_began_it_the_late_are_counted_from_it() -> None:
         "hosts": ["db-1"],
         "all_name": None,
         "late": [{"id": "m2", "minutes_after": 55}],
+        "evidence": None,
     }
 
 
@@ -256,6 +263,7 @@ def test_with_none_shown_that_began_it_the_late_are_counted_from_the_storys_begi
         "hosts": [],
         "all_name": None,
         "late": [{"id": "m1", "minutes_after": 55}, {"id": "m2", "minutes_after": 60}],
+        "evidence": None,
     }
 
 
@@ -270,3 +278,34 @@ def test_the_member_to_look_at_first_goes_with_why() -> None:
 
 def test_no_cause_found_sends_no_look_first() -> None:
     assert "look_first" not in data_of()["rule"]  # type: ignore[operator]
+
+
+def test_the_evidence_for_a_cause_goes_with_the_rules_facts() -> None:
+    facts = dataclasses.replace(FACTS, cause_index=0, cause_by="named", evidence="names")
+
+    rule = data_of(facts)["rule"]
+
+    assert rule["evidence"] == "names"  # type: ignore[index]
+    for kind in ("restart", "depends", "names", "chain", "entity"):
+        assert f'"{kind}"' in FIXED
+
+
+def test_the_instructions_forbid_a_cause_without_evidence() -> None:
+    assert '"evidence" is null' in FIXED
+    assert "do not say or imply that one caused another" in FIXED
+
+
+def test_without_evidence_the_cause_is_dropped() -> None:
+    words = parse_story(answer(title="Backup and disk trouble on db-1"), ("m1", "m2"), caused=False)
+    assert (words.title, words.cause, words.related) == (
+        "Backup and disk trouble on db-1",
+        None,
+        True,
+    )
+
+
+def test_without_evidence_a_title_that_states_a_cause_is_dropped() -> None:
+    words = parse_story(
+        answer(title="Disk filling because of the backup on db-1"), ("m1", "m2"), caused=False
+    )
+    assert words.title is None

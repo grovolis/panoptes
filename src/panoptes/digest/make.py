@@ -795,8 +795,8 @@ def digest_message(
         item
         for item in content.items
         if item.category != "fixed"
-        and item.issue_id in glance.can_wait_ids
-        and item.issue_id not in glance.need_ids
+        and any(member in glance.can_wait_ids for member in item.members)
+        and not any(member in glance.need_ids for member in item.members)
     ]
     cleared = sum(item.category == "fixed" for item in content.items)
     total = glance.total

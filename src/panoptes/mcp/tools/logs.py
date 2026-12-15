@@ -29,6 +29,7 @@ from panoptes.mcp.models import (
 )
 from panoptes.mcp.present import ELLIPSIS, LOGS_BYTES, Presentation
 from panoptes.mcp.registry import ToolCall, ToolSpec
+from panoptes.mcp.tools.read import hub_zone, iso
 from panoptes.pipeline.types import Level
 
 __all__ = ["LOG_TOOLS"]
@@ -116,11 +117,15 @@ async def _read(call: ToolCall, args: LogArguments) -> Result:
     # its time.
     left = max(0.0, PROCESS_CPU_S - read.cpu_used_s)
     lines, omitted, spent = await asyncio.to_thread(_folded, read, args.limit, shown, left)
+    async with call.state.engine.connect() as conn:
+        zone = await hub_zone(conn)
     return Logs(
         stream_id=args.stream,
         host_id=read.source_id,
         from_ms=from_ms,
+        from_at=iso(from_ms, zone),
         to_ms=now_ms,
+        to_at=iso(now_ms, zone),
         matched=len(read.found),
         lines=lines,
         omitted=omitted,
@@ -198,9 +203,9 @@ LOG_TOOLS = (
         name="read_logs",
         scope=frozenset({Scope.READ, Scope.LOGS}),
         description=(
-            "A stream's recent lines by its id, read from its source and redacted, newest first, "
-            "repeats folded with counts: 20 by default, 100 at most, from `since` (ms since epoch; "
-            "15 minutes ago by default, 7 days at most), holding `grep` when given."
+            "A stream's recent lines by id (see list), redacted, newest first, repeats folded: "
+            "20 by default, 100 at most, from `since` (epoch ms; 15 minutes back by default, 7 "
+            "days at most), holding `grep`."
         ),
         input_schema={
             "type": "object",

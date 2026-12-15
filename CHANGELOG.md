@@ -8,14 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Routine activity. A service's pane on the Hosts page now says how many kinds of routine line it writes and how many lines they made, and names the busiest whose text Panoptes kept, each linked to its issue. A routine line is one the model judged harmless when it was new; it no longer waits open as an issue, and is counted on its service from then on. If one comes at more than twenty times its usual rate in one read, it is judged again.
+- Assistants can read more over MCP. `list_issues` filters by lowest severity, topic, story and words in the title, sorts by when last seen or how often, and gives each row its topic and story. A new `list` tool lists the streams, stories and digests with their ids, and `stats` gives the hub's figures for each of the last days: new issues, lines and verdicts, the noisiest templates and the model's calls and cost. `get` pages through a story's members and a digest's items, an issue's history says what each verdict was before and after and who gave it, and times come in the hub's time zone beside the milliseconds. When nothing needs you but many issues are open, `overview` says which streams hold them. `pan` has a command for each.
+- `panoptes doctor` warns when the hub makes far more issues than in its usual week, when most recent verdicts are ignore, when the model is called far more than usual or would pass its monthly cap, when many issues wait for a verdict, and when a host's streams keep being replaced. A heartbeat that is not set is now a warning.
 - More than one Home Assistant instance. The Hosts page now offers to add Home Assistant however many are watched already, each with its own name, address and token, and the configuration file that rebuilds a hub carries them all. An instance at an address already watched is refused, since its findings would come twice.
 
 ### Changed
 
+- Far fewer issues from the same few lines. Short identifiers (`a1b2`, a hex run beside a symbol such as `•`, a counter after `#`) and made-up ones (`x7Kq9zP2`) are masked before a line is told apart, and a line that differs from one its service already has only in an entity, a path or a value in parentheses joins it, shown as `<*>`. On a real hub's week this left 554 issues where 3,427 were made, and 252 of them open. A problem still logging appears once under its new name after the upgrade.
+- A problem the model judged the same way the last two times is judged so again without asking it, unless its lines now read badly or it got worse. The reason you give at one tap (expected, noise, will fix, not mine) now weighs on the next verdict of the same problem.
+- An alert is told as its problems: thirteen cameras of one bridge dropping their streams is one line, "Camera stream dropped (13 issues)", with the cameras named after it, and a problem of a story already alerted on joins that alert. The digest lists a topic once in each part, with how many issues, hosts and streams it holds.
+- A story claims a cause only with evidence: a restart followed by errors, a dependency you set, one host or entity named by both, or an error that names the other. Issues that only began at the same time are told as having begun together, and nothing says one caused the other.
+- An observation counts its episodes, not the passes that found it: a device that went offline, came back and went offline again counts two. Its page, the digest and an alert say how often it began and for how long ("Went offline 9 times in the last 24 hours, the longest for 40 minutes"), and one that keeps coming back is marked as flapping without having to be resolved in between.
+- Housekeeping deletes noise that nobody touched: an issue judged ignore, resolved and quiet for 14 days, with no pin, mute, note, rule, conversation or alert, goes with its history.
 - Ignore suggestions moved to Tuning. Set aside no longer offers to add every suggested ignore rule at once. Each night Panoptes gathers the patterns of one topic on one host that the model keeps judging harmless and suggesting to ignore, seen on at least 3 of the last 14 days and never alerting, into one suggestion on the Tuning page. It shows the model's reason, what you give up, every pattern with how often it is seen, and how many days it was seen on. You can ignore them all or choose which, and Undo takes the rules back. Panoptes never adds one by itself. Set aside links to them, and a single pattern's Ignore this pattern stays on its row.
 
 ### Fixed
 
+- A service saved on every pass spent an id each time, so the ids of a host added later ran into the hundreds of thousands.
 - Two hosts can no longer be given the same name, in any case, when one is added or renamed. The configuration file refused to export a hub with two hosts of one name; a hub that already has them still exports only once one is renamed.
 
 ## [0.3.0] - 2026-12-11

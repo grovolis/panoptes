@@ -680,6 +680,7 @@ def hostile_list() -> IssueList:
         status="open",
         first_seen_ms=0,
         last_seen_ms=0,
+        last_seen_at="1970-01-01T00:00:00+00:00",
         count=1,
         untrusted=IssueText(
             title=f"{HOST} at {ADDRESS} printed {HELD}‮", host=HOST, stream=f"{HOST}-web"

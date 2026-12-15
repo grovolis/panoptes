@@ -35,6 +35,7 @@ from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
 from panoptes.pipeline.bursts import WHOLE, Gather
+from panoptes.pipeline.clusters import Templates
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
@@ -74,7 +75,7 @@ from panoptes.sources.base import (
     UsesSettings,
 )
 from panoptes.store import bursts as burst_store
-from panoptes.store import maintenance, quiet_hours, stories
+from panoptes.store import maintenance, quiet_hours, spells, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
 from panoptes.store import spikes as spike_store
@@ -878,9 +879,12 @@ async def _run_stream(
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
             held = stored is None and await store.has_pending_stream(conn, source.id, info.key)
+            stream_templates = (
+                {} if stored is None else await store.stream_templates(conn, stored.id)
+            )
             if not held:
                 rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
-                known = await _known(conn, run, source, stored)
+                known = _known(run, source, stored, frozenset(stream_templates))
         if held:
             rules, known = await _save_held(run, source, info), None
         batch, reset, said = await _read(run, src, info, stored)
@@ -898,6 +902,7 @@ async def _run_stream(
                 rules,
                 known,
                 run.tails.of((source.id, info.key)),
+                Templates(stream_templates),
             )
         )
         noted = _Seen()
@@ -941,17 +946,17 @@ async def _save_held(run: _Run, source: StoredSource, info: StreamInfo) -> store
         return await store.get_ignore_rules(conn, stream_id)
 
 
-async def _known(
-    conn: AsyncConnection, run: _Run, source: StoredSource, stored: store.StoredStream | None
+def _known(
+    run: _Run, source: StoredSource, stored: store.StoredStream | None, known: frozenset[str]
 ) -> frozenset[str] | None:
-    """The fingerprints a first sighting is told from, or None when there are no first sightings
-    to look for on this stream in this pass."""
+    """The fingerprints a first sighting is told from, out of `known`, those the stream's
+    pattern index holds, or None when there are no first sightings to look for on this stream
+    in this pass."""
     settings = run.settings
     # A stream read for the first time, or any stream of a source on its first read, would make
     # every pattern a first sighting.
     if not settings.triage_first_sightings or stored is None or source.first_read_ms is None:
         return None
-    known = await store.known_fingerprints(conn, stored.id)
     # Past the cap on patterns, a pattern the index never held cannot be told from one it had no
     # room for.
     if not known or OVERFLOW in known or len(known) >= settings.max_patterns_per_stream:
@@ -1298,6 +1303,9 @@ class _Sorted:
     tail: Sequence[LogEvent] = ()
     # The first line of each pattern, redacted and cut, which a spike shows of those that grew.
     examples: dict[str, str] = field(default_factory=dict)
+    # The template each pattern is told by, and those this batch's lines widened.
+    templates: dict[str, str] = field(default_factory=dict)
+    widened: dict[str, str] = field(default_factory=dict)
 
 
 def _sort(
@@ -1308,12 +1316,15 @@ def _sort(
     rules: IgnoreRules,
     known: frozenset[str] | None = None,
     tail: Sequence[LogEvent] = (),
+    templates: Templates | None = None,
 ) -> _Sorted:
     """Count a batch's events and group its candidates. `known` is the stream's pattern index
     when an event of a pattern it never held is to be a candidate too, and `tail` the end of the
-    stream's batch before, which the first group's window may reach back into."""
+    stream's batch before, which the first group's window may reach back into. `templates` are
+    the stream's, which a new shape may join (`pipeline/clusters.py`)."""
     settings = run.settings
     out = _Sorted()
+    placed = Templates({}) if templates is None else templates
     read: Iterable[LogEvent] = batch_events(batch.lines, settings.max_line_bytes)
     # Held whole only when the lines around a sample are wanted.
     in_order = list(read) if settings.triage_context_lines else []
@@ -1333,8 +1344,7 @@ def _sort(
         collecting = [g for g in collecting if len(g.after) < AFTER]
         text = run.redactor.redact(event.text)
         at_ms = event.ts_ns // 1_000_000
-        shape = template(text)
-        fp = fingerprint(source_id, stream_key, shape)
+        fp, shape = placed.place(fingerprint(source_id, stream_key, (raw := template(text))), raw)
         title = title_of(shape)
         candidate = is_candidate(
             LogEvent(event.ts_ns, text, event.level, event.lines), settings.min_level
@@ -1371,6 +1381,15 @@ def _sort(
     if previous is not None:
         behind.append(previous)
     out.tail = behind
+    # Only the template of a pattern that is an issue's is kept, which its title holds already:
+    # a line that is not a candidate is never kept as text, since a secret the redactor could
+    # only recognise across the lines of an event may be in it. A widened template only puts
+    # `<*>` where text was.
+    out.templates = {fp: placed.template(fp) for fp in out.groups}
+    out.widened = {
+        fp: text for fp, text in placed.changed.items() if fp in out.groups or placed.stored(fp)
+    }
+    out.templates |= out.widened
     # Marked in the stream's transaction, so taken from the run's tally of them here.
     out.timed_out, run.rule_use.timed_out = run.rule_use.timed_out, []
     out.unusable, run.rule_use.unusable = run.rule_use.unusable, []
@@ -1467,10 +1486,19 @@ async def _record_logs(
     tally.ignored_events += sum(sorted_.matched.values())
     found = sorted_.bursts.found
     closed = await store.add_patterns(
-        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
+        conn,
+        stream_id,
+        sorted_.patterns,
+        cap=run.settings.max_patterns_per_stream,
+        bursts=found,
+        templates=sorted_.templates,
+    )
+    await store.retitle_issues(
+        conn, source.id, stream_id, {fp: title_of(t) for fp, t in sorted_.widened.items()}
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     await _judge_spike(conn, run, stream_id, sorted_)
+    await _surges(conn, run, source, stream_id, sorted_)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
     now_hour = _hour(run.now_ms)
     past = await store.hour_counts(
@@ -1539,6 +1567,35 @@ async def _judge_spike(conn: AsyncConnection, run: _Run, stream_id: int, sorted_
     await spike_store.keep(conn, stream_id, spiking, top, hour_ms=hour, now_ms=run.now_ms)
 
 
+# A routine line, one the model judged noise when it was new, is news again when one read holds
+# more of it than `SURGE_TIMES` of its usual hours did, and at least `SURGE_MIN` lines: its lines
+# are not candidates, so nothing else would ever send it again.
+SURGE_TIMES = 20
+SURGE_MIN = 50
+
+
+async def _surges(
+    conn: AsyncConnection, run: _Run, source: StoredSource, stream_id: int, sorted_: _Sorted
+) -> None:
+    counts = {
+        fp: count.count
+        for fp, count in sorted_.patterns.items()
+        if count.count >= SURGE_MIN and fp not in sorted_.groups
+    }
+    if not counts:
+        return
+    routine = await store.routine_issues(conn, source.id, stream_id, list(counts))
+    if not routine:
+        return
+    rates = await spike_store.pattern_rates(conn, stream_id, counts, run.now_ms)
+    for fp, issue_id in routine.items():
+        rate = rates.get(fp)
+        if rate is not None and counts[fp] >= SURGE_TIMES * rate:
+            await store.surge_issue(
+                conn, issue_id, run.now_ms, counts[fp], round(counts[fp] / rate)
+            )
+
+
 def _resolved_since(stored: store.StoredIssue, group: _Group) -> bool:
     resolved_ms = stored.state.resolved_ms
     return (
@@ -1591,11 +1648,18 @@ async def _observe_issue(
     *,
     hard_rule: bool = False,
     began_ms: int | None = None,
+    lasting: bool = True,
 ) -> tuple[list[Transition], bool] | None:
     """Count a group into its issue; return the transitions and whether the issue is muted, or
-    None if the issue was left alone because the clock is behind it."""
+    None if the issue was left alone because the clock is behind it. An observation counts its
+    episodes, not the passes that see it, and `lasting` says whether it is a state, whose episode
+    goes on while passes find it, or an event, each sighting of which is one."""
     if _clock_behind(run, stored, tally):
         return None
+    observation = key.kind == "observation"
+    if observation:
+        begins = await spells.begins(conn, None if stored is None else stored.id, lasting=lasting)
+        group.count = 1 if begins else 0
     rate, this_hour = _rates(run, past, group) if key.kind == "log" else (None, 0)
     state = None if stored is None else replace(stored.state, baseline_per_hour=rate)
     observed, transitions = observe(
@@ -1609,6 +1673,15 @@ async def _observe_issue(
         first_line_ms=group.earliest_ms if key.kind == "log" else began_ms,
     )
     observed = replace(observed, baseline_per_hour=rate)
+    if stored is not None and observation and group.count and not observed.flapping:
+        # An observation that comes and goes between passes need never resolve to be seen
+        # coming back, so its episodes tell flapping as well as its returns do.
+        since = await spells.began_since(
+            conn, stored.id, run.now_ms - run.policy.flapping_window_ms
+        )
+        if since + 1 > run.policy.flapping_returns:
+            observed = replace(observed, flapping=True)
+            transitions = [*transitions, Transition.FLAPPING]
     if stored is None:
         issue_id = await store.create_issue(
             conn,
@@ -1623,6 +1696,14 @@ async def _observe_issue(
     else:
         issue_id = stored.id
         await store.update_issue(conn, issue_id, observed, level=group.level)
+    if observation:
+        await spells.seen(
+            conn,
+            issue_id,
+            run.now_ms,
+            started_ms=run.now_ms if began_ms is None else began_ms,
+            lasting=lasting,
+        )
     if key.kind == "log":
         await store.add_issue_hours(conn, issue_id, group.hours)
     first, recent = group.samples()
@@ -1728,6 +1809,9 @@ async def _quiet(
     if _clock_behind(run, issue, tally):
         return
     observation = issue.kind == "observation"
+    if observation:
+        # A pass that does not find it ends its episode, even one too soon to count it clear.
+        await spells.end(conn, issue.id)
     quieted, transitions = quiet(
         issue.state,
         now_ms=run.now_ms,
@@ -1793,6 +1877,7 @@ async def _raise_observation(
         tally,
         hard_rule=observation.hard_rule,
         began_ms=observation.began_ms,
+        lasting=observation.lasting,
     )
     if seen is not None and _NEW.intersection(seen[0]):
         tally.new_issues += 1

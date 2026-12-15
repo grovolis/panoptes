@@ -41,7 +41,17 @@ export type Story = {
   // The member it most likely began with by the hub's own rule, and why.
   cause_issue_id?: number | null;
   cause_by?: CauseBy | null;
+  // "caused" where the hub found evidence tying that member to another, else
+  // "related": the issues began together, and nothing more is known.
+  link?: "caused" | "related";
+  evidence?: Evidence | null;
 };
+
+export type Evidence = "restart" | "depends" | "names" | "chain" | "entity";
+
+// Said of a story whose issues only began together, so that the owner never
+// reads coincidence as cause.
+export const TOGETHER_ONLY = "Nothing shows that one caused another.";
 
 export type CauseBy =
   "unreachable" | "depended_on" | "named" | "changed" | "first";
@@ -161,6 +171,20 @@ export function ruleWords(
       ` ${lateName(late)} began ${minutes(late.after_ms)} later, while ${rule.together === 2 ? "both were" : "they were"} still going.`,
   );
   return first + later.join("");
+}
+
+// Why a story's issues belong together: the rule's own sentence, then the
+// model's sentence of likely cause where the hub found evidence for one, or
+// else that nothing shows one.
+export function storyWhy(
+  story: Pick<Story, "rule" | "cause" | "link">,
+  names: Record<number, string>,
+  now: number,
+): string {
+  const rule =
+    "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
+  const after = story.link === "related" ? TOGETHER_ONLY : (story.cause ?? "");
+  return [rule, after].filter((part) => part !== "").join(" ");
 }
 
 // The members the story draws: those open and not set aside, by onset.

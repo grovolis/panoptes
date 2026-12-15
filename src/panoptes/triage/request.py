@@ -47,12 +47,12 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # and container ids have no upper case, and are kept.
 # The masks a title's template writes for digits and hex runs are read as part of the run, since
 # a key line masked that way would otherwise reach the request in pieces too short to match.
-_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>){12,}+={0,2}+")
+_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>|<id>){12,}+={0,2}+")
 # A run of a key on its own is long; one cut by a mask can leave a tail of a few characters, so
 # a masked run is read as a key from a shorter length.
 _KEY_RUN = 40
 _MASKED_KEY_RUN = 16
-_MASKED_DIGITS = ("<n>", "<hex>")
+_MASKED_DIGITS = ("<n>", "<hex>", "<id>")
 _UPPER = re.compile(r"[A-Z]")
 _LOWER = re.compile(r"[a-z]")
 _DIGIT = re.compile(r"[0-9]")
@@ -115,6 +115,13 @@ class Before:
     usual_minutes: int
     # How long the time going on now has lasted, to set against the usual.
     this_time_minutes: int
+    # Of the earlier times, how many the owner gave each reason at one tap for: it was expected,
+    # it was noise, they knew and would fix it, it was not theirs to fix. Fixed choices, so the
+    # owner's answers reach a later verdict without any words of theirs.
+    said_expected: int = 0
+    said_noise: int = 0
+    said_will_fix: int = 0
+    said_not_mine: int = 0
 
 
 @dataclass(frozen=True)
@@ -354,6 +361,16 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+_SAID = ("said_expected", "said_noise", "said_will_fix", "said_not_mine")
+
+
+def _told(before: Before) -> dict[str, int]:
+    """The counts, with what the owner said only where they said something, so that a request
+    for a problem they never answered is no longer for it."""
+    counts = asdict(before)
+    return {key: n for key, n in counts.items() if n or key not in _SAID}
+
+
 def _group(
     label: str,
     group: TriageGroup,
@@ -363,7 +380,7 @@ def _group(
 ) -> dict[str, Any]:
     rate = group.rate_vs_baseline
     # Left out where there is none, so that a request with no history is the bytes it was.
-    before = {} if group.before is None else {"before": asdict(group.before)}
+    before = {} if group.before is None else {"before": _told(group.before)}
     named = host or text
     nearby = (
         {

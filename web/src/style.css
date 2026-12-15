@@ -5215,6 +5215,24 @@ button.iss-chip[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
+/* A routine line is log text, and asks nothing: set in Mono in the second
+   ink rather than as a name that needs the owner. */
+.hs-usual a {
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.hs-usual .tok {
+  font-size: 12px;
+}
+
+.hs-many {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
 .hs-conn {
   display: grid;
   gap: 10px;
@@ -5584,6 +5602,15 @@ button.iss-chip[aria-disabled="true"] {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+
+  /* A pattern's words and parts are one run of text, which a flex box would
+     split and strip the spaces between, so the target is reached by padding. */
+  .hs-usual a {
+    display: inline-block;
+    min-height: 0;
+    padding: 12px 0;
+    margin: -12px 0;
   }
 }
 

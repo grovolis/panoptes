@@ -159,7 +159,8 @@ async def test_one_message_per_stream(engine: AsyncEngine, place: Place) -> None
     [message] = await alerts(engine)
     assert (message.source_id, message.stream_id) == (place.source, worker)
     assert await covered(engine, message.id) == dict.fromkeys(ids, "sent")
-    assert message.title == "4 problems on worker"
+    # None has a topic, so they are one problem of their place.
+    assert message.title == "worker: The worker keeps restarting. (4 issues)"
     assert await rows(engine, schema.alert_queue) == []
 
 
@@ -347,6 +348,27 @@ async def test_alert_carries_summary_cause_step_and_link(engine: AsyncEngine, pl
     assert message.link == f"https://panoptes.example.org/issues/{issue}"
 
 
+async def test_an_observation_that_keeps_coming_back_says_how_often(
+    engine: AsyncEngine, place: Place
+) -> None:
+    steady = await place.observed(None, "unreachable")
+    flapping = await place.observed(await place.stream("lamp"), "unhealthy")
+    for hours_ago in (6, 4, 2):
+        await place.seed.spell(flapping, T - hours_ago * H, T - hours_ago * H + 20 * MIN)
+    await place.seed.spell(flapping, T - 10 * MIN, T, open=True)
+    await place.seed.spell(steady, T - 5 * H, T, open=True)
+    await plan(engine)
+    said = {}
+    for row in await alerts(engine):
+        message = Message.from_json(row.message)
+        said[message.title] = {s.label: s.text for s in message.sections}
+    assert said["lamp: The worker keeps restarting."]["How often"] == (
+        "Became unhealthy 4 times in the last 24 hours, the longest for 20 minutes, "
+        "1 hour 10 minutes in all."
+    )
+    assert "How often" not in said["docker · nas: The worker keeps restarting."]
+
+
 async def test_no_link_without_base_url(engine: AsyncEngine, place: Place) -> None:
     await place.alerting(await place.stream("worker"), "ERROR first")
     await plan(engine)
@@ -526,7 +548,9 @@ async def test_one_topic_on_three_hosts_is_one_alert(
     [message] = await alerts(engine)
     assert (message.source_id, message.stream_id) == (None, None)
     assert await covered(engine, message.id) == dict.fromkeys(ids, "sent")
-    assert message.title == "3 problems on 3 hosts"
+    # One problem, named once, with its issues counted.
+    assert message.title == "Backup failing on 3 hosts (3 issues)"
+    assert [s["label"] for s in message.message["sections"]].count("Summary") == 1
     _, body = render(Message.from_json(message.message), "text")
     assert all(name in body for name in ("nas-a", "box-b", "box-c"))
     assert await rows(engine, schema.alert_queue) == []
@@ -549,7 +573,7 @@ async def test_topics_chain_places_together(engine: AsyncEngine) -> None:
     assert tally.messages == 2
     merged, alone = await alerts(engine)
     assert await covered(engine, merged.id) == dict.fromkeys(ids, "sent")
-    assert merged.title == "4 problems on 3 hosts"
+    assert merged.title == "2 problems on 3 hosts"
     assert await covered(engine, alone.id) == {other: "sent"}
     assert alone.source_id == c.source and alone.stream_id is not None
 
@@ -701,10 +725,9 @@ async def test_a_merged_alert_puts_a_hard_rule_first(engine: AsyncEngine) -> Non
     assert (await plan(engine)).messages == 1
     [row] = await alerts(engine)
     message = Message.from_json(row.message)
-    assert [s.text for s in message.sections if s.label == "Summary"] == [
-        "It ran out of memory.",
-        "Writes fail.",
-    ]
+    # One problem, told by its hard rule, with both of its places named.
+    assert [s.text for s in message.sections if s.label == "Summary"] == ["It ran out of memory."]
+    assert any(s.text.startswith("2 issues, on db on ") for s in message.sections)
 
 
 async def test_a_merged_message_counts_once_against_the_hour(engine: AsyncEngine) -> None:
@@ -733,7 +756,7 @@ async def test_a_place_sharing_a_topic_with_a_held_one_goes_in_the_rollup(
     tally = await plan(engine, T + 61 * MIN)
     assert (tally.messages, tally.held) == (1, 0)
     rollup = (await alerts(engine))[-1]
-    assert rollup.title == "2 more problems in the last hour"
+    assert rollup.title == "1 more problem in the last hour"
     assert await covered(engine, rollup.id) == {held: "sent", joined: "sent"}
 
 
@@ -752,7 +775,10 @@ async def test_a_single_place_message_is_unchanged(engine: AsyncEngine, place: P
     expected = alert_message(
         "worker",
         source_label(kind, "nas"),
-        [AlertIssue(i, *texts) for i, texts in ((a, VERDICT_TEXTS), (b, VERDICT_TEXTS))],
+        [
+            AlertIssue(i, *VERDICT_TEXTS, topic)
+            for i, topic in ((a, "Queue down"), (b, "queue down"))
+        ],
         BASE,
     )
     assert row.message == expected.to_json()
@@ -1212,3 +1238,88 @@ async def test_a_settling_window_carries_what_quiet_hours_would_hold(
     assert (await plan(engine, SETTLE)).messages == 1
     [message] = await alerts(engine)
     assert await covered(engine, message.id) == {held: "sent"}
+
+
+# --- stories -------------------------------------------------------------------------------------
+
+
+async def story(engine: AsyncEngine, *issue_ids: int) -> int:
+    """A story of the issues, each a member at its present onset."""
+    i = schema.issues.c
+    async with engine.begin() as conn:
+        story_id = (
+            await conn.execute(
+                sa.insert(schema.stories)
+                .values(began_ms=T - H, created_ms=T)
+                .returning(schema.stories.c.id)
+            )
+        ).scalar_one()
+        onsets = await conn.execute(sa.select(i.id, i.onset_ms).where(i.id.in_(issue_ids)))
+        await conn.execute(
+            sa.insert(schema.story_members),
+            [
+                {
+                    "story_id": story_id,
+                    "issue_id": row.id,
+                    "onset_ms": row.onset_ms,
+                    "joined_by": "together",
+                }
+                for row in onsets
+            ],
+        )
+    return int(story_id)
+
+
+async def test_a_story_in_one_pass_is_one_alert(engine: AsyncEngine) -> None:
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused", topic="Connections")
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", topic="Errors")
+    alone = await web.alerting(await web.stream("cron"), "ERROR alone", topic="Cron")
+    await story(engine, refused, failing)
+    assert (await plan(engine)).messages == 2
+    together, other = await alerts(engine)
+    assert await covered(engine, together.id) == {refused: "sent", failing: "sent"}
+    assert together.title == "2 problems on 2 hosts"
+    assert await covered(engine, other.id) == {alone: "sent"}
+
+
+async def test_a_story_member_in_the_cool_down_joins_the_storys_alert(
+    engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    await channel(engine, box, fake_webhook.url())
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused", topic="Connections")
+    await plan(engine)
+    later = T + 10 * MIN
+    app = await web.stream("app")
+    failing = await web.alerting(app, "ERROR failing", at_ms=later)
+    other = await web.alerting(app, "ERROR other", at_ms=later)
+    await story(engine, refused, failing)
+    tally = await plan(engine, later)
+    assert (tally.messages, tally.cool_down) == (1, 1)
+    first, second = await alerts(engine)
+    assert await covered(engine, first.id) == {refused: "sent", failing: "cool_down"}
+    # What is not of the story on the same place still gets its own message.
+    assert await covered(engine, second.id) == {other: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_story_member_after_the_cool_down_gets_a_new_alert(engine: AsyncEngine) -> None:
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused")
+    await plan(engine)
+    later = T + 31 * MIN
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", at_ms=later)
+    await story(engine, refused, failing)
+    tally = await plan(engine, later)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+
+
+async def test_no_cool_down_joins_no_story(engine: AsyncEngine) -> None:
+    await settings(engine, cool_down_minutes=0)
+    db, web = await hosts(engine, "db-1", "web-1")
+    refused = await db.alerting(await db.stream("postgres"), "FATAL refused")
+    await plan(engine)
+    failing = await web.alerting(await web.stream("app"), "ERROR failing", at_ms=T + MIN)
+    await story(engine, refused, failing)
+    assert (await plan(engine, T + MIN)).messages == 1

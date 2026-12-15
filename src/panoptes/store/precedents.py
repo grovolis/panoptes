@@ -18,6 +18,7 @@ from panoptes.triage.request import Before
 # Well inside SQLite's limit on the parameters of one statement.
 _CHUNK = 500
 _MINUTE_MS = 60_000
+_WHYS = frozenset(("expected", "noise", "will_fix", "not_mine"))
 _READ = ("resolved", "ignored", "reopened", "returned", "alert_sent", "muted")
 
 
@@ -31,6 +32,8 @@ class Episode:
     ignored: bool
     # The owner's resolve ended it, not the pipeline's.
     by_owner: bool
+    # The reason the owner gave at one tap, the last of the time, if any.
+    why: str | None = None
 
 
 @dataclass
@@ -41,12 +44,19 @@ class _Open:
     muted: bool = False
     ignored: bool = False
     by_owner: bool = False
+    why: str | None = None
 
     def closed(self) -> Episode | None:
         if self.ended_ms is None:
             return None
         return Episode(
-            self.began_ms, self.ended_ms, self.alerted, self.muted, self.ignored, self.by_owner
+            self.began_ms,
+            self.ended_ms,
+            self.alerted,
+            self.muted,
+            self.ignored,
+            self.by_owner,
+            self.why,
         )
 
 
@@ -73,6 +83,10 @@ def summed(times: Times) -> Before:
         # The lower of a middle pair, so that it is a length some time really had.
         usual_minutes=lengths[(len(lengths) - 1) // 2],
         this_time_minutes=times.this_time_minutes,
+        said_expected=sum(e.why == "expected" for e in episodes),
+        said_noise=sum(e.why == "noise" for e in episodes),
+        said_will_fix=sum(e.why == "will_fix" for e in episodes),
+        said_not_mine=sum(e.why == "not_mine" for e in episodes),
     )
 
 
@@ -109,6 +123,8 @@ async def read_times(
             if row.issue_id not in began:
                 continue
             now = going.setdefault(row.issue_id, _Open(began[row.issue_id]))
+            if row.owner and row.why in _WHYS:
+                now.why = row.why
             if row.type == "returned":
                 done = now.closed()
                 # A return with no end before it is the same time going on.

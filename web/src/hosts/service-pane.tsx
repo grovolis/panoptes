@@ -2,9 +2,10 @@ import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { type BarMark, Bars, Strip } from "../charts";
-import { clock, count, midnight, plural } from "../format";
+import { clock, count, dateOf, midnight, plural } from "../format";
 import { useMedia } from "../media";
 import { Pane } from "../pane";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { amendToast, useToast } from "../toast";
 import { ErrorAlert, type Kind, messageOf, SelectField, State } from "../ui";
@@ -204,6 +205,81 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
           <Link href={context.issuesHref}>
             {`All ${count(body.total)} in Issues`}
           </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+type RoutinePattern = {
+  issue_id: number;
+  // A pattern of the service's lines: shown only as text.
+  template: string;
+  count: number;
+  last_seen_ms: number;
+};
+
+type RoutineLines = {
+  kinds: number;
+  lines: number;
+  since_ms: number | null;
+  top: RoutinePattern[];
+};
+
+// What the service writes that asks nothing of the owner: a reassurance, not
+// a list to work through, so it carries no state and nothing to act on, and
+// a service that has none has no such section.
+function RoutineActivity(props: {
+  stream: StreamView;
+  context: ServiceContext;
+}) {
+  const { stream, context } = props;
+  const read = useRead<RoutineLines>(
+    `/api/streams/${String(stream.id)}/routine-lines`,
+    context.refresh,
+  );
+  const body = read.body;
+  useLanded(body !== null || read.failed);
+  if (read.failed) {
+    return (
+      <section>
+        <h3>Routine activity</h3>
+        <p class="hs-note">Its routine lines could not be read.</p>
+      </section>
+    );
+  }
+  if (body === null || body.kinds === 0) return null;
+  const rest = body.kinds - body.top.length;
+  const since =
+    body.since_ms === null
+      ? ""
+      : ` since ${dateOf(body.since_ms, context.now)}`;
+  return (
+    <section>
+      <h3>Routine activity</h3>
+      <p>
+        {`${plural(body.kinds, "kind")} of routine line, ${plural(body.lines, "line")}${since}.`}
+      </p>
+      {body.top.length > 0 && (
+        <ul class="hs-issues hs-usual">
+          {body.top.map((row) => (
+            <li key={row.issue_id}>
+              <div>
+                <Link href={`/issues/${String(row.issue_id)}`}>
+                  <Pattern text={row.template} />
+                </Link>
+                <p>{`Last seen ${clock(row.last_seen_ms, context.now)}`}</p>
+              </div>
+              <span class="hs-many">{plural(row.count, "line")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest > 0 && (
+        <p class="hs-note">
+          {body.top.length > 0
+            ? `And ${plural(rest, "more kind")}, counted only.`
+            : "Panoptes keeps the text of a line only once it became an issue."}
         </p>
       )}
     </section>
@@ -476,7 +552,8 @@ function lastListed(ms: number | undefined, now: number): string {
 }
 
 // The chosen service: its state and what runs, its logs a step away, its
-// lines and trouble over the day, its open issues, its routine, what
+// lines and trouble over the day, its open issues, what it writes that asks
+// nothing of the owner, its routine, what
 // Panoptes was told about it and the severity of everything on it. One whose
 // container is gone says so in place of its logs, and keeps what is still
 // true of it: nothing is read from it, and a severity would apply to nothing.
@@ -537,6 +614,7 @@ export function ServicePane(props: {
         {!stream.gone && <Volume stream={stream} context={context} />}
         <Trouble context={context} />
         <Issues stream={stream} context={context} />
+        <RoutineActivity stream={stream} context={context} />
         <Routine stream={stream} context={context} />
         <Told stream={stream} context={context} />
         {!stream.gone && <Severity stream={stream} context={context} />}

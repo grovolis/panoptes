@@ -51,7 +51,7 @@ from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, EventRef, recent
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
-from panoptes.triage.actions import ACTION_REASON_LIMIT
+from panoptes.triage.actions import ACTION_REASON_LIMIT, Action
 from panoptes.triage.privacy import (
     Placeholders,
     TooManyPlaceholders,
@@ -91,6 +91,12 @@ CHANGES_PER_STREAM = 10
 FALLBACK_NOTE = "The assessment failed, so this was put in the digest."
 PINNED_NOTE = "It is pinned to ignore, so it was not sent to the model."
 BELOW_LEVEL_NOTE = "Its level is below the one sent to the model, so it was put in the digest."
+REUSED_NOTE = "The model judged it the same way the last two times, so it was not asked again."
+# A problem that came back is the same problem: what the model said of it twice in a row stands.
+# One that got worse goes to the model, since a rate far above its usual is news, and so does a
+# hard rule and one whose lines now read badly. A flapping one is reused like any other: the
+# severity's own rules still raise it for flapping, as they would the model's verdict.
+_REUSABLE = frozenset({Status.RETURNED, Status.UNTRIAGED})
 CAPPED = "The monthly spending cap was reached, so this run went on without the model."
 BUSY = "The record of spending was busy, so this run went on without the model."
 TOO_MANY_PLACEHOLDERS = (
@@ -316,6 +322,7 @@ async def _triage(
         gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
         reads_badly = await _reads_badly(conn, pending, settings)
+        reusable = await _reusable(conn, pending)
         alerting = await routine_store.alerting_misses(conn, [issue.key for issue in pending])
         # Only a pass that sends takes them: one that cannot leaves them as they are.
         untopiced = (
@@ -337,7 +344,13 @@ async def _triage(
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
     plan = _plan(
-        pending, now_ms, settings, reads_badly, asking=sending or dry_run, alerting=alerting
+        pending,
+        now_ms,
+        settings,
+        reads_badly,
+        asking=sending or dry_run,
+        alerting=alerting,
+        reusable=reusable,
     )
     if sending:
         _add_room(plan, retrying, plan.retry, settings.triage_max_groups)
@@ -407,7 +420,14 @@ async def _triage(
     if renew is not None and not await renew():
         count.errors.append(TAKEN_OVER)
         return
-    if await _send_all(engine, gate, requests, samples, run_id, now_ms, count, renew):
+    stopped = await _send_all(engine, gate, requests, samples, run_id, now_ms, count, renew)
+    if plan.sighted:
+        try:
+            async with engine.begin() as conn:
+                await store.settle_routine(conn, plan.sighted, now_ms)
+        except Exception as exc:
+            count.errors.append(f"Routine lines could not be settled. {_unexpected(exc, 'it')}")
+    if stopped:
         return
     if renew is not None and not await renew():
         count.errors.append(TAKEN_OVER_AFTER)
@@ -421,6 +441,7 @@ def _plan(
     *,
     asking: bool = True,
     alerting: Collection[str] = frozenset(),
+    reusable: Mapping[int, store.Reusable] | None = None,
 ) -> _Plan:
     """`asking` is whether the model may be asked, without which a first sighting is judged by
     its level like any other issue."""
@@ -442,6 +463,8 @@ def _plan(
             plan.writes.append(_below_level_write(issue))
         elif issue.hard_rule:
             ranked.append((_Class.HARD_RULE, issue))
+        elif (earlier := (reusable or {}).get(issue.id)) is not None:
+            plan.writes.append(_reused(issue, earlier))
         elif _of_baseline(issue):
             ranked.append((_Class.BASELINE, issue))
         else:
@@ -475,6 +498,49 @@ def _add_room(plan: _Plan, issues: Sequence[PendingIssue], marked: set[int], lim
         if _of_baseline(issue):
             plan.baseline.add(issue.id)
         room -= 1
+
+
+async def _reusable(
+    conn: AsyncConnection, pending: Sequence[PendingIssue]
+) -> dict[int, store.Reusable]:
+    """The pending issues whose last verdict may stand without asking the model again."""
+    eligible = [
+        issue.id
+        for issue in pending
+        if issue.status in _REUSABLE
+        and issue.kind == "log"
+        and not issue.hard_rule
+        and not BAD_PATTERNS.search(issue.title)
+    ]
+    if not eligible:
+        return {}
+    found = await store.reusable_verdicts(conn, eligible)
+    if not found:
+        return {}
+    samples = await store.recent_samples(conn, list(found), _EVERY_SAMPLE)
+    # Words that read badly in a line of this episode are news, whatever was said before.
+    return {
+        issue_id: earlier
+        for issue_id, earlier in found.items()
+        if not any(BAD_PATTERNS.search(sample.text) for sample in samples.get(issue_id, []))
+    }
+
+
+def _reused(issue: PendingIssue, earlier: store.Reusable) -> _Write:
+    answer = GroupVerdict(
+        severity=earlier.severity,
+        summary=earlier.summary,
+        cause=earlier.cause,
+        next_step=earlier.next_step,
+        action=Action(earlier.action) if earlier.action in _ACTIONS else Action.NONE,
+        action_reason=earlier.action_reason,
+        topic=earlier.topic,
+    )
+    verdict = _verdict(issue, "reused", note=REUSED_NOTE, answer=answer, model=earlier.model)
+    return _Write(issue, verdict, _of_baseline(issue))
+
+
+_ACTIONS = frozenset(str(action) for action in Action)
 
 
 def _below_level_write(issue: PendingIssue) -> _Write:
@@ -525,6 +591,10 @@ def _below_level(
     below the level, nor is an issue with no level or one that reads badly whatever its level
     says, both of which were made issues by their words."""
     if issue.kind != "log" or issue.level is None:
+        return False
+    # One that got worse is coming far above its usual rate, which its level does not say; a
+    # routine line's surge is what makes it news (`runner._surges`).
+    if issue.status is Status.WORSE:
         return False
     if Level[issue.level.upper()] >= settings.triage_min_level:
         return False

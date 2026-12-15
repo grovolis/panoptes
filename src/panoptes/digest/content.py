@@ -10,8 +10,15 @@ The maintenance windows settled in the period lead the digest, each with how man
 it and how many stopped. An issue that the maintenance rule resolved early, whose window is one of
 those, is counted in its window's line and not listed as fixed, so that the list does not repeat
 what the line says; its source's counts leave it out too, so that they agree with the list.
+
+A line of the list is a problem, not an issue: within each category the issues that share a
+topic, whatever its case, are one line, told by the first of them in the list's order, with how
+many issues, hosts and streams it holds and their occurrences added up, so that a topic never
+repeats in a category. An issue with no topic is a line of its own. The sources' counts still
+count issues, and a category's lines hold every issue those counts give it.
 """
 
+import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -33,7 +40,9 @@ from panoptes.learning.alone import state as alone_state
 from panoptes.learning.calls import int_or_none
 from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.observations import Episodes
 from panoptes.store.maintenance import EventRef, settle_counts
+from panoptes.store.spells import summaries as spell_summaries
 from panoptes.store.suggestions import PANOPTES
 from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.store.triage import source_names
@@ -55,18 +64,31 @@ class DigestItem:
     category: Category
     # None until the issue has a verdict.
     severity: str | None
-    # Occurrences in the period, by the hour.
+    # Occurrences in the period, by the hour; for an observation, the episodes that began in it.
     count: int
     # The verdict's summary, empty when there is none.
     summary: str
     flapping: bool
     # Found by its source's first read: there before Panoptes watched.
     already_there: bool
-    # "log" or "observation": an observation has no hourly counts, so its `count` is 0 and means
-    # nothing; a stored digest from before this field is read as "log".
+    # "log" or "observation"; a stored digest from before this field is read as "log".
     kind: str = "log"
     # The model's name for the underlying problem, None until it has given one.
     topic: str | None = None
+    # A line for several issues of one topic: how many, on how many hosts and streams (the host
+    # as a whole counting as none), and every one of them, this line's `issue_id` first.
+    issues: int = 1
+    hosts: int = 1
+    streams: int = 1
+    issue_ids: tuple[int, ...] = ()
+
+    @property
+    def members(self) -> tuple[int, ...]:
+        return self.issue_ids or (self.issue_id,)
+
+    # An observation's longest episode and all of them together, within the period.
+    longest_ms: int = 0
+    held_ms: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -82,6 +104,12 @@ class DigestItem:
             "already_there": self.already_there,
             "kind": self.kind,
             "topic": self.topic,
+            "issues": self.issues,
+            "hosts": self.hosts,
+            "streams": self.streams,
+            "issue_ids": list(self.members),
+            "longest_ms": self.longest_ms,
+            "held_ms": self.held_ms,
         }
 
 
@@ -310,6 +338,42 @@ async def _upgrades(conn: AsyncConnection, start_ms: int, end_ms: int) -> tuple[
     return tuple(newest.values())
 
 
+def by_problem(each: Sequence[DigestItem]) -> list[DigestItem]:
+    """The items of one issue each, ranked, as lines of problems: those of a category sharing a
+    topic joined into the first of them, which keeps its place in the ranking."""
+    groups: dict[tuple[str, ...], list[DigestItem]] = {}
+    for item in each:
+        topic = (item.topic or "").strip().casefold()
+        key = (item.category, topic) if topic else ("issue", str(item.issue_id))
+        groups.setdefault(key, []).append(item)
+    lines = []
+    for members in groups.values():
+        first = members[0]
+        if len(members) == 1:
+            lines.append(dataclasses.replace(first, issue_ids=(first.issue_id,)))
+            continue
+        logs = [item for item in members if item.kind != "observation"]
+        seen = [item for item in members if item.kind == "observation"]
+        lines.append(
+            dataclasses.replace(
+                first,
+                # Occurrences of logs and episodes of observations are not one count: a line of
+                # observations alone counts their episodes, with the longest and the time held.
+                count=sum(item.count for item in logs or seen),
+                longest_ms=max((item.longest_ms for item in seen), default=0),
+                held_ms=sum(item.held_ms for item in seen),
+                flapping=any(item.flapping for item in members),
+                already_there=all(item.already_there for item in members),
+                kind="log" if logs else first.kind,
+                issues=len(members),
+                hosts=len({item.source for item in members}),
+                streams=len({(item.source, item.stream) for item in members if item.stream}),
+                issue_ids=tuple(item.issue_id for item in members),
+            )
+        )
+    return lines
+
+
 async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestInput:
     windows = await _windows(conn, start_ms, end_ms)
     i = issues.c
@@ -363,6 +427,9 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         conn,
         [r.id for r in found_rows if r.status == _RESOLVED and r.maintenance_id in in_windows],
     )
+    held = await spell_summaries(
+        conn, [r.id for r in found_rows if r.kind == "observation"], start_ms, end_ms
+    )
     found: list[tuple[tuple[int, int, int, int], DigestItem]] = []
     muted = ignored = 0
     for row in found_rows:
@@ -381,6 +448,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         category, baseline = placed
         verdict = row.verdict if isinstance(row.verdict, dict) else {}
         summary = verdict.get("summary")
+        episodes = held.get(row.id, Episodes())
         item = DigestItem(
             issue_id=row.id,
             title=row.title,
@@ -388,12 +456,14 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             stream=row.stream,
             category=category,
             severity=row.severity,
-            count=int(row.occurrences),
+            count=episodes.times if row.kind == "observation" else int(row.occurrences),
             summary=summary if isinstance(summary, str) else "",
             flapping=bool(row.flapping),
             already_there=baseline,
             kind=row.kind,
             topic=row.topic,
+            longest_ms=episodes.longest_ms,
+            held_ms=episodes.held_ms,
         )
         order = (
             _SEVERITY_ORDER.get(row.severity or "", 2),
@@ -403,11 +473,12 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         )
         found.append((order, item))
     found.sort(key=lambda pair: pair[0])
-    items = [item for _, item in found]
+    each = [item for _, item in found]
     counts: dict[str, dict[str, dict[str, int]]] = {}
-    for item in items:
+    for item in each:
         by_stream = counts.setdefault(item.source, {}).setdefault(item.stream or "", {})
         by_stream[item.category] = by_stream.get(item.category, 0) + 1
+    items = by_problem(each)
     return DigestInput(
         start_ms,
         end_ms,

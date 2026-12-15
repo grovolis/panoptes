@@ -10,7 +10,7 @@ import type { IssueRow } from "./issue";
 import { IssueLink } from "./issue-link";
 import { COPY_GROUP, rowSuggestion } from "./list-actions";
 import { dayOf, type Problem } from "./problems";
-import { type Rule, ruleWords, shownMembers, type Story } from "./stories";
+import { shownMembers, type Story, storyWhy } from "./stories";
 import {
   dayCells,
   dayWords,
@@ -130,18 +130,15 @@ function suggestionOf(problem: Problem) {
   return suggested !== null && suggested.run !== "copy" ? suggested : null;
 }
 
-// Why a story's issues belong together: the rule's own sentence, and the
-// model's of the likely cause where it wrote one.
-function storyWhy(story: Story | null, now: number): string {
+// Why a story's issues belong together, by the names its rows give them.
+function whyOf(story: Story | null, now: number): string {
   if (story === null) return "";
   const names = Object.fromEntries(
     shownMembers(story).flatMap((member) =>
       member.issue === null ? [] : [[member.issue_id, issueName(member.issue)]],
     ),
   ) as Record<number, string>;
-  const rule =
-    "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
-  return [rule, story.cause ?? ""].filter((part) => part !== "").join(" ");
+  return storyWhy(story, names, now);
 }
 
 // One row for each problem: its name and where, its state, since when and
@@ -195,7 +192,7 @@ export function ProblemTable(props: {
   const body: ComponentChildren[] = [];
   for (const row of drawn(props.problems, tab, props.sort, props.stories)) {
     if (row.kind === "story") {
-      const why = storyWhy(row.story, now);
+      const why = whyOf(row.story, now);
       body.push(
         <tr key={`story-${String(row.id)}`} class="iss-story">
           <td colSpan={span} class="iss-name">

@@ -3,8 +3,9 @@
 Starts the hub of `tests/scene.py` with its MCP server and nothing else (no web app, no watcher,
 nothing read but the made-up hosts' logs), and runs a fixed session through the official SDK's
 client over the app itself: the two handshakes, the tool list for each set of scopes, and then
-overview, list_issues, a get of an issue, a story and a digest, read_logs, the resources and the
-prompt. It reports the bytes of every JSON-RPC body each way, per message and for the session.
+overview, list_issues, a get of an issue, a story and a digest, read_logs, the streams listed,
+the figures of the last week, the resources and the prompt. It reports the bytes of every
+JSON-RPC body each way, per message and for the session.
 The hub's clock is fixed, so every run gives the same figures.
 
 Headers are left out: they depend on the client and the proxy, not on Panoptes. A model's tokens
@@ -64,6 +65,8 @@ SESSION = (
     "tools/call get story",
     "tools/call get digest",
     "tools/call read_logs",
+    "tools/call list streams",
+    "tools/call stats",
     "resources/list",
     "resources/templates/list",
     *(f"resources/read {uri}" for uri in RESOURCES),
@@ -156,7 +159,7 @@ def label(body: bytes) -> str:
 
 
 def label_of(tool: str, arguments: dict[str, Any]) -> str:
-    """A tool's name, and for `get` what it got, which is what sets the size."""
+    """A tool's name, and for `get` and `list` what it got, which is what sets the size."""
     return f"{tool} {arguments['kind']}" if "kind" in arguments else tool
 
 
@@ -257,7 +260,7 @@ async def converse(app: FastAPI) -> Measured:
 
     # One conversation as an assistant might hold it: what is wrong, then the detail.
     budgets = {spec.name: spec.budget for spec in registry.tools()}
-    missing = {"overview", "list_issues", "get", "read_logs"} - budgets.keys()
+    missing = {"overview", "list_issues", "get", "read_logs", "list", "stats"} - budgets.keys()
     if missing:
         raise SystemExit(f"The hub has no tool {', '.join(sorted(missing))}.")
     async with connected(app, every) as (client, seen):
@@ -283,6 +286,8 @@ async def converse(app: FastAPI) -> Measured:
         await call("get", {"kind": "story", "id": await first_story(app)})
         await call("get", {"kind": "digest", "id": "latest"})
         await call("read_logs", {"stream": need["stream_id"]})
+        await call("list", {"kind": "streams"})
+        await call("stats", {})
         await client.list_resources()
         await client.list_resource_templates()
         for uri in RESOURCES:

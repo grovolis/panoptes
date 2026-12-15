@@ -132,6 +132,7 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
         created_ms=hour,
     )
     await seed.insert(schema.issue_events, issue_id=issue, at_ms=hour, type="resolved", detail={})
+    await seed.spell(issue, hour, hour)
     await seed.put(schema.issue_hours, issue_id=issue, hour_ms=hour, count=3)
     await seed.put(schema.alert_queue, issue_id=issue, queued_ms=hour)
     held.story = await story_of(seed, issue, resolved_ms=seed.now_ms - 9 * DAY)
@@ -304,7 +305,9 @@ async def test_the_nights_log_counts_the_streams_forgotten(
     with caplog.at_level(logging.INFO, logger="panoptes.store.housekeeping"):
         await housekeep(engine, NOW)
     (record,) = [r for r in caplog.records if r.name == "panoptes.store.housekeeping"]
-    assert record.getMessage().endswith("and 2 streams whose container had gone.")
+    assert record.getMessage().endswith(
+        "2 streams whose container had gone and 0 resolved issues of noise nobody touched."
+    )
 
 
 async def test_the_period_is_the_owners_setting(engine: AsyncEngine) -> None:

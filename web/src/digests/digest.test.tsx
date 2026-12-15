@@ -132,20 +132,33 @@ test("list digest shows the reason", async () => {
   expect(screen.getByText("List")).toBeInTheDocument();
 });
 
-test("says how often a log item was seen and nothing of an observation's count", async () => {
+test("says how often a log item was seen, and how often an observation began and how long it held", async () => {
   const older = item({ issue_id: 8, title: "Older digest item" });
   delete older.kind;
+  const observation = (issue_id: number, title: string, more: object) =>
+    item({ issue_id, title, kind: "observation", ...more });
   open(
     digest({
       items: [
         item(),
-        item({
-          issue_id: 9,
-          title: "Container keeps restarting",
-          kind: "observation",
-          count: 0,
-        }),
+        // Stored before an observation's episodes were.
+        observation(9, "Container keeps restarting", { count: 0 }),
         older,
+        observation(10, "A device is offline", {
+          count: 9,
+          longest_ms: 40 * 60_000,
+          held_ms: 130 * 60_000,
+        }),
+        observation(11, "The host cannot be reached", {
+          count: 0,
+          longest_ms: 5 * 3_600_000,
+          held_ms: 5 * 3_600_000,
+        }),
+        observation(12, "The container ran out of memory", {
+          count: 2,
+          longest_ms: 0,
+          held_ms: 0,
+        }),
       ],
     }),
   );
@@ -153,11 +166,41 @@ test("says how often a log item was seen and nothing of an observation's count",
   const rows = screen
     .getByRole("region", { name: "New" })
     .querySelectorAll("li");
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(6);
   expect(rows[0]).toHaveTextContent("Seen 3 times");
   expect(rows[1]).toHaveTextContent("Container keeps restarting");
   expect(rows[1]).not.toHaveTextContent("Seen");
   expect(rows[2]).toHaveTextContent("Seen 3 times");
+  expect(rows[3]).toHaveTextContent(
+    "Began 9 times, the longest 40 min, 2 h in all",
+  );
+  expect(rows[4]).toHaveTextContent("Held 5 h");
+  expect(rows[5]).toHaveTextContent("Happened 2 times");
+});
+
+test("says how many issues, hosts and streams a problem's line holds", async () => {
+  open(
+    digest({
+      items: [
+        item({
+          topic: "Camera stream dropped",
+          issues: 13,
+          hosts: 2,
+          streams: 3,
+          issue_ids: [4, 5, 6],
+        }),
+        item({ issue_id: 9, title: "Disk is full", issues: 1, hosts: 1 }),
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const rows = screen
+    .getByRole("region", { name: "New" })
+    .querySelectorAll("li");
+  expect(rows[0]).toHaveTextContent("13 issues on 2 hosts, 3 streams");
+  expect(rows[0]).not.toHaveTextContent("web on nas");
+  expect(rows[1]).toHaveTextContent("web on nas");
+  expect(rows[1]).not.toHaveTextContent("issues");
 });
 
 test("groups the items by category, each linking to its issue", async () => {

@@ -4,6 +4,7 @@ what is stored. Nothing here is stored."""
 from dataclasses import dataclass
 from typing import Any
 
+from panoptes.pipeline.clusters import Templates
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.store.became import Stored
@@ -23,10 +24,16 @@ class Shape:
     title: str
 
 
-def shape_of(source_id: int, stream_key: str, redacted: str) -> Shape:
-    """The line's fingerprint and title, as a pass makes them from the same redacted text."""
-    shape = template(redacted)
-    return Shape(fingerprint(source_id, stream_key, shape), title_of(shape))
+def shape_of(
+    source_id: int, stream_key: str, redacted: str, templates: Templates | None = None
+) -> Shape:
+    """The line's fingerprint and title, as a pass makes them from the same redacted text and
+    the stream's `templates`, which its shape may join."""
+    raw = template(redacted)
+    fp = fingerprint(source_id, stream_key, raw)
+    if templates is not None:
+        fp, raw = templates.place(fp, raw)
+    return Shape(fp, title_of(raw))
 
 
 def made_of(

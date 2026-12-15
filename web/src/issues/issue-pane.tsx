@@ -37,6 +37,7 @@ import {
   linesOf,
   type Pin,
   Redacted,
+  type Episodes,
   type KeptWindow,
   type LinkedChange,
   type Sample,
@@ -47,13 +48,7 @@ import { kindText } from "./kinds";
 import { drawnOver } from "./pending";
 import { landed, share, useShared } from "./shared";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
-import {
-  CAUSE_WORDS,
-  type Rule,
-  ruleWords,
-  shownMembers,
-  type Story,
-} from "./stories";
+import { CAUSE_WORDS, shownMembers, type Story, storyWhy } from "./stories";
 import {
   dayCells,
   dayClock,
@@ -276,6 +271,13 @@ function provenance(verdict: Assessment): string[] {
     case "owner":
       lines.push(`Decided by your pin.${when(verdict.at_ms)}`);
       break;
+    // The model said the same twice in a row, so its last verdict stood without asking; the
+    // hub's note says what this line already does.
+    case "reused":
+      lines.push(
+        `As ${verdict.model ?? "the model"} judged it the last two times.${when(verdict.at_ms)}`,
+      );
+      return lines;
     case "fallback":
       lines.push(
         note ?? "The assessment failed, so this was put in the digest.",
@@ -338,6 +340,21 @@ function Facts(props: { issue: IssueRow }) {
   );
 }
 
+// How often an observation began in a period and how long it held, so that
+// one that keeps coming back is told from one that stays.
+function episodeWords(found: Episodes): string {
+  if (found.times === 0 && found.held_ms === 0) return "None";
+  const began =
+    found.times === 0 ? "Began before" : plural(found.times, "time");
+  const words = [
+    began,
+    `the longest ${lasting(0, found.longest_ms)}`,
+    `${lasting(0, found.held_ms)} in all`,
+  ];
+  if (found.ongoing) words.push("going on now");
+  return words.join(", ");
+}
+
 // A row has no first logged line, which its issue's read then adds.
 function firstLine(
   issue: IssueRow & { first_logged_ms?: number | null },
@@ -347,10 +364,14 @@ function firstLine(
     logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
       ? logged
       : null;
+  // An observation's count is of the times it began, never of the passes
+  // that found it.
   const seen =
-    backlog === null
-      ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
-      : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
+    issue.kind === "observation"
+      ? `First seen ${clock(issue.first_seen_ms)}, ${plural(issue.count, "episode")} in all.`
+      : backlog === null
+        ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
+        : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
   return `${placeOf(issue)}. ${kindText(issue)}. ${seen}`;
 }
 
@@ -428,14 +449,11 @@ function Together(props: {
   const members =
     lead === null ? found : [lead, ...found.filter((m) => m !== lead)];
   const names = Object.fromEntries(members.map((m) => [m.id, issueName(m)]));
-  const rule =
-    "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
-  const why = [rule, story.cause ?? ""].filter((part) => part !== "");
+  const why = storyWhy(story, names, now);
   return (
     <Section title="Began together">
       <p>
-        <b>{story.title}.</b>{" "}
-        {why.length > 0 && <span class="iss-w">{why.join(" ")}</span>}
+        <b>{story.title}.</b> {why !== "" && <span class="iss-w">{why}</span>}
       </p>
       <ul class="iss-members">
         {members.map((member) => (
@@ -867,7 +885,11 @@ function Lines(props: { issue: IssueDetail }) {
   return (
     <Section
       title="Lines, redacted on the hub"
-      aside={`${count(samples.length)} of ${count(props.issue.count)} kept`}
+      aside={
+        props.issue.kind === "observation"
+          ? `${count(samples.length)} kept`
+          : `${count(samples.length)} of ${count(props.issue.count)} kept`
+      }
     >
       {samples.length === 0 ? (
         <p class="iss-w">No lines were kept.</p>
@@ -1157,8 +1179,25 @@ function Details(props: {
             <dd>{LEVELS[issue.level] ?? String(issue.level)}</dd>
           </>
         )}
-        <dt>Occurrences</dt>
-        <dd>{count(issue.count)}</dd>
+        {issue.kind === "observation" ? (
+          <>
+            <dt>Episodes</dt>
+            <dd>{count(issue.count)}</dd>
+            {issue.episodes && (
+              <>
+                <dt>Last 24 hours</dt>
+                <dd>{episodeWords(issue.episodes.day)}</dd>
+                <dt>Last 7 days</dt>
+                <dd>{episodeWords(issue.episodes.week)}</dd>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <dt>Occurrences</dt>
+            <dd>{count(issue.count)}</dd>
+          </>
+        )}
         {issue.kind === "log" && (
           <>
             <dt>Usual rate</dt>

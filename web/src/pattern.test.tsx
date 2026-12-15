@@ -14,6 +14,22 @@ test("splits placeholders out of a pattern title", () => {
   ]);
 });
 
+test("reads an identifier placeholder as a slot", () => {
+  expect(patternParts("session <id> opened")).toEqual([
+    "session ",
+    { slot: "id" },
+    " opened",
+  ]);
+});
+
+test("reads a place a stream's lines vary in as a slot", () => {
+  expect(patternParts("unit of <*> failed")).toEqual([
+    "unit of ",
+    { slot: "*" },
+    " failed",
+  ]);
+});
+
 test("keeps a numbered privacy placeholder whole", () => {
   expect(patternParts("login by <email-2>")).toEqual([
     "login by ",

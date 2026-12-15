@@ -130,16 +130,19 @@ def test_each_string_is_cut_to_two_kib() -> None:
     assert len(entry["title"].encode()) <= 2_048 and len(entry["stream"].encode()) <= 2_048
 
 
-def test_an_observation_is_sent_without_a_count() -> None:
-    # An observation has no hourly counts; a 0 would read as "seen no times".
-    built = build(digest(item(kind="observation", count=0), item(2, count=3)))
-    observation, log = json.loads(built.request.data)["items"]
-    assert "count" not in observation
-    assert log["count"] == 3
+def test_an_observation_is_sent_with_its_episodes_instead_of_a_count() -> None:
+    # An observation has no hourly counts: what it has is how often it began and how long it held.
+    observation = item(kind="observation", count=9, longest_ms=40 * 60_000, held_ms=130 * 60_000)
+    built = build(digest(observation, item(2, count=3)))
+    sent, log = json.loads(built.request.data)["items"]
+    assert "count" not in sent
+    assert (sent["episodes"], sent["longest_minutes"], sent["held_minutes"]) == (9, 40, 130)
+    assert log["count"] == 3 and "episodes" not in log
 
 
-def test_the_instructions_say_an_observation_has_no_count() -> None:
+def test_the_instructions_say_what_an_observation_has_instead_of_a_count() -> None:
     assert "an observation has none" in FIXED
+    assert '"episodes"' in FIXED and '"held_minutes"' in FIXED
 
 
 def test_items_past_the_bound_are_counted_as_more() -> None:
@@ -246,3 +249,18 @@ def test_request_bounds_maintenance() -> None:
 
 def test_a_request_without_maintenance_has_no_key_for_it() -> None:
     assert "maintenance" not in json.loads(build(digest(item())).request.data)
+
+
+def test_a_line_of_several_issues_is_sent_with_its_counts() -> None:
+    grouped = item(1, issues=13, hosts=2, streams=3, issue_ids=tuple(range(1, 14)), topic="Drops")
+    built = build(digest(grouped, item(20)))
+    first, second = json.loads(built.request.data)["items"]
+    assert (first["issues"], first["hosts"], first["streams"]) == (13, 2, 3)
+    assert first["topic"] == "Drops"
+    assert "issue_ids" not in first
+    # A line of one issue says nothing more than it did.
+    assert not {"issues", "hosts", "streams", "topic"} & set(second)
+
+
+def test_the_instructions_explain_a_line_of_several_issues() -> None:
+    assert '"issues"' in FIXED and '"hosts"' in FIXED and '"streams"' in FIXED

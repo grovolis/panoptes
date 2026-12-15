@@ -104,6 +104,18 @@ class Seed:
         title = values.pop("title", f"observation {key}")
         return await self.issue(source_id, stream_id, title, **(row | values))
 
+    async def spell(
+        self, issue_id: int, started_ms: int, last_seen_ms: int, *, open: bool = False
+    ) -> int:
+        """An episode of an observation."""
+        return await self.insert(
+            schema.observation_spells,
+            issue_id=issue_id,
+            started_ms=started_ms,
+            last_seen_ms=last_seen_ms,
+            open=open,
+        )
+
     async def run(self, started_ms: int, **values: Any) -> int:
         row: dict[str, Any] = {
             "started_ms": started_ms,

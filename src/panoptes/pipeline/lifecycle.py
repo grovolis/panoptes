@@ -135,9 +135,13 @@ def observe(
     first_line_ms: int | None = None,
 ) -> tuple[IssueState, list[Transition]]:
     """`first_line_ms` is the time of the first line of the batch, which is when the issue began
-    if it begins now; without one, as for a health check, it begins at the pass."""
-    if occurrences < 1:
-        raise ValueError(f"occurrences must be at least 1, not {occurrences}")
+    if it begins now; without one, as for a health check, it begins at the pass. An existing issue
+    may be seen with no occurrences: an observation still in the episode it was in is seen, and
+    counts nothing more."""
+    if occurrences < (1 if state is None else 0):
+        raise ValueError(
+            f"occurrences must be at least 1 for a new issue, 0 after, not {occurrences}"
+        )
     if last_hour_count < 0:
         raise ValueError(f"last_hour_count must not be negative, not {last_hour_count}")
     # A line stamped ahead of the hub's clock begins nothing in the future.

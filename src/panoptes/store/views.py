@@ -32,6 +32,7 @@ from panoptes.db.schema import suggestions as suggestion_rows
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
+from panoptes.pipeline.observations import Episodes, episode_sentence
 from panoptes.pipeline.types import Level
 from panoptes.store.activity import HOURS, first_hour, row_hours, row_presence
 from panoptes.store.buckets import (
@@ -77,6 +78,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.spells import summaries as spell_summaries
 from panoptes.store.spikes import Spike
 from panoptes.store.spikes import for_issues as spikes_for
 from panoptes.store.stories import StoryRef, story_refs
@@ -437,6 +439,10 @@ class IssueDetail:
     linked: list[LinkedChange] = field(default_factory=list)
     # The spike its stream was in when it last began.
     spike: Spike | None = None
+    # An observation's episodes in the last day and the last week, by those names; None for a log.
+    episodes: dict[str, Episodes] | None = None
+    # For an observation that began more than once in the last day, how often and for how long.
+    episode_sentence: str | None = None
 
 
 def source_label(kind: str, name: str) -> str:
@@ -1353,6 +1359,78 @@ async def stream_volume(
         )
         for hour in range(first, current + 1, _HOUR_MS)
     ]
+
+
+# --- a stream's routine lines -----------------------------------------------------------------
+
+# How many of a stream's routine patterns are named, the busiest first; the rest are counted.
+ROUTINE_SHOWN = 3
+# An issue in one of these is still going, so its pattern is not yet routine, whatever its
+# verdict. Any other status (resolved, or settled as routine) has stopped asking for anything.
+_GOING = tuple(
+    str(s) for s in (Status.NEW, Status.UNTRIAGED, Status.OPEN, Status.WORSE, Status.RETURNED)
+)
+
+
+@dataclass(frozen=True)
+class RoutinePattern:
+    issue_id: int
+    # Lines of the stream's log, redacted: shown only as text.
+    template: str
+    count: int
+    last_seen_ms: int
+
+
+@dataclass(frozen=True)
+class RoutineLines:
+    kinds: int
+    lines: int
+    # The first sighting of the oldest routine pattern still in the index, which forgets a
+    # pattern long unseen: the counts run from then.
+    since_ms: int | None
+    top: list[RoutinePattern]
+
+
+async def routine_lines(conn: AsyncConnection, stream_id: int) -> RoutineLines | None:
+    """What the stream writes that asks nothing of the owner, from its pattern index, or None
+    for no such stream: every pattern that never became an issue, and every one whose issue
+    the model judged noise and that is no longer going. The overflow row is no one kind of
+    line, so it is left out. Only a pattern that is an issue's keeps its template, so only those
+    are named, each with its issue."""
+    if (await conn.execute(select(streams.c.id).where(streams.c.id == stream_id))).first() is None:
+        return None
+    p, i = patterns.c, issues.c
+    joined = patterns.outerjoin(
+        issues, and_(i.stream_id == p.stream_id, i.kind == "log", i.key == p.fingerprint)
+    )
+    routine = and_(
+        p.stream_id == stream_id,
+        p.fingerprint != OVERFLOW,
+        or_(i.id.is_(None), and_(i.severity == "ignore", i.status.not_in(_GOING))),
+    )
+    kinds, lines, since = (
+        await conn.execute(
+            select(func.count(), func.coalesce(func.sum(p.count), 0), func.min(p.first_seen_ms))
+            .select_from(joined)
+            .where(routine)
+        )
+    ).one()
+    rows = await conn.execute(
+        select(i.id, p.template, p.count, p.last_seen_ms)
+        .select_from(joined)
+        .where(routine, i.id.is_not(None), p.template.is_not(None))
+        .order_by(p.count.desc(), p.last_seen_ms.desc(), i.id)
+        .limit(ROUTINE_SHOWN)
+    )
+    return RoutineLines(
+        kinds=int(kinds),
+        lines=int(lines),
+        since_ms=None if since is None else int(since),
+        top=[
+            RoutinePattern(issue_id=int(a), template=str(t), count=int(n), last_seen_ms=int(s))
+            for a, t, n, s in rows
+        ],
+    )
 
 
 _CAPS = ("needs", "error", "warning")
@@ -2856,6 +2934,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
             sources.c.kind.label("source_kind"),
             sources.c.network,
             streams.c.image,
+            issues.c.key,
         )
         .where(issues.c.id == issue_id)
     )
@@ -2935,6 +3014,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
             .limit(MAX_RELATED)
         )
         related = [_issue_row(r, now_ms) for r in found_related]
+    episodes = await _episodes(conn, issue_id, now_ms) if row.kind == "observation" else None
     return IssueDetail(
         issue=(await _with_activity(conn, [_issue_row(row, now_ms)], now_ms))[0],
         samples=samples,
@@ -2953,7 +3033,24 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         windows=await windows_for(conn, issue_id),
         linked=(await linked_changes(conn, [issue_id])).get(issue_id, []),
         spike=(await spikes_for(conn, [issue_id])).get(issue_id),
+        episodes=episodes,
+        episode_sentence=None
+        if episodes is None
+        else episode_sentence(
+            row.key.removeprefix("obs:"), episodes["day"], "in the last 24 hours"
+        ),
     )
+
+
+async def _episodes(conn: AsyncConnection, issue_id: int, now_ms: int) -> dict[str, Episodes]:
+    # An episode seen this very pass ends at now, which the period holds.
+    end_ms = now_ms + 1
+    return {
+        name: (await spell_summaries(conn, [issue_id], end_ms - span, end_ms)).get(
+            issue_id, Episodes()
+        )
+        for name, span in (("day", 24 * _HOUR_MS), ("week", 7 * 24 * _HOUR_MS))
+    }
 
 
 @dataclass(frozen=True)

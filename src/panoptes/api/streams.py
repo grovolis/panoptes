@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from panoptes.api.params import path_id, whole_number
 from panoptes.store import actions
-from panoptes.store.views import VOLUME_HOURS, stream_volume
+from panoptes.store.views import VOLUME_HOURS, routine_lines, stream_volume
 
 NO_SUCH_STREAM = "No such stream."
 # A week, which the hosts page's column of volume draws.
@@ -45,3 +45,15 @@ async def hours(request: Request, stream_id: str) -> JSONResponse:
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_STREAM)
     return JSONResponse({"hours": [asdict(h) for h in found]})
+
+
+@router.get("/api/streams/{stream_id}/routine-lines")
+async def routine(request: Request, stream_id: str) -> JSONResponse:
+    """What the stream writes that asks nothing of the owner: how many kinds of line and how
+    many lines, and the busiest of those that were once an issue, each with its issue."""
+    wanted = path_id(stream_id, NO_SUCH_STREAM)
+    async with request.app.state.engine.connect() as conn:
+        found = await routine_lines(conn, wanted)
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_STREAM)
+    return JSONResponse(asdict(found))

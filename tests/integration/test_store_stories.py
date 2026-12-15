@@ -471,3 +471,136 @@ async def test_a_host_out_of_reach_is_a_storys_cause(seed: Seed) -> None:
 
     assert view is not None
     assert (view.cause_issue_id, view.cause_by) == (down, "unreachable")
+
+
+# --- what a story may claim ---------------------------------------------------------------------
+# A story claims a cause only with evidence that ties the member Panoptes's rule looks at first to
+# another; one without is told as issues that began together, whatever words a model wrote for it.
+
+GOING = {"status": "open", "severity": "digest"}
+
+
+async def began_on(
+    seed: Seed, source: int, stream: int | None, title: str, onset_ms: int, **values: Any
+) -> int:
+    values.setdefault("last_seen_ms", seed.now_ms - MIN)
+    return await seed.issue(
+        source, stream, title, onset_ms=onset_ms, episode_started_ms=onset_ms, **(GOING | values)
+    )
+
+
+async def worded(seed: Seed, story_id: int, title: str, cause: str) -> stories.StoryView:
+    async with seed.engine.begin() as conn:
+        await stories.keep_words(
+            conn, story_id, title=title, cause=cause, related=True, members=2, now_ms=seed.now_ms
+        )
+    async with seed.engine.connect() as conn:
+        view = await stories.read_story(conn, story_id, now_ms=seed.now_ms)
+    assert view is not None
+    return view
+
+
+async def test_issues_that_only_began_together_claim_no_cause(
+    seed: Seed, signed_in: AsyncClient
+) -> None:
+    db = await seed.source("db-1")
+    backup = await seed.stream(db, "backup")
+    postgres = await seed.stream(db, "postgres")
+    t = seed.now_ms - 2 * DAY
+    a = await began_on(seed, db, backup, "Backup slow", t)
+    b = await began_on(seed, db, postgres, "Disk nearly full", t + MIN)
+    [story_id] = await judge(seed, a, b)
+
+    view = await worded(
+        seed, story_id, "Disk filling because of the backup", "The backup fills the disk."
+    )
+
+    assert (view.link, view.evidence) == ("related", None)
+    assert (view.title, view.cause) == ("2 issues began together on db-1", None)
+    # A title that states no cause is still the model's.
+    view = await worded(seed, story_id, "Backup and disk trouble on db-1", "It fills the disk.")
+    assert (view.title, view.cause) == ("Backup and disk trouble on db-1", None)
+    body = (await signed_in.get(f"/api/stories/{story_id}")).json()
+    assert (body["link"], body["evidence"], body["cause"]) == ("related", None, None)
+
+
+async def test_a_host_named_by_another_is_evidence(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    db = await seed.source("db-1")
+    t = seed.now_ms - 2 * DAY
+    down = await began_on(seed, db, None, "Database stopped answering", t)
+    refused = await began_on(seed, web, None, "Database connection refused", t + MIN)
+    await sample(seed, refused, "could not connect to server (db-1:5432)")
+    [story_id] = await judge(seed, down, refused)
+
+    view = await worded(seed, story_id, "db-1 went away", "web-1 lost db-1.")
+
+    assert (view.link, view.evidence, view.cause_issue_id) == ("caused", "names", down)
+    assert view.cause == "web-1 lost db-1."
+
+
+async def test_a_dependency_the_owner_declared_is_evidence(seed: Seed) -> None:
+    media = await seed.source("media")
+    files = await seed.source("files")
+    t = seed.now_ms - 2 * DAY
+    player = await began_on(seed, media, None, "Library scan failed", t)
+    share = await began_on(seed, files, None, "Share offline", t + 2 * MIN)
+    async with seed.engine.begin() as conn:
+        await dependencies.add(conn, media, files, seed.now_ms)
+    [story_id] = await judge(seed, player, share)
+
+    view = await worded(seed, story_id, "The share went away", "media lost its share.")
+
+    assert (view.link, view.evidence, view.cause_issue_id) == ("caused", "depends", share)
+
+
+async def test_a_container_that_stopped_before_errors_on_its_stream_is_evidence(
+    seed: Seed,
+) -> None:
+    web = await seed.source("web-1")
+    app = await seed.stream(web, "app")
+    t = seed.now_ms - 2 * DAY
+    stopped = await began_on(
+        seed, web, app, "Container stopped", t, kind="observation", key="obs:exited"
+    )
+    errors = await began_on(seed, web, app, "Migrations failed", t + MIN)
+    [story_id] = await judge(seed, stopped, errors)
+
+    view = await worded(seed, story_id, "The app stopped", "It exited and came back failing.")
+
+    assert (view.link, view.evidence, view.cause_issue_id) == ("caused", "restart", stopped)
+
+
+async def test_a_line_naming_the_first_ones_stream_is_an_error_chain(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    postgres = await seed.stream(web, "postgres")
+    app = await seed.stream(web, "app")
+    t = seed.now_ms - 2 * DAY
+    fatal = await began_on(seed, web, postgres, "FATAL terminating connection", t)
+    refused = await began_on(seed, web, app, "Connection refused", t + MIN)
+    await sample(seed, refused, "connect ECONNREFUSED postgres:5432")
+    [story_id] = await judge(seed, fatal, refused)
+
+    async with seed.engine.connect() as conn:
+        view = await stories.read_story(conn, story_id, now_ms=seed.now_ms)
+
+    assert view is not None
+    assert (view.link, view.evidence, view.cause_issue_id) == ("caused", "chain", fatal)
+
+
+async def test_the_same_entity_named_in_both_is_evidence(seed: Seed) -> None:
+    ha = await seed.source("house", kind="home_assistant")
+    core = await seed.stream(ha, "Home Assistant Core")
+    zigbee = await seed.stream(ha, "Zigbee2MQTT")
+    t = seed.now_ms - 2 * DAY
+    lost = await began_on(seed, ha, zigbee, "Device not responding", t)
+    stale = await began_on(seed, ha, core, "Entity unavailable", t + MIN)
+    await sample(seed, lost, "Publish 'set' 'state' to 'climate.boiler' failed")
+    await sample(seed, stale, "Update of climate.boiler is taking over 10 seconds")
+    [story_id] = await judge(seed, lost, stale)
+
+    async with seed.engine.connect() as conn:
+        view = await stories.read_story(conn, story_id, now_ms=seed.now_ms)
+
+    assert view is not None
+    assert (view.link, view.evidence) == ("caused", "entity")

@@ -113,7 +113,7 @@ def test_template_examples() -> None:
         ("W0314 03:04:05 x", "<ts> x"),
         ("F0314 3:04:05 x", "<ts> x"),
         # Not times.
-        ("e0102 13:04:05 x", "e0102 <ts> x"),
+        ("e0102 13:04:05 x", "<hex> <ts> x"),
         ("X0102 13:04:05 x", "X0102 <ts> x"),
         ("May the force be with you", "May the force be with you"),
         ("2 Jan is a date", "<n> Jan is a date"),
@@ -177,12 +177,42 @@ def test_addresses(line: str, expected: str) -> None:
         ("addr 0xff done", "addr <hex> done"),
         ("addr 0XDEADBEEF done", "addr <hex> done"),
         ("(0x1d)", "(<hex>)"),
-        # Hexadecimal letters alone are a word, and short runs are numbers or words.
+        # Hexadecimal letters alone are a word.
         ("word deadbeef done", "word deadbeef done"),
         ("word facade done", "word facade done"),
-        ("id abc123 done", "id abc123 done"),
-        # A run is bounded by non-word characters.
-        ("x9f8e7d6c5b4a", "x9f8e7d6c5b4a"),
+        ("word cafe done", "word cafe done"),
+        # A short run with a digit and a letter is an identifier, whichever it starts with, so
+        # that two exchanges of one shape share a template.
+        ("id abc123 done", "id <hex> done"),
+        ("frame 0a1b 2c3d ff00 e1e2 received", "frame <hex> <hex> <hex> <hex> received"),
+        # After a `#`, a run of hex with a letter in it is a counter, from three characters.
+        ("tag #beef done", "tag #<hex> done"),
+        ("tag #be1f done", "tag #<hex> done"),
+        ("ep1>#b8e locked", "ep1>#<hex> locked"),
+        ("ep1>#eaca locked", "ep1>#<hex> locked"),
+        ("tag #fa done", "tag #fa done"),
+        ("worker 31#31 up", "worker <n>#<n> up"),
+        ("issue #be done", "issue #be done"),
+        ("issue #bear done", "issue #bear done"),
+        ("exchange @27:1\u2022a1b2\u21f5c3d4", "exchange @<n>:<n>\u2022<hex>\u21f5<hex>"),
+        ("exchange @3:2\u2022fe01\u21f50d9a", "exchange @<n>:<n>\u2022<hex>\u21f5<hex>"),
+        # Beside a mark that is not ASCII, a run of hex letters alone is an identifier too.
+        ("exchange @3:2\u2022bcca\u21f50d9a", "exchange @<n>:<n>\u2022<hex>\u21f5<hex>"),
+        ("exchange \u00abdead\u00bb", "exchange \u00ab<hex>\u00bb"),
+        # A letter that is not ASCII is part of a word, and a space parts a mark from one.
+        ("caf\u00e9 face \u2022 decade", "caf\u00e9 face \u2022 decade"),
+        ("na\u00efve beef", "na\u00efve beef"),
+        # Three characters is still a name or a number.
+        ("codec ac3 on", "codec ac3 on"),
+        ("pid 1a2 on", "pid <n> on"),
+        # A run is bounded by non-word characters; a mixed run that is not hex is an identifier
+        # when its letters and digits keep changing places, and a name when they do not.
+        ("x9f8e7d6c5b4a", "<id>"),
+        ("client x7Kq9zP2 joined", "client <id> joined"),
+        ("token aZ3kP9qL", "token <id>"),
+        ("job abc123xyz789 done", "job <id> done"),
+        ("zigbee2mqtt sha256sum md5sum aarch64 base64url", None),
+        ("disk sda12 ext4 h264 log4j python3 x86 eth0 wlan0", None),
         ("req_9f8e7d6c5b4a", "req_<hex>"),
         ("req_a1b2c3d4e5f6", "req_<hex>"),
         ("mqttjs_a1b2c3d4", "mqttjs_<hex>"),
@@ -197,8 +227,8 @@ def test_addresses(line: str, expected: str) -> None:
         ("took 1767323045123456 ns", "took <n> ns"),
     ],
 )
-def test_hex(line: str, expected: str) -> None:
-    assert template(line) == expected
+def test_hex(line: str, expected: str | None) -> None:
+    assert template(line) == (line if expected is None else expected)
 
 
 @pytest.mark.parametrize(
@@ -267,7 +297,8 @@ def test_query_strings(line: str, expected: str) -> None:
         ("3d_printer_bed_temp", "<n>_printer_bed_temp"),
         ("3d_printer_nozzle_temp", "<n>_printer_nozzle_temp"),
         ("12_000 rows", "<n>_<n> rows"),
-        ("1a000 rows", "<n> rows"),
+        ("1a000 rows", "<hex> rows"),
+        ("1g000 rows", "<n> rows"),
         # A version is one number, with or without its v.
         ("app v1.2.3 up", "app <n> up"),
         ("app v10.14 up", "app <n> up"),
@@ -696,6 +727,12 @@ HOSTILE = [
     "<",
     "-",
     "9f8e",
+    "abcd\u2022",
+    "\u2022abcd",
+    "abcdef",
+    "x7Kq9",
+    "#",
+    "#1",
     "a_",
     "1_",
     "msg=",
@@ -884,7 +921,7 @@ def test_a_secret_disguised_by_escapes_never_reaches_the_template() -> None:
     # bring the secret out whole.
     line = '{"level":"error","msg":"login failed password\\u003dhunter2hunter2"}'
     got = template(line)
-    assert "hunter2" in got  # still there as text, but only as the redactor saw it
+    assert "\\" in got  # the escape is still there as text, as the redactor saw it
     assert "password=hunter2" not in got
     assert got.startswith('{"level":')
 

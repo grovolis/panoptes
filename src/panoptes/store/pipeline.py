@@ -324,9 +324,13 @@ async def save_stream(
             )
         )
     ).first()
-    new = existing is None
-    if existing is not None and _watched_again(existing, info, error, now_ms):
-        await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
+    if existing is not None:
+        if _watched_again(existing, info, error, now_ms):
+            await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
+        # An update by id, not an upsert: SQLite takes a value of the sequence for every upsert,
+        # whether it inserts or not, and a stream is saved on every pass.
+        await conn.execute(update(streams).where(c.id == existing.id).values(values))
+        return int(existing.id)
     statement = insert(streams).values(
         source_id=source_id,
         key=info.key,
@@ -339,8 +343,7 @@ async def save_stream(
         ).returning(streams.c.id)
     )
     stream_id = int(result.scalar_one())
-    if new:
-        await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
+    await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
     return stream_id
 
 
@@ -652,6 +655,89 @@ async def known_fingerprints(conn: AsyncConnection, stream_id: int) -> frozenset
     return frozenset(rows.scalars())
 
 
+async def stream_templates(conn: AsyncConnection, stream_id: int) -> dict[str, str | None]:
+    """Every fingerprint the stream's pattern index holds, the overflow row's included, with its
+    template where one is stored: at most the cap on patterns and one more."""
+    c = patterns.c
+    rows = await conn.execute(select(c.fingerprint, c.template).where(c.stream_id == stream_id))
+    return {fp: template for fp, template in rows}
+
+
+async def retitle_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int, titles: Mapping[str, str]
+) -> None:
+    """Name a stream's log issues by their widened templates, so that an issue its lines joined
+    is not named by the first value it saw."""
+    c = issues.c
+    for key, title in titles.items():
+        await conn.execute(
+            update(issues)
+            .where(
+                c.source_id == source_id, c.stream_id == stream_id, c.kind == "log", c.key == key
+            )
+            .values(title=title)
+        )
+
+
+async def routine_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int, keys: Sequence[str]
+) -> dict[str, int]:
+    """Of these patterns, those whose log issue the model judged noise as a first sighting and
+    the pass settled as routine (`store.triage.settle_routine`), by key, with the issue's id."""
+    c = issues.c
+    e = issue_events.c
+    settled = (
+        select(e.issue_id)
+        .where(e.type == "resolved", func.json_extract(e.detail, "$.by") == "routine")
+        .scalar_subquery()
+    )
+    found: dict[str, int] = {}
+    for start in range(0, len(keys), _CHUNK):
+        rows = await conn.execute(
+            select(c.key, c.id).where(
+                c.source_id == source_id,
+                c.stream_id == stream_id,
+                c.kind == "log",
+                c.key.in_(keys[start : start + _CHUNK]),
+                c.status == "resolved",
+                c.severity == "ignore",
+                c.id.in_(settled),
+            )
+        )
+        found.update({key: issue_id for key, issue_id in rows})
+    return found
+
+
+async def surge_issue(
+    conn: AsyncConnection, issue_id: int, now_ms: int, lines: int, times: int
+) -> None:
+    """Make a routine issue worse, so that triage judges it again and never reuses its verdict:
+    its lines came at `times` their usual rate."""
+    c = issues.c
+    await conn.execute(
+        update(issues)
+        .where(c.id == issue_id, c.status == "resolved")
+        .values(
+            status="worse",
+            resolved_ms=None,
+            escalated_ms=now_ms,
+            episode_started_ms=now_ms,
+            onset_ms=now_ms,
+            last_seen_ms=now_ms,
+            count=c.count + lines,
+            clear_runs=0,
+        )
+    )
+    await conn.execute(
+        insert(issue_events).values(
+            issue_id=issue_id,
+            at_ms=now_ms,
+            type="escalated",
+            detail={"by": "surge", "lines": lines, "times_usual": times},
+        )
+    )
+
+
 async def _known_patterns(
     conn: AsyncConnection, stream_id: int, fingerprints: Sequence[str]
 ) -> dict[str, Burst | None]:
@@ -680,6 +766,7 @@ async def add_patterns(
     *,
     cap: int,
     bursts: Mapping[str, Sequence[Burst]] | None = None,
+    templates: Mapping[str, str] | None = None,
 ) -> list[tuple[str, Burst]]:
     """Count a batch's patterns in, with the bursts each had open moved on; return the bursts
     the batch closed, which the caller writes. A stream holds at most `cap` rows of patterns:
@@ -728,6 +815,8 @@ async def add_patterns(
                 "last_seen_ms": func.max(c.last_seen_ms, new.last_seen_ms),
                 "burst_start_ms": func.coalesce(new.burst_start_ms, c.burst_start_ms),
                 "burst_lines": func.coalesce(new.burst_lines, c.burst_lines),
+                # A template widens and never narrows, so the newest is the one to keep.
+                "template": func.coalesce(new.template, c.template),
             },
         ),
         [
@@ -740,6 +829,7 @@ async def add_patterns(
                 "last_seen_ms": p.last_seen_ms,
                 "burst_start_ms": None if (b := open_[fp]) is None else b.start_ms,
                 "burst_lines": None if b is None else b.lines,
+                "template": None if fp == OVERFLOW else (templates or {}).get(fp),
             }
             for fp, p in kept.items()
         ],

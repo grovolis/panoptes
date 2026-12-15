@@ -193,6 +193,10 @@ patterns = Table(
     Column("last_seen_ms", BigInteger, nullable=False),
     Column("burst_start_ms", BigInteger),
     Column("burst_lines", Integer),
+    # The template lines of the pattern are told by, `<*>` where lines of the stream have shown
+    # that a place varies (`pipeline/clusters.py`); null for a row from before revision 0042
+    # until its pattern is seen again, and for the overflow row.
+    Column("template", Text),
 )
 
 issues = Table(
@@ -293,6 +297,21 @@ issue_samples = Table(
     # The redacted lines around the sample, a list of strings; SQL NULL when there are none.
     Column("context", JSON(none_as_null=True)),
     Index("ix_issue_samples_issue_id", "issue_id"),
+    sqlite_autoincrement=True,
+)
+
+# The episodes of an observation: from the pass that first saw what it observes to the last pass
+# that did, `open` while it lasts. An observation's `count` is how many it has had, never how many
+# passes saw it. Those that ended more than `store/spells.py`'s `KEEP_MS` ago are dropped.
+observation_spells = Table(
+    "observation_spells",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("started_ms", BigInteger, nullable=False),
+    Column("last_seen_ms", BigInteger, nullable=False),
+    Column("open", Boolean, nullable=False),
+    Index("ix_observation_spells_issue_id_started_ms", "issue_id", "started_ms"),
     sqlite_autoincrement=True,
 )
 
