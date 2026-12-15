@@ -384,7 +384,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | --- | --- | --- | --- |
 | `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host. When nothing needs you but 10 or more issues are open, the three streams holding most of them (`noisy`), with how many the model judged harmless and the issue seen most on each | 6 KiB |
 | `list_issues(host?, stream?, status?, severity?, min_severity?, kind?, topic?, story?, q?, since?, limit?, sort?, cursor?)` | `read` | Issues as rows, each with its topic and story when it has them (see below) | 8 KiB |
-| `get(kind, id, cursor?)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts; an observation's `count` is of its episodes, never of the passes that found it, with `episodes`, a sentence, when it began more than once in the last 24 hours. A story gives 25 members and a digest 200 items a page, with a `cursor` to pass back for the rest | 8 KiB |
+| `get(kind, id, cursor?)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts; an observation's `count` is of its episodes, never of the passes that found it, with `episodes`, a sentence, when it began more than once in the last 24 hours. A story says whether anything shows that one of its issues caused the others (`link`, `caused` or `related`) and, when it does, what (`evidence`); one that is only `related` began together and states no cause. A story gives 25 members and a digest 200 items a page, with a `cursor` to pass back for the rest | 8 KiB |
 | `list(kind, host?, limit?, cursor?)` | `read` | The streams, the stories or the digests as rows with their ids (see below); 20 a page by default and 50 at most | 8 KiB |
 | `stats(days?, host?)` | `read` | The hub's figures for each of the last days (see below), 7 by default and 30 at most; for the hub or one host | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
@@ -540,7 +540,7 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `overview` | 273 | 1,274 |
 | `list_issues` | 276 | 3,383 |
 | `get` an issue, the first `overview` names | 289 | 1,495 |
-| `get` a story | 289 | 1,281 |
+| `get` a story | 289 | 1,317 |
 | `get` the latest digest | 297 | 8,287 |
 | `read_logs` of that issue's stream | 284 | 1,639 |
 | `list` the streams | 285 | 2,559 |
@@ -552,7 +552,7 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,582** | **46,040** |
+| **The session** | **4,582** | **46,076** |
 
 A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,551 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 

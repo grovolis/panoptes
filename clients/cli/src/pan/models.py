@@ -527,6 +527,13 @@ class StoryDetail(Result):
     cause_by: Literal["unreachable", "depended_on", "named", "changed", "first"] | None = Field(
         default=None, exclude_if=_unset
     )
+    # Whether something shows that one member caused the others, and what: a restart followed by
+    # errors, a dependency the owner set, a host named, an error naming another, or one entity in
+    # both. A story that is only `related` began together and nothing more, and states no cause.
+    link: Literal["caused", "related"] = "related"
+    evidence: Literal["restart", "depends", "names", "chain", "entity"] | None = Field(
+        default=None, exclude_if=_unset
+    )
     untrusted: StoryText
 
     def summary(self) -> str:

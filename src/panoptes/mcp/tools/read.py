@@ -565,6 +565,8 @@ async def _story(
         omitted=max(0, len(readable) - start - len(members)),
         cause_issue_id=view.cause_issue_id,
         cause_by=known(view.cause_by, StoryDetail.model_fields["cause_by"].annotation),
+        link=view.link,
+        evidence=view.evidence,
         untrusted=StoryText(
             title=view.title, cause=_text(view.cause), hosts=view.hosts[:MAX_STORY_HOSTS]
         ),
