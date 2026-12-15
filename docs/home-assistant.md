@@ -21,6 +21,10 @@ An address that starts with `https` makes the WebSocket encrypted too. Behind a 
 
 To cut Panoptes off, delete the token in the Panoptes user's profile or delete the user. The next pass finds the source unreachable and says the token was refused. Panoptes tries the token again on every pass, and Home Assistant notes each failed sign-in: with `ip_ban_enabled` it bans the hub's address after a few, and the ban outlasts a new token. Stop watching it on the Hosts page first, or remove it, before you revoke its token. To change the token or the address in Panoptes, use the Hosts page; a new address is taken only together with its token, so that the stored token never goes to an address it was not entered for.
 
+### More than one instance
+
+Panoptes can watch several Home Assistant instances, such as one at home and one at a second house. The setup wizard adds the first; add each of the others on the Hosts page with **Add a host** and **Home Assistant**, with its own address and a token from a Panoptes user made on that instance. Each is a host of its own, with its own streams, issues, first read and first look, and every alert names the host it came from. Two hosts cannot share a name, in any case, so once a host is called Home Assistant give the next one a name of its own. An address is watched once: adding an instance at an address another already has, or moving one to it, is refused, since every finding would come twice. The settings under Settings, Watching, the expected-offline label and the number of entries a first read takes among them, apply to every instance alike.
+
 A new source's first read is its baseline, as for any host: what the first passes find there, until a pass reads its checks for the second time, such as an offline device found on the first pass that reads them and confirmed on the next, or for an hour at most, was going on before Panoptes watched, so it is judged at once but never alerted on by itself. It is told in one message, the first look, once it is judged or an hour after the first read ends. Repairs and failed integrations that begin later alert as usual.
 
 ## What Panoptes reads

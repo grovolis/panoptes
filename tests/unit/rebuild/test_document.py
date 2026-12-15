@@ -7,9 +7,9 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from panoptes.api.sources import URL_WATCHED
 from panoptes.api.routines import NAME as ROUTINE_NAME
 from panoptes.api.routines import NAME_LOOKS_PRIVATE as ROUTINE_NAME_PRIVATE
+from panoptes.api.sources import URL_WATCHED
 from panoptes.pipeline.patterns import UNREADABLE
 from panoptes.pipeline.routines import Schedule
 from panoptes.rebuild.document import (

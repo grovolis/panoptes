@@ -115,7 +115,7 @@ The copies above hold everything, but they live on the same disk as the hub. If 
 Everything you set up and chose, by name:
 
 - the pipeline, model and notification settings, every one of them, changed or not;
-- the hosts: the local Docker host (whether it is watched, and its network), each Docker host read through an agent (its name, address, port and network) and Home Assistant (its name, address and network), each with whether it was turned on;
+- the hosts: the local Docker host (whether it is watched, and its network), each Docker host read through an agent (its name, address, port and network) and each Home Assistant instance (its name, address and network), each with whether it was turned on, every host under a name of its own and every Home Assistant at an address of its own;
 - the streams you pinned or wrote a rule for, or that have quiet hours, facts or a routine, by their host and their name;
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
