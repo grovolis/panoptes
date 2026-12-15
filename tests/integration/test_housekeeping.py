@@ -230,12 +230,14 @@ async def test_digest_goes_with_its_notifications_after_a_year(engine: AsyncEngi
     assert (pruned.digests, pruned.notifications, pruned.deliveries) == (1, 1, 1)
 
 
-async def detail(engine: AsyncEngine, issue_id: int) -> tuple[int, int, int, int]:
+async def detail(engine: AsyncEngine, issue_id: int) -> tuple[int, int, int, int, int]:
+    spells = schema.observation_spells
     return (
         await count(engine, schema.issue_samples, schema.issue_samples.c.issue_id == issue_id),
         await count(engine, schema.issue_windows, schema.issue_windows.c.issue_id == issue_id),
         await count(engine, schema.issue_events, schema.issue_events.c.issue_id == issue_id),
         await count(engine, schema.issue_hours, schema.issue_hours.c.issue_id == issue_id),
+        await count(engine, spells, spells.c.issue_id == issue_id),
     )
 
 
@@ -267,14 +269,15 @@ async def test_resolved_issue_keeps_its_row_and_loses_its_detail(engine: AsyncEn
             schema.issue_events, issue_id=issue_id, at_ms=old, type="created", detail={}
         )
         await seed.put(schema.issue_hours, issue_id=issue_id, hour_ms=old, count=3)
+        await seed.spell(issue_id, old, old)
     async with engine.connect() as conn:
         before = (await conn.execute(sa.select(schema.issues).order_by(schema.issues.c.id))).all()
 
     pruned = await housekeep(engine, NOW)
 
-    assert pruned.issue_details == 4
-    assert await detail(engine, resolved) == (0, 0, 0, 0)
-    assert await detail(engine, still_open) == (1, 1, 1, 1)
+    assert pruned.issue_details == 5
+    assert await detail(engine, resolved) == (0, 0, 0, 0, 0)
+    assert await detail(engine, still_open) == (1, 1, 1, 1, 1)
     async with engine.connect() as conn:
         after = (await conn.execute(sa.select(schema.issues).order_by(schema.issues.c.id))).all()
     assert after == before

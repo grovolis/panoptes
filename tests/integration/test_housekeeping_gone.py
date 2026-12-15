@@ -132,6 +132,7 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
         created_ms=hour,
     )
     await seed.insert(schema.issue_events, issue_id=issue, at_ms=hour, type="resolved", detail={})
+    await seed.spell(issue, hour, hour)
     await seed.put(schema.issue_hours, issue_id=issue, hour_ms=hour, count=3)
     await seed.put(schema.alert_queue, issue_id=issue, queued_ms=hour)
     held.story = await story_of(seed, issue, resolved_ms=seed.now_ms - 9 * DAY)

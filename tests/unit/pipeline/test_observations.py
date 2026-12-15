@@ -408,7 +408,8 @@ def test_a_finding_that_keeps_coming_back_says_how_often_and_for_how_long() -> N
     assert episode_sentence("unhealthy", found, "today") == (
         "Became unhealthy 9 times today, the longest for 40 minutes, 2 hours 10 minutes in all."
     )
-    assert episode_sentence("repair:x:y", found, "today").startswith("Came and went 9 times today")
+    said = episode_sentence("repair:x:y", found, "today")
+    assert said is not None and said.startswith("Came and went 9 times today")
 
 
 def test_one_episode_or_an_event_has_no_sentence() -> None:

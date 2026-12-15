@@ -94,6 +94,7 @@ from panoptes.db.schema import (
     notification_issues,
     notifications,
     oauth_codes,
+    observation_spells,
     outages,
     placeholders,
     quiet_hours,
@@ -447,7 +448,7 @@ async def housekeep(
     await _record_resolved_cutoff(engine, resolved_before)
     resolved = select(i.id).where(i.status == Status.RESOLVED, i.resolved_ms < resolved_before)
     details = 0
-    for table in (issue_samples, issue_windows, issue_events):
+    for table in (issue_samples, issue_windows, issue_events, observation_spells):
         details += await prune(
             delete(table).where(
                 _by_id(table.c.id, select(table.c.id).where(table.c.issue_id.in_(resolved)))
