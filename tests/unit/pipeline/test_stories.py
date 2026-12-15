@@ -9,14 +9,18 @@ from panoptes.pipeline.stories import (
     Began,
     Cause,
     CauseFacts,
+    EvidenceBy,
     Join,
     Member,
     Story,
     begins_again,
     cause,
+    entities_in,
+    evidence,
     host_names,
     judge,
     names_in,
+    states_cause,
     story_title,
 )
 
@@ -300,8 +304,11 @@ def facts(
     down: bool = False,
     changed: bool = False,
     names: frozenset[int] = frozenset(),
+    stream: int | None = None,
+    streams: frozenset[int] = frozenset(),
+    entities: frozenset[str] = frozenset(),
 ) -> CauseFacts:
-    return CauseFacts(issue_id, source_id, T + at, down, changed, names)
+    return CauseFacts(issue_id, source_id, T + at, down, changed, names, stream, streams, entities)
 
 
 def test_a_host_out_of_reach_is_the_cause_before_anything_else() -> None:
@@ -352,3 +359,139 @@ def test_else_the_first_to_begin() -> None:
 
 def test_a_story_of_fewer_than_two_has_no_cause() -> None:
     assert cause([facts(1, WEB, 0)]) is None
+
+
+# --- evidence ----------------------------------------------------------------------------------
+# A story claims a cause only where something ties the member `cause()` picks to another member;
+# issues that only began at the same time are told as having begun together, and nothing more.
+
+APP, PG = 11, 12
+
+
+def evidence_of(
+    members: list[CauseFacts], depends: frozenset[tuple[int, int]] = frozenset()
+) -> EvidenceBy | None:
+    found = cause(members, depends)
+    assert found is not None
+    return evidence(members, found, depends)
+
+
+def test_two_issues_that_only_began_together_have_no_evidence() -> None:
+    assert evidence_of([facts(1, WEB, 0, stream=APP), facts(2, WEB, MIN, stream=PG)]) is None
+
+
+def test_two_hosts_that_name_nothing_have_no_evidence_even_with_a_change() -> None:
+    members = [facts(1, WEB, 0, changed=True), facts(2, FILES, MIN)]
+    assert evidence_of(members) is None
+
+
+def test_a_container_that_stopped_before_errors_on_its_stream_is_evidence() -> None:
+    members = [facts(1, WEB, 0, down=True, stream=PG), facts(2, WEB, MIN, stream=PG)]
+    assert evidence_of(members) == "restart"
+
+
+def test_a_container_that_stopped_after_errors_on_its_stream_is_not() -> None:
+    members = [facts(1, WEB, MIN, down=True, stream=PG), facts(2, WEB, 0, stream=PG)]
+    assert evidence_of(members) is None
+
+
+def test_a_container_that_stopped_beside_another_streams_errors_is_not() -> None:
+    members = [facts(1, WEB, 0, down=True, stream=PG), facts(2, WEB, MIN, stream=APP)]
+    assert evidence_of(members) is None
+
+
+def test_a_host_out_of_reach_alone_is_not_evidence() -> None:
+    assert evidence_of([facts(1, WEB, 0, down=True), facts(2, FILES, MIN)]) is None
+
+
+def test_a_dependency_the_owner_declared_is_evidence() -> None:
+    members = [facts(1, MEDIA, 0), facts(2, FILES, MIN)]
+    assert evidence_of(members, DEPENDS) == "depends"
+
+
+def test_a_dependency_points_at_the_host_depended_on() -> None:
+    # Panoptes's rule looks first at the down member, which nothing depends on.
+    members = [facts(1, MEDIA, 0, down=True), facts(2, FILES, MIN)]
+    assert evidence_of(members, DEPENDS) is None
+
+
+def test_another_host_naming_the_causes_host_is_evidence() -> None:
+    members = [facts(1, WEB, 0, names=frozenset({DB})), facts(2, DB, MIN)]
+    assert evidence_of(members) == "names"
+
+
+def test_a_name_that_does_not_point_at_the_rules_cause_is_not_evidence() -> None:
+    # The rule looks first at the host out of reach; the names point elsewhere.
+    members = [
+        facts(1, BUILD, 0, down=True),
+        facts(2, WEB, MIN, names=frozenset({DB})),
+        facts(3, DB, 2 * MIN),
+    ]
+    assert evidence_of(members) is None
+
+
+def test_a_line_naming_the_causes_stream_is_an_error_chain() -> None:
+    members = [facts(1, WEB, 0, stream=PG), facts(2, WEB, MIN, stream=APP, streams=frozenset({PG}))]
+    assert evidence_of(members) == "chain"
+
+
+def test_an_error_chain_pointing_away_from_the_first_is_not_evidence() -> None:
+    members = [facts(1, WEB, 0, stream=APP, streams=frozenset({PG})), facts(2, WEB, MIN, stream=PG)]
+    assert evidence_of(members) is None
+
+
+def test_the_same_entity_named_in_both_is_evidence() -> None:
+    boiler = frozenset({"climate.boiler"})
+    members = [facts(1, WEB, 0, entities=boiler), facts(2, FILES, MIN, entities=boiler)]
+    assert evidence_of(members) == "entity"
+
+
+def test_the_same_third_host_named_in_both_is_evidence() -> None:
+    members = [facts(1, WEB, 0, names=frozenset({DB})), facts(2, BUILD, MIN, names=frozenset({DB}))]
+    assert evidence_of(members) == "entity"
+
+
+def test_an_entity_shared_by_two_members_the_rule_does_not_look_at_first_is_not_evidence() -> None:
+    boiler = frozenset({"climate.boiler"})
+    members = [
+        facts(1, WEB, 0),
+        facts(2, FILES, MIN, entities=boiler),
+        facts(3, DB, MIN, entities=boiler),
+    ]
+    assert evidence_of(members) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("Unavailable: climate.boiler", {"climate.boiler"}),
+        (
+            "sensor.kitchen_temperature and binary_sensor.door_2 changed",
+            {"sensor.kitchen_temperature", "binary_sensor.door_2"},
+        ),
+        ("LIGHT.Hall went away", {"light.hall"}),
+        ("read config.yaml from db-1.lan", set()),
+        ("xsensor.kitchen is not one", set()),
+    ],
+)
+def test_entities_are_home_assistants_ids_of_a_known_domain(text: str, found: set[str]) -> None:
+    assert entities_in([text]) == found
+
+
+@pytest.mark.parametrize(
+    ("title", "causal"),
+    [
+        ("Backup errors and a nearly full disk on db-1", False),
+        ("Disk full because of the backup", True),
+        ("Queue stalls caused by the database", True),
+        ("Errors after the database restart", True),
+        ("Database outage leads to queue stalls", True),
+        ("Database restart triggered errors", True),
+        ("Database down, so the queue stalled", True),
+        ("Database down → queue stalled", True),
+        ("Database down -> queue stalled", True),
+        ("Errors on web-1 and db-1", False),
+    ],
+)
+def test_a_title_that_states_a_cause_is_told_apart(title: str, causal: bool) -> None:
+    assert states_cause(title) is causal
