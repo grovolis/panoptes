@@ -18,6 +18,13 @@ What is kept, each period a pipeline setting:
   resolved, and its row for as long as its stream; the latest cutoff ever applied is kept in
   `RESOLVED_PRUNED_BEFORE`, so that a reader of past events can tell whether a span of them may
   be incomplete;
+- a resolved issue judged noise (severity `ignore`, the routine ones among them) that nobody had a
+  hand in, for `NOISE_QUIET_DAYS` after it was last seen, or `keep_resolved_days` if that is
+  shorter: then its row goes too, with everything that hangs from it. Nobody had a hand in it when
+  it has no pin and no mute, no event of the owner's or an assistant's, no conversation that
+  names it, no fingerprint rule made from it, no answered spot check, no alert, no accepted
+  suggestion and no place in a story still open. Only one resolved since the cutoff last applied
+  is judged, since an older one's events, the owner's among them, are already gone;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
@@ -84,6 +91,7 @@ from panoptes.db.schema import (
     maintenance_windows,
     mcp_audit,
     model_calls,
+    notification_issues,
     notifications,
     oauth_codes,
     outages,
@@ -95,10 +103,13 @@ from panoptes.db.schema import (
     settings,
     spend_months,
     spikes,
+    spot_checks,
     stories,
+    story_members,
     stream_hours,
     stream_read_hours,
     streams,
+    suggestions,
 )
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.audit import KEEP_MS as AUDIT_KEEP_MS
@@ -108,12 +119,23 @@ from panoptes.store.oauth_codes import prunable as prunable_codes
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.stories import over_before
+from panoptes.store.views import ASSISTANT_EVENTS
 
 RESOLVED_PRUNED_BEFORE = "housekeeping.resolved_pruned_before"
 
 logger = logging.getLogger(__name__)
 
 CHUNK = 2_000
+# Each issue takes up to 200 samples and its hours, events and window with it, so a chunk of
+# issues is far smaller than one of rows.
+NOISE_CHUNK = 25
+# How long resolved noise nobody touched stays after it was last seen: two weeks, as long as the
+# ignorable-noise suggestion counts sightings over (`learning/ignorable.py`'s `DAYS`), so that
+# what it reads is still there, and long enough for the owner to look back at last week.
+NOISE_QUIET_DAYS = 14
+# What only the owner does to an issue. A `resolved` event is the owner's only when it says so,
+# since the pipeline records one too, and an issue settled as routine one that says `routine`.
+_OWNER_EVENTS = ("muted", "unmuted", "pinned", "ignored", "reopened")
 _HOUR_MS = 3_600_000
 _DAY_MS = 24 * _HOUR_MS
 # Every other status is still waiting to be sent, or being sent.
@@ -152,6 +174,8 @@ class Pruned:
     oauth_clients: int = 0
     # Streams whose container went, each with everything that hung from it.
     gone_streams: int = 0
+    # Resolved noise nobody had a hand in, each with everything that hung from it.
+    noise_issues: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -296,6 +320,71 @@ async def _forget_gone(engine: AsyncEngine, before_ms: int, between: BetweenChun
         after = chosen[-1]
 
 
+def _untouched_noise(quiet_before: int, judged_from: int | None) -> tuple[ColumnElement[bool], ...]:
+    """The resolved noise to delete: see the module's account of what is kept."""
+    i, e, t = issues.c, issue_events.c, conversations.c
+    acted = exists().where(
+        e.issue_id == i.id,
+        or_(
+            e.type.in_(_OWNER_EVENTS + ASSISTANT_EVENTS),
+            func.json_extract(e.detail, "$.by") == "owner",
+        ),
+    )
+    member = func.json_each(t.member_ids).table_valued("value")
+    talked = exists().where(
+        or_(
+            t.issue_id == i.id,
+            exists(select(member.c.value).where(member.c.value == i.id)),
+        )
+    )
+    r = ignore_rules.c
+    ruled = exists().where(
+        r.kind == "fingerprint", r.stream_id == i.stream_id, r.value == i.key, i.kind == "log"
+    )
+    checked = exists().where(spot_checks.c.issue_id == i.id, spot_checks.c.answer.is_not(None))
+    alerted = exists().where(notification_issues.c.issue_id == i.id)
+    accepted = exists().where(suggestions.c.issue_id == i.id, suggestions.c.status == "accepted")
+    in_story = exists().where(
+        story_members.c.issue_id == i.id,
+        stories.c.id == story_members.c.story_id,
+        stories.c.resolved_ms.is_(None),
+    )
+    return (
+        i.status == Status.RESOLVED,
+        i.severity == "ignore",
+        i.resolved_ms < quiet_before,
+        i.last_seen_ms < quiet_before,
+        *(() if judged_from is None else (i.resolved_ms >= judged_from,)),
+        i.pin.is_(None),
+        i.muted_until_ms.is_(None),
+        ~or_(acted, talked, ruled, checked, alerted, accepted, in_story),
+    )
+
+
+async def _forget_noise(
+    engine: AsyncEngine,
+    quiet_before: int,
+    judged_from: int | None,
+    between: BetweenChunks | None,
+) -> int:
+    i = issues.c
+    noise = select(i.id).where(*_untouched_noise(quiet_before, judged_from))
+    # The conditions are in the delete itself, so that a pass or the owner touching an issue
+    # meanwhile keeps it; the schema takes what hangs from each row with it.
+    statement = delete(issues).where(
+        i.id.in_(noise.order_by(i.id).limit(NOISE_CHUNK).correlate(None).scalar_subquery())
+    )
+    total = 0
+    while True:
+        async with engine.begin() as conn:
+            deleted = (await conn.execute(statement)).rowcount
+        total += deleted
+        if between is not None:
+            await between()
+        if deleted < NOISE_CHUNK:
+            return total
+
+
 async def housekeep(
     engine: AsyncEngine, now_ms: int, *, between_chunks: BetweenChunks | None = None
 ) -> Pruned:
@@ -346,6 +435,13 @@ async def housekeep(
     # Before the detail of resolved issues and the hours, so that what goes with a stream is not
     # pruned row by row first.
     forgotten = await _forget_gone(engine, gone_before, between_chunks)
+
+    # Before the cutoff moves and the detail goes, so that the owner's events are still there to
+    # be read, and only for issues resolved since the cutoff last applied, whose events are whole.
+    async with engine.connect() as conn:
+        judged_from = await resolved_pruned_before(conn)
+    noise_before = now_ms - min(NOISE_QUIET_DAYS, settings.keep_resolved_days) * _DAY_MS
+    forgotten_noise = await _forget_noise(engine, noise_before, judged_from, between_chunks)
 
     # Before the deletes, so that events are never gone with an older cutoff recorded.
     await _record_resolved_cutoff(engine, resolved_before)
@@ -487,6 +583,7 @@ async def housekeep(
         oauth_codes=pruned_codes,
         oauth_clients=pruned_clients,
         gone_streams=forgotten,
+        noise_issues=forgotten_noise,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
@@ -494,7 +591,8 @@ async def housekeep(
         "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach, "
         "%d stories, %d bursts, %d spikes, %d judged slots of routines, %d calls by programs, "
         "%d expired tokens of programs, %d authorisation codes, %d unused registrations of "
-        "clients and %d streams whose container had gone.",
+        "clients, %d streams whose container had gone and %d resolved issues of noise nobody "
+        "touched.",
         *astuple(result),
     )
     return result

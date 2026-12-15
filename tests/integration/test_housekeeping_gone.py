@@ -304,7 +304,9 @@ async def test_the_nights_log_counts_the_streams_forgotten(
     with caplog.at_level(logging.INFO, logger="panoptes.store.housekeeping"):
         await housekeep(engine, NOW)
     (record,) = [r for r in caplog.records if r.name == "panoptes.store.housekeeping"]
-    assert record.getMessage().endswith("and 2 streams whose container had gone.")
+    assert record.getMessage().endswith(
+        "2 streams whose container had gone and 0 resolved issues of noise nobody touched."
+    )
 
 
 async def test_the_period_is_the_owners_setting(engine: AsyncEngine) -> None:
