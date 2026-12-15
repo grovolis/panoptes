@@ -29,6 +29,7 @@ from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
+from panoptes.notify import alerts
 from panoptes.notify.notifier import TICK_SECONDS, Notifier
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.pipeline.scheduler import Scheduler
@@ -210,6 +211,10 @@ async def answer(app: FastAPI, token: str, tool: str, **arguments: Any) -> dict[
     return structured
 
 
+async def no_stories(conn: Any, issue_ids: Any) -> dict[int, set[int]]:
+    return {}
+
+
 async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
     mcp_app: FastAPI,
     hub: AsyncClient,
@@ -220,9 +225,14 @@ async def test_an_assistant_with_every_scope_cannot_stop_an_alert(
     docker: tuple[FakeDocker, DockerSource],
     provider: FakeAnthropic,
     fake_webhook: FakeWebhook,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake, source = docker
     schedule = Schedule(clock)
+    # Every container here fails within minutes of the others, so by the rule of stories they
+    # would be one incident told in one message; this journey is about the cap and an assistant,
+    # so each alerts on its own.
+    monkeypatch.setattr(alerts, "_stories", no_stories)
     notifier = hub_notifier(engine, BOX, clock, DryRunLog(), database_path=settings.database_path)
     journey = Journey(hub, engine, clock, notifier)
 

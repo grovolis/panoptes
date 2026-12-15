@@ -1455,9 +1455,10 @@ async def alert_rows(world: World) -> list[Any]:
 async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
     # Without a model, so that only the hard rules alert, by template.
     oom(world, "db")
-    oom(world, "web")
     s = await world.run(T0)
-    assert s.errors == () and s.alerts == 2
+    oom(world, "web")
+    s = await world.run(T0 + 2 * H)
+    assert s.errors == ()
     db, web = await world.stream_id("db"), await world.stream_id("web")
     found = {m.stream_id: m for m in await alert_rows(world)}
     assert set(found) == {db, web}
@@ -1468,6 +1469,22 @@ async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
         )
         killed = [i.id for i in await world.issues() if i.stream_id == stream_id and i.hard_rule]
         assert [r.issue_id for r in covered] == killed
+    assert await world.rows(schema.alert_queue) == []
+
+
+async def test_streams_that_fail_together_are_one_alert(world: World) -> None:
+    # Two hard rules that begin in one pass are one story, so one incident and one message.
+    oom(world, "db")
+    oom(world, "web")
+    s = await world.run(T0)
+    assert s.errors == () and s.alerts == 2
+    [message] = await alert_rows(world)
+    assert (message.source_id, message.stream_id) == (None, None)
+    covered = await world.rows(
+        schema.notification_issues,
+        schema.notification_issues.c.notification_id == message.id,
+    )
+    assert {r.issue_id for r in covered} == {i.id for i in await world.issues() if i.hard_rule}
     assert await world.rows(schema.alert_queue) == []
 
 
