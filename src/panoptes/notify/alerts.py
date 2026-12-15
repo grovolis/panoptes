@@ -56,6 +56,9 @@ MAX_CAUSE = 400
 MAX_NEXT_STEP = 400
 MAX_ISSUES = 10
 MAX_PLACES = 20
+# A problem's issues named in its line, and how long each name may be.
+MAX_SHOWN_NAMES = 3
+MAX_NAMED = 60
 _HOUR_MS = 3_600_000
 _MINUTE_MS = 60_000
 _NO_WORDS = "A problem needs attention."
@@ -99,39 +102,143 @@ def summary_of(issue: AlertIssue) -> str:
     return tidy(issue.summary, MAX_SUMMARY) or _NO_WORDS
 
 
+@dataclass(frozen=True)
+class AlertProblem:
+    """The issues of a message that are one problem: those sharing a topic, or, where there is
+    none, those of one place; the first is the one the problem is told by."""
+
+    members: tuple[tuple[AlertPlace, AlertIssue], ...]
+    topic: str | None
+
+    @property
+    def first(self) -> AlertIssue:
+        return self.members[0][1]
+
+    @property
+    def label(self) -> str:
+        """What the problem is: its topic when it holds several issues, else its summary."""
+        if self.topic and len(self.members) > 1:
+            return tidy(self.topic, MAX_SUMMARY) or summary_of(self.first)
+        return summary_of(self.first)
+
+    def places(self) -> list[str]:
+        return list(dict.fromkeys(where_of(place) for place, _ in self.members))
+
+
+def problems_of(places: Sequence[AlertPlace]) -> list[AlertProblem]:
+    """The issues of the places as problems, in the order their first issue comes when the places
+    are taken in turn, so that a place with many problems never crowds out another's first."""
+    found: dict[tuple[str, ...], list[tuple[AlertPlace, AlertIssue]]] = {}
+    for place, issue in _round_robin(places):
+        topic = (issue.topic or "").strip().casefold()
+        if not topic:
+            key: tuple[str, ...] = ("place", where_of(place))
+        elif place.name == place.source_name:
+            # A topic of a whole host names that host's problem, never another place's.
+            key = ("topic", topic, where_of(place))
+        else:
+            key = ("topic", topic)
+        found.setdefault(key, []).append((place, issue))
+    return [AlertProblem(tuple(members), members[0][1].topic or None) for members in found.values()]
+
+
+def _members_line(problem: AlertProblem, *, one_place: bool) -> str | None:
+    """The problem's issues named compactly: by place when they are on several, else by what
+    each says. A problem of one issue needs no line in a message about one place."""
+    count = len(problem.members)
+    places = problem.places()
+    if count == 1:
+        return None if one_place else f"On {places[0]}."
+    if len(places) > 1:
+        shown = places[:MAX_SHOWN_NAMES]
+        rest = len(places) - len(shown)
+        if not rest:
+            return f"{count} issues, on {_listed(shown)}."
+        more = "place" if rest == 1 else "places"
+        return f"{count} issues, on {', '.join(shown)} and {rest} more {more}."
+    said = list(dict.fromkeys(summary_of(issue) for _, issue in problem.members))
+    shown = [tidy(word, MAX_NAMED) for word in said[:MAX_SHOWN_NAMES]]
+    rest = count - len(shown)
+    tail = f" and {rest} more" if rest else ""
+    where = "" if one_place else f" on {places[0]}"
+    line = f"{count} issues{where}: {'; '.join(shown)}{tail}"
+    # A summary is a sentence, whose own full stop ends the line.
+    return line if line.endswith((".", "!", "?")) else f"{line}."
+
+
+def _count(problem: AlertProblem) -> str:
+    return "" if len(problem.members) == 1 else f"{len(problem.members)} issues"
+
+
 def alert_message(
     place_name: str, source_name: str, issues: Sequence[AlertIssue], base_url: str | None
 ) -> Message:
-    """One place's alert: each issue's summary, likely cause and next step, at most ten of them,
-    and, when the hub's address is known, a link to the issue, or for several a list of them."""
-    if len(issues) == 1:
-        title = f"{place_name}: {summary_of(issues[0])}"
+    """One place's alert, as its problems: see `problems_message`."""
+    return problems_message([AlertPlace(place_name, source_name, issues)], base_url)
+
+
+def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
+    """One alert for places joined by a topic or a story: see `problems_message`."""
+    return problems_message(places, base_url)
+
+
+def problems_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
+    """An alert told as its problems rather than its issues. Several places are named first, in
+    one line that comes before anything a small limit could cut. Then each problem, at most ten:
+    its first issue's summary, likely cause and next step, and a line counting and naming its
+    issues; and, when the hub's address is known, a link to each problem's first issue, whose
+    page shows the rest of its topic. A message of one problem links to that issue itself."""
+    problems = problems_of(places)
+    one_place = len(places) == 1
+    hosts = list(dict.fromkeys(place.source_name for place in places))
+    where = places[0].name if one_place else hosts[0] if len(hosts) == 1 else f"{len(hosts)} hosts"
+    if len(problems) == 1:
+        [problem] = problems
+        count = f" ({_count(problem)})" if len(problem.members) > 1 else ""
+        title = (
+            f"{where}: {problem.label}{count}"
+            if one_place
+            else f"{problem.label} on {where}{count}"
+        )
     else:
-        title = f"{len(issues)} problems on {place_name}"
-    single = len(issues) == 1
+        title = f"{len(problems)} problems on {where}"
     sections: list[Section] = []
-    for issue in issues[:MAX_ISSUES]:
+    if not one_place:
+        sections.append(Section(None, _hosts_line(places), True))
+    for problem in problems[:MAX_ISSUES]:
+        issue = problem.first
         sections += [
             Section("Summary", summary_of(issue), True),
             Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
             Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
         ]
-    if len(issues) > MAX_ISSUES:
-        sections.append(Section(None, f"And {len(issues) - MAX_ISSUES} more.", False))
-    if place_name != source_name:
-        sections.append(Section(None, f"On {source_name}.", True))
-    if single:
-        return Message(title, tuple(sections), issue_link(base_url, issues[0].id), footer=FOOTER)
+        line = _members_line(problem, one_place=one_place)
+        if line is not None:
+            sections.append(Section(None, line, True))
+    if len(problems) > MAX_ISSUES:
+        more = len(problems) - MAX_ISSUES
+        sections.append(
+            Section(None, f"And {more} more {'problem' if more == 1 else 'problems'}.", False)
+        )
+    if one_place and places[0].name != places[0].source_name:
+        sections.append(Section(None, f"On {places[0].source_name}.", True))
+    if len(problems) == 1:
+        return Message(
+            title, tuple(sections), issue_link(base_url, problems[0].first.id), footer=FOOTER
+        )
     items: tuple[ItemGroup, ...] = ()
     if base_url is not None:
-        # A link to each problem's page; a single problem's is the message's own link.
-        where = place_name if place_name == source_name else f"{place_name} on {source_name}"
         items = (
             (
                 "Problems",
                 tuple(
-                    Item(summary_of(issue), where, "", issue_link(base_url, issue.id))
-                    for issue in issues[:MAX_ISSUES]
+                    Item(
+                        problem.label,
+                        _listed(problem.places()),
+                        _count(problem),
+                        issue_link(base_url, problem.first.id),
+                    )
+                    for problem in problems[:MAX_ISSUES]
                 ),
             ),
         )
@@ -173,62 +280,26 @@ def _round_robin(places: Sequence[AlertPlace]) -> list[tuple[AlertPlace, AlertIs
     return taken
 
 
-def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
-    """One alert for places whose issues share a topic: every host and place first, in one line
-    that comes before anything a small limit could cut, then each issue's summary, likely cause
-    and next step with the place it is on, at most ten of them taken a place at a time, and a link
-    to each when the hub's address is known."""
-    found = _round_robin(places)
-    hosts = list(dict.fromkeys(place.source_name for place in places))
-    if len(hosts) == 1:
-        title = f"{len(found)} problems on {hosts[0]}"
-    else:
-        title = f"{len(found)} problems on {len(hosts)} hosts"
-    sections = [Section(None, _hosts_line(places), True)]
-    for place, issue in found[:MAX_ISSUES]:
-        sections += [
-            Section("Summary", summary_of(issue), True),
-            Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
-            Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
-            Section(None, f"On {where_of(place)}.", True),
-        ]
-    if len(found) > MAX_ISSUES:
-        sections.append(Section(None, f"And {len(found) - MAX_ISSUES} more.", False))
-    items: tuple[ItemGroup, ...] = ()
-    if base_url is not None:
-        items = (
-            (
-                "Problems",
-                tuple(
-                    Item(summary_of(issue), where_of(place), "", issue_link(base_url, issue.id))
-                    for place, issue in found[:MAX_ISSUES]
-                ),
-            ),
-        )
-    return Message(title, tuple(sections), None, items=items, footer=FOOTER)
-
-
 def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
-    """One message for every place the hourly cap held back, a line for each of at most twenty."""
-    count = sum(len(place.issues) for place in places)
-    problems = "problem" if count == 1 else "problems"
+    """One message for every place the hourly cap held back, a line for each of at most twenty
+    of their problems."""
+    problems = problems_of(places)
+    count = len(problems)
     sections: list[Section] = []
-    for place in places[:MAX_PLACES]:
-        where = place.name
-        if place.name != place.source_name:
-            where = f"{place.name} on {place.source_name}"
-        line = f"{where}: {summary_of(place.issues[0])}"
-        if len(place.issues) > 1:
-            line += f" (and {len(place.issues) - 1} more)"
+    for problem in problems[:MAX_PLACES]:
+        line = f"{_listed(problem.places())}: {problem.label}"
+        if len(problem.members) > 1:
+            line += f" ({_count(problem)})"
         sections.append(Section(None, line, True))
-    if len(places) > MAX_PLACES:
-        more = len(places) - MAX_PLACES
+    if count > MAX_PLACES:
+        more = count - MAX_PLACES
         sections.append(
-            Section(None, f"And {more} more {'place' if more == 1 else 'places'}.", False)
+            Section(None, f"And {more} more {'problem' if more == 1 else 'problems'}.", False)
         )
     link = None if base_url is None else f"{base_url}/issues"
+    problems_word = "problem" if count == 1 else "problems"
     return Message(
-        f"{count} more {problems} in the last hour", tuple(sections), link, footer=FOOTER
+        f"{count} more {problems_word} in the last hour", tuple(sections), link, footer=FOOTER
     )
 
 

@@ -159,7 +159,8 @@ async def test_one_message_per_stream(engine: AsyncEngine, place: Place) -> None
     [message] = await alerts(engine)
     assert (message.source_id, message.stream_id) == (place.source, worker)
     assert await covered(engine, message.id) == dict.fromkeys(ids, "sent")
-    assert message.title == "4 problems on worker"
+    # None has a topic, so they are one problem of their place.
+    assert message.title == "worker: The worker keeps restarting. (4 issues)"
     assert await rows(engine, schema.alert_queue) == []
 
 
@@ -526,7 +527,9 @@ async def test_one_topic_on_three_hosts_is_one_alert(
     [message] = await alerts(engine)
     assert (message.source_id, message.stream_id) == (None, None)
     assert await covered(engine, message.id) == dict.fromkeys(ids, "sent")
-    assert message.title == "3 problems on 3 hosts"
+    # One problem, named once, with its issues counted.
+    assert message.title == "Backup failing on 3 hosts (3 issues)"
+    assert [s["label"] for s in message.message["sections"]].count("Summary") == 1
     _, body = render(Message.from_json(message.message), "text")
     assert all(name in body for name in ("nas-a", "box-b", "box-c"))
     assert await rows(engine, schema.alert_queue) == []
@@ -549,7 +552,7 @@ async def test_topics_chain_places_together(engine: AsyncEngine) -> None:
     assert tally.messages == 2
     merged, alone = await alerts(engine)
     assert await covered(engine, merged.id) == dict.fromkeys(ids, "sent")
-    assert merged.title == "4 problems on 3 hosts"
+    assert merged.title == "2 problems on 3 hosts"
     assert await covered(engine, alone.id) == {other: "sent"}
     assert alone.source_id == c.source and alone.stream_id is not None
 
@@ -701,10 +704,9 @@ async def test_a_merged_alert_puts_a_hard_rule_first(engine: AsyncEngine) -> Non
     assert (await plan(engine)).messages == 1
     [row] = await alerts(engine)
     message = Message.from_json(row.message)
-    assert [s.text for s in message.sections if s.label == "Summary"] == [
-        "It ran out of memory.",
-        "Writes fail.",
-    ]
+    # One problem, told by its hard rule, with both of its places named.
+    assert [s.text for s in message.sections if s.label == "Summary"] == ["It ran out of memory."]
+    assert any(s.text.startswith("2 issues, on db on ") for s in message.sections)
 
 
 async def test_a_merged_message_counts_once_against_the_hour(engine: AsyncEngine) -> None:
@@ -733,7 +735,7 @@ async def test_a_place_sharing_a_topic_with_a_held_one_goes_in_the_rollup(
     tally = await plan(engine, T + 61 * MIN)
     assert (tally.messages, tally.held) == (1, 0)
     rollup = (await alerts(engine))[-1]
-    assert rollup.title == "2 more problems in the last hour"
+    assert rollup.title == "1 more problem in the last hour"
     assert await covered(engine, rollup.id) == {held: "sent", joined: "sent"}
 
 
@@ -752,7 +754,10 @@ async def test_a_single_place_message_is_unchanged(engine: AsyncEngine, place: P
     expected = alert_message(
         "worker",
         source_label(kind, "nas"),
-        [AlertIssue(i, *texts) for i, texts in ((a, VERDICT_TEXTS), (b, VERDICT_TEXTS))],
+        [
+            AlertIssue(i, *VERDICT_TEXTS, topic)
+            for i, topic in ((a, "Queue down"), (b, "queue down"))
+        ],
         BASE,
     )
     assert row.message == expected.to_json()
