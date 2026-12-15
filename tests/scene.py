@@ -2844,9 +2844,11 @@ def scene_doctor(scene: Scene) -> DoctorSnapshot:
 
 
 # The words a model gave each story, by the name of its first member, as the reference has them.
+# Nothing stored ties tonight's backup to the disk but the minute they began in, so its title
+# states no cause and its sentence is not shown; Tuesday's three each name db-1.
 _STORY_WORDS = {
     "disk": (
-        "Tonight's backup is filling the disk on db-1",
+        "Tonight's backup and a filling disk on db-1",
         "The backup is writing a second full copy, which is what is filling the disk.",
         "22:40",
     ),

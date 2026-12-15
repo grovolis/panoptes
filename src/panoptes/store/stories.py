@@ -32,14 +32,19 @@ from panoptes.pipeline.stories import (
     Began,
     Cause,
     CauseFacts,
+    EvidenceBy,
     HostNames,
     Join,
+    Link,
     Member,
     Story,
     cause,
+    entities_in,
+    evidence,
     host_names,
     judge,
     names_in,
+    states_cause,
     story_title,
 )
 from panoptes.store.buckets import BUCKETS, bucket_case
@@ -438,10 +443,12 @@ class StoryMember:
 @dataclass(frozen=True)
 class StoryView:
     id: int
-    # The model's, when it wrote words and judged the members related; else the hub's.
+    # The model's, when it wrote words and judged the members related and, for a story with no
+    # evidence of a cause, states none; else the hub's.
     title: str
     hub_title: str
-    # The model's sentence of likely cause, written by a model and so shown only as text.
+    # The model's sentence of likely cause, written by a model and so shown only as text, and
+    # only for a story with evidence of one.
     cause: str | None
     began_ms: int
     # The most urgent group of its shown members; None for a story with fewer than two shown.
@@ -454,6 +461,16 @@ class StoryView:
     # The member it most likely began with, and why, by `pipeline/stories.py`'s rule.
     cause_issue_id: int | None = None
     cause_by: str | None = None
+    # "caused" where something ties the member it most likely began with to another (`evidence`),
+    # else "related": its issues began together, and that is all that is known.
+    link: Link = "related"
+    evidence: EvidenceBy | None = None
+
+
+@dataclass(frozen=True)
+class _Found:
+    cause: Cause
+    evidence: EvidenceBy | None
 
 
 def _member_query(now_ms: int) -> Any:
@@ -541,13 +558,20 @@ def _told(members: Sequence[StoryMember]) -> list[StoryMember]:
     return shown if len(shown) >= 2 else ordered
 
 
-def _view(row: Any, members: list[StoryMember], found: Cause | None = None) -> StoryView:
+def _view(row: Any, members: list[StoryMember], found: _Found | None = None) -> StoryView:
     members = sorted(members, key=lambda m: (m.onset_ms, m.issue_id))
     shown = [m for m in members if m.shown]
     told = _told(members)
     hosts = _distinct(m.source["name"] for m in told)
     hub_title = story_title(len(told), hosts) if told else ""
-    worded = row.title is not None and row.related is not False
+    caused = found is not None and found.evidence is not None
+    # Judged as the story is read, so that words written before the evidence went, or before
+    # Panoptes asked for evidence at all, never claim more than the members now shown bear out.
+    worded = (
+        row.title is not None
+        and row.related is not False
+        and (caused or not states_cause(row.title))
+    )
     group = (
         min((m.bucket for m in shown if m.bucket), key=lambda b: _URGENCY[b])
         if len(shown) >= 2
@@ -557,15 +581,17 @@ def _view(row: Any, members: list[StoryMember], found: Cause | None = None) -> S
         id=row.id,
         title=row.title if worded else hub_title,
         hub_title=hub_title,
-        cause=row.cause if worded and row.related else None,
+        cause=row.cause if worded and row.related and caused else None,
         began_ms=row.began_ms,
         group=group,
         hosts=hosts,
         rule=rule_facts(told, row.began_ms) if told else {},
         resolved_ms=row.resolved_ms,
         members=members,
-        cause_issue_id=None if found is None else found.issue_id,
-        cause_by=None if found is None else found.by,
+        cause_issue_id=None if found is None else found.cause.issue_id,
+        cause_by=None if found is None else found.cause.by,
+        link="caused" if caused else "related",
+        evidence=None if found is None else found.evidence,
     )
 
 
@@ -585,8 +611,8 @@ async def _views(conn: AsyncConnection, story_ids: Collection[int], now_ms: int)
 
 async def _causes(
     conn: AsyncConnection, told: Mapping[int, Sequence[StoryMember]]
-) -> dict[int, Cause]:
-    """Each story's cause, judged over the members it is told by."""
+) -> dict[int, _Found]:
+    """Each story's cause and the evidence for it, judged over the members it is told by."""
     members = [m for found in told.values() for m in found]
     if not members:
         return {}
@@ -603,24 +629,30 @@ async def _causes(
         if any(change.relation != "named" for change in linked)
     }
     depends = await dependency_pairs(conn)
-    found: dict[int, Cause] = {}
+    found: dict[int, _Found] = {}
     for story_id, story in told.items():
-        decided = cause(
-            [
-                CauseFacts(
-                    m.issue_id,
-                    m.source["id"],
-                    m.onset_ms,
-                    m.down,
-                    m.issue_id in changed,
-                    frozenset(names_in(texts[m.issue_id], compiled) - {m.source["id"]}),
-                )
-                for m in story
-            ],
-            depends,
-        )
+        # The members' own streams by name, so that a line naming another member's container
+        # tells an error chain; a stream's name is matched as a host's is.
+        streams = host_names({m.stream["id"]: m.stream["name"] for m in story if m.stream})
+        facts = [
+            CauseFacts(
+                m.issue_id,
+                m.source["id"],
+                m.onset_ms,
+                m.down,
+                m.issue_id in changed,
+                frozenset(names_in(texts[m.issue_id], compiled) - {m.source["id"]}),
+                None if m.stream is None else m.stream["id"],
+                frozenset(
+                    names_in(texts[m.issue_id], streams) - ({m.stream["id"]} if m.stream else set())
+                ),
+                frozenset(entities_in(texts[m.issue_id])),
+            )
+            for m in story
+        ]
+        decided = cause(facts, depends)
         if decided is not None:
-            found[story_id] = decided
+            found[story_id] = _Found(decided, evidence(facts, decided, depends))
     return found
 
 
