@@ -193,6 +193,10 @@ patterns = Table(
     Column("last_seen_ms", BigInteger, nullable=False),
     Column("burst_start_ms", BigInteger),
     Column("burst_lines", Integer),
+    # The template lines of the pattern are told by, `<*>` where lines of the stream have shown
+    # that a place varies (`pipeline/clusters.py`); null for a row from before revision 0042
+    # until its pattern is seen again, and for the overflow row.
+    Column("template", Text),
 )
 
 issues = Table(

@@ -35,6 +35,7 @@ from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
 from panoptes.pipeline.bursts import WHOLE, Gather
+from panoptes.pipeline.clusters import Templates
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
@@ -878,9 +879,12 @@ async def _run_stream(
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
             held = stored is None and await store.has_pending_stream(conn, source.id, info.key)
+            stream_templates = (
+                {} if stored is None else await store.stream_templates(conn, stored.id)
+            )
             if not held:
                 rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
-                known = await _known(conn, run, source, stored)
+                known = _known(run, source, stored, frozenset(stream_templates))
         if held:
             rules, known = await _save_held(run, source, info), None
         batch, reset, said = await _read(run, src, info, stored)
@@ -898,6 +902,7 @@ async def _run_stream(
                 rules,
                 known,
                 run.tails.of((source.id, info.key)),
+                Templates(stream_templates),
             )
         )
         noted = _Seen()
@@ -941,17 +946,17 @@ async def _save_held(run: _Run, source: StoredSource, info: StreamInfo) -> store
         return await store.get_ignore_rules(conn, stream_id)
 
 
-async def _known(
-    conn: AsyncConnection, run: _Run, source: StoredSource, stored: store.StoredStream | None
+def _known(
+    run: _Run, source: StoredSource, stored: store.StoredStream | None, known: frozenset[str]
 ) -> frozenset[str] | None:
-    """The fingerprints a first sighting is told from, or None when there are no first sightings
-    to look for on this stream in this pass."""
+    """The fingerprints a first sighting is told from, out of `known`, those the stream's
+    pattern index holds, or None when there are no first sightings to look for on this stream
+    in this pass."""
     settings = run.settings
     # A stream read for the first time, or any stream of a source on its first read, would make
     # every pattern a first sighting.
     if not settings.triage_first_sightings or stored is None or source.first_read_ms is None:
         return None
-    known = await store.known_fingerprints(conn, stored.id)
     # Past the cap on patterns, a pattern the index never held cannot be told from one it had no
     # room for.
     if not known or OVERFLOW in known or len(known) >= settings.max_patterns_per_stream:
@@ -1298,6 +1303,9 @@ class _Sorted:
     tail: Sequence[LogEvent] = ()
     # The first line of each pattern, redacted and cut, which a spike shows of those that grew.
     examples: dict[str, str] = field(default_factory=dict)
+    # The template each pattern is told by, and those this batch's lines widened.
+    templates: dict[str, str] = field(default_factory=dict)
+    widened: dict[str, str] = field(default_factory=dict)
 
 
 def _sort(
@@ -1308,12 +1316,15 @@ def _sort(
     rules: IgnoreRules,
     known: frozenset[str] | None = None,
     tail: Sequence[LogEvent] = (),
+    templates: Templates | None = None,
 ) -> _Sorted:
     """Count a batch's events and group its candidates. `known` is the stream's pattern index
     when an event of a pattern it never held is to be a candidate too, and `tail` the end of the
-    stream's batch before, which the first group's window may reach back into."""
+    stream's batch before, which the first group's window may reach back into. `templates` are
+    the stream's, which a new shape may join (`pipeline/clusters.py`)."""
     settings = run.settings
     out = _Sorted()
+    placed = Templates({}) if templates is None else templates
     read: Iterable[LogEvent] = batch_events(batch.lines, settings.max_line_bytes)
     # Held whole only when the lines around a sample are wanted.
     in_order = list(read) if settings.triage_context_lines else []
@@ -1333,8 +1344,7 @@ def _sort(
         collecting = [g for g in collecting if len(g.after) < AFTER]
         text = run.redactor.redact(event.text)
         at_ms = event.ts_ns // 1_000_000
-        shape = template(text)
-        fp = fingerprint(source_id, stream_key, shape)
+        fp, shape = placed.place(fingerprint(source_id, stream_key, (raw := template(text))), raw)
         title = title_of(shape)
         candidate = is_candidate(
             LogEvent(event.ts_ns, text, event.level, event.lines), settings.min_level
@@ -1371,6 +1381,15 @@ def _sort(
     if previous is not None:
         behind.append(previous)
     out.tail = behind
+    # Only the template of a pattern that is an issue's is kept, which its title holds already:
+    # a line that is not a candidate is never kept as text, since a secret the redactor could
+    # only recognise across the lines of an event may be in it. A widened template only puts
+    # `<*>` where text was.
+    out.templates = {fp: placed.template(fp) for fp in out.groups}
+    out.widened = {
+        fp: text for fp, text in placed.changed.items() if fp in out.groups or placed.stored(fp)
+    }
+    out.templates |= out.widened
     # Marked in the stream's transaction, so taken from the run's tally of them here.
     out.timed_out, run.rule_use.timed_out = run.rule_use.timed_out, []
     out.unusable, run.rule_use.unusable = run.rule_use.unusable, []
@@ -1467,7 +1486,15 @@ async def _record_logs(
     tally.ignored_events += sum(sorted_.matched.values())
     found = sorted_.bursts.found
     closed = await store.add_patterns(
-        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream, bursts=found
+        conn,
+        stream_id,
+        sorted_.patterns,
+        cap=run.settings.max_patterns_per_stream,
+        bursts=found,
+        templates=sorted_.templates,
+    )
+    await store.retitle_issues(
+        conn, source.id, stream_id, {fp: title_of(t) for fp, t in sorted_.widened.items()}
     )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     await _judge_spike(conn, run, stream_id, sorted_)

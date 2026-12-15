@@ -655,6 +655,30 @@ async def known_fingerprints(conn: AsyncConnection, stream_id: int) -> frozenset
     return frozenset(rows.scalars())
 
 
+async def stream_templates(conn: AsyncConnection, stream_id: int) -> dict[str, str | None]:
+    """Every fingerprint the stream's pattern index holds, the overflow row's included, with its
+    template where one is stored: at most the cap on patterns and one more."""
+    c = patterns.c
+    rows = await conn.execute(select(c.fingerprint, c.template).where(c.stream_id == stream_id))
+    return {fp: template for fp, template in rows}
+
+
+async def retitle_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int, titles: Mapping[str, str]
+) -> None:
+    """Name a stream's log issues by their widened templates, so that an issue its lines joined
+    is not named by the first value it saw."""
+    c = issues.c
+    for key, title in titles.items():
+        await conn.execute(
+            update(issues)
+            .where(
+                c.source_id == source_id, c.stream_id == stream_id, c.kind == "log", c.key == key
+            )
+            .values(title=title)
+        )
+
+
 async def _known_patterns(
     conn: AsyncConnection, stream_id: int, fingerprints: Sequence[str]
 ) -> dict[str, Burst | None]:
@@ -683,6 +707,7 @@ async def add_patterns(
     *,
     cap: int,
     bursts: Mapping[str, Sequence[Burst]] | None = None,
+    templates: Mapping[str, str] | None = None,
 ) -> list[tuple[str, Burst]]:
     """Count a batch's patterns in, with the bursts each had open moved on; return the bursts
     the batch closed, which the caller writes. A stream holds at most `cap` rows of patterns:
@@ -731,6 +756,8 @@ async def add_patterns(
                 "last_seen_ms": func.max(c.last_seen_ms, new.last_seen_ms),
                 "burst_start_ms": func.coalesce(new.burst_start_ms, c.burst_start_ms),
                 "burst_lines": func.coalesce(new.burst_lines, c.burst_lines),
+                # A template widens and never narrows, so the newest is the one to keep.
+                "template": func.coalesce(new.template, c.template),
             },
         ),
         [
@@ -743,6 +770,7 @@ async def add_patterns(
                 "last_seen_ms": p.last_seen_ms,
                 "burst_start_ms": None if (b := open_[fp]) is None else b.start_ms,
                 "burst_lines": None if b is None else b.lines,
+                "template": None if fp == OVERFLOW else (templates or {}).get(fp),
             }
             for fp, p in kept.items()
         ],

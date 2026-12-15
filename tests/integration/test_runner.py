@@ -350,8 +350,11 @@ async def test_every_event_is_counted_in_the_pattern_index(env: Env) -> None:
     served = next(p for p in patterns if p.level == 20)
     assert served.fingerprint == fingerprint(env.source_id, "app", "INFO request served")
     assert served.last_seen_ms > served.first_seen_ms
-    # The index holds hashes and counts only: there is no column a line could be kept in.
+    # The index holds hashes and counts, and the template only of a pattern that is an issue's,
+    # whose title holds it already: a line that is no candidate is never kept as text.
+    assert {p.level: p.template for p in patterns} == {20: None, 40: "ERROR job <n> failed"}
     assert set(schema.patterns.c.keys()) == {
+        "template",
         "stream_id",
         "fingerprint",
         "level",
@@ -2728,3 +2731,35 @@ async def test_a_miss_inside_a_window_of_maintenance_is_held_like_any_issue(env:
     )
     await hourly(env, T0 + H, T0 + 5 * H)
     assert (await env.issue(f"obs:routine_missed:{routine}")).maintenance_id == window
+
+
+async def test_lines_that_differ_only_in_what_they_name_are_one_issue(env: Env) -> None:
+    # The second stage of telling lines apart: an entity is a value of the stream's own template.
+    def unit(entity: str) -> str:
+        return err(f"The unit of {entity} (m) cannot be converted to the unit of statistics")
+
+    app = env.fake.add("app", lines=[unit("sensor.hall_temperature")])
+    await env.run(T0)
+    env.fake.log(
+        app, [unit("sensor.kitchen_humidity"), unit("sensor.loft_pressure")], at_ms=T0 + MIN
+    )
+    s = await env.run(T0 + 5 * MIN)
+    assert s.new_issues == 0
+    issues = [i for i in await env.issues() if i.kind == "log"]
+    assert len(issues) == 1 and issues[0].count == 3
+    # The issue is named by what its lines share, not by the first entity it saw.
+    assert (
+        issues[0].title == "ERROR The unit of <*> (m) cannot be converted to the unit of statistics"
+    )
+    stream_id = (await env.stream("app")).id
+    rows = await env.rows(schema.patterns, schema.patterns.c.stream_id == stream_id)
+    assert [r.template for r in rows] == [
+        "ERROR The unit of <*> (m) cannot be converted to the unit of statistics"
+    ]
+
+
+async def test_a_word_that_differs_is_another_issue(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("bridge connection lost to the camera hub")])
+    await env.run(T0)
+    env.fake.log(app, [err("bridge connection restored to the camera hub")], at_ms=T0 + MIN)
+    assert (await env.run(T0 + 5 * MIN)).new_issues == 1
