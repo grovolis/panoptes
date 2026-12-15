@@ -663,7 +663,10 @@ HA_STEP = "/api/setup/home-assistant"
 
 
 async def test_the_home_assistant_step_tests_and_adds_one_instance(
-    client_signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+    client_signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    second_home_assistant: FakeHomeAssistant,
 ) -> None:
     body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN}
     r = await post(client_signed_in, HA_STEP, body)
@@ -679,8 +682,9 @@ async def test_the_home_assistant_step_tests_and_adds_one_instance(
     r = await post(client_signed_in, HA_STEP, body | {"name": "Cabin"})
     assert (r.status_code, r.json()) == (409, {"detail": ALREADY_ADDED})
     assert [c["type"] for c in fake_home_assistant.commands] == ["get_config"]
-    # The API itself takes a second.
-    r = await post(client_signed_in, "/api/sources/home-assistant", body | {"name": "Cabin"})
+    # The API itself takes a second, at an address of its own.
+    other = {"name": "Cabin", "url": second_home_assistant.base_url, "token": HA_TOKEN}
+    r = await post(client_signed_in, "/api/sources/home-assistant", other)
     assert r.status_code == 201
     async with engine.connect() as conn:
         assert len(await store.ha_source_urls(conn)) == 2

@@ -52,11 +52,12 @@ import {
 import { type Read, useLive, useRead, useVolumes } from "./reads";
 import { ServicePane } from "./service-pane";
 import {
-  HOME_ASSISTANT_KIND,
+  DEFAULT_HOME_NAME,
   HomeAssistantForm,
   HomeHost,
   SOURCES,
   type Source,
+  sameName,
   useSourceList,
 } from "./sources";
 import type {
@@ -298,7 +299,7 @@ function Watch(props: {
 type Adding = "host" | "home";
 
 function AddPane(props: {
-  hasHome: boolean;
+  defaultTaken: boolean;
   networks: string[];
   hosts: ReturnType<typeof useHosts>;
   add: Parameters<typeof HomeAssistantForm>[0]["add"];
@@ -311,7 +312,6 @@ function AddPane(props: {
   // The host already saved as waiting for pairing, once the form is past its
   // first step.
   const waiting = useRef<string | null>(null);
-  const shown = props.hasHome ? "host" : kind;
   // Beside the list the pane does not take the focus by itself, and the
   // button that opened it is a whole matrix away from its first field.
   useEffect(() => {
@@ -328,23 +328,21 @@ function AddPane(props: {
         else props.onLeftWaiting(waiting.current);
       }}
       head={
-        !props.hasHome && (
-          <div class="acts">
-            <Seg
-              label="What to add"
-              value={shown}
-              options={[
-                ["host", "A Docker host"],
-                ["home", "Home Assistant"],
-              ]}
-              onChange={setKind}
-            />
-          </div>
-        )
+        <div class="acts">
+          <Seg
+            label="What to add"
+            value={kind}
+            options={[
+              ["host", "A Docker host"],
+              ["home", "Home Assistant"],
+            ]}
+            onChange={setKind}
+          />
+        </div>
       }
     >
       <div ref={body}>
-        {shown === "host" ? (
+        {kind === "host" ? (
           <AddHostForm
             hosts={props.hosts}
             network
@@ -358,6 +356,7 @@ function AddPane(props: {
         ) : (
           <HomeAssistantForm
             add={props.add}
+            nameNeeded={props.defaultTaken}
             network
             networks={props.networks}
             onAdded={props.onAdded}
@@ -560,7 +559,9 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       };
     }),
   }));
-  const hasHome = sources?.some((s) => s.kind === HOME_ASSISTANT_KIND) ?? false;
+  // The hub refuses a second host of one name, so the default name may be taken.
+  const defaultTaken =
+    sources?.some((s) => sameName(s.name, DEFAULT_HOME_NAME)) ?? false;
 
   const chosenHost =
     props.id === undefined
@@ -777,7 +778,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     if (adding) {
       return (
         <AddPane
-          hasHome={hasHome}
+          defaultTaken={defaultTaken}
           networks={networks}
           hosts={hosts}
           add={found.add}

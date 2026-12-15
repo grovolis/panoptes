@@ -314,12 +314,52 @@ test("a field the hub refuses is shown under it", async () => {
   ).toBeInTheDocument();
 });
 
-test("offers to add Home Assistant only while there is none", async () => {
-  await openPage([docker(), home()]);
-  openAdd("Add a Docker host");
-  expect(screen.getByRole("form", { name: "Add host" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Home Assistant" })).toBeNull();
-  expect(screen.queryByRole("form", { name: "Add Home Assistant" })).toBeNull();
+test("offers to add another Home Assistant beside the first", async () => {
+  const cabin = home({ id: 3, name: "Cabin", url: "http://cabin.example.org" });
+  const fetched = await openPage([docker(), home({ name: "House" })], {
+    "POST /api/sources/home-assistant": { status: 201, body: cabin },
+  });
+  openAdd("Add Home Assistant");
+  const form = screen.getByRole("form", { name: "Add Home Assistant" });
+  expect(
+    within(form).getByText(
+      "How the host is listed. Leave it empty to call it Home Assistant.",
+    ),
+  ).toBeInTheDocument();
+  fill("Name", "Cabin");
+  fill("Address", "http://cabin.example.org");
+  fireEvent.input(within(form).getByLabelText("Access token"), {
+    target: { value: TOKEN },
+  });
+  submitHome();
+  expect(await screen.findByText("Cabin is added.")).toBeVisible();
+  expect(fetched.to("POST /api/sources/home-assistant")[0]?.body).toEqual({
+    name: "Cabin",
+    url: "http://cabin.example.org",
+    token: TOKEN,
+  });
+  expect(row("Cabin")).toBeInTheDocument();
+  expect(row("House")).toBeInTheDocument();
+});
+
+test("asks for a name once a host is called Home Assistant", async () => {
+  const fetched = await openPage([docker(), home({ name: "home assistant" })]);
+  openAdd("Add Home Assistant");
+  const form = screen.getByRole("form", { name: "Add Home Assistant" });
+  expect(
+    within(form).getByText(
+      "How the host is listed. Another host is called Home Assistant, so give this one a name of its own.",
+    ),
+  ).toBeInTheDocument();
+  fill("Address", "http://cabin.example.org");
+  fireEvent.input(within(form).getByLabelText("Access token"), {
+    target: { value: TOKEN },
+  });
+  submitHome();
+  expect(await within(form).findByText("Needed.")).toBeInTheDocument();
+  expect(fetched.to("POST /api/sources/home-assistant")).toHaveLength(0);
+  // The token is kept for the next try, since nothing was sent.
+  expect(within(form).getByLabelText("Access token")).toHaveValue(TOKEN);
 });
 
 test("replaces the token without ever showing it", async () => {

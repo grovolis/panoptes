@@ -18,6 +18,7 @@ from panoptes.api.sources import (
     LOCAL_KEPT,
     NAME,
     NAME_LOOKS_PRIVATE,
+    NAME_TAKEN,
     NEEDED,
     NETWORK,
     NO_SUCH_SOURCE,
@@ -28,6 +29,7 @@ from panoptes.api.sources import (
     TYPE_TOKEN,
     UNKNOWN,
     URL,
+    URL_WATCHED,
     WITHOUT_AN_ADDRESS,
 )
 from panoptes.api.sources import TOKEN as TOKEN_SENTENCE
@@ -282,10 +284,12 @@ async def test_a_trailing_slash_is_removed_and_the_name_defaults(
 
 
 async def test_the_api_allows_more_than_one_instance(
-    signed_in: AsyncClient, fake_home_assistant: FakeHomeAssistant
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
 ) -> None:
     first = await add(signed_in, fake_home_assistant)
-    second = await add(signed_in, fake_home_assistant, name="Cabin")
+    second = await add(signed_in, other_home_assistant, name="Cabin", token=OTHER_TOKEN)
     assert first["id"] != second["id"]
     listed = (await signed_in.get(SOURCES)).json()["sources"]
     assert [s["name"] for s in listed if s["kind"] == "home_assistant"] == ["Home", "Cabin"]
@@ -1058,12 +1062,16 @@ async def test_a_network_change_alone_does_not_reopen_the_source(
 
 
 async def test_home_assistant_is_added_with_a_network(
-    signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
 ) -> None:
     body = await add(signed_in, fake_home_assistant, name="ha-frontdesk", network=" Office ")
     assert body["network"] == "Office"
     assert (await stored_source(engine, body["id"])).network == "Office"
-    assert (await add(signed_in, fake_home_assistant, network=None))["network"] is None
+    plain = await add(signed_in, other_home_assistant, token=OTHER_TOKEN, network=None)
+    assert plain["network"] is None
 
 
 async def test_a_bad_network_refuses_the_add_before_any_test(
@@ -1132,3 +1140,157 @@ async def test_an_address_and_token_typed_with_enabled_false_keep_it_off(
     # What the owner asked for in the same request wins over what the file said.
     row = await stored_source(engine, source_id)
     assert (row.enabled, row.restore_enabled) == (False, None)
+
+
+# --- one name for each host, one address for each instance ------------------------------------
+
+
+@pytest.mark.parametrize("name", ["Home", "home", "  HOME  "])
+async def test_a_name_another_host_has_is_refused_before_the_test(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+    name: str,
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    body = new_source(other_home_assistant, name=name, token=OTHER_TOKEN)
+    r = await send(signed_in, "POST", ADD, body)
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+    assert other_home_assistant.requests == [] and other_home_assistant.commands == []
+    async with engine.connect() as conn:
+        assert len(await store.ha_source_urls(conn)) == 1
+    assert NAME_TAKEN == "Another host has this name."
+
+
+async def test_a_name_left_empty_is_refused_once_home_assistant_is_taken(
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    await add(signed_in, fake_home_assistant, name="Home Assistant")
+    body = {"url": other_home_assistant.base_url, "token": OTHER_TOKEN}
+    r = await send(signed_in, "POST", ADD, body)
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+
+
+async def test_a_name_a_docker_host_has_is_refused(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    async with engine.begin() as conn:
+        await store.add_pending_host(conn, BOX, "Garage", 7267, clock.now_ms)
+    r = await send(signed_in, "POST", ADD, new_source(fake_home_assistant, name="garage"))
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+
+
+async def test_two_adds_of_one_name_at_once_add_one(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    first, second = await asyncio.gather(
+        send(signed_in, "POST", ADD, new_source(fake_home_assistant, name="Cabin")),
+        send(
+            signed_in,
+            "POST",
+            ADD,
+            new_source(other_home_assistant, name="Cabin", token=OTHER_TOKEN),
+        ),
+    )
+    assert sorted([first.status_code, second.status_code]) == [201, 422]
+    refusal = first if first.status_code == 422 else second
+    assert refusal.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+    async with engine.connect() as conn:
+        assert len(await store.ha_source_urls(conn)) == 1
+
+
+async def test_renaming_to_another_hosts_name_is_refused(
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+    engine: AsyncEngine,
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    cabin = await add(signed_in, other_home_assistant, name="Cabin", token=OTHER_TOKEN)
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{cabin['id']}", {"name": " home "})
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN}}
+    assert (await stored_source(engine, cabin["id"])).name == "Cabin"
+
+
+async def test_a_refused_rename_changes_nothing_else_in_the_request(
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+    engine: AsyncEngine,
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    cabin = await add(signed_in, other_home_assistant, name="Cabin", token=OTHER_TOKEN)
+    changes = {"name": "Home", "network": "Lake"}
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{cabin['id']}", changes)
+    assert r.status_code == 422
+    assert (await stored_source(engine, cabin["id"])).network is None
+
+
+@pytest.mark.parametrize("name", ["Home", "home", "HOME "])
+async def test_a_source_may_keep_its_own_name_in_any_case(
+    signed_in: AsyncClient, fake_home_assistant: FakeHomeAssistant, engine: AsyncEngine, name: str
+) -> None:
+    home = await add(signed_in, fake_home_assistant)
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{home['id']}", {"name": name})
+    assert r.status_code == 200, r.text
+    assert (await stored_source(engine, home["id"])).name == name.strip()
+
+
+@pytest.mark.parametrize("written", ["{url}", "{url}/", "{upper}"])
+async def test_an_address_already_watched_is_refused_before_the_test(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    written: str,
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    seen = len(fake_home_assistant.requests), len(fake_home_assistant.commands)
+    url = fake_home_assistant.base_url
+    again = written.format(url=url, upper=url.replace("http://127.0.0.1", "HTTP://127.0.0.1"))
+    r = await send(signed_in, "POST", ADD, new_source(fake_home_assistant, name="Again", url=again))
+    assert r.json() == {"detail": INVALID, "fields": {"url": URL_WATCHED}}
+    assert (len(fake_home_assistant.requests), len(fake_home_assistant.commands)) == seen
+    async with engine.connect() as conn:
+        assert len(await store.ha_source_urls(conn)) == 1
+    assert URL_WATCHED == "Home Assistant at this address is already watched."
+
+
+async def test_a_name_and_an_address_both_taken_are_both_said(
+    signed_in: AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    r = await send(signed_in, "POST", ADD, new_source(fake_home_assistant))
+    assert r.json() == {"detail": INVALID, "fields": {"name": NAME_TAKEN, "url": URL_WATCHED}}
+
+
+async def test_moving_to_another_instances_address_is_refused(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    await add(signed_in, fake_home_assistant)
+    cabin = await add(signed_in, other_home_assistant, name="Cabin", token=OTHER_TOKEN)
+    changes = {"url": fake_home_assistant.base_url, "token": TOKEN}
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{cabin['id']}", changes)
+    assert r.json() == {"detail": INVALID, "fields": {"url": URL_WATCHED}}
+    row = await stored_source(engine, cabin["id"])
+    assert row.config == {"url": other_home_assistant.base_url}
+
+
+async def test_a_source_may_be_given_its_own_address_again(
+    signed_in: AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    home = await add(signed_in, fake_home_assistant)
+    changes = {"url": fake_home_assistant.base_url + "/", "token": TOKEN}
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{home['id']}", changes)
+    assert r.status_code == 200, r.text

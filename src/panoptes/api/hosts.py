@@ -21,6 +21,7 @@ from panoptes.agent.snippet import agent_snippet
 from panoptes.api.auth import CONFIRM_REFUSED, NOT_VALID, Confirmation, confirm_owner, session_of
 from panoptes.api.params import path_id
 from panoptes.api.sources import (
+    NAME_TAKEN,
     NEEDED,
     NOT_USED_HERE,
     UNKNOWN,
@@ -169,10 +170,13 @@ async def add_host(request: Request) -> JSONResponse:
         return refused(problems)
     name = str(body["name"]).strip()
     state = request.app.state
-    async with state.engine.begin() as conn:
-        source_id, token = await store.add_pending_host(
-            conn, state.box, name, port, state.clock(), network=network
-        )
+    try:
+        async with state.engine.begin() as conn:
+            source_id, token = await store.add_pending_host(
+                conn, state.box, name, port, state.clock(), network=network, unique=True
+            )
+    except store.NameTaken:
+        return refused({"name": NAME_TAKEN})
     # Turned off until it is paired, so there is nothing to open yet; told all the same, as every
     # change is.
     await _live(request).changed(source_id)

@@ -321,6 +321,15 @@ async def fake_home_assistant() -> AsyncIterator[FakeHomeAssistant]:
 
 
 @pytest.fixture
+async def second_home_assistant() -> AsyncIterator[FakeHomeAssistant]:
+    """Another fake Home Assistant on a port of its own, for a hub that watches two."""
+    fake = FakeHomeAssistant()
+    await fake.start()
+    yield fake
+    await fake.stop()
+
+
+@pytest.fixture
 async def fake_webhook() -> AsyncIterator[FakeWebhook]:
     """A webhook on a free local port, for Apprise's json:// and form://."""
     fake = FakeWebhook()

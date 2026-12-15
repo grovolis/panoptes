@@ -6,9 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- More than one Home Assistant instance. The Hosts page now offers to add Home Assistant however many are watched already, each with its own name, address and token, and the configuration file that rebuilds a hub carries them all. An instance at an address already watched is refused, since its findings would come twice.
+
 ### Changed
 
 - Ignore suggestions moved to Tuning. Set aside no longer offers to add every suggested ignore rule at once. Each night Panoptes gathers the patterns of one topic on one host that the model keeps judging harmless and suggesting to ignore, seen on at least 3 of the last 14 days and never alerting, into one suggestion on the Tuning page. It shows the model's reason, what you give up, every pattern with how often it is seen, and how many days it was seen on. You can ignore them all or choose which, and Undo takes the rules back. Panoptes never adds one by itself. Set aside links to them, and a single pattern's Ignore this pattern stays on its row.
+
+### Fixed
+
+- Two hosts can no longer be given the same name, in any case, when one is added or renamed. The configuration file refused to export a hub with two hosts of one name; a hub that already has them still exports only once one is renamed.
 
 ## [0.3.0] - 2026-12-11
 
