@@ -2,6 +2,9 @@
 
 `pan` keeps a copy of this file, byte for byte, so it imports nothing of Panoptes.
 
+Every time is given in milliseconds since the epoch; the headline times are given again beside
+them, in a field ending `_at`, as ISO 8601 in the hub's time zone (the digest's), to the second.
+
 Text that came from outside Panoptes (a log, a source, the model, the owner's notes, a client's
 name, an assistant's note) is only ever held in an `Untrusted` group, the field named `untrusted`,
 so that a program can tell data from Panoptes's own words wherever it reads. Any other text is a
@@ -219,6 +222,27 @@ class BySeverity(Part):
     unjudged: int = 0
 
 
+class NoisyText(Untrusted):
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    # The title of its open issue seen most often: for a log issue, its template.
+    title: str
+
+
+class NoisyStream(Part):
+    """A stream holding many of the open issues, when the hub is quiet though many are open: why
+    so many are open while nothing needs the owner."""
+
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    open: int
+    # How many of them the model judged harmless (`ignore`).
+    ignore: int = Field(default=0, exclude_if=_unset)
+    # Its open issue seen most often.
+    issue_id: int
+    untrusted: NoisyText
+
+
 class Overview(Result):
     cut_at: ClassVar[str | None] = "hosts"
 
@@ -230,7 +254,11 @@ class Overview(Result):
     maintenance: int
     top: list[NeedLine]
     last_run_ms: int | None = Field(default=None, exclude_if=_unset)
+    last_run_at: Opaque | None = Field(default=None, exclude_if=_unset)
     next_run_ms: int | None = Field(default=None, exclude_if=_unset)
+    next_run_at: Opaque | None = Field(default=None, exclude_if=_unset)
+    # Given only when the hub is quiet but many issues are open, those holding the most first.
+    noisy: list[NoisyStream] = Field(default_factory=list, exclude_if=lambda value: not value)
     hosts: list[HostLine]
     omitted: int = 0
 
@@ -251,11 +279,22 @@ class Overview(Result):
             said += f" First: {first.reason}, {pointer}."
         if self.maintenance:
             said += f" {_plural(self.maintenance, 'maintenance window')} under way."
+        if self.noisy:
+            most = self.noisy[0]
+            where = f"stream {most.stream_id}" if most.stream_id is not None else "a host"
+            said += (
+                f" Quiet, as none of them needs the owner; {most.open} are on {where}, "
+                f"{most.ignore} judged harmless: see noisy, or stats."
+            )
         return said
 
 
 class IssueText(Untrusted):
+    # For a log issue, its template: the line with the parts that vary masked (`<n>`, `<hex>`,
+    # `<ts>` and the like), its leading time left out.
     title: str
+    # The model's name for the problem, which issues on any host may share.
+    topic: str | None = Field(default=None, exclude_if=_unset)
     host: HostName
     stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
@@ -267,19 +306,37 @@ class IssueLine(Item):
     kind: IssueKind
     severity: Severity | None = Field(default=None, exclude_if=_unset)
     status: IssueStatus
+    story_id: int | None = Field(default=None, exclude_if=_unset)
     first_seen_ms: int
     last_seen_ms: int
+    last_seen_at: Opaque | None = Field(default=None, exclude_if=_unset)
+    # Every sighting since it was first seen, not the lines stored.
     count: int
     untrusted: IssueText
+
+
+IssueSort = Literal["newest", "last_seen", "count"]
+
+
+def issue_cursor(sort: IssueSort, line: IssueLine) -> str:
+    """Where the page after `line` starts under `sort`: its id, after the value it is sorted by
+    when it is sorted by one."""
+    if sort == "newest":
+        return str(line.id)
+    value = line.last_seen_ms if sort == "last_seen" else line.count
+    return f"{value}.{line.id}"
 
 
 class IssueList(Result):
     cut_at: ClassVar[str | None] = "issues"
 
+    # The order asked for: `newest` by id, the others by their value, the greatest first.
+    sort: IssueSort = Field(default="newest", exclude_if=lambda value: value == "newest")
     issues: list[IssueLine]
     # Matches not in this page, past the budget or past the limit.
     omitted: int = 0
-    # Passed back as `cursor` for the next page; absent on the last.
+    # Passed back as `cursor`, with the same filters and sort, for the next page; absent on the
+    # last.
     cursor: Opaque | None = Field(default=None, exclude_if=_unset)
 
     def summary(self) -> str:
@@ -292,11 +349,12 @@ class IssueList(Result):
 
     def after_cut(self, kept: list[Any]) -> Self:
         # After the last row sent, so a page cut short by the budget is resumed, not skipped.
-        last = kept[-1].id if kept and self.omitted else None
-        return self.model_copy(update={"cursor": None if last is None else str(last)})
+        last = issue_cursor(self.sort, kept[-1]) if kept and self.omitted else None
+        return self.model_copy(update={"cursor": last})
 
 
 class IssueDetailText(Untrusted):
+    # For a log issue, its template, as in `IssueText`.
     title: str
     # The model's name for the problem, its summary and its likely cause, when it gave them.
     topic: str | None = Field(default=None, exclude_if=_unset)
@@ -307,9 +365,25 @@ class IssueDetailText(Untrusted):
     stream: StreamName | None = Field(default=None, exclude_if=_unset)
 
 
+class EventText(Untrusted):
+    # The model that gave a verdict, as the owner named it in the settings.
+    model: str | None = Field(default=None, exclude_if=_unset)
+    # The model's own words for why, cut short: a summary of what it judged.
+    reason: str | None = Field(default=None, exclude_if=_unset)
+
+
 class IssueEvent(Part):
     at_ms: int
+    at: Opaque | None = Field(default=None, exclude_if=_unset)
     type: EventType
+    # A verdict's severity after the owner's pins, and the issue's before it, when it had one.
+    severity: Severity | None = Field(default=None, exclude_if=_unset)
+    before: Severity | None = Field(default=None, exclude_if=_unset)
+    # Who asked for a verdict, or resolved an issue: the hub, the owner, a rule and the like.
+    by: Literal["owner", "hub", "assistant", "model", "rule", "night"] | None = Field(
+        default=None, exclude_if=_unset
+    )
+    untrusted: EventText | None = Field(default=None, exclude_if=_unset)
 
 
 class SampleText(Untrusted):
@@ -371,7 +445,9 @@ class IssueDetail(Result):
     # A log pattern's lines; an observation's episodes, never the passes that found it.
     count: int
     first_seen_ms: int
+    first_seen_at: Opaque | None = Field(default=None, exclude_if=_unset)
     last_seen_ms: int
+    last_seen_at: Opaque | None = Field(default=None, exclude_if=_unset)
     # For an observation that began more than once in the last 24 hours, how often and how long.
     episodes: Sentence | None = Field(default=None, exclude_if=_unset)
     story_id: int | None = Field(default=None, exclude_if=_unset)
@@ -436,10 +512,16 @@ class StoryDetail(Result):
     kind: Literal["story"] = "story"
     id: int
     began_ms: int
+    began_at: Opaque | None = Field(default=None, exclude_if=_unset)
     resolved_ms: int | None = Field(default=None, exclude_if=_unset)
     group: Group | None = Field(default=None, exclude_if=_unset)
+    # Where in the members, in the order they began, this page starts.
+    start: int = Field(default=0, exclude_if=_unset)
     members: list[StoryMember]
+    # Members after this page.
     omitted: int = 0
+    # Passed back as `cursor` to `get` for the members after these; absent on the last page.
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
     # The member it most likely began with, by Panoptes's own rule, and why.
     cause_issue_id: int | None = Field(default=None, exclude_if=_unset)
     cause_by: Literal["unreachable", "depended_on", "named", "changed", "first"] | None = Field(
@@ -449,8 +531,25 @@ class StoryDetail(Result):
 
     def summary(self) -> str:
         state = "over" if self.resolved_ms is not None else "going on"
-        count = len(self.members) + self.omitted
-        return f"Story {self.id}, {state}: {_plural(count, 'issue')} that began together."
+        count = self.start + len(self.members) + self.omitted
+        said = f"Story {self.id}, {state}: {_plural(count, 'issue')} that began together."
+        return said + _more(self.cursor, self.omitted, "member")
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        return self.model_copy(update={"cursor": _next(self.start, kept, self.omitted)})
+
+
+def _next(start: int, kept: list[Any], omitted: int) -> str | None:
+    return str(start + len(kept)) if omitted else None
+
+
+def _more(cursor: str | None, omitted: int, word: str) -> str:
+    if cursor is None:
+        return ""
+    return f" {_plural(omitted, word)} more: call get again with cursor {cursor}."
+
+
+Delivered = Literal["sent", "failed", "pending", "logged", "none"]
 
 
 class DigestText(Untrusted):
@@ -482,18 +581,28 @@ class DigestDetail(Result):
     period_start_ms: int
     period_end_ms: int
     created_ms: int
+    created_at: Opaque | None = Field(default=None, exclude_if=_unset)
     digest_kind: Literal["summary", "list", "all_clear"] | None = Field(
         default=None, exclude_if=_unset
     )
-    delivered: Literal["sent", "failed", "pending", "logged", "none"]
+    delivered: Delivered
+    # Where in the items this page starts.
+    start: int = Field(default=0, exclude_if=_unset)
     items: list[DigestEntry]
+    # Items after this page.
     omitted: int = 0
+    # Passed back as `cursor` to `get` for the items after these; absent on the last page.
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
     untrusted: DigestText | None = Field(default=None, exclude_if=_unset)
 
     def summary(self) -> str:
-        count = len(self.items) + self.omitted
+        count = self.start + len(self.items) + self.omitted
         kind = f"{self.digest_kind}, " if self.digest_kind is not None else ""
-        return f"Digest {self.id} ({kind}{self.delivered}): {_plural(count, 'item')}."
+        said = f"Digest {self.id} ({kind}{self.delivered}): {_plural(count, 'item')}."
+        return said + _more(self.cursor, self.omitted, "item")
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        return self.model_copy(update={"cursor": _next(self.start, kept, self.omitted)})
 
 
 class CheckText(Untrusted):
@@ -525,6 +634,199 @@ class Doctor(Result):
         if not self.failed and not self.warned:
             return f"All is well: {_plural(count, 'check')}."
         return f"{self.failed} failed and {self.warned} warned of {_plural(count, 'check')}."
+
+
+class StreamText(Untrusted):
+    host: HostName
+    stream: StreamName
+
+
+class StreamLine(Item):
+    """A stream: a container, or a part of Home Assistant. Its id is what `read_logs` and the
+    filters take."""
+
+    id: int
+    host_id: int
+    open: int
+    # Its container is no longer listed, its logs cannot be read, or the owner ignores it.
+    gone: bool = Field(default=False, exclude_if=_unset)
+    no_logs: bool = Field(default=False, exclude_if=_unset)
+    ignored: bool = Field(default=False, exclude_if=_unset)
+    last_line_ms: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: StreamText
+
+
+class StreamList(Result):
+    cut_at: ClassVar[str | None] = "streams"
+
+    kind: Literal["streams"] = "streams"
+    # By host, then by id.
+    streams: list[StreamLine]
+    omitted: int = 0
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.streams:
+            return "No stream matches."
+        return _listed(len(self.streams), "stream", self.cursor, self.omitted)
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        last = f"{kept[-1].host_id}.{kept[-1].id}" if kept and self.omitted else None
+        return self.model_copy(update={"cursor": last})
+
+
+def _listed(count: int, word: str, cursor: str | None, omitted: int) -> str:
+    said = f"{_plural(count, word)} listed"
+    if cursor is None:
+        return f"{said}."
+    return f"{said}, {omitted} more: call list again with cursor {cursor}."
+
+
+def _before(kept: list[Any], omitted: int) -> str | None:
+    return str(kept[-1].id) if kept and omitted else None
+
+
+class StoryLineText(Untrusted):
+    title: str
+    hosts: list[HostName]
+
+
+class StoryLine(Item):
+    id: int
+    began_ms: int
+    began_at: Opaque | None = Field(default=None, exclude_if=_unset)
+    resolved_ms: int | None = Field(default=None, exclude_if=_unset)
+    group: Group | None = Field(default=None, exclude_if=_unset)
+    members: int
+    cause_issue_id: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: StoryLineText
+
+
+class StoryList(Result):
+    cut_at: ClassVar[str | None] = "stories"
+
+    kind: Literal["stories"] = "stories"
+    # The newest first.
+    stories: list[StoryLine]
+    omitted: int = 0
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.stories:
+            return "No story yet."
+        return _listed(len(self.stories), "story", self.cursor, self.omitted)
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        return self.model_copy(update={"cursor": _before(kept, self.omitted)})
+
+
+class DigestLine(Item):
+    id: int
+    period_start_ms: int
+    period_end_ms: int
+    created_ms: int
+    created_at: Opaque | None = Field(default=None, exclude_if=_unset)
+    digest_kind: Literal["summary", "list", "all_clear"] | None = Field(
+        default=None, exclude_if=_unset
+    )
+    delivered: Delivered
+    items: int
+
+
+class DigestList(Result):
+    cut_at: ClassVar[str | None] = "digests"
+
+    kind: Literal["digests"] = "digests"
+    # The newest first.
+    digests: list[DigestLine]
+    omitted: int = 0
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.digests:
+            return "No digest yet."
+        return _listed(len(self.digests), "digest", self.cursor, self.omitted)
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        return self.model_copy(update={"cursor": _before(kept, self.omitted)})
+
+
+class Place(Untrusted):
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+
+
+class StreamDays(Item):
+    """A stream's days, the oldest first: issues first seen, and lines read."""
+
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    issues: list[int]
+    lines: list[int]
+    untrusted: Place
+
+
+class VerdictSplit(Part):
+    """The verdicts given in the period, by severity after the owner's pins."""
+
+    alert: int = 0
+    digest: int = 0
+    ignore: int = 0
+
+
+class TemplateText(Untrusted):
+    # For a log issue, its template.
+    title: str
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+
+
+class TemplateLine(Part):
+    issue_id: int
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    severity: Severity | None = Field(default=None, exclude_if=_unset)
+    status: IssueStatus | None = Field(default=None, exclude_if=_unset)
+    # Sightings in the period.
+    seen: int
+    untrusted: TemplateText
+
+
+class ModelUse(Part):
+    """The requests to a model in the period, by every job."""
+
+    calls: int = 0
+    failed: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    # What they cost, in millionths of a dollar, as far as it is known.
+    cost_micro: int = 0
+
+
+class Stats(Result):
+    cut_at: ClassVar[str | None] = "streams"
+
+    days: int
+    # The first day counted, in the hub's time zone; today is the last.
+    first_day: Opaque
+    # Each day's new issues across the hub, the oldest first.
+    issues: list[int]
+    verdicts: VerdictSplit
+    model: ModelUse
+    # The templates seen most in the period, the most first.
+    templates: list[TemplateLine]
+    # The streams with the most new issues in the period, the most first.
+    streams: list[StreamDays]
+    omitted: int = 0
+
+    def summary(self) -> str:
+        said = f"{_plural(sum(self.issues), 'new issue')} in {_plural(self.days, 'day')}"
+        verdicts = self.verdicts
+        said += f"; verdicts: {verdicts.alert} alert, {verdicts.digest} digest, "
+        said += f"{verdicts.ignore} ignore; {_plural(self.model.calls, 'model call')}."
+        if self.templates:
+            said += f" Seen most: issue {self.templates[0].issue_id}."
+        return said
 
 
 # --- the logs ----------------------------------------------------------------------------------
@@ -561,7 +863,9 @@ class Logs(Result):
     stream_id: int
     host_id: int
     from_ms: int
+    from_at: Opaque | None = Field(default=None, exclude_if=_unset)
     to_ms: int
+    to_at: Opaque | None = Field(default=None, exclude_if=_unset)
     # Lines read that matched, before repeats were folded.
     matched: int
     # The newest first, one for each pattern.

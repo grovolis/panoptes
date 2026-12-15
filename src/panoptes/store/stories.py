@@ -671,6 +671,27 @@ async def list_stories(conn: AsyncConnection, *, now_ms: int) -> list[StoryView]
     return sorted(views, key=lambda v: (-v.began_ms, -v.id))
 
 
+async def read_stories(
+    conn: AsyncConnection, story_ids: Collection[int], *, now_ms: int
+) -> list[StoryView]:
+    """The stories asked for, in no order, over or not, whatever their members' state."""
+    return await _views(conn, story_ids, now_ms)
+
+
+async def stories_of(conn: AsyncConnection, issue_ids: Collection[int]) -> dict[int, int]:
+    """For each of `issue_ids` that belongs to a story at its present onset, that story's id,
+    whatever the story's other members."""
+    return await _story_of(conn, issue_ids) if issue_ids else {}
+
+
+def in_story(story_id: int) -> Any:
+    """The condition, over `issues`, of being a member of the story at its present onset, as
+    `stories_of` reads it."""
+    m = story_members.c
+    member = select(m.issue_id).where(m.story_id == story_id, _current()).exists()
+    return and_(member, ~_explained())
+
+
 async def read_story(conn: AsyncConnection, story_id: int, *, now_ms: int) -> StoryView | None:
     found = await _views(conn, [story_id], now_ms)
     return found[0] if found else None

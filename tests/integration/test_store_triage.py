@@ -14,6 +14,7 @@ from panoptes.store import actions
 from panoptes.store.pipeline import update_issue
 from panoptes.store.triage import (
     MAX_TOPICS,
+    SAID_CHARS,
     Verdict,
     Written,
     issue_for_triage,
@@ -122,9 +123,30 @@ async def test_a_verdict_opens_the_issue_and_is_kept(seed: Seed) -> None:
                 "reason": "new",
                 "baseline": False,
                 "alert": True,
+                "model": "example-model",
+                "said": "The job runner cannot reach its queue.",
             },
         )
     ]
+
+
+async def test_a_verdict_event_keeps_the_severity_before_and_the_model_s_words_cut_short(
+    seed: Seed,
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x", status="worse", severity="digest")
+    long = "w" * 500
+    await write(seed.engine, issue, "worse", verdict(summary=long), now_ms=seed.now_ms)
+    template = verdict(Severity.IGNORE, by="template", model=None, summary="A known thing.")
+    now = (await row(seed.engine, issue)).status
+    await write(seed.engine, issue, now, template, now_ms=seed.now_ms + 1)
+    (_, first), (_, second) = await events(seed.engine, issue)
+    assert (first["before"], first["severity"]) == ("digest", "alert")
+    assert first["model"] == "example-model"
+    assert first["said"] == long[:SAID_CHARS]
+    # No model gave it: no model and no words of one.
+    assert second["before"] == "alert"
+    assert "model" not in second and "said" not in second
 
 
 async def test_a_verdict_is_not_written_over_a_status_that_moved_on(seed: Seed) -> None:

@@ -345,6 +345,8 @@ async def test_list_issues_filters_each_row(
     assert [row["id"] for row in structured["issues"]] == [elsewhere, recent]
     assert structured["omitted"] == 0
     row = structured["issues"][1]
+    # The same time in the hub's zone, whatever it is.
+    assert datetime.fromisoformat(row.pop("last_seen_at")).timestamp() * 1000 == clock.now_ms - H
     assert row == {
         "id": recent,
         "host_id": nas,
@@ -651,9 +653,11 @@ async def test_get_finds_a_digest_by_id_latest_and_its_day_in_the_hub_s_zone(
     assert structured["id"] == dated
     assert structured["items"][0]["untrusted"]["title"] == "disk full"
     assert structured["untrusted"] == {"origin": "model", "broke": "The disk filled."}
-    # The entry that does not read as one is counted, never shown.
-    assert structured["omitted"] == 1
-    assert summary == f"Digest {dated} (summary, none): 2 items."
+    # The entry that does not read as one is left out before the items are paged, so that a
+    # cursor counts only what can be shown.
+    assert structured["omitted"] == 0
+    assert structured["created_at"] == "2027-01-15T09:00:00+13:00"
+    assert summary == f"Digest {dated} (summary, none): 1 item."
     missing = await reader.call_tool("get", {"kind": "digest", "id": "2027-01-14"})
     assert parts(missing)[0]["code"] == "not_found"
     assert (await answer(reader, "get", kind="digest", id="latest"))[0]["id"] == newer

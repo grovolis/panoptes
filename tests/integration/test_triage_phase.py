@@ -265,6 +265,8 @@ async def test_a_crashing_container_is_triaged_once(world: World) -> None:
     assert issue.verdict["summary"] == "A synthetic problem."
     assert issue.verdict["model"] == "claude-haiku-5-5"
     [event] = await world.verdict_events(issue.id)
+    # A model's verdict keeps which model gave it and its words, cut short, for the history; an
+    # issue with no severity before has no `before`.
     assert event == {
         "severity": "digest",
         "model_severity": "digest",
@@ -272,6 +274,8 @@ async def test_a_crashing_container_is_triaged_once(world: World) -> None:
         "reason": "new",
         "baseline": False,
         "alert": False,
+        "model": "claude-haiku-5-5",
+        "said": "A synthetic problem.",
     }
     world.log(app, [err("worker crashed: queue refused the connection")] * 3, at_ms=T0 + MIN)
     s = await world.run(T0 + 5 * MIN)

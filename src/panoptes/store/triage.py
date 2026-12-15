@@ -395,6 +395,10 @@ async def recent_changes(
     return {stream_id: kept[::-1] for stream_id, kept in found.items()}
 
 
+# Of a model's summary, what a verdict's event keeps.
+SAID_CHARS = 200
+
+
 @dataclass(frozen=True)
 class Verdict:
     # The pins over `base` when triage decided; what is stored is the pins when it is written.
@@ -493,6 +497,7 @@ async def write_verdict(
     one that alerts waits in the alert queue for the end of the pass."""
     status = Status(read_status)
     settled = Status.OPEN if status in AWAITING_VERDICT else status
+    before = await conn.scalar(select(issues.c.severity).where(issues.c.id == issue_id))
     body = {
         "summary": verdict.summary,
         "cause": verdict.cause,
@@ -538,6 +543,11 @@ async def write_verdict(
         "reason": reason,
         "baseline": baseline,
         "alert": alert,
+        # What the issue's history tells an assistant: the severity it moved from, which model
+        # judged it and, for a model's verdict alone, its words, cut short.
+        **({} if before is None else {"before": before}),
+        **({} if verdict.model is None else {"model": verdict.model}),
+        **({"said": verdict.summary[:SAID_CHARS]} if verdict.by == "model" else {}),
     }
     await conn.execute(
         insert(issue_events).values(issue_id=issue_id, at_ms=now_ms, type="verdict", detail=detail)
