@@ -89,7 +89,19 @@ from panoptes.store.views import (
 )
 from panoptes.store.windows import Window
 
-__all__ = ["READ_TOOLS", "Id", "digest", "hub_zone", "iso", "known"]
+__all__ = [
+    "ID_SCHEMA",
+    "READ_ONLY",
+    "READ_TOOLS",
+    "Id",
+    "ReadArguments",
+    "choice",
+    "digest",
+    "hub_zone",
+    "iso",
+    "known",
+    "parse_cursor",
+]
 
 TOP = 3
 # Open issues enough that a quiet hub says where they are.
@@ -111,14 +123,14 @@ _CHECK_ORDER = {"fail": 0, "warn": 1, "ok": 2}
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 Id = Annotated[StrictInt, Field(ge=1, le=_MAX_ID)]
-_READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
-class _Arguments(BaseModel):
+class ReadArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
-def _choice(model: type[BaseModel], field: str) -> Any:
+def choice(model: type[BaseModel], field: str) -> Any:
     return model.model_fields[field].annotation
 
 
@@ -151,12 +163,12 @@ def known(value: Any, choices: Any) -> Any:
 # --- overview ----------------------------------------------------------------------------------
 
 
-class OverviewArguments(_Arguments):
+class OverviewArguments(ReadArguments):
     host: Id | None = None
 
 
 def _need_line(need: Need, stories: Mapping[int, Any]) -> NeedLine | None:
-    reason = known(need.reason, _choice(NeedLine, "reason"))
+    reason = known(need.reason, choice(NeedLine, "reason"))
     if reason is None:
         return None
     story = None if need.issue_id is None else stories.get(need.issue_id)
@@ -247,7 +259,7 @@ _ONE_ID = re.compile(r"[1-9][0-9]{0,15}")
 _VALUE_AND_ID = re.compile(r"(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,15})")
 
 
-class ListArguments(_Arguments):
+class ListArguments(ReadArguments):
     host: Id | None = None
     stream: Id | None = None
     status: Literal["open", "resolved", "all"] = "open"
@@ -269,12 +281,12 @@ class ListArguments(_Arguments):
     @classmethod
     def _cursor_fits_sort(cls, value: str | None, info: ValidationInfo) -> str | None:
         # A cursor is read only under the sort that made it, so that a page is never skipped.
-        if value is not None and _cursor(info.data.get("sort", "newest"), value) is None:
+        if value is not None and parse_cursor(info.data.get("sort", "newest"), value) is None:
             raise ValueError("cursor")
         return value
 
 
-def _cursor(sort: str, text: str) -> tuple[int, ...] | None:
+def parse_cursor(sort: str, text: str) -> tuple[int, ...] | None:
     if sort == "newest":
         return (int(text),) if _ONE_ID.fullmatch(text) else None
     found = _VALUE_AND_ID.fullmatch(text)
@@ -282,7 +294,7 @@ def _cursor(sort: str, text: str) -> tuple[int, ...] | None:
 
 
 def _issue_line(row: ListedIssue, story_id: int | None, zone: tzinfo) -> IssueLine | None:
-    kind, status = known(row.kind, _choice(IssueLine, "kind")), known(row.status, IssueStatus)
+    kind, status = known(row.kind, choice(IssueLine, "kind")), known(row.status, IssueStatus)
     # Stored by a Panoptes that knew more kinds or states than this one: left out, never sent.
     if kind is None or status is None:
         return None
@@ -291,7 +303,7 @@ def _issue_line(row: ListedIssue, story_id: int | None, zone: tzinfo) -> IssueLi
         host_id=row.source_id,
         stream_id=row.stream_id,
         kind=kind,
-        severity=known(row.severity, _choice(IssueLine, "severity")),
+        severity=known(row.severity, choice(IssueLine, "severity")),
         status=status,
         story_id=story_id,
         first_seen_ms=row.first_seen_ms,
@@ -321,7 +333,7 @@ async def issues(call: ToolCall) -> Result:
         q=args.q,
         seen_since=args.since,
     )
-    cursor = None if args.cursor is None else _cursor(args.sort, args.cursor)
+    cursor = None if args.cursor is None else parse_cursor(args.sort, args.cursor)
     async with call.state.engine.connect() as conn:
         page, matched = await issue_page(
             conn, wanted, sort=args.sort, cursor=cursor, limit=args.limit
@@ -342,7 +354,7 @@ def _list_target(args: ListArguments) -> str | None:
 # --- get ---------------------------------------------------------------------------------------
 
 
-class GetArguments(_Arguments):
+class GetArguments(ReadArguments):
     kind: Literal["issue", "story", "digest"]
     # A digest is also found by `latest` or by the day it is dated, `YYYY-MM-DD`.
     id: StrictInt | StrictStr
@@ -409,7 +421,7 @@ def _event(event: Any, zone: tzinfo) -> IssueEvent | None:
     if event_type is None:
         return None
     detail = event.detail if isinstance(event.detail, Mapping) else {}
-    severities = _choice(IssueEvent, "severity")
+    severities = choice(IssueEvent, "severity")
     # Only a verdict's words are shown: the owner's reasons on other events stay theirs.
     said = event_type == "verdict" and (_text(detail.get("model")) or _text(detail.get("said")))
     return IssueEvent(
@@ -418,7 +430,7 @@ def _event(event: Any, zone: tzinfo) -> IssueEvent | None:
         type=event_type,
         severity=known(detail.get("severity"), severities) if event_type == "verdict" else None,
         before=known(detail.get("before"), severities) if event_type == "verdict" else None,
-        by=known(detail.get("by"), _choice(IssueEvent, "by")),
+        by=known(detail.get("by"), choice(IssueEvent, "by")),
         untrusted=EventText(model=_text(detail.get("model")), reason=_text(detail.get("said")))
         if said
         else None,
@@ -446,7 +458,7 @@ async def _issue(conn: AsyncConnection, call: ToolCall, issue_id: int) -> Result
         id=row.id,
         host_id=row.source.id,
         stream_id=None if row.stream is None else row.stream.id,
-        issue_kind=known(row.kind, _choice(IssueDetail, "issue_kind")),
+        issue_kind=known(row.kind, choice(IssueDetail, "issue_kind")),
         status=known(row.status, IssueStatus),
         severity=known(row.severity, severities),
         level=row.level,
@@ -512,8 +524,8 @@ async def _story(
     if view is None:
         return _not_found(f"story {story_id}"), []
     zone = await hub_zone(conn)
-    groups = _choice(StoryMember, "group")
-    joined = _choice(StoryMember, "joined_by")
+    groups = choice(StoryMember, "group")
+    joined = choice(StoryMember, "joined_by")
     readable = [
         (member, joined_by)
         for member in view.members
@@ -616,7 +628,7 @@ async def digest(
             period_end_ms=found.row.period_end_ms,
             created_ms=found.row.created_ms,
             created_at=iso(found.row.created_ms, zone),
-            digest_kind=known(found.row.kind, _choice(DigestDetail, "digest_kind")),
+            digest_kind=known(found.row.kind, choice(DigestDetail, "digest_kind")),
             delivered=found.row.delivered,
             start=start,
             items=entries,
@@ -685,18 +697,22 @@ async def doctor(call: ToolCall) -> Result:
 
 # --- the specs ---------------------------------------------------------------------------------
 
-_ID = {"type": "integer", "minimum": 1}
+ID_SCHEMA = {"type": "integer", "minimum": 1}
 
 READ_TOOLS = (
     ToolSpec(
         name="overview",
         scope=frozenset({Scope.READ}),
         description=(
-            "What needs attention now, in one call: open counts by severity, the first three "
-            "things to look at with their ids, and each host's state. Optionally for one host."
+            "What needs attention now: open counts by severity, the first three things to look "
+            "at, each host's state, and why a quiet hub has many open. Optionally one host."
         ),
-        input_schema={"type": "object", "properties": {"host": _ID}, "additionalProperties": False},
-        annotations=_READ_ONLY,
+        input_schema={
+            "type": "object",
+            "properties": {"host": ID_SCHEMA},
+            "additionalProperties": False,
+        },
+        annotations=READ_ONLY,
         results=(Overview,),
         budget=OVERVIEW_BYTES,
         handler=overview,
@@ -707,29 +723,29 @@ READ_TOOLS = (
         name="list_issues",
         scope=frozenset({Scope.READ}),
         description=(
-            "Issues as compact rows, newest first, filtered by host, stream, status, severity, "
-            "kind or the time they were last seen; pass back `cursor` for the next page."
+            "Issues as rows, newest first or by `sort`; a log issue's title is its template. "
+            "Pass back `cursor` for more."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "host": _ID,
-                "stream": _ID,
+                "host": ID_SCHEMA,
+                "stream": ID_SCHEMA,
                 "status": {"enum": ["open", "resolved", "all"]},
                 "severity": {"enum": ["alert", "digest", "ignore"]},
                 "min_severity": {"enum": ["digest", "alert"]},
                 "kind": {"enum": ["log", "observation"]},
                 "topic": {"type": "string"},
-                "story": _ID,
+                "story": ID_SCHEMA,
                 "q": {"type": "string"},
-                "since": {"type": "integer", "description": "Seen at or after, ms since epoch."},
+                "since": {"type": "integer", "description": "Last seen at or after, epoch ms."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT},
                 "sort": {"enum": ["newest", "last_seen", "count"]},
                 "cursor": {"type": "string"},
             },
             "additionalProperties": False,
         },
-        annotations=_READ_ONLY,
+        annotations=READ_ONLY,
         results=(IssueList,),
         budget=LIST_BYTES,
         handler=issues,
@@ -740,8 +756,8 @@ READ_TOOLS = (
         name="get",
         scope=frozenset({Scope.READ}),
         description=(
-            "One issue, story or digest in detail by id; a digest also by `latest` or its date, "
-            "YYYY-MM-DD. An issue's stored log lines come only with the logs scope."
+            "An issue, story or digest by id, a digest also by `latest` or YYYY-MM-DD; pass back "
+            "`cursor` for more members or items. Log lines need the logs scope."
         ),
         input_schema={
             "type": "object",
@@ -753,7 +769,7 @@ READ_TOOLS = (
             "required": ["kind", "id"],
             "additionalProperties": False,
         },
-        annotations=_READ_ONLY,
+        annotations=READ_ONLY,
         results=(IssueDetail, StoryDetail, DigestDetail),
         budget=GET_BYTES,
         handler=get,
@@ -764,8 +780,8 @@ READ_TOOLS = (
         name="doctor",
         scope=frozenset({Scope.READ}),
         description=(
-            "The hub's own checks and how to fix what fails; sources and model providers are "
-            "probed at most once in five minutes, otherwise the last checks are given."
+            "The hub's checks and how to fix what fails; sources and providers are probed at most "
+            "once in five minutes."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),

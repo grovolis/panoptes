@@ -288,3 +288,162 @@ async def test_an_overview_that_needs_the_owner_or_has_few_open_names_no_noise(
     )
     structured, _ = await answer(reader, "overview")
     assert structured["state"] == "quiet" and "noisy" not in structured
+
+
+# --- list --------------------------------------------------------------------------------------
+
+
+async def test_list_streams_gives_each_stream_s_ids_by_host_and_pages(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas, pi = await seed.source("nas"), await seed.source("pi")
+    streams = [await seed.stream(pi, f"pi-{n}") for n in range(3)]
+    streams += [await seed.stream(nas, f"nas-{n}") for n in range(30)]
+    await seed.issue(nas, streams[3], "broken", status="open")
+    await seed.issue(nas, streams[3], "fixed", status="resolved")
+    listed: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        arguments: dict[str, Any] = {"kind": "streams", "limit": 10}
+        if cursor is not None:
+            arguments["cursor"] = cursor
+        structured, summary = await answer(reader, "list", **arguments)
+        assert structured["kind"] == "streams"
+        listed += structured["streams"]
+        assert structured["omitted"] == 33 - len(listed)
+        cursor = structured.get("cursor")
+        if cursor is None:
+            break
+        assert f"cursor {cursor}" in summary
+    # By host, then by id.
+    assert [line["id"] for line in listed] == streams[3:] + streams[:3]
+    first = listed[0]
+    assert (first["host_id"], first["open"]) == (nas, 1)
+    assert first["untrusted"] == {"host": "nas", "stream": "nas-0"}
+    structured, _ = await answer(reader, "list", kind="streams", host=pi)
+    assert [line["id"] for line in structured["streams"]] == streams[:3]
+    for wrong, named in (
+        ({"kind": "hosts"}, "kind"),
+        ({"kind": "streams", "cursor": "7"}, "cursor"),
+        ({"kind": "stories", "cursor": "1.2"}, "cursor"),
+        ({"kind": "streams", "limit": 51}, "limit"),
+    ):
+        structured, summary = await refused(reader, "list", wrong)
+        assert structured["code"] == "invalid"
+        assert named in summary
+
+
+async def test_list_stories_and_digests_newest_first_with_their_counts(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    zone = await in_zone(engine)
+    seed = Seed(engine, clock.now_ms)
+    nas, pi = await seed.source("nas"), await seed.source("pi")
+    one = await seed.issue(nas, None, "nas went quiet", status="new")
+    two = await seed.issue(pi, None, "pi went quiet", status="new")
+    older = await a_story(seed, [one], title="Only one")
+    newer = await a_story(seed, [one, two], title="Both hosts lost power", related=True)
+    structured, summary = await answer(reader, "list", kind="stories")
+    assert [line["id"] for line in structured["stories"]] == [newer, older]
+    line = structured["stories"][0]
+    assert line["members"] == 2
+    assert line["began_at"] == at(line["began_ms"], zone)
+    assert line["untrusted"] == {"title": "Both hosts lost power", "hosts": ["nas", "pi"]}
+    assert summary == "2 stories listed."
+    structured, _ = await answer(reader, "list", kind="stories", limit=1)
+    assert structured["cursor"] == str(newer) and structured["omitted"] == 1
+    structured, _ = await answer(reader, "list", kind="stories", cursor=str(newer))
+    assert [line["id"] for line in structured["stories"]] == [older]
+
+    first = await seed.digest(clock.now_ms - 24 * H)
+    item = {"issue_id": one, "title": "x", "source": "nas", "category": "new", "count": 1}
+    second = await seed.insert(
+        schema.digests,
+        period_start_ms=clock.now_ms - 24 * H,
+        period_end_ms=clock.now_ms,
+        created_ms=clock.now_ms,
+        kind="summary",
+        items=[item, item],
+        counts={},
+    )
+    structured, _ = await answer(reader, "list", kind="digests")
+    assert [(d["id"], d["items"]) for d in structured["digests"]] == [(second, 2), (first, 0)]
+    assert structured["digests"][0]["created_at"] == at(clock.now_ms, zone)
+    assert structured["digests"][0]["delivered"] == "none"
+    structured, summary = await answer(reader, "list", kind="digests", limit=1)
+    assert structured["cursor"] == str(second)
+    assert "1 more" in summary
+
+
+# --- stats -------------------------------------------------------------------------------------
+
+
+async def test_stats_counts_each_day_stream_verdict_template_and_model_call(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    zone = await in_zone(engine)
+    seed = Seed(engine, clock.now_ms)
+    nas, pi = await seed.source("nas"), await seed.source("pi")
+    web, db = await seed.stream(nas, "web"), await seed.stream(pi, "db")
+    today = datetime.fromtimestamp(clock.now_ms / 1000, zone).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    midnight = int(today.timestamp() * 1000)
+    yesterday = midnight - 12 * H
+    rows = [
+        issue_row(clock.now_ms, nas, web, n, first_seen_ms=yesterday, last_seen_ms=yesterday)
+        for n in range(3)
+    ] + [
+        issue_row(clock.now_ms, pi, db, 10 + n, first_seen_ms=midnight, last_seen_ms=midnight)
+        for n in range(2)
+    ]
+    await issues_in_bulk(engine, rows)
+    # Before the period: counted nowhere.
+    await seed.issue(nas, web, "ancient", first_seen_ms=midnight - 30 * 24 * H)
+    async with engine.connect() as conn:
+        ids = list(await conn.scalars(sa.select(schema.issues.c.id).order_by(schema.issues.c.id)))
+    await seed.hours(web, yesterday - yesterday % H, 500)
+    await seed.hours(db, midnight, 20)
+    for issue, count in ((ids[0], 40), (ids[3], 7)):
+        await seed.put(schema.issue_hours, issue_id=issue, hour_ms=midnight, count=count)
+    for issue, severity in ((ids[0], "ignore"), (ids[1], "ignore"), (ids[3], "alert")):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=midnight + MIN,
+            type="verdict",
+            detail={"severity": severity, "by": "model"},
+        )
+    run = await seed.run(midnight + MIN)
+    await seed.call(midnight + MIN, run, "listed", cost_micro=1500)
+    await seed.call(midnight + 2 * MIN, run, "listed", cost_micro=500)
+
+    structured, summary = await answer(reader, "stats", days=2)
+    assert structured["days"] == 2
+    assert structured["first_day"] == (today.date().fromordinal(today.toordinal() - 1)).isoformat()
+    assert structured["issues"] == [3, 2]
+    assert structured["verdicts"] == {"alert": 1, "ignore": 2}
+    assert structured["model"] == {
+        "calls": 2,
+        "input_tokens": 200,
+        "output_tokens": 20,
+        "cost_micro": 2000,
+    }
+    assert [(t["issue_id"], t["seen"]) for t in structured["templates"]] == [
+        (ids[0], 40),
+        (ids[3], 7),
+    ]
+    by_stream = {line["stream_id"]: line for line in structured["streams"]}
+    assert by_stream[web]["issues"] == [3, 0] and by_stream[web]["lines"] == [500, 0]
+    assert by_stream[db]["issues"] == [0, 2] and by_stream[db]["lines"] == [0, 20]
+    assert by_stream[web]["untrusted"] == {"host": "nas", "stream": "web"}
+    assert summary.startswith("5 new issues in 2 days; verdicts: 1 alert, 0 digest, 2 ignore")
+
+    structured, _ = await answer(reader, "stats", days=2, host=pi)
+    assert structured["issues"] == [0, 2]
+    assert [line["stream_id"] for line in structured["streams"]] == [db]
+    assert structured["verdicts"] == {"alert": 1}
+    for wrong in ({"days": 0}, {"days": 31}, {"host": 0}):
+        structured, _ = await refused(reader, "stats", wrong)
+        assert structured["code"] == "invalid"

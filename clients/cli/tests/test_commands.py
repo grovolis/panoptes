@@ -43,6 +43,8 @@ def test_each_command_has_its_own_name() -> None:
         "status",
         "issues",
         "show",
+        "list",
+        "stats",
         "logs",
         "doctor",
         "note",
@@ -63,6 +65,15 @@ def test_each_command_has_its_own_name() -> None:
     [
         (["status"], "overview", None),
         (["issues", "--severity", "alert"], "list_issues", None),
+        (
+            ["issues", "--min-severity", "digest", "--sort", "count", "--grep", "disk"],
+            "list_issues",
+            None,
+        ),
+        (["issues", "--story", "7", "--topic", "Disk"], "list_issues", "story:7"),
+        (["list", "streams", "--host", "{host}"], "list", "streams+host:{host}"),
+        (["list", "stories", "--limit", "5"], "list", "stories"),
+        (["stats", "--days", "3"], "stats", None),
         (["show", "issue", "{issue}"], "get", "issue:{issue}"),
         (["logs", "{stream}", "--since", "30m", "--grep", "boom"], "read_logs", "stream:{stream}"),
         (["doctor"], "doctor", None),
@@ -94,13 +105,13 @@ async def test_each_command_calls_its_tool(
     stream = await hub.seed.stream(nas, "web")
     issue = await hub.seed.issue(nas, stream, "disk full", status="open")
     await pan.signed_in(await hub.token(*EVERY))
-    filled = [part.format(issue=issue, stream=stream) for part in argv]
+    filled = [part.format(issue=issue, stream=stream, host=nas) for part in argv]
     ran = await pan(*filled)
     # This hub reads no source, runs no schedule, has no model and has sent no digest, so those
     # are refused; the call still reached its tool, which is what this holds.
     refused = tool in ("read_logs", "run_pass", "assess_issue") or argv[0] == "digest"
     assert ran.code == (1 if refused else 0), ran.err
-    expected = None if target is None else target.format(issue=issue, stream=stream)
+    expected = None if target is None else target.format(issue=issue, stream=stream, host=nas)
     called, aimed = await last_call(hub)
     assert called == tool
     if expected is not None:
@@ -198,9 +209,12 @@ async def test_tools_lists_what_the_grant_may_call(hub: Hub, pan: Pan) -> None:
     await pan.signed_in(await hub.token(Scope.READ))
     ran = await pan("tools")
     assert ran.code == 0
-    assert "overview" in ran.out and "read_logs" not in ran.out
+    # The first column is the tool's name; another's description may name read_logs.
+    named = [line.split()[0] for line in ran.out.splitlines()[1:]]
+    assert "overview" in named and "read_logs" not in named
     listed = json.loads((await pan("tools", "--json")).out)
-    assert {"overview", "list_issues", "get", "doctor"} == {tool["name"] for tool in listed}
+    names = {tool["name"] for tool in listed}
+    assert names == {"overview", "list_issues", "get", "doctor", "list", "stats"}
 
 
 async def test_act_commands_print_the_hubs_summary(hub: Hub, pan: Pan) -> None:
@@ -249,3 +263,20 @@ async def test_doctor_prints_each_check(hub: Hub, pan: Pan) -> None:
     ran = await pan("doctor")
     assert ran.code == 0, ran.err
     assert "ok" in ran.out or "warn" in ran.out or "fail" in ran.out
+
+
+async def test_list_and_stats_print_a_row_for_each(hub: Hub, pan: Pan) -> None:
+    nas = await hub.seed.source("nas")
+    web = await hub.seed.stream(nas, "web")
+    await hub.seed.issue(nas, web, "disk full", status="open")
+    await pan.signed_in(await hub.token(Scope.READ))
+    streams = await pan("list", "streams")
+    assert streams.code == 0, streams.err
+    assert "web" in streams.out and str(web) in streams.out and "nas" in streams.out
+    stats = await pan("stats", "--days", "2")
+    assert stats.code == 0, stats.err
+    assert "web" in stats.out
+    assert "new issue" in stats.out
+    story = await pan("show", "story", "1", "--cursor", "25")
+    assert story.code == 1
+    assert "There is no story" in story.err

@@ -676,7 +676,8 @@ class StreamList(Result):
 
 
 def _listed(count: int, word: str, cursor: str | None, omitted: int) -> str:
-    said = f"{_plural(count, word)} listed"
+    words = f"{count} {word}" if count == 1 else f"{count} {word.removesuffix('y')}"
+    said = words + ("" if count == 1 else "ies" if word.endswith("y") else "s") + " listed"
     if cursor is None:
         return f"{said}."
     return f"{said}, {omitted} more: call list again with cursor {cursor}."
@@ -769,9 +770,9 @@ class StreamDays(Item):
 class VerdictSplit(Part):
     """The verdicts given in the period, by severity after the owner's pins."""
 
-    alert: int = 0
-    digest: int = 0
-    ignore: int = 0
+    alert: int = Field(default=0, exclude_if=_unset)
+    digest: int = Field(default=0, exclude_if=_unset)
+    ignore: int = Field(default=0, exclude_if=_unset)
 
 
 class TemplateText(Untrusted):
@@ -795,12 +796,12 @@ class TemplateLine(Part):
 class ModelUse(Part):
     """The requests to a model in the period, by every job."""
 
-    calls: int = 0
-    failed: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
+    calls: int = Field(default=0, exclude_if=_unset)
+    failed: int = Field(default=0, exclude_if=_unset)
+    input_tokens: int = Field(default=0, exclude_if=_unset)
+    output_tokens: int = Field(default=0, exclude_if=_unset)
     # What they cost, in millionths of a dollar, as far as it is known.
-    cost_micro: int = 0
+    cost_micro: int = Field(default=0, exclude_if=_unset)
 
 
 class Stats(Result):

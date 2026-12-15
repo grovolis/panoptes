@@ -244,7 +244,7 @@ async def digest_items(conn: AsyncConnection, ids: Sequence[int]) -> dict[int, i
     if not ids:
         return {}
     rows = await conn.execute(
-        select(digests.c.id, func.json_array_length(digests.c.items)).where(
+        select(digests.c.id, func.json_array_length(digests.c["items"])).where(
             digests.c.id.in_(list(ids))
         )
     )

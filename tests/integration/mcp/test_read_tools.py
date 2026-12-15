@@ -41,6 +41,8 @@ BUDGETS = {
     "list_issues": LIST_BYTES,
     "get": GET_BYTES,
     "doctor": DOCTOR_BYTES,
+    "list": LIST_BYTES,
+    "stats": LIST_BYTES,
 }
 
 HOST = "zqhost"
@@ -837,6 +839,11 @@ CALLS = [
     ("get", lambda ids: {"kind": "story", "id": ids["story"]}),
     ("get", lambda ids: {"kind": "digest", "id": ids["digest"]}),
     ("doctor", lambda ids: {}),
+    ("list_issues", lambda ids: {"status": "all", "q": "on"}),
+    ("list", lambda ids: {"kind": "streams"}),
+    ("list", lambda ids: {"kind": "stories"}),
+    ("list", lambda ids: {"kind": "digests"}),
+    ("stats", lambda ids: {}),
 ]
 
 
@@ -864,13 +871,17 @@ async def test_no_sentinel_leaves_untrusted_and_strict_hides_every_name(
     async with connect(mcp_app, await token_for(engine, clock, Scope.LOGS, privacy=privacy)) as c:
         structured, summary = await answer(c, tool, **arguments(ids))
     whole = json.dumps(structured) + summary
-    assert "untrusted" in whole
+    # A digest's row holds no text at all, and a stream's and the figures only names.
+    kind = arguments(ids).get("kind")
+    texts = tool != "list" or kind != "digests"
+    prose = texts and tool != "stats" and kind != "streams"
+    assert ("untrusted" in whole) == texts
     assert HELD not in whole
     for sentinel in (*NAMES, PROSE):
         assert sentinel not in outside_untrusted(structured)
         assert sentinel not in summary
     if level == "standard":
-        assert PROSE in whole
+        assert (PROSE in whole) == prose
     else:
         for name in NAMES:
             assert name not in whole
