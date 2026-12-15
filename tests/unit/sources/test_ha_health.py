@@ -603,6 +603,12 @@ def errors(traces: list[Any], domain: str = "automation", **kwargs: Any) -> list
     return found
 
 
+def test_a_failed_run_is_an_event_not_a_state_that_lasts() -> None:
+    failed = trace("automation", "example_night", "run0002", "error", timestamp=started(6))
+    [found] = errors([failed])
+    assert found.lasting is False
+
+
 def test_an_error_run_after_the_cut_off_is_raised() -> None:
     found, runs = run_errors(
         [trace("automation", "example_night", "run0002", "error", timestamp=started(6))],

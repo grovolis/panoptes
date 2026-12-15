@@ -3,6 +3,7 @@
 Pure functions: the caller passes what it stored last time and gets back what to store now.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from panoptes.sources.base import StreamInfo
@@ -10,6 +11,28 @@ from panoptes.store.settings import PipelineSettings
 
 _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
+
+# The findings that are each something that happened rather than a state that lasts: each time one
+# is raised is one more, however close together, and it has no length.
+_EVENTS = ("oom_killed", "automation_error:", "script_error:")
+
+# What an episode of a finding is called, by the start of its key, so that a device is said to go
+# offline rather than to "come and go".
+_EPISODE_WORDS = (
+    ("device_offline:", "Went offline"),
+    ("devices_offline:", "Went offline"),
+    ("unhealthy", "Became unhealthy"),
+    ("unreachable", "Went out of reach"),
+    ("restart_loop", "Fell into a restart loop"),
+    ("integration:", "Stopped working"),
+    ("exited", "Stopped with an error"),
+    ("silent", "Fell silent"),
+)
+
+
+def is_event(key: str) -> bool:
+    """Whether the finding of this key (without the issue's `obs:`) happens rather than lasts."""
+    return key.startswith(_EVENTS)
 
 
 @dataclass(frozen=True)
@@ -20,6 +43,78 @@ class Observation:
     hard_rule: bool
     # When what it observes began, if before the pass, as a routine's run that overran did.
     began_ms: int | None = None
+
+    @property
+    def lasting(self) -> bool:
+        return not is_event(self.key)
+
+
+@dataclass(frozen=True)
+class Spell:
+    """One episode of a finding: from the pass that first saw it to the last pass that did, which
+    is as long as it is known to have lasted. An event's spell begins and ends at once."""
+
+    started_ms: int
+    last_seen_ms: int
+    open: bool
+
+
+@dataclass(frozen=True)
+class Episodes:
+    """A finding's spells in a period: how many began in it, and, of the time within it, the
+    longest one's and all of them together."""
+
+    times: int = 0
+    longest_ms: int = 0
+    held_ms: int = 0
+    ongoing: bool = False
+
+
+def episodes(spells: Iterable[Spell], start_ms: int, end_ms: int) -> Episodes:
+    times = longest = held = 0
+    ongoing = False
+    for spell in spells:
+        if spell.started_ms >= end_ms or spell.last_seen_ms < start_ms:
+            continue
+        if spell.started_ms >= start_ms:
+            times += 1
+        within = min(spell.last_seen_ms, end_ms) - max(spell.started_ms, start_ms)
+        longest = max(longest, within)
+        held += within
+        ongoing = ongoing or spell.open
+    return Episodes(times, longest, held, ongoing)
+
+
+def _counted(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def lasted(ms: int) -> str:
+    """A length in words, to the minute and in at most two units."""
+    minutes = ms // _MINUTE_MS
+    if minutes < 1:
+        return "under a minute"
+    days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
+    if days:
+        return _counted(days, "day") + (f" {_counted(hours, 'hour')}" if hours else "")
+    if hours:
+        return _counted(hours, "hour") + (f" {_counted(minutes, 'minute')}" if minutes else "")
+    return _counted(minutes, "minute")
+
+
+def episode_sentence(key: str, found: Episodes, period: str) -> str | None:
+    """How often a finding began in a `period` (words such as "today") and for how long, when it
+    began more than once: what tells a finding that keeps coming back from one that stays. Its
+    first episode is in the issue's own first seen."""
+    if found.times < 2:
+        return None
+    if is_event(key):
+        return f"Happened {found.times} times {period}."
+    verb = next((words for start, words in _EPISODE_WORDS if key.startswith(start)), None)
+    return (
+        f"{verb or 'Came and went'} {found.times} times {period}, the longest for "
+        f"{lasted(found.longest_ms)}, {lasted(found.held_ms)} in all."
+    )
 
 
 @dataclass(frozen=True)

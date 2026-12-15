@@ -4,9 +4,14 @@ from typing import Any
 import pytest
 
 from panoptes.pipeline.observations import (
+    Episodes,
     Observation,
+    Spell,
     StreamSnapshot,
     docker_observations,
+    episode_sentence,
+    episodes,
+    lasted,
     stream_changes,
 )
 from panoptes.sources.base import ContainerState, StreamInfo
@@ -178,6 +183,12 @@ def test_out_of_memory_is_raised_once_per_stop() -> None:
     assert next(o for o in seen[0] if o.key == "oom_killed").hard_rule
 
 
+def test_a_kill_is_an_event_and_every_other_finding_a_state_that_lasts() -> None:
+    every = runs((T0, stopped(137, oom_killed=True, health="unhealthy", restart_count=5)))[0]
+    assert {o.key: o.lasting for o in every}["oom_killed"] is False
+    assert all(o.lasting for o in every if o.key != "oom_killed")
+
+
 def test_an_old_kill_seen_for_the_first_time_is_not_raised() -> None:
     long_ago = info(status="exited", exit_code=137, oom_killed=True, finished_ms=T0 - 25 * 60 * MIN)
     found, _ = docker_observations(None, long_ago, now_ms=T0, settings=S)
@@ -340,3 +351,68 @@ def test_the_snapshot_carries_the_container_start_time() -> None:
 def test_a_stream_with_no_start_time_has_none() -> None:
     _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
     assert snapshot.started_ms is None
+
+
+# --- episodes ------------------------------------------------------------------------------------
+
+HOUR = 60 * MIN
+DAY = 24 * HOUR
+
+
+def test_episodes_count_the_spells_that_began_in_the_period() -> None:
+    spells = [
+        Spell(T0 - 2 * DAY, T0 - 2 * DAY + 10 * MIN, open=False),
+        Spell(T0 + HOUR, T0 + HOUR + 40 * MIN, open=False),
+        Spell(T0 + 3 * HOUR, T0 + 3 * HOUR + 5 * MIN, open=False),
+        Spell(T0 + 5 * HOUR, T0 + 6 * HOUR, open=True),
+    ]
+    assert episodes(spells, T0, T0 + DAY) == Episodes(
+        times=3, longest_ms=60 * MIN, held_ms=105 * MIN, ongoing=True
+    )
+
+
+def test_a_spell_that_began_before_the_period_counts_only_its_part_within() -> None:
+    spells = [Spell(T0 - HOUR, T0 + 30 * MIN, open=False)]
+    assert episodes(spells, T0, T0 + DAY) == Episodes(
+        times=0, longest_ms=30 * MIN, held_ms=30 * MIN, ongoing=False
+    )
+
+
+def test_no_spell_in_the_period_is_no_episode() -> None:
+    assert episodes([Spell(T0 - DAY, T0 - DAY, open=False)], T0, T0 + DAY) == Episodes()
+
+
+@pytest.mark.parametrize(
+    ("ms", "words"),
+    [
+        (0, "under a minute"),
+        (59_000, "under a minute"),
+        (MIN, "1 minute"),
+        (40 * MIN, "40 minutes"),
+        (HOUR, "1 hour"),
+        (2 * HOUR + 10 * MIN, "2 hours 10 minutes"),
+        (DAY + 3 * HOUR + 5 * MIN, "1 day 3 hours"),
+        (3 * DAY, "3 days"),
+    ],
+)
+def test_lasted_says_a_length_in_words(ms: int, words: str) -> None:
+    assert lasted(ms) == words
+
+
+def test_a_finding_that_keeps_coming_back_says_how_often_and_for_how_long() -> None:
+    found = Episodes(times=9, longest_ms=40 * MIN, held_ms=2 * HOUR + 10 * MIN, ongoing=False)
+    assert episode_sentence("device_offline:abc", found, "in the last 24 hours") == (
+        "Went offline 9 times in the last 24 hours, the longest for 40 minutes, "
+        "2 hours 10 minutes in all."
+    )
+    assert episode_sentence("unhealthy", found, "today") == (
+        "Became unhealthy 9 times today, the longest for 40 minutes, 2 hours 10 minutes in all."
+    )
+    assert episode_sentence("repair:x:y", found, "today").startswith("Came and went 9 times today")
+
+
+def test_one_episode_or_an_event_has_no_sentence() -> None:
+    once = Episodes(times=1, longest_ms=40 * MIN, held_ms=40 * MIN, ongoing=True)
+    assert episode_sentence("device_offline:abc", once, "today") is None
+    kills = Episodes(times=3, longest_ms=0, held_ms=0, ongoing=False)
+    assert episode_sentence("oom_killed", kills, "today") == "Happened 3 times today."
