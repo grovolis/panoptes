@@ -788,3 +788,8 @@ def test_what_the_owner_said_of_earlier_times_is_told_only_when_they_said_someth
     assert not any(key.startswith("said_") for key in _told(quiet))
     spoke = Before(3, 0, 0, 0, 1, 2, 30, 5, said_expected=2)
     assert _told(spoke)["said_expected"] == 2 and "said_noise" not in _told(spoke)
+
+
+def test_the_instructions_say_an_observation_s_count_is_of_its_episodes() -> None:
+    # A device offline on a thousand passes was offline once, not a thousand times.
+    assert "for an observation, how many times it began" in FIXED

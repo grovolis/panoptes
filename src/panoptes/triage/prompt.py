@@ -28,8 +28,9 @@ container's state (it is unhealthy, it keeps restarting, it was stopped for lack
 exited with an error, or its source could not be reached).
 - "title": the masked pattern, or the observation's name.
 - "level": the log level found in the text, when there is one.
-- "count": how many times it occurred in the period shown, and "first_seen" and "last_seen": \
-when, in UTC.
+- "count": how many times it occurred in the period shown, or, for an observation, how many \
+times it began, each time lasting until it cleared, never how many times Panoptes looked; and \
+"first_seen" and "last_seen": when, in UTC.
 - "rate_vs_baseline": how many times its usual hourly rate it is happening at, when known.
 - "reason": why it is here. "new" is a first sighting. "worse" is a rate well above its usual one \
 or a health problem that got more serious. "returned" is a problem that had been resolved and \
