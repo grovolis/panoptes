@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { type Rule, ruleWords } from "./stories";
+import { type Rule, ruleWords, storyWhy } from "./stories";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -107,5 +107,37 @@ test("with none shown that began it, the late are said after the story began", (
   });
   expect(ruleWords(r, { 9: "Replication lag" }, NOW)).toBe(
     "The issues that began this story today at 19:10 are no longer shown. Replication lag began 55 minutes after them. slow began 1 hour after them.",
+  );
+});
+
+test("a story with evidence follows the rule's words with the model's cause", () => {
+  expect(
+    storyWhy(
+      { rule: rule(), cause: "Postgres was restarting.", link: "caused" },
+      {},
+      NOW,
+    ),
+  ).toBe(
+    "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1. Postgres was restarting.",
+  );
+});
+
+test("a story with no evidence says nothing shows a cause, and shows none", () => {
+  expect(
+    storyWhy(
+      { rule: rule({ named: null }), cause: "Ignored.", link: "related" },
+      {},
+      NOW,
+    ),
+  ).toBe(
+    "These three began within 1 minute of each other on Tuesday at 02:10, on web-1. Nothing shows that one caused another.",
+  );
+});
+
+test("a story from a hub that does not tell evidence is said as before", () => {
+  expect(
+    storyWhy({ rule: rule({ named: null }), cause: "A cause." }, {}, NOW),
+  ).toBe(
+    "These three began within 1 minute of each other on Tuesday at 02:10, on web-1. A cause.",
   );
 });

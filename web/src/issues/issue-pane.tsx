@@ -47,13 +47,7 @@ import { kindText } from "./kinds";
 import { drawnOver } from "./pending";
 import { landed, share, useShared } from "./shared";
 import { type ListAction, MUTE_DAY, suggestionOf } from "./list-actions";
-import {
-  CAUSE_WORDS,
-  type Rule,
-  ruleWords,
-  shownMembers,
-  type Story,
-} from "./stories";
+import { CAUSE_WORDS, shownMembers, type Story, storyWhy } from "./stories";
 import {
   dayCells,
   dayClock,
@@ -435,14 +429,11 @@ function Together(props: {
   const members =
     lead === null ? found : [lead, ...found.filter((m) => m !== lead)];
   const names = Object.fromEntries(members.map((m) => [m.id, issueName(m)]));
-  const rule =
-    "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
-  const why = [rule, story.cause ?? ""].filter((part) => part !== "");
+  const why = storyWhy(story, names, now);
   return (
     <Section title="Began together">
       <p>
-        <b>{story.title}.</b>{" "}
-        {why.length > 0 && <span class="iss-w">{why.join(" ")}</span>}
+        <b>{story.title}.</b> {why !== "" && <span class="iss-w">{why}</span>}
       </p>
       <ul class="iss-members">
         {members.map((member) => (

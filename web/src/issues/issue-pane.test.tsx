@@ -1561,6 +1561,30 @@ test("an issue that began with others says so, with the story's words and each o
   ]);
 });
 
+test("a story whose issues only began together claims no cause", async () => {
+  open(
+    detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),
+    {
+      "GET /api/stories/5": {
+        body: {
+          ...story(),
+          title: "The sensor and the backup on nas",
+          cause: null,
+          link: "related",
+          evidence: null,
+        },
+      },
+    },
+  );
+  await shown();
+  const together = await within(pane()).findByRole("region", {
+    name: "Began together",
+  });
+  expect(together).toHaveTextContent(
+    "The sensor and the backup on nas. These two began within 2 minutes of each other today at 14:50, on nas. Nothing shows that one caused another.",
+  );
+});
+
 test("the issue's parts wait for its story, and are drawn together once it lands", async () => {
   let land: (value: unknown) => void = () => undefined;
   const late = new Promise((resolve) => {
