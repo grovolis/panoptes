@@ -299,6 +299,24 @@ async def test_a_topic_is_one_line_in_each_category(engine: AsyncEngine, seed: S
     assert found.counts["nas-a"]["bridge"] == {"new": 4, "open": 1}
 
 
+async def test_an_observation_s_item_counts_its_episodes_in_the_period(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    house = await seed.source("house")
+    offline = await seed.observation(
+        house, None, "device_offline:d1", status="open", count=12, episode_started_ms=T - 3 * DAY
+    )
+    # One episode before the period, running into it, and three in it, the last still going.
+    await seed.spell(offline, START - H, START + 20 * MIN)
+    await seed.spell(offline, T - 10 * H, T - 9 * H)
+    await seed.spell(offline, T - 5 * H, T - 5 * H + 40 * MIN)
+    await seed.spell(offline, T - H, T, open=True)
+    async with engine.connect() as conn:
+        [item] = (await digest_input(conn, START, T)).items
+    assert (item.count, item.longest_ms, item.held_ms) == (3, 60 * MIN, 180 * MIN)
+    assert item.to_json() | {"longest_ms": 60 * MIN, "held_ms": 180 * MIN} == item.to_json()
+
+
 async def test_the_first_digest_after_the_first_read_lists_its_baseline_as_already_there(
     engine: AsyncEngine, seed: Seed
 ) -> None:

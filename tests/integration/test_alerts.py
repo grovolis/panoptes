@@ -348,6 +348,27 @@ async def test_alert_carries_summary_cause_step_and_link(engine: AsyncEngine, pl
     assert message.link == f"https://panoptes.example.org/issues/{issue}"
 
 
+async def test_an_observation_that_keeps_coming_back_says_how_often(
+    engine: AsyncEngine, place: Place
+) -> None:
+    steady = await place.observed(None, "unreachable")
+    flapping = await place.observed(await place.stream("lamp"), "unhealthy")
+    for hours_ago in (6, 4, 2):
+        await place.seed.spell(flapping, T - hours_ago * H, T - hours_ago * H + 20 * MIN)
+    await place.seed.spell(flapping, T - 10 * MIN, T, open=True)
+    await place.seed.spell(steady, T - 5 * H, T, open=True)
+    await plan(engine)
+    said = {}
+    for row in await alerts(engine):
+        message = Message.from_json(row.message)
+        said[message.title] = {s.label: s.text for s in message.sections}
+    assert said["lamp: The worker keeps restarting."]["How often"] == (
+        "Became unhealthy 4 times in the last 24 hours, the longest for 20 minutes, "
+        "1 hour 10 minutes in all."
+    )
+    assert "How often" not in said["docker · nas: The worker keeps restarting."]
+
+
 async def test_no_link_without_base_url(engine: AsyncEngine, place: Place) -> None:
     await place.alerting(await place.stream("worker"), "ERROR first")
     await plan(engine)

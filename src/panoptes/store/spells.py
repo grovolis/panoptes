@@ -2,14 +2,15 @@
 carried on while passes keep finding it, and ended by the first pass that does not. An event, such
 as a kill, is an episode of its own each time it is raised."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 
 from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import observation_spells
-from panoptes.pipeline.observations import Episodes, Spell, episodes
+from panoptes.pipeline.observations import Episodes, Spell, episode_sentence, episodes
 
+DAY_MS = 86_400_000
 # Longer than the flapping window, so that the episodes it counts are all still here, and than the
 # week the issue page tells.
 KEEP_MS = 8 * 86_400_000
@@ -86,3 +87,17 @@ async def summaries(
     for issue_id, started_ms, last_seen_ms, is_open in rows:
         by_issue.setdefault(issue_id, []).append(Spell(started_ms, last_seen_ms, bool(is_open)))
     return {issue_id: episodes(found, start_ms, end_ms) for issue_id, found in by_issue.items()}
+
+
+async def last_day(conn: AsyncConnection, keys: Mapping[int, str], now_ms: int) -> dict[int, str]:
+    """For the observations of these issue keys that began more than once in the last 24 hours,
+    the sentence that says how often and for how long."""
+    found = await summaries(conn, list(keys), now_ms - DAY_MS, now_ms + 1)
+    said = {}
+    for issue_id, held in found.items():
+        sentence = episode_sentence(
+            keys[issue_id].removeprefix("obs:"), held, "in the last 24 hours"
+        )
+        if sentence is not None:
+            said[issue_id] = sentence
+    return said

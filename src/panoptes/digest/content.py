@@ -40,7 +40,9 @@ from panoptes.learning.alone import state as alone_state
 from panoptes.learning.calls import int_or_none
 from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.observations import Episodes
 from panoptes.store.maintenance import EventRef, settle_counts
+from panoptes.store.spells import summaries as spell_summaries
 from panoptes.store.suggestions import PANOPTES
 from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.store.triage import source_names
@@ -62,15 +64,14 @@ class DigestItem:
     category: Category
     # None until the issue has a verdict.
     severity: str | None
-    # Occurrences in the period, by the hour.
+    # Occurrences in the period, by the hour; for an observation, the episodes that began in it.
     count: int
     # The verdict's summary, empty when there is none.
     summary: str
     flapping: bool
     # Found by its source's first read: there before Panoptes watched.
     already_there: bool
-    # "log" or "observation": an observation has no hourly counts, so its `count` is 0 and means
-    # nothing; a stored digest from before this field is read as "log".
+    # "log" or "observation"; a stored digest from before this field is read as "log".
     kind: str = "log"
     # The model's name for the underlying problem, None until it has given one.
     topic: str | None = None
@@ -84,6 +85,10 @@ class DigestItem:
     @property
     def members(self) -> tuple[int, ...]:
         return self.issue_ids or (self.issue_id,)
+
+    # An observation's longest episode and all of them together, within the period.
+    longest_ms: int = 0
+    held_ms: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -103,6 +108,8 @@ class DigestItem:
             "hosts": self.hosts,
             "streams": self.streams,
             "issue_ids": list(self.members),
+            "longest_ms": self.longest_ms,
+            "held_ms": self.held_ms,
         }
 
 
@@ -346,10 +353,15 @@ def by_problem(each: Sequence[DigestItem]) -> list[DigestItem]:
             lines.append(dataclasses.replace(first, issue_ids=(first.issue_id,)))
             continue
         logs = [item for item in members if item.kind != "observation"]
+        seen = [item for item in members if item.kind == "observation"]
         lines.append(
             dataclasses.replace(
                 first,
-                count=sum(item.count for item in logs),
+                # Occurrences of logs and episodes of observations are not one count: a line of
+                # observations alone counts their episodes, with the longest and the time held.
+                count=sum(item.count for item in logs or seen),
+                longest_ms=max((item.longest_ms for item in seen), default=0),
+                held_ms=sum(item.held_ms for item in seen),
                 flapping=any(item.flapping for item in members),
                 already_there=all(item.already_there for item in members),
                 kind="log" if logs else first.kind,
@@ -415,6 +427,9 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         conn,
         [r.id for r in found_rows if r.status == _RESOLVED and r.maintenance_id in in_windows],
     )
+    held = await spell_summaries(
+        conn, [r.id for r in found_rows if r.kind == "observation"], start_ms, end_ms
+    )
     found: list[tuple[tuple[int, int, int, int], DigestItem]] = []
     muted = ignored = 0
     for row in found_rows:
@@ -433,6 +448,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         category, baseline = placed
         verdict = row.verdict if isinstance(row.verdict, dict) else {}
         summary = verdict.get("summary")
+        episodes = held.get(row.id, Episodes())
         item = DigestItem(
             issue_id=row.id,
             title=row.title,
@@ -440,12 +456,14 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             stream=row.stream,
             category=category,
             severity=row.severity,
-            count=int(row.occurrences),
+            count=episodes.times if row.kind == "observation" else int(row.occurrences),
             summary=summary if isinstance(summary, str) else "",
             flapping=bool(row.flapping),
             already_there=baseline,
             kind=row.kind,
             topic=row.topic,
+            longest_ms=episodes.longest_ms,
+            held_ms=episodes.held_ms,
         )
         order = (
             _SEVERITY_ORDER.get(row.severity or "", 2),

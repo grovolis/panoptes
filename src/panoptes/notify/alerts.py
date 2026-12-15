@@ -19,7 +19,7 @@ import logging
 import traceback
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, tzinfo
 from pathlib import Path
 
@@ -40,6 +40,7 @@ from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
+from panoptes.store import spells
 from panoptes.store.buckets import source_wide
 from panoptes.store.first_look import due_first_looks, mark_first_look, read_first_look
 from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
@@ -76,6 +77,9 @@ class AlertIssue:
     cause: str
     next_step: str
     topic: str | None = None
+    # For an observation that began more than once in the last day, how often and for how long,
+    # in Panoptes's own words.
+    episodes: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,10 @@ def _count(problem: AlertProblem) -> str:
     return "" if len(problem.members) == 1 else f"{len(problem.members)} issues"
 
 
+def _how_often(issue: AlertIssue) -> list[Section]:
+    return [] if issue.episodes is None else [Section("How often", issue.episodes, False)]
+
+
 def alert_message(
     place_name: str, source_name: str, issues: Sequence[AlertIssue], base_url: str | None
 ) -> Message:
@@ -215,6 +223,7 @@ def problems_message(places: Sequence[AlertPlace], base_url: str | None) -> Mess
             Section("Summary", summary_of(issue), True),
             Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
             Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
+            *_how_often(issue),
         ]
         line = _members_line(problem, one_place=one_place)
         if line is not None:
@@ -602,6 +611,8 @@ async def _read_queue(
             i.source_id,
             i.stream_id,
             i.title,
+            i.kind,
+            i.key,
             i.status,
             i.severity,
             i.muted_until_ms,
@@ -624,9 +635,12 @@ async def _read_queue(
     if window_id is not None:
         query = query.where(i.maintenance_id == window_id)
     rows = await conn.execute(query)
+    found_rows = list(rows)
+    observed = {row.issue_id: row.key for row in found_rows if row.kind == "observation"}
+    often = await spells.last_day(conn, observed, now_ms)
     places: dict[tuple[int, int | None], _Place] = {}
     dropped: list[int] = []
-    for row in rows:
+    for row in found_rows:
         if (
             (row.muted_until_ms or 0) > now_ms
             or row.severity != Severity.ALERT
@@ -660,7 +674,8 @@ async def _read_queue(
             places[key] = place
         place.first_queued_ms = min(place.first_queued_ms, row.queued_ms)
         place.held = place.held or row.held_since_ms is not None
-        place.issues.append(_alert_issue(row.issue_id, row.title, row.verdict, row.topic))
+        alert = _alert_issue(row.issue_id, row.title, row.verdict, row.topic)
+        place.issues.append(replace(alert, episodes=often.get(row.issue_id)))
         # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
         if row.topic_key and not row.source_wide:
             place.topics.add(row.topic_key)

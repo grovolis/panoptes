@@ -30,6 +30,11 @@ masked, or the name of a health observation such as a container that keeps resta
 - "source" and "stream": the host and the container or component it was found on; the stream is \
 null for a problem of the host as a whole.
 - "count": how many times it occurred in the period, by the hour; an observation has none.
+- "episodes", "longest_minutes" and "held_minutes", for an observation (a state such as a device \
+offline, rather than a log line): how many times it began in the period, and of its time in the \
+period, how long its longest episode and all of them together lasted. For an event such as a \
+container killed for memory, "episodes" is how many times it happened. Several short episodes \
+are a problem that keeps coming back, one long one a problem that stays; say which.
 - "flapping": true for a problem that keeps stopping and coming back.
 - "already_there": true for a problem that was already going on when Panoptes started watching \
 its source; the owner was told of it then, so it is not news.

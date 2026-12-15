@@ -352,3 +352,11 @@ def test_a_problem_line_is_escaped_when_rendered() -> None:
         assert "@\u200bhere" in title, fmt
         if fmt == "html":
             assert "<img" not in body and "<b>" not in body
+
+
+def test_an_observation_that_keeps_coming_back_says_how_often_in_panoptes_s_words() -> None:
+    often = "Went offline 9 times in the last 24 hours, the longest for 40 minutes, 2 hours in all."
+    flapping = AlertIssue(7, "A lamp is offline.", "", "", episodes=often)
+    m = alert_message("Home Assistant · house", "Home Assistant · house", [flapping], BASE)
+    assert labels(m) == ("Summary", "Likely cause", "Next step", "How often")
+    assert (m.sections[3].text, m.sections[3].untrusted) == (often, False)
