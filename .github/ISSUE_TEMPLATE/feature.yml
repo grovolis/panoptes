@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check the roadmap in the [README](https://github.com/grovolis/panoptes#roadmap) and the [design](https://github.com/grovolis/panoptes/blob/main/docs/specs/2026-11-10-panoptes-design.md) first; your idea may already be planned, or deliberately out of scope.
+        Check the [open issues](https://github.com/grovolis/panoptes/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement), the [ideas in Discussions](https://github.com/grovolis/panoptes/discussions/categories/ideas) and the [design](https://github.com/grovolis/panoptes/blob/main/docs/specs/2026-11-10-panoptes-design.md) first; your idea may already be proposed, or deliberately out of scope.
   - type: textarea
     id: problem
     attributes:

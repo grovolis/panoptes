@@ -1,0 +1,3 @@
+# GitHub Pages builds docs/ from main with Jekyll; this names the site in titles and link previews.
+title: Panoptes
+description: A self-hosted log watcher for home labs that tells you only what needs your attention.

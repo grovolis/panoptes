@@ -31,6 +31,8 @@ It never writes to the systems it watches, never stores raw logs and sends no te
 | Set up email, Pushover and other channels | [Notifications](https://github.com/grovolis/panoptes/blob/main/docs/notifications.md) |
 | Ask from an assistant or a terminal | [MCP and `pan`](https://github.com/grovolis/panoptes/blob/main/docs/mcp.md) |
 | Back up, restore and upgrade | [Backups](https://github.com/grovolis/panoptes/blob/main/docs/backups.md) |
-| Decide whether to trust it | [Threat model](https://github.com/grovolis/panoptes/blob/main/docs/threat-model.md) |
+| Keep the secret key apart from the data | [Secrets](https://github.com/grovolis/panoptes/blob/main/docs/secrets.md) |
+| Decide whether to trust it | [Threat model](https://github.com/grovolis/panoptes/blob/main/docs/threat-model.md) and [security policy](https://github.com/grovolis/panoptes/blob/main/SECURITY.md) |
+| See what changed in each release | [Changelog](https://github.com/grovolis/panoptes/blob/main/CHANGELOG.md) |
 
 Questions and ideas are welcome in [Discussions](https://github.com/grovolis/panoptes/discussions).

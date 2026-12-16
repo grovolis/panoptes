@@ -34,6 +34,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: doctor
+    attributes:
+      label: What the doctor says
+      description: |
+        The output of `docker compose exec panoptes panoptes doctor`, which checks the hub and says what is wrong without changing anything. Remove hostnames and addresses first.
+      render: text
+  - type: textarea
     id: logs
     attributes:
       label: Logs

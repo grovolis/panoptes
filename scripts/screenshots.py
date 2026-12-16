@@ -57,10 +57,8 @@ _ALONE = re.compile(r"/api/issues/\d+/group$")
 _FAILED_LOAD = "Failed to load resource: the server responded with a status of 404 (Not Found)"
 
 SHOTS = [
-    # Today on the evening the disk on db-1 needs the owner: the verdict, the disk with what
-    # began with it, then the day's lines and the first hosts.
-    Shot("today", lambda s: "/", viewport=(1440, 1440)),
-    # And on a quiet day: nothing needs the owner, and what was handled without them.
+    # The evening the disk on db-1 needs the owner is the README's tour, so Today is taken on a
+    # quiet day: nothing needs the owner, and what was handled without them.
     Shot("today-quiet", lambda s: "/", viewport=(1440, 1100), day="quiet"),
     # The disk's pane beside the list it was chosen in.
     Shot("issues", lambda s: f"/issues/{s.issues['disk']}"),

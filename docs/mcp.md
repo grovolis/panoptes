@@ -268,7 +268,7 @@ uv tool install https://github.com/grovolis/panoptes/releases/download/v<version
 pan --version
 ```
 
-Both `<version>`s are the release's, such as `0.2.0`. A release candidate's tag and wheel spell it differently: `v0.2.0-rc.1` in the address's path and `0.2.0rc1` in the wheel's name. The Release page lists the wheel's SHA-256, and `gh attestation verify panoptes_cli-<version>-py3-none-any.whl --repo grovolis/panoptes` checks that this repository's release workflow built it.
+Both `<version>`s are the release's, in the form `X.Y.Z`. A release candidate's tag and wheel spell it differently: `vX.Y.Z-rc.N` in the address's path and `X.Y.ZrcN` in the wheel's name. The Release page lists the wheel's SHA-256, and `gh attestation verify panoptes_cli-<version>-py3-none-any.whl --repo grovolis/panoptes` checks that this repository's release workflow built it.
 
 To keep the token in your system's keychain rather than a file, install it with `keyring`:
 
@@ -276,7 +276,7 @@ To keep the token in your system's keychain rather than a file, install it with 
 uv tool install "panoptes-cli[keyring] @ https://github.com/grovolis/panoptes/releases/download/v<version>/panoptes_cli-<version>-py3-none-any.whl"
 ```
 
-`pan` is released with the hub and talks to a hub of the same major and minor version: `pan` 0.2 talks to any hub 0.2.x. Against another it refuses before it calls anything, saying which side to upgrade. Upgrade it with the hub, by installing the new release's wheel with `uv tool install --force`.
+`pan` is released with the hub and talks to a hub of the same major and minor version: `pan` X.Y talks to any hub X.Y.z. Against another it refuses before it calls anything, saying which side to upgrade. Upgrade it with the hub, by installing the new release's wheel with `uv tool install --force`.
 
 It runs on Linux and macOS. On Windows, run it inside WSL, the Windows Subsystem for Linux; started on Windows itself it says so and stops.
 
