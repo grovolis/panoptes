@@ -61,7 +61,9 @@ const H = 3_600_000;
 
 // The 24 clock hours to now, with what each held, oldest first.
 function hours(events: (k: number) => number = (k) => 100 * (k + 1)): Reply {
-  const current = Date.now() - (Date.now() % H);
+  // One reading of the clock: two could fall either side of a millisecond.
+  const now = Date.now();
+  const current = now - (now % H);
   return {
     body: {
       hours: Array.from({ length: 24 }, (_, k) => ({
@@ -381,7 +383,9 @@ test("a finger chooses the hour from a list, since a bar is narrower than a fing
   expect(options.slice(1).map((option) => option.textContent)).toEqual(
     bars.map((bar) => bar.getAttribute("aria-label")).reverse(),
   );
-  const current = Date.now() - (Date.now() % H);
+  // One reading of the clock: two could fall either side of a millisecond.
+  const now = Date.now();
+  const current = now - (now % H);
   const chosen = current - 3 * H;
   fireEvent.change(pick, { target: { value: String(chosen) } });
   expect(window.location.search).toBe(
@@ -408,7 +412,9 @@ test("a bar of the chart reads only its hour, and a second press shows everythin
   const strip = await screen.findByRole("group", { name: "Lines each hour" });
   const bars = within(strip).getAllByRole("button");
   expect(bars).toHaveLength(24);
-  const current = Date.now() - (Date.now() % H);
+  // One reading of the clock: two could fall either side of a millisecond.
+  const now = Date.now();
+  const current = now - (now % H);
   const chosen = current - 3 * H;
   const bar = bars[20] as HTMLElement;
   expect(bar).toHaveAccessibleName(
@@ -877,7 +883,8 @@ test("a service chosen far down the list is brought into view", async () => {
 });
 
 test("another service lets go of the hour and the pattern, which were the last one's", async () => {
-  const hour = Date.now() - (Date.now() % H) - 2 * H;
+  const now = Date.now();
+  const hour = now - (now % H) - 2 * H;
   open(
     `/logs?stream=11&from=${String(hour)}&to=${String(hour + H - 1)}&only=1&pattern=${"d".repeat(32)}`,
     logs([]),
@@ -1899,7 +1906,9 @@ test("a day on which no hour held an issue that needs the owner has no amber, in
 });
 
 test("the strip caps an hour by the worst issue seen in it", async () => {
-  const current = Date.now() - (Date.now() % H);
+  // One reading of the clock: two could fall either side of a millisecond.
+  const now = Date.now();
+  const current = now - (now % H);
   stubApi(
     signedInRoutes({
       "GET /api/sources/streams": pickerSources(),

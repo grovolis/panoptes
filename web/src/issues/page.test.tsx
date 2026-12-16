@@ -926,7 +926,8 @@ test("the hours an issue has needed the owner are amber, and the rest keep the r
     last_day: Array.from({ length: 24 }, () => 4),
     baseline_per_hour: 4,
   });
-  const hour = Date.now() - (Date.now() % H);
+  const now = Date.now();
+  const hour = now - (now % H);
   open("/issues", {
     "GET /api/issues/problems": problemsOf({
       ...BY_TAB,

@@ -77,7 +77,8 @@ function row(overrides: Body = {}): Body {
 const NEWEST = new Date(2026, 10, 11, 14, 2, 17).getTime();
 
 function detail(overrides: Body = {}): Body {
-  const hour = Date.now() - (Date.now() % H);
+  const now = Date.now();
+  const hour = now - (now % H);
   return {
     ...row(),
     samples: [
@@ -898,7 +899,8 @@ test("a fix with no details has nothing to copy", async () => {
 });
 
 test("the day is drawn as bars with the usual rate and what happened marked, and the month as cells", async () => {
-  const hour = Date.now() - (Date.now() % H);
+  const now = Date.now();
+  const hour = now - (now % H);
   const fetched = open(
     detail({
       alert_sent_ms: Date.now() - 50 * MIN,
