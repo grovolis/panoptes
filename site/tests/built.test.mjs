@@ -33,6 +33,19 @@ test("the home page names its own address, and the picture for a shared link exi
   assert.ok(existsSync(new URL(`.${new URL(image).pathname}`, dist)));
 });
 
+test("a shared link has a title, words and a picture on every network, and the picture is one they show", () => {
+  const meta = (key) => attribute(tags(home, "meta").find((tag) => tag.includes(`"${key}"`)) ?? "", "content");
+  for (const key of ["og:title", "og:description", "og:image", "og:image:alt", "twitter:title", "twitter:description", "twitter:image"]) {
+    assert.ok(meta(key), `${key} is missing`);
+  }
+  assert.equal(meta("twitter:image"), meta("og:image"));
+  // WhatsApp falls back to a small thumbnail for a picture much over 300 KB.
+  const png = readFileSync(new URL(`.${new URL(meta("og:image")).pathname}`, dist));
+  assert.ok(png.length < 300_000, `the picture is ${png.length} bytes`);
+  assert.equal(png.readUInt32BE(16), Number(meta("og:image:width")));
+  assert.equal(png.readUInt32BE(20), Number(meta("og:image:height")));
+});
+
 test("nothing is loaded from anywhere else, and everything it loads was built", () => {
   const loaded = [
     ...tags(home, "img").map((tag) => attribute(tag, "src")),
