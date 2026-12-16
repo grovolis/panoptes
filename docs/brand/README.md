@@ -12,7 +12,7 @@ Log-eye mark, Graphite palette, Geist Bold wordmark (outlined, so no font is nee
   - `wordmark-*.svg` — wordmark only
   - `app-icon-*.svg` — rounded-square app icons
 - `favicon/` — copy these to the site root
-- `png/` — raster exports (1024 px marks, 2000 px lockups, app icons, social image)
+- `png/` — raster exports (1024 px marks, 2000 px lockups, app icons, social image); `social-preview-1280x640.png` is the GitHub repository's social preview, set by hand in the repository's settings
 - `colors.css` — palette as CSS custom properties
 
 ## Favicon markup

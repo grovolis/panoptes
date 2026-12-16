@@ -3,14 +3,59 @@
   <img src="docs/brand/svg/lockup-ink.svg" alt="Panoptes" width="320">
 </picture>
 
-[![CI](https://github.com/grovolis/panoptes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/grovolis/panoptes/actions/workflows/ci.yml?query=branch%3Amain)
+<p>
+  <a href="https://github.com/grovolis/panoptes/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://github.com/grovolis/panoptes/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/grovolis/panoptes/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/grovolis/panoptes?sort=semver&amp;label=release"></a>
+  <a href="LICENSE"><img alt="Licence: AGPL-3.0-only" src="https://img.shields.io/badge/licence-AGPL--3.0--only-blue"></a>
+</p>
 
-A self-hosted log watcher for small setups. Panoptes reads the logs and health of your Docker hosts and Home Assistant, decides with a language model what matters, and tells you only when something needs your attention.
+**A self-hosted log watcher for home labs.** Panoptes reads the logs and health of your Docker hosts and Home Assistant, decides with a language model what matters, and tells you only when something needs your attention.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.png">
-  <img src="docs/images/today-light.png" alt="Today on the evening a database's disk fills: one thing needs you, with its assessment, the issues that began with it and its last 24 hours, and under it what Panoptes did with the day's lines and the last 24 hours host by host.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tour-dark.gif">
+  <img src="docs/images/tour-light.gif" alt="A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the two issues that began with it and the model's assessment; the Hosts page opens the database it belongs to; and its logs say what became of each line, the disk warning marked as part of the issue.">
 </picture>
+
+[Quick start](#quick-start) · [What it sends off your network](#what-it-sends-off-your-network) · [Documentation](#going-further) · [Changelog](CHANGELOG.md)
+
+## Why Panoptes
+
+- **Quiet by default.** A quiet day sends nothing. An alert comes within minutes of a new or worsening problem, and a daily digest covers the rest.
+- **Problems, not lines.** Lines that differ only in a value become one issue, issues that began together are told as one story, and a problem is reported again only if it gets worse or comes back.
+- **Your model, your keys.** Anthropic, OpenAI-compatible providers or a local model through Ollama, LM Studio, llama.cpp or vLLM, with a monthly spending cap. Secrets are stripped from every line before anything is stored or sent.
+- **Read-only.** Panoptes never writes to what it watches. Docker is read with `GET` only, other hosts through a small read-only agent, and Home Assistant through read-only calls.
+- **It learns from you.** Each night it proposes ignore rules, routines, quiet hours and facts from what it saw and what you did with its verdicts, each with its evidence, and waits for you to accept them.
+- **Wherever you are.** Alerts go through [Apprise](https://github.com/caronc/apprise) (email, Pushover, ntfy, Telegram and many more) or as notifications from the installable web app, and an assistant or a script can ask what is wrong through its MCP server or `pan`, its command-line client.
+
+| | Panoptes | A log viewer | A log stack (Loki, Grafana) | An uptime monitor |
+|---|---|---|---|---|
+| Who reads the logs | Panoptes, with a model | You | Your queries | Nobody |
+| Who decides what matters | The model, tuned by you | You | The alert rules you write | Up or down |
+| Tells you why and what to do | Yes | No | No | No |
+| Set-up | One container | One container | Several services | One container |
+
+## Quick start
+
+You need a machine with Docker and Docker Compose. In a new directory, run:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/grovolis/panoptes/main/compose.yaml
+docker compose up -d
+docker compose logs panoptes
+```
+
+This runs the latest `0.3` release, and `docker compose pull` brings its fixes. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+
+Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
+  <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
+</picture>
+
+Panoptes judges what it finds from the first pass. The first time it reads a host, it reads the last day of its logs, and what it finds there was already going on, so it never alerts on it: it sends you one message instead, the first look, which says what was already wrong, the serious first, and what can wait. Anything that begins after that is judged and alerted on as it happens, and crashes, restart loops and hosts out of reach alert from the start. Every night Panoptes proposes changes on the Tuning page, from what it saw and what you did with its verdicts, and none of them is applied until you accept it.
+
+Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 
 ## What it does
 
@@ -110,29 +155,6 @@ You pay your provider per token, so the cost depends on the model and on how muc
 Alerts, the digest and notices about Panoptes itself go only to the channels you add. They carry each problem's summary (or its redacted title when there is no model), where it is, the likely cause and the next step, but never sample lines. [docs/notifications.md](docs/notifications.md) shows how each message is written.
 
 To see all this before anything is sent, run `panoptes run-once --dry-run`. It does a real pass and prints each request it would have sent, redacted and with your privacy level applied, without calling the model. The Dry run page in Settings does the same for every pass of the hub, logging requests and notifications instead of sending them.
-
-## Quick start
-
-You need a machine with Docker and Docker Compose. In a new directory, run:
-
-```sh
-curl -fsSLO https://raw.githubusercontent.com/grovolis/panoptes/main/compose.yaml
-docker compose up -d
-docker compose logs panoptes
-```
-
-This runs the latest `0.3` release, and `docker compose pull` brings its fixes. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
-
-Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
-  <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
-</picture>
-
-Panoptes judges what it finds from the first pass. The first time it reads a host, it reads the last day of its logs, and what it finds there was already going on, so it never alerts on it: it sends you one message instead, the first look, which says what was already wrong, the serious first, and what can wait. Anything that begins after that is judged and alerted on as it happens, and crashes, restart loops and hosts out of reach alert from the start. Every night Panoptes proposes changes on the Tuning page, from what it saw and what you did with its verdicts, and none of them is applied until you accept it.
-
-Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 
 ## Going further
 
