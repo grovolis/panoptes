@@ -6,7 +6,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issue_events, issues, model_calls, runs, sources, streams
@@ -105,16 +105,22 @@ async def model_use(conn: AsyncConnection, now_ms: int) -> ModelUse:
     return ModelUse(calls, int(row[0]), int(row[1]))
 
 
-async def backlog(conn: AsyncConnection) -> Backlog:
+async def backlog(conn: AsyncConnection, now_ms: int) -> Backlog:
     """The issues waiting for a verdict, and since when the one that has waited longest has: an
-    issue that got worse waits from then, any other from the start of its episode."""
+    issue that got worse waits from then, any other from the start of its episode. A muted issue
+    is left out, since triage leaves it until its mute ends on purpose."""
     i = issues.c
     since = case(
         (i.status == str(Status.WORSE), func.coalesce(i.escalated_ms, i.episode_started_ms)),
         else_=i.episode_started_ms,
     )
     row = (
-        await conn.execute(select(func.count(), func.min(since)).where(i.status.in_(_PENDING)))
+        await conn.execute(
+            select(func.count(), func.min(since)).where(
+                i.status.in_(_PENDING),
+                or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
+            )
+        )
     ).one()
     return Backlog(int(row[0]), None if row[1] is None else int(row[1]))
 
