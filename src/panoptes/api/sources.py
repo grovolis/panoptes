@@ -423,9 +423,12 @@ async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     name = str(raw_name).strip()
     # Before the test, which can take a while, so that the answer is not long in coming.
     async with state.engine.connect() as conn:
+        held = await _taken(conn, name=name, url=url)
+        # After the address, so that a source another request adds between the two reads is
+        # found here as well: the wizard is told that one is already added, whenever it came.
         if sole and await store.ha_source_urls(conn):
             raise HTTPException(status_code=409, detail=ALREADY_ADDED)
-        if held := await _taken(conn, name=name, url=url):
+        if held:
             return refused(held)
     failure = await check_connection(url, token)
     if failure is not None:

@@ -732,6 +732,41 @@ async def test_two_home_assistant_steps_at_once_add_one(
         assert len(await store.ha_source_urls(conn)) == 1
 
 
+async def test_a_home_assistant_added_between_the_checks_is_already_added(
+    client_signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Another request's source commits just after this one finds no Home Assistant yet, as two
+    # steps at once can: the answer is still that it is already added, not that the address is.
+    found_none = store.ha_source_urls
+    calls = 0
+
+    async def then_another_commits(conn: Any) -> dict[int, object]:
+        nonlocal calls
+        calls += 1
+        found = await found_none(conn)
+        if calls == 1:
+            async with engine.begin() as other:
+                await store.add_home_assistant_source(
+                    other,
+                    BOX,
+                    name="Other",
+                    url=fake_home_assistant.base_url,
+                    token=HA_TOKEN,
+                    now_ms=0,
+                )
+        return found
+
+    monkeypatch.setattr(store, "ha_source_urls", then_another_commits)
+    body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN}
+    r = await post(client_signed_in, HA_STEP, body)
+    assert (r.status_code, r.json()) == (409, {"detail": ALREADY_ADDED})
+    async with engine.connect() as conn:
+        assert len(await found_none(conn)) == 1
+
+
 async def test_skipping_the_home_assistant_step_adds_nothing(
     client_signed_in: AsyncClient, engine: AsyncEngine
 ) -> None:
