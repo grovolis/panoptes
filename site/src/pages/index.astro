@@ -19,9 +19,11 @@ import tuningDark from "../../../docs/images/tuning-dark.png";
 import tuningLight from "../../../docs/images/tuning-light.png";
 import tuningPhoneDark from "../../../docs/images/tuning-phone-dark.png";
 import tuningPhoneLight from "../../../docs/images/tuning-phone-light.png";
+import { Image } from "astro:assets";
+import makerPhoto from "../assets/maker.jpg";
 import Icon from "../components/Icon.astro";
 import ThemedPicture from "../components/ThemedPicture.astro";
-import { closing, compare, faq, features, funnel, hero, how, links, meta, privacy, start, tour, version } from "../content";
+import { closing, compare, faq, features, funnel, hero, how, links, maker, meta, privacy, start, tour, version } from "../content";
 import type { Screen } from "../content";
 import Base from "../layouts/Base.astro";
 
@@ -59,6 +61,7 @@ const data = [
     softwareVersion: version,
     license: "https://spdx.org/licenses/AGPL-3.0-only.html",
     downloadUrl: links.repo,
+    author: { "@type": "Person", name: maker.name, url: links.maker },
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   },
   {
@@ -322,6 +325,22 @@ const data = [
       </div>
       <div class="faq">
         {faq.items.map((item) => <details class="q"><summary>{item.question}</summary><p>{item.answer}</p></details>)}
+      </div>
+    </div>
+  </section>
+
+  <section id="maker" class="band">
+    <div class="wrap maker">
+      <Image class="maker-photo" src={makerPhoto} alt={maker.name} widths={[88, 176, 180, 360]} sizes="(max-width: 700px) 88px, 180px" />
+      <div class="maker-words">
+        <p class="kicker">{maker.kicker}</p>
+        <h2>{maker.heading}</h2>
+        <div class="maker-body wide-only">{maker.paragraphs.map((text) => <p>{text}</p>)}</div>
+        <p class="maker-body phone-only">{maker.short}</p>
+        <p class="maker-sign">{maker.role} <b>{maker.name}</b></p>
+        <ul class="maker-links">
+          {maker.links.map((link) => <li><a href={link.href}>{link.label} <Icon name="arrow" size={16} /></a></li>)}
+        </ul>
       </div>
     </div>
   </section>

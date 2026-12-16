@@ -743,6 +743,62 @@ details.q {
   max-width: 46em;
 }
 
+/* Who makes it */
+.maker {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+}
+.maker-photo {
+  width: 180px;
+  height: 180px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  object-fit: cover;
+}
+.maker h2 {
+  font-size: clamp(30px, 3.4vw, 46px);
+  max-width: 18em;
+}
+.maker-body p,
+p.maker-body {
+  font-size: 19px;
+  color: var(--ink-2);
+  margin-top: 18px;
+  max-width: 36em;
+}
+.maker-sign {
+  margin-top: 26px;
+  font-size: 15.5px;
+  color: var(--ink-3);
+}
+.maker-sign b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.maker-links {
+  list-style: none;
+  padding: 0;
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+.maker-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: 2px;
+}
+.maker-links a:hover {
+  border-color: var(--amber);
+}
+
 /* Closing call and footer */
 .cta {
   padding: 120px 0;
@@ -1238,6 +1294,37 @@ details.q {
     color: var(--ink);
     border-color: var(--line-2);
     font-size: 15px;
+  }
+  .maker {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 0 18px;
+  }
+  .maker-photo {
+    width: 88px;
+    height: 88px;
+    border-radius: 18px;
+  }
+  /* The kicker sits beside the small photo; everything after it takes the full width. */
+  .maker-words {
+    display: contents;
+  }
+  .maker-words .kicker {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+  }
+  .maker-words > :not(.kicker) {
+    grid-column: 1 / -1;
+  }
+  .maker h2 {
+    font-size: 30px;
+    margin-top: 22px;
+  }
+  p.maker-body {
+    font-size: 17.5px;
+  }
+  .maker-links {
+    flex-direction: column;
   }
   .faq {
     margin-top: 28px;

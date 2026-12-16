@@ -90,6 +90,20 @@ test("the structured data parses, and says what the page says", () => {
   assert.deepEqual(blocks[2].mainEntity.map((entry) => entry.name), asked);
 });
 
+test("the page names the person who makes it, with a photo built here, and so does its data", () => {
+  const section = /<section id="maker"[\s\S]*?<\/section>/.exec(home)?.[0] ?? "";
+  assert.ok(section, "the page has no section on who makes it");
+  const name = "Georgios Rovolis";
+  assert.ok(section.includes(name));
+  const [photo] = tags(section, "img");
+  assert.equal(attribute(photo, "alt"), name);
+  assert.match(attribute(photo, "src"), /^\/_astro\//);
+  const links = all(section, /\shref="([^"]+)"/g);
+  assert.ok(links.some((href) => href === "https://github.com/grovolis"), "the section does not link to their GitHub profile");
+  const blocks = all(home, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g).map((block) => JSON.parse(block));
+  assert.deepEqual(blocks[1].author, { "@type": "Person", name, url: "https://github.com/grovolis" });
+});
+
 test("search engines are shown the home page and not the page for a wrong address", () => {
   assert.ok(read("robots.txt").includes(`Sitemap: ${ORIGIN}/sitemap-index.xml`));
   assert.ok(read("sitemap-index.xml").includes(`${ORIGIN}/sitemap-0.xml`));
