@@ -1,6 +1,7 @@
 """Anthropic's Messages API through its SDK, with structured output and the fixed part cached."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anthropic
@@ -90,16 +91,35 @@ class AnthropicProvider:
             raise ProviderError(kind, usage=billed)
         return _reply(message)
 
-    async def check(self) -> None:
+    async def check(self, model: str | None = None) -> bool | None:
         if not self._has_key:
             raise ProviderError("auth")
+        await self._checked(
+            lambda: self._client.models.list(
+                limit=1, timeout=CHECK_TIMEOUT_S, extra_headers=self._headers
+            )
+        )
+        if model is None:
+            return None
+        try:
+            await self._checked(
+                lambda: self._client.models.retrieve(
+                    model, timeout=CHECK_TIMEOUT_S, extra_headers=self._headers
+                )
+            )
+        except ProviderError as error:
+            # The list answered, so the address and the key are right: a 404 here is the model.
+            if error.status == 404:
+                return False
+            raise
+        return True
+
+    async def _checked(self, call: Callable[[], Awaitable[object]]) -> None:
         kind: ErrorKind | None = None
         status: int | None = None
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_S):
-                await self._client.models.list(
-                    limit=1, timeout=CHECK_TIMEOUT_S, extra_headers=self._headers
-                )
+                await call()
         except anthropic.APIStatusError as error:
             status = error.status_code
             kind = kind_for_status(status)

@@ -36,7 +36,7 @@ from panoptes.db.engine import create_engine
 from panoptes.db.migrate import head_revision, known_revisions, newer_database, stored_revision
 from panoptes.display import shown
 from panoptes.errors import StartupError
-from panoptes.model.base import ProviderError, error_sentence
+from panoptes.model.check import check_provider
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import Gate, cap_micro, digest_gate, triage_gate
 from panoptes.model.status import GATE_SENTENCES, NO_MODEL
@@ -714,42 +714,29 @@ async def _model(name: str, gate: Gate) -> Check:
     if gate.preset is None or gate.job is None:
         # An open gate always has both; this keeps the type checker sure of it.
         return Check(name, "warn", NO_MODEL, f"Choose a model {_MODEL_PAGE}.")
-    try:
-        provider = build_provider(gate.preset, gate.job, gate.key)
-    except ValueError:
-        return Check(
-            name,
-            "fail",
-            "The model provider needs an address for this job.",
-            f"Enter it {_MODEL_PAGE}.",
-        )
-    try:
-        await provider.check()
-    except ProviderError as error:
-        return _model_failure(name, error)
-    finally:
-        await provider.aclose()
-    return Check(name, "ok", f"{gate.preset.name} answered with its models.")
-
-
-def _model_failure(name: str, error: ProviderError) -> Check:
-    if error.status == 404:
-        # An OpenAI-compatible server need not serve `/models`; the address may well be right.
+    # Through this module's own builder, which its tests stand a fake in for.
+    found = await check_provider(gate.preset, gate.job, gate.key, None, build=build_provider)
+    if found.outcome == "ok":
+        return Check(name, "ok", found.sentence)
+    if found.outcome == "no_address":
+        return Check(name, "fail", found.sentence, f"Enter it {_MODEL_PAGE}.")
+    if found.outcome == "not_listed":
         return Check(
             name,
             "warn",
-            "The model provider does not list its models, so the key could not be checked.",
+            found.sentence,
             f"Check the model provider's address {_MODEL_PAGE} if the jobs fail too.",
         )
-    summary = error_sentence(error.kind)
-    if error.kind == "auth":
-        return Check(name, "fail", summary, f"Enter the model provider's key again {_MODEL_PAGE}.")
-    if error.kind == "rate_limited":
-        return Check(name, "warn", summary, "Run doctor again in a few minutes.")
+    if found.outcome == "auth":
+        return Check(
+            name, "fail", found.sentence, f"Enter the model provider's key again {_MODEL_PAGE}."
+        )
+    if found.outcome == "rate_limited":
+        return Check(name, "warn", found.sentence, "Run doctor again in a few minutes.")
     return Check(
         name,
         "fail",
-        summary,
+        found.sentence,
         f"Check the model provider's address {_MODEL_PAGE}, and that the hub can reach it.",
     )
 

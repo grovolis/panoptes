@@ -298,6 +298,8 @@ def create_app(
     app.state.live_sources = LiveSources(engine, box, settings.docker_host)
     # The Logs page's reads, which programs never take.
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
+    # A test of a model provider's key, which calls out for up to `CHECK_TIMEOUT_S`, one at a time.
+    app.state.key_tests = asyncio.Lock()
     # Programs' reads of logs, held while each is processed too; see `mcp/tools/logs.py`.
     app.state.mcp_log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()

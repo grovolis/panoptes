@@ -384,3 +384,64 @@ async def test_check_without_a_key_sends_nothing(fake_anthropic: FakeAnthropic) 
     finally:
         await provider.aclose()
     assert caught.value.kind == "auth" and fake_anthropic.requests == []
+
+
+async def test_check_without_a_model_does_not_look_one_up(fake_anthropic: FakeAnthropic) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        assert await provider.check() is None
+    finally:
+        await provider.aclose()
+    assert [request.path for request in fake_anthropic.requests] == ["/v1/models"]
+
+
+async def test_check_finds_the_model_named(fake_anthropic: FakeAnthropic) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        assert await provider.check("claude-synthetic-1") is True
+    finally:
+        await provider.aclose()
+    assert [request.path for request in fake_anthropic.requests] == [
+        "/v1/models",
+        "/v1/models/claude-synthetic-1",
+    ]
+    assert all(request.headers["x-api-key"] == KEY for request in fake_anthropic.requests)
+
+
+async def test_check_says_when_the_model_named_is_not_there(
+    fake_anthropic: FakeAnthropic,
+) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        assert await provider.check("claude-misspelt-1") is False
+    finally:
+        await provider.aclose()
+
+
+async def test_check_raises_for_a_refused_key_before_it_looks_for_the_model(
+    fake_anthropic: FakeAnthropic,
+) -> None:
+    fake_anthropic.script(Status(401))
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await provider.check("claude-synthetic-1")
+    finally:
+        await provider.aclose()
+    assert caught.value.kind == "auth"
+    assert [request.path for request in fake_anthropic.requests] == ["/v1/models"]
+
+
+async def test_check_raises_when_the_model_cannot_be_looked_up(
+    fake_anthropic: FakeAnthropic,
+) -> None:
+    # The list answered and the lookup did not: a 404 is the model's absence, anything else is
+    # the provider's own trouble.
+    fake_anthropic.script(Status(200, fake_anthropic.models_body().decode()), Status(500))
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await provider.check("claude-synthetic-1")
+    finally:
+        await provider.aclose()
+    assert caught.value.kind == "unreachable" and caught.value.status == 500

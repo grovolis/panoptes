@@ -91,8 +91,8 @@ class Counting:
         finally:
             self._world.in_flight -= 1
 
-    async def check(self) -> None:
-        await self._inner.check()
+    async def check(self, model: str | None = None) -> bool | None:
+        return await self._inner.check(model)
 
     async def aclose(self) -> None:
         await self._inner.aclose()

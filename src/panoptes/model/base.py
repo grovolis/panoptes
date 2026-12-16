@@ -140,9 +140,10 @@ CHECK_TIMEOUT_S = 20.0
 class Provider(Protocol):
     async def complete(self, request: ModelRequest) -> ModelReply: ...
 
-    async def check(self) -> None:
+    async def check(self, model: str | None = None) -> bool | None:
         """Ask for the provider's list of models, which costs nothing, so that the address and
-        the key are known to work. Raises `ProviderError` as `complete` does."""
+        the key are known to work. Raises `ProviderError` as `complete` does. With a model, also
+        whether the provider has it: True or False, and None when no model was named."""
         ...
 
     async def aclose(self) -> None: ...

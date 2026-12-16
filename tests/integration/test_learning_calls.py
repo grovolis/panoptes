@@ -60,7 +60,7 @@ class Scripted:
             raise step
         return step
 
-    async def check(self) -> None:
+    async def check(self, model: str | None = None) -> bool | None:
         return None
 
     async def aclose(self) -> None:

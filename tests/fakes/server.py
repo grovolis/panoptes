@@ -183,8 +183,11 @@ class FakeProvider:
     renders an `Answer` in the provider's own shape."""
 
     path: str
+    # The models `GET /models` lists and `GET /models/{id}` finds; a test may change them.
+    default_models: tuple[str, ...] = ()
 
     def __init__(self) -> None:
+        self.models: list[str] = list(self.default_models)
         self.requests: list[RecordedRequest] = []
         self._script: deque[Reply] = deque()
         # The topic tidy-up's requests and replies are kept apart from triage's, so that a pass
@@ -220,6 +223,9 @@ class FakeProvider:
         raise NotImplementedError
 
     def models_body(self) -> bytes:
+        raise NotImplementedError
+
+    def model_body(self, model: str) -> bytes:
         raise NotImplementedError
 
     def url_for(self, port: int) -> str:
@@ -283,6 +289,14 @@ class FakeProvider:
                 if reply is not None
                 else Answer(body=self.models_body())
             )
+        elif scope["method"] == "GET" and "/models/" in scope["path"]:
+            model = scope["path"].rsplit("/", 1)[1]
+            if reply is not None:
+                answer = await self._answer(reply, body, receive)
+            elif model in self.models:
+                answer = Answer(body=self.model_body(model))
+            else:
+                answer = Answer(status=404, body=self.error_body(404))
         else:
             answer = await self._answer(reply, body, receive)
         if answer is None:

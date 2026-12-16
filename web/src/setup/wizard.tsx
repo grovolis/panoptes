@@ -707,6 +707,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 pending={pendingKey}
                 onStatus={setKeyStatus}
                 address={takesAddress(preset) ? value.base_url : null}
+                model={value.model ?? preset.triage_model}
                 usedBy={["triage", "digest"]}
                 onChanged={(keySet) => {
                   setKeys((was) => ({ ...was, [preset.id]: keySet }));

@@ -1747,3 +1747,41 @@ test("the first read's cost names the monthly cap when there is one", () => {
     "When Panoptes first reads your hosts, what it finds is sent to the model at once, so that the first look can say what needs you. It is held to the monthly cap on spending of $25.00.",
   );
 });
+
+test("a key the provider refuses is said and does not hold the step", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+    "POST /api/settings/model/keys/anthropic/test": {
+      body: {
+        ok: false,
+        level: "fail",
+        outcome: "auth",
+        sentence: "The model provider refused the key.",
+      },
+    },
+    "PATCH /api/settings/model": {
+      body: model({
+        triage: job({ preset: "anthropic", key_set: true }),
+        digest: job({ preset: "anthropic", key_set: true }),
+      }),
+    },
+  });
+  chooseProvider("anthropic");
+  fill("Key", KEY);
+  press("Save key");
+  expect(
+    await screen.findByText(
+      "The model provider refused the key. The key is saved: replace it if it is wrong.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    fetched.to("POST /api/settings/model/keys/anthropic/test")[0]?.body,
+  ).toHaveProperty("model");
+  // The owner may set up the hub before the provider can be reached.
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
+  expect(
+    await screen.findByRole("heading", { name: "Choose volume" }),
+  ).toBeInTheDocument();
+});

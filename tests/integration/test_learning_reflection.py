@@ -1259,8 +1259,8 @@ class Meddling:
         await self.meanwhile()
         return await self.inner.complete(request)
 
-    async def check(self) -> None:
-        await self.inner.check()
+    async def check(self, model: str | None = None) -> bool | None:
+        return await self.inner.check(model)
 
     async def aclose(self) -> None:
         await self.inner.aclose()
