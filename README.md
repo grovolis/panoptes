@@ -46,7 +46,7 @@ docker compose up -d
 docker compose logs panoptes
 ```
 
-This runs the latest `0.3` release, and `docker compose pull` brings its fixes. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+The image is built for `linux/amd64` and `linux/arm64`, so it also runs on a Raspberry Pi with a 64-bit system. This runs the latest `0.3` release, and `docker compose pull` followed by `docker compose up -d` brings its fixes. To move to the next minor release, change the tag in `compose.yaml` after reading its section of the [changelog](CHANGELOG.md); Panoptes copies its database before it upgrades it, and [docs/backups.md](docs/backups.md) says how to go back. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
 
 Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
 
@@ -203,6 +203,17 @@ To stop it and remove its data:
 ```sh
 docker compose down -v
 ```
+
+## Project status
+
+Panoptes is young: it is before 1.0, and one person maintains it and runs it every day. Patch releases bring fixes. A minor release may change behaviour or settings, and its section of the [changelog](CHANGELOG.md) says what changed. Security fixes go into the latest release only ([SECURITY.md](SECURITY.md)).
+
+## Community
+
+- Questions and ideas go to [Discussions](https://github.com/grovolis/panoptes/discussions).
+- Bugs go to [Issues](https://github.com/grovolis/panoptes/issues), with the output of `panoptes doctor`.
+- A vulnerability goes through the private report described in [SECURITY.md](SECURITY.md), never a public issue.
+- To change something, read [CONTRIBUTING.md](CONTRIBUTING.md); issues labelled [good first issue](https://github.com/grovolis/panoptes/labels/good%20first%20issue) are a place to start.
 
 ## Development
 

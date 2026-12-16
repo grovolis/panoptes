@@ -13,9 +13,8 @@ permissions:
 jobs:
   review:
     # The dependency graph this action reads is only available for a public repository, or with a
-    # paid plan for a private one. On a free plan the action fails when the repository is private,
-    # so skip it until the repository is public. Do not remove this condition: it is what keeps CI
-    # green in the meantime.
+    # paid plan for a private one. On a free plan the action fails in a private fork, so it runs
+    # only where the repository is public.
     if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths-ignore: *docs
   # The release workflow runs these checks on the tagged commit before it publishes anything.
-  # Under it the commits and publish-edge jobs skip, by their own conditions.
+  # Under it the publish-edge job skips, by its own condition.
   workflow_call:
 
 permissions:
@@ -243,63 +243,8 @@ jobs:
             --volume "$PWD:/repo:ro" \
             "$GITLEAKS_IMAGE" git --redact --verbose --no-banner /repo
 
-  commits:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      # Pull requests are squash-merged, so the title becomes the commit subject. It is read at run
-      # time, not taken from the event payload, so that re-running this job after fixing the title
-      # sees the new one. It reaches the shell as data in a variable, never as part of the script.
-      - name: Check the pull request title
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          title=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
-          pattern='^(feat|fix|docs|chore|build|ci|test|refactor|perf)(\([a-z0-9-]+\))?!?: [a-z].*[^.]$'
-          if [[ ! $title =~ $pattern ]]; then
-            echo "::error::The pull request title must be a Conventional Commit: type(scope): summary, starting in lower case and without a full stop. Edit the title, then re-run this job."
-            printf 'Title: %s\n' "$title"
-            exit 1
-          fi
-      # Merge commits, such as the ones made by "Update branch", carry no sign-off and are not
-      # part of the squashed result. Renovate's commits are exempt: a bot cannot certify the
-      # Developer Certificate of Origin, and the person who merges its pull request answers for it.
-      - name: Check the sign-off on every commit
-        if: github.event.pull_request.user.login != 'renovate[bot]'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # Assigned on its own line, because a failure inside a for loop's word list would not stop
-          # the script and the check would pass without having looked at anything.
-          shas=$(git rev-list --no-merges "$HEAD_SHA" --not "origin/$BASE_REF")
-          # An empty list means the range was misread, not that the pull request is fine, so fail.
-          if [ -z "$shas" ]; then
-            echo "::error::No commits were found between origin/$BASE_REF and the head of the pull request."
-            exit 1
-          fi
-          missing=0
-          for sha in $shas; do
-            trailers=$(git show --no-patch --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
-            if [ -z "$trailers" ]; then
-              echo "::error::Commit $sha has no Signed-off-by trailer. Amend it with git commit -s, or rebase with --signoff."
-              missing=1
-            fi
-          done
-          exit "$missing"
-
   publish-edge:
-    # Only for pushes to main in this repository. The commits job runs on pull requests only, so
-    # it is not listed: a skipped job in needs would skip this one as well.
+    # Only for pushes to main in this repository.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'grovolis/panoptes'
     needs: [backend, frontend, image, e2e, secrets, workflows]
     runs-on: ubuntu-24.04

@@ -1,11 +1,22 @@
 [project]
 name = "panoptes"
 version = "0.3.0"
-description = "Self-hosted log watcher for small setups"
+description = "A self-hosted log watcher for home labs"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "src/panoptes/auth/common-passwords-LICENSE.txt"]
+authors = [{ name = "Georgios Rovolis" }]
+keywords = ["self-hosted", "homelab", "logs", "monitoring", "docker", "home-assistant", "llm", "mcp"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Logging",
+]
 dependencies = [
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
@@ -30,6 +41,13 @@ dependencies = [
     "webauthn>=3.0.1",
     "websockets>=17.4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/grovolis/panoptes"
+Documentation = "https://github.com/grovolis/panoptes#going-further"
+Repository = "https://github.com/grovolis/panoptes"
+Issues = "https://github.com/grovolis/panoptes/issues"
+Changelog = "https://github.com/grovolis/panoptes/blob/main/CHANGELOG.md"
 
 [project.scripts]
 panoptes = "panoptes.cli:main"

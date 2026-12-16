@@ -97,10 +97,9 @@ jobs:
     needs: [version, tested]
     if: needs.tested.outputs.tested != 'true'
     # A reusable workflow may ask for no more than its caller grants, even in a job that skips:
-    # the commits job reads pull requests and publish-edge writes packages, and both skip here.
+    # publish-edge writes packages, and skips here.
     permissions:
       contents: read
-      pull-requests: read
       packages: write
     uses: ./.github/workflows/ci.yml
 

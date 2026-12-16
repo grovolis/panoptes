@@ -3,10 +3,22 @@ name = "panoptes-cli"
 # Released with the hub under the same version: pan refuses a hub of another minor version.
 version = "0.3.0"
 description = "pan, a command-line client of a Panoptes hub's MCP server"
+readme = "README.md"
 requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"
 # A copy of the repository's, since a wheel carries only files of its own project.
 license-files = ["LICENSE"]
+authors = [{ name = "Georgios Rovolis" }]
+keywords = ["panoptes", "mcp", "cli", "homelab", "logs"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
     # The client the hub's own server is built with, pinned as the hub pins it.
     "mcp==2.3.0",
@@ -15,6 +27,13 @@ dependencies = [
     # The result models are pydantic models, as the hub's are.
     "pydantic>=2.14.3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/grovolis/panoptes"
+Documentation = "https://github.com/grovolis/panoptes/blob/main/docs/mcp.md#pan-from-a-terminal"
+Repository = "https://github.com/grovolis/panoptes"
+Issues = "https://github.com/grovolis/panoptes/issues"
+Changelog = "https://github.com/grovolis/panoptes/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # The system's keychain for credentials; without it they go in a file only the user can read.

@@ -4,11 +4,11 @@ Guidance for anyone working on Panoptes, human or using a coding assistant.
 
 ## What this is
 
-Panoptes is a self-hosted log watcher for small setups: it reads the logs and health of Docker hosts and Home Assistant, uses a language model to decide what matters, and sends an alert or a daily digest only when something needs attention. The design is in `docs/specs/2026-11-10-panoptes-design.md`; read it before changing behaviour, and note any departure from it there.
+Panoptes is a self-hosted log watcher for home labs: it reads the logs and health of Docker hosts and Home Assistant, uses a language model to decide what matters, and sends an alert or a daily digest only when something needs attention. The design is in `docs/specs/2026-11-10-panoptes-design.md`; read it before changing behaviour, and note any departure from it there.
 
 ## Rules
 
-- The history is the public history. The repository becomes public unchanged, so nothing goes in that you would not publish.
+- The repository is public, history included, so nothing goes in that you would not publish.
 - No private data in code, tests, fixtures, documentation or commit messages: no real hostnames, addresses, tokens, log excerpts or personal details. Fixtures are synthetic.
 - No AI attribution anywhere: no `Co-Authored-By` trailers, "generated with" footers or session links, in commits, pull requests, issues, release notes or code.
 - Commits follow Conventional Commits (`type(scope): summary`, imperative, lower case after the colon, no full stop) and carry a sign-off (`git commit -s`). The project uses the Developer Certificate of Origin; there is no CLA.
