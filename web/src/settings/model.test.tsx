@@ -88,6 +88,19 @@ function job(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const TESTED = {
+  ok: true,
+  level: "ok",
+  outcome: "ok",
+  sentence: "Anthropic answered, and small-model is one of its models.",
+};
+const REFUSED_TEST = {
+  ok: false,
+  level: "fail",
+  outcome: "auth",
+  sentence: "The model provider refused the key.",
+};
+
 function settings(overrides: Record<string, unknown> = {}) {
   return {
     triage: job({ preset: "anthropic", key_set: true }),
@@ -113,6 +126,13 @@ async function openModel(
     signedInRoutes({
       "GET /api/settings/presets": { body: { presets } },
       "GET /api/settings/model": { body: loaded },
+      // Saving a key tests it, so every test that saves one is answered.
+      ...Object.fromEntries(
+        ["anthropic", "groq", "openai", "ollama", "azure"].map((id) => [
+          `POST /api/settings/model/keys/${id}/test`,
+          { body: TESTED },
+        ]),
+      ),
       ...extra,
     }),
   );
@@ -935,4 +955,107 @@ test("draws the settings this session last read while it reads again", async () 
     "GET /api/settings/model": { hang: true },
   });
   expect(screen.getAllByLabelText("Provider").length).toBeGreaterThan(0);
+});
+
+test("saving a key tests it with the job's model", async () => {
+  const fetched = await openModel(
+    { "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } } },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  press("Save key");
+  expect(
+    await screen.findByText(
+      "Anthropic answered, and small-model is one of its models.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    fetched.to("POST /api/settings/model/keys/anthropic/test")[0]?.body,
+  ).toEqual({ model: "small-model" });
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a key the provider refuses stays saved, and the page says so", async () => {
+  await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+      "POST /api/settings/model/keys/anthropic/test": { body: REFUSED_TEST },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  press("Save key");
+  const said = await screen.findByText(
+    "The model provider refused the key. The key is saved: replace it if it is wrong.",
+  );
+  expect(said).toHaveClass("warn");
+  expect(screen.getByText("A key is stored.")).toBeInTheDocument();
+});
+
+test("a stored key can be tested again", async () => {
+  const fetched = await openModel();
+  press("Test key");
+  expect(
+    await screen.findByText(
+      "Anthropic answered, and small-model is one of its models.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    fetched.to("POST /api/settings/model/keys/anthropic/test"),
+  ).toHaveLength(1);
+});
+
+test("a provider that takes no key has its address tested", async () => {
+  const fetched = await openModel(
+    {
+      "POST /api/settings/model/keys/ollama/test": {
+        body: {
+          ok: false,
+          level: "warn",
+          outcome: "model_unknown",
+          sentence:
+            "Ollama answered, but local-model is not among the models it lists.",
+        },
+      },
+    },
+    settings({ triage: job({ preset: "ollama", model: "local-model" }) }),
+  );
+  press("Test address");
+  const said = await screen.findByText(
+    "Ollama answered, but local-model is not among the models it lists.",
+  );
+  expect(said).toHaveClass("warn");
+  expect(
+    fetched.to("POST /api/settings/model/keys/ollama/test")[0]?.body,
+  ).toEqual({ model: "local-model", base_url: null });
+});
+
+test("a test the hub refuses says why", async () => {
+  await openModel({
+    "POST /api/settings/model/keys/anthropic/test": {
+      status: 409,
+      body: {
+        detail: "A test is already running. Try again when it has finished.",
+      },
+    },
+  });
+  press("Test key");
+  expect(
+    await screen.findByText(
+      "A test is already running. Try again when it has finished.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("a result goes when the model it was for changes", async () => {
+  await openModel(
+    {},
+    settings({ triage: job({ preset: "ollama", model: "local-model" }) }),
+  );
+  press("Test address");
+  await screen.findByText(TESTED.sentence);
+  fireEvent.input(panel("Triage").getByLabelText("Model"), {
+    target: { value: "other-model" },
+  });
+  expect(screen.queryByText(TESTED.sentence)).not.toBeInTheDocument();
 });

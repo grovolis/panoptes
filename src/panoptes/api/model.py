@@ -16,6 +16,9 @@ from panoptes.api.settings import (
     MAX_KEY_ECHOED,
     read_body,
 )
+from panoptes.crypto import SecretUnreadable
+from panoptes.model.check import check_provider
+from panoptes.model.factory import build_provider
 from panoptes.model.presets import PRESETS, Preset, Price
 from panoptes.model.spend import record_cap_events, spend_state, triage_gate, usd_text
 from panoptes.model.status import status_of
@@ -25,14 +28,16 @@ from panoptes.store.model import (
     bind_key,
     forget_key,
     get_model_settings,
+    key_address,
     key_name,
     month_cost_known,
     month_days,
     month_history,
     read_last_error,
+    saved_address,
     set_model_settings,
 )
-from panoptes.store.secrets import has_secret, put_secret
+from panoptes.store.secrets import get_secret, has_secret, put_secret
 from panoptes.store.settings import InvalidSettings
 
 NO_SUCH_PRESET = "No such preset."
@@ -40,6 +45,15 @@ NO_KEY_USED = "This preset does not use a key."
 KEY_REQUIREMENT = "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces."
 MAX_KEY_CHARACTERS = 500
 ADDRESS_REQUIREMENT = "Must be an address this provider can be reached at."
+MODEL_REQUIREMENT = "Must be a model's name, with no spaces."
+NO_KEY_STORED = "No key is stored for this provider. Save one first."
+KEY_ELSEWHERE = (
+    "The stored key is for another address, so it is not sent to this one. "
+    "Save the new address and its key first."
+)
+NO_KEY_ADDRESS = "The stored key's address is not known. Save the provider's address and key again."
+UNREADABLE_KEY = "The stored key cannot be opened with this hub's secret key. Enter it again."
+TEST_RUNNING = "A test is already running. Try again when it has finished."
 
 router = APIRouter()
 
@@ -217,3 +231,92 @@ async def delete_key(preset_id: str, request: Request) -> JSONResponse:
     async with request.app.state.engine.begin() as conn:
         await forget_key(conn, preset.id)
     return JSONResponse({"key_set": False})
+
+
+def _test_body(preset: Preset, body: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The model and the address a test names, each checked as the settings check them."""
+    if not set(body) <= {"model", "base_url"}:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    fields: dict[str, str] = {}
+    model = body.get("model")
+    try:
+        JobSettings.model_validate({"model": model})
+    except ValidationError:
+        fields["model"] = MODEL_REQUIREMENT
+    address = body.get("base_url")
+    if address is not None:
+        try:
+            job = JobSettings.model_validate({"preset": preset.id, "base_url": address})
+            address = job.base_url
+        except ValidationError:
+            fields["base_url"] = ADDRESS_REQUIREMENT
+    if fields:
+        # Never the values, which may be a key typed into the wrong place.
+        raise _refused(fields)
+    return model, address
+
+
+class _Refused(Exception):
+    def __init__(self, response: JSONResponse) -> None:
+        self.response = response
+
+
+def _refused(fields: dict[str, str]) -> _Refused:
+    return _Refused(
+        JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
+    )
+
+
+def _same(one: str, other: str) -> bool:
+    return one.rstrip("/") == other.rstrip("/")
+
+
+@router.post("/api/settings/model/keys/{preset_id}/test")
+async def test_key(preset_id: str, request: Request) -> JSONResponse:
+    """Whether the provider answers with the key stored for this preset, and has the model named,
+    asking only the address that key was given for. A preset that takes no key is asked at the
+    address named, so that one can be tried before it is saved. Saves nothing."""
+    preset = _known_preset(preset_id)
+    body = await _json_object(request)
+    try:
+        model, given = _test_body(preset, body)
+    except _Refused as refused:
+        return refused.response
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        stored = preset.auth != "none" and await has_secret(conn, key_name(preset.id))
+        key: str | None = None
+        if stored:
+            address = await key_address(conn, preset.id)
+            if address is None:
+                raise HTTPException(status_code=409, detail=NO_KEY_ADDRESS)
+            if given is not None and not _same(given, address):
+                raise HTTPException(status_code=409, detail=KEY_ELSEWHERE)
+            try:
+                key = await get_secret(conn, state.box, key_name(preset.id))
+            except SecretUnreadable:
+                raise HTTPException(status_code=409, detail=UNREADABLE_KEY) from None
+        elif preset.key_required:
+            raise HTTPException(status_code=409, detail=NO_KEY_STORED)
+        else:
+            address = given or saved_address(await get_model_settings(conn), preset.id)
+    if state.key_tests.locked():
+        raise HTTPException(status_code=409, detail=TEST_RUNNING)
+    # A preset with its own address takes no other, so only one whose address is the owner's
+    # is given it.
+    job = JobSettings.model_construct(
+        preset=preset.id, base_url=None if address == preset.base_url else address
+    )
+    async with state.key_tests:
+        # Through this module's own builder, which its tests stand a fake in for.
+        found = await check_provider(
+            preset, job, key, model or preset.triage_model, build=build_provider
+        )
+    return JSONResponse(
+        {
+            "ok": found.level == "ok",
+            "level": found.level,
+            "outcome": found.outcome,
+            "sentence": found.sentence,
+        }
+    )

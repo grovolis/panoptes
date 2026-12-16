@@ -1,4 +1,5 @@
-"""A fake Anthropic API: `POST /v1/messages` and `GET /v1/models`, in the shapes the SDK reads."""
+"""A fake Anthropic API: `POST /v1/messages`, `GET /v1/models` and `GET /v1/models/{id}`, in the
+shapes the SDK reads."""
 
 import json
 from typing import Any
@@ -28,6 +29,8 @@ def _parts(content: Any) -> list[str]:
 
 
 class FakeAnthropic(FakeProvider):
+    default_models = ("claude-synthetic-1",)
+
     def data_of(self, body: Any) -> str:
         return _parts(body["messages"][0]["content"])[0]
 
@@ -68,13 +71,21 @@ class FakeAnthropic(FakeProvider):
             {"type": "error", "error": {"type": kind, "message": "A synthetic error."}}
         ).encode()
 
-    def models_body(self) -> bytes:
-        model = {
+    def _model(self, model: str) -> dict[str, Any]:
+        return {
             "type": "model",
-            "id": "claude-synthetic-1",
+            "id": model,
             "display_name": "Synthetic",
             "created_at": "2026-01-01T00:00:00Z",
         }
+
+    def models_body(self) -> bytes:
+        data = [self._model(model) for model in self.models]
+        first = data[0]["id"] if data else None
+        last = data[-1]["id"] if data else None
         return json.dumps(
-            {"data": [model], "has_more": False, "first_id": model["id"], "last_id": model["id"]}
+            {"data": data, "has_more": False, "first_id": first, "last_id": last}
         ).encode()
+
+    def model_body(self, model: str) -> bytes:
+        return json.dumps(self._model(model)).encode()

@@ -202,3 +202,40 @@ async def test_check_maps_401_to_auth(fake_openai: FakeOpenAI) -> None:
     assert caught.value.kind == "auth" and caught.value.__context__ is None
     [sent] = fake_openai.requests
     assert sent.headers["api-key"] == KEY and "authorization" not in sent.headers
+
+
+def _bearer(fake: FakeOpenAI) -> OpenAIProvider:
+    return OpenAIProvider(base_url=fake.base_url, key=KEY, auth="bearer", capability="json_schema")
+
+
+async def test_check_without_a_model_does_not_look_for_one(fake_openai: FakeOpenAI) -> None:
+    provider = _bearer(fake_openai)
+    try:
+        assert await provider.check() is None
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    ("listed", "named", "found"),
+    [
+        (["gpt-synthetic-1"], "gpt-synthetic-1", True),
+        (["gpt-synthetic-1"], "gpt-synthetic-2", False),
+        # Ollama lists a model with its tag, and a name without one means `latest`.
+        (["llama-synthetic:latest"], "llama-synthetic", True),
+        (["llama-synthetic"], "llama-synthetic:latest", True),
+        (["llama-synthetic:7b"], "llama-synthetic", False),
+        ([], "gpt-synthetic-1", False),
+    ],
+)
+async def test_check_looks_for_the_model_in_the_list(
+    fake_openai: FakeOpenAI, listed: list[str], named: str, found: bool
+) -> None:
+    fake_openai.models = listed
+    provider = _bearer(fake_openai)
+    try:
+        assert await provider.check(named) is found
+    finally:
+        await provider.aclose()
+    # One request: the list it already asks for.
+    assert [request.path for request in fake_openai.requests] == ["/v1/models"]

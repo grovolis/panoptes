@@ -93,12 +93,16 @@ class OpenAIProvider:
             raise ProviderError(kind, usage=billed)
         return _reply(completion)
 
-    async def check(self) -> None:
+    async def check(self, model: str | None = None) -> bool | None:
         kind: ErrorKind | None = None
         status: int | None = None
+        listed: list[str] = []
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_S):
-                await self._client.models.list(timeout=CHECK_TIMEOUT_S, extra_headers=self._headers)
+                page = await self._client.models.list(
+                    timeout=CHECK_TIMEOUT_S, extra_headers=self._headers
+                )
+                listed = [entry.id for entry in page.data]
         except openai.APIStatusError as error:
             status = error.status_code
             kind = kind_for_status(status)
@@ -106,11 +110,15 @@ class OpenAIProvider:
             kind = "timeout"
         except openai.APIConnectionError:
             kind = "unreachable"
-        except openai.OpenAIError, ValueError, TypeError:
+        except openai.OpenAIError, ValueError, TypeError, AttributeError:
             kind = "bad_response"
         # Outside the handlers, as in `complete`.
         if kind is not None:
             raise ProviderError(kind, status=status)
+        if model is None:
+            return None
+        # Not every server answers for one model, so it is looked for in the list.
+        return _tagged(model) in {_tagged(entry) for entry in listed}
 
     async def aclose(self) -> None:
         await self._client.close()
@@ -177,3 +185,9 @@ def _reply(completion: object) -> ModelReply:
         raise ProviderError("bad_response", usage=usage)
     stop: Stop = "truncated" if getattr(choice, "finish_reason", None) == "length" else "done"
     return ModelReply(text=content or "", usage=usage, stop=stop)
+
+
+def _tagged(model: str) -> str:
+    """A model's name with its tag, as Ollama and servers like it name models: one named without a
+    tag is its `latest`."""
+    return model if ":" in model else f"{model}:latest"

@@ -9,6 +9,8 @@ _FINISH = {"done": "stop", "truncated": "length", "refused": "stop", "filtered":
 
 
 class FakeOpenAI(FakeProvider):
+    default_models = ("gpt-synthetic-1",)
+
     def url_for(self, port: int) -> str:
         return f"http://127.0.0.1:{port}/v1"
 
@@ -56,6 +58,13 @@ class FakeOpenAI(FakeProvider):
             {"error": {"message": "A synthetic error.", "type": "error", "code": None}}
         ).encode()
 
+    def _model(self, model: str) -> dict[str, Any]:
+        return {"id": model, "object": "model", "created": 0, "owned_by": "synthetic"}
+
     def models_body(self) -> bytes:
-        model = {"id": "gpt-synthetic-1", "object": "model", "created": 0, "owned_by": "synthetic"}
-        return json.dumps({"object": "list", "data": [model]}).encode()
+        return json.dumps(
+            {"object": "list", "data": [self._model(m) for m in self.models]}
+        ).encode()
+
+    def model_body(self, model: str) -> bytes:
+        return json.dumps(self._model(model)).encode()

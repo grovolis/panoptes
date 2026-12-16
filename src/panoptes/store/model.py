@@ -464,6 +464,29 @@ async def bind_key(conn: AsyncConnection, preset_id: str, address: str | None) -
     return None
 
 
+async def key_address(conn: AsyncConnection, preset_id: str) -> str | None:
+    """The one address a preset's stored key may be sent to, or None when there is none: the
+    preset's own, or for one whose address is the owner's, the address the key was given for."""
+    preset = PRESETS[preset_id]
+    if not _owner_addressed(preset_id):
+        # Its jobs cannot be given another address, so its key goes nowhere else.
+        return preset.base_url
+    bound = (await _key_addresses(conn)).get(preset_id)
+    if bound:
+        return bound
+    # A key stored before its address was kept goes where its jobs send it, when that is one place.
+    in_use = _addresses_of(await get_model_settings(conn), preset_id)
+    return next(iter(in_use)) if len(in_use) == 1 else None
+
+
+def saved_address(settings_: ModelSettings, preset_id: str) -> str | None:
+    """Where the saved jobs send a preset, when that is one place, else its own address."""
+    in_use = _addresses_of(settings_, preset_id)
+    if len(in_use) == 1:
+        return next(iter(in_use))
+    return PRESETS[preset_id].base_url
+
+
 async def forget_key(conn: AsyncConnection, preset_id: str) -> None:
     await delete_secret(conn, key_name(preset_id))
     held = await _key_addresses(conn)

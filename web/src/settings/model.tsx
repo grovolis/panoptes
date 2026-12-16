@@ -394,6 +394,16 @@ export type PendingKey = { current: (() => Promise<boolean>) | null };
 // refused, whose field is empty again; none is all of them saved or never typed.
 export type KeyStatus = "none" | "typed" | "sending" | "refused";
 
+// What a test of a key or an address found, in the hub's words.
+type KeyTest = {
+  ok: boolean;
+  level: "ok" | "warn" | "fail";
+  outcome: string;
+  sentence: string;
+};
+
+type Tested = { text: string; warn: boolean };
+
 export async function savePendingKeys(pending: PendingKey[]): Promise<boolean> {
   for (const key of pending) {
     const send = key.current;
@@ -412,8 +422,11 @@ export function KeyField(props: {
   // Told the state of the field, never what is in it.
   onStatus?: (status: KeyStatus) => void;
   // The address the key is for, for a provider whose address is the owner's
-  // and not saved yet: the hub keeps such a key for one address alone.
+  // and not saved yet: the hub keeps such a key for one address alone. For a
+  // provider that takes no key, the address a test asks.
   address?: string | null;
+  // The model the job uses, which a test looks for.
+  model?: string | null;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
@@ -424,6 +437,46 @@ export function KeyField(props: {
   const confirmId = useId();
   const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
   const { onStatus } = props;
+  const [tested, setTested] = useState<Tested | null>(null);
+  const [testing, setTesting] = useState(false);
+  const keyless = props.preset.auth === "none";
+
+  // A result is of the provider, address and model it was asked with.
+  useEffect(() => {
+    setTested(null);
+  }, [props.preset.id, props.model, props.address]);
+
+  async function test(justSaved: boolean) {
+    setTesting(true);
+    setTested(null);
+    try {
+      const answer = await api<KeyTest>("POST", `${path}/test`, {
+        model: props.model ?? null,
+        // A key goes only to the address it was saved for, which the hub knows.
+        ...(keyless ? { base_url: props.address ?? null } : {}),
+      });
+      const text =
+        justSaved && answer.level === "fail"
+          ? `${answer.sentence} The key is saved: replace it if it is wrong.`
+          : answer.sentence;
+      setTested({ text, warn: answer.level !== "ok" });
+    } catch (refused) {
+      setTested({ text: messageOf(refused), warn: true });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const result = (
+    // Mounted empty, so that a screen reader announces what fills it.
+    <p
+      role="status"
+      aria-live="polite"
+      class={tested?.warn === true ? "set-said warn" : "set-said"}
+    >
+      {tested?.text}
+    </p>
+  );
 
   function noteTyped(now: boolean) {
     setTyped(now);
@@ -445,6 +498,7 @@ export function KeyField(props: {
       onStatus?.("none");
       setReplacing(false);
       props.onChanged(answer.key_set);
+      void test(true);
       return true;
     } catch (refused) {
       // Still not saved, though nothing is left to send.
@@ -474,8 +528,23 @@ export function KeyField(props: {
     [onStatus],
   );
 
-  if (props.preset.auth === "none") {
-    return <p class="set-words">This provider takes no key.</p>;
+  if (keyless) {
+    return (
+      <div class="set-stack">
+        <p class="set-words">This provider takes no key.</p>
+        <div class="set-acts">
+          <Button
+            disabled={testing}
+            onClick={() => {
+              void test(false);
+            }}
+          >
+            Test address
+          </Button>
+        </div>
+        {result}
+      </div>
+    );
   }
 
   function save() {
@@ -503,6 +572,14 @@ export function KeyField(props: {
           </p>
           {!confirming && (
             <div class="set-acts">
+              <Button
+                disabled={testing}
+                onClick={() => {
+                  void test(false);
+                }}
+              >
+                Test key
+              </Button>
               <Button
                 onClick={() => {
                   setError(null);
@@ -541,6 +618,7 @@ export function KeyField(props: {
             </div>
           </div>
         )}
+        {result}
         <ErrorAlert message={error} />
       </div>
     );
@@ -898,6 +976,11 @@ export function ModelProviders() {
         key={preset.id}
         preset={preset}
         keySet={keys[preset.id] ?? false}
+        model={
+          form[job].model ??
+          (job === "triage" ? preset.triage_model : preset.digest_model)
+        }
+        address={preset.auth === "none" ? form[job].base_url : undefined}
         pending={job === "triage" ? triageKey : digestKey}
         onStatus={job === "triage" ? setTriageKeyStatus : setDigestKeyStatus}
         usedBy={(["triage", "digest"] as const).filter(

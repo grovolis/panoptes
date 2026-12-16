@@ -103,4 +103,12 @@ A preset's key is sent to the address that preset is set to. The key of a preset
 
 One key is kept for each preset, so triage and the digest on the same provider use the same key. Local presets use none.
 
+When you save a key, Panoptes tries it straight away and says what came back, and **Test key** beside a stored key tries it again. A provider that takes no key, such as a local server, has **Test address** instead. The setup wizard's model step does the same. Each test asks the provider for its list of models, which costs nothing, and looks for the model the job uses. You see one of these answers:
+
+- the provider answered, and the model is one of its models;
+- the provider answered, but the model is not one the key can use (Anthropic, which answers for each model), or is not among the models it lists (another server, which may name a model otherwise and still serve it, so this is only a warning);
+- the provider refused the key, could not be reached, did not answer in time, is limiting requests, or does not list its models, in which case the key could not be checked.
+
+A test saves nothing, and a key the provider refuses stays stored until you replace or remove it. The stored key is sent only to the address it was saved for, so a test that names another address is refused. One test runs at a time, and `panoptes doctor` makes the same check in the same words.
+
 If the secret key is lost or changed, the provider keys can no longer be opened and are deleted by `reset-2fa`. Enter them again afterwards.
