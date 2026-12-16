@@ -769,6 +769,7 @@ HOSTILE = [
 ]
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("unit", HOSTILE)
 def test_a_hostile_event_costs_no_more_than_an_ordinary_one(unit: str) -> None:
     # Under the cap, so the bound is on the work per event, not on its size: an event of
