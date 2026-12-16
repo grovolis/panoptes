@@ -99,7 +99,7 @@ test("the page names the person who makes it, with a photo built here, and so do
   assert.equal(attribute(photo, "alt"), name);
   assert.match(attribute(photo, "src"), /^\/_astro\//);
   const links = all(section, /\shref="([^"]+)"/g);
-  assert.ok(links.includes("https://github.com/grovolis"));
+  assert.ok(links.some((href) => href === "https://github.com/grovolis"), "the section does not link to their GitHub profile");
   const blocks = all(home, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g).map((block) => JSON.parse(block));
   assert.deepEqual(blocks[1].author, { "@type": "Person", name, url: "https://github.com/grovolis" });
 });
