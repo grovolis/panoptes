@@ -112,9 +112,17 @@ test("the page names the person who makes it, with a photo built here, and so do
   assert.equal(attribute(photo, "alt"), name);
   assert.match(attribute(photo, "src"), /^\/_astro\//);
   const links = all(section, /\shref="([^"]+)"/g);
+  assert.ok(links.some((href) => href === "https://rovolis.net/"), "the section does not link to their own site");
   assert.ok(links.some((href) => href === "https://github.com/grovolis"), "the section does not link to their GitHub profile");
   const blocks = all(home, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g).map((block) => JSON.parse(block));
-  assert.deepEqual(blocks[1].author, { "@type": "Person", name, url: "https://github.com/grovolis" });
+  // The same @id as the Person on rovolis.net, so that a search engine reads the two as one person.
+  assert.deepEqual(blocks[1].author, {
+    "@type": "Person",
+    "@id": "https://rovolis.net/#person",
+    name,
+    url: "https://rovolis.net/",
+    sameAs: ["https://github.com/grovolis"],
+  });
 });
 
 test("search engines are shown the home page and not the page for a wrong address", () => {
