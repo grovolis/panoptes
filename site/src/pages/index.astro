@@ -74,7 +74,7 @@ const data = [
 ---
 
 <Base title={meta.title} description={meta.description} data={data}>
-  <section class="hero" style="padding-bottom: 0">
+  <section class="hero">
     <div class="wrap grid">
       <div>
         <p class="tag">{hero.tag}</p>
@@ -230,17 +230,6 @@ const data = [
         }
       </ul>
       <p class="reel-hint phone-only">{tour.phoneHint}</p>
-      <!-- Without scripts the tabs cannot switch, so every page of the tour is shown. -->
-      <noscript>
-        <style>
-          [role="tabpanel"][hidden] {
-            display: block !important;
-          }
-          .tablist span {
-            display: block;
-          }
-        </style>
-      </noscript>
     </div>
   </section>
 

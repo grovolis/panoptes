@@ -1,5 +1,5 @@
 // The visitor's choice of theme, kept in this browser. The root's data-theme is set before the
-// first paint by the inline script in the layout; this keeps the rest in step with it.
+// first paint by public/theme.js; this keeps the rest in step with it.
 
 const KEY = "panoptes-site.theme";
 type Theme = "light" | "dark";

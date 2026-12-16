@@ -9,6 +9,7 @@ description: A self-hosted log watcher for home labs that tells you only what ne
 
 ![A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the two issues that began with it and the model's assessment; the Hosts page opens the database it belongs to; and its logs say what became of each line.](images/tour-light.gif)
 
+- **[Visit the website](https://panoptes.rovolis.net)**, which shows what it does.
 - **[Try the demo](https://demo-panoptes.rovolis.net)**, with made-up data and nothing to install.
 - **[Install it](https://github.com/grovolis/panoptes#quick-start)**: one container, with Docker Compose.
 - **[Read the code](https://github.com/grovolis/panoptes)**, under AGPL-3.0-only.

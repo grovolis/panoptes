@@ -540,6 +540,15 @@ h2 {
   display: grid;
   gap: 24px;
 }
+/* Without scripts the tabs cannot switch, so every page of the tour is shown. */
+@media (scripting: none) {
+  [role="tabpanel"][hidden] {
+    display: block !important;
+  }
+  .tablist span {
+    display: block;
+  }
+}
 
 /* How it works */
 .how {

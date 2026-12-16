@@ -16,7 +16,7 @@
   <img src="docs/images/tour-light.gif" alt="A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the two issues that began with it and the model's assessment; the Hosts page opens the database it belongs to; and its logs say what became of each line, the disk warning marked as part of the issue.">
 </picture>
 
-**[Live demo](https://demo-panoptes.rovolis.net)** · [Quick start](#quick-start) · [What it sends off your network](#what-it-sends-off-your-network) · [Documentation](#going-further) · [Changelog](CHANGELOG.md)
+**[Website](https://panoptes.rovolis.net)** · **[Live demo](https://demo-panoptes.rovolis.net)** · [Quick start](#quick-start) · [What it sends off your network](#what-it-sends-off-your-network) · [Documentation](#going-further) · [Changelog](CHANGELOG.md)
 
 ## Why Panoptes
 
