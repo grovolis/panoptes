@@ -301,7 +301,7 @@ export const maker = {
   name: "Georgios Rovolis",
   role: "Made and maintained by",
   paragraphs: [
-    "Hi, I'm Georgios. I run a small home lab of Docker hosts and Home Assistant, and I kept finding out something had broken days after it did. Panoptes is what I wanted instead: something that reads the logs for me and speaks up only when it matters.",
+    "Hi, I'm Georgios. I run a small home lab of Docker hosts and Home Assistant, and I kept finding out something had broken days after it did. Panoptes is what I wanted instead, something that reads the logs for me and speaks up only when it matters.",
     "It watches my own hosts every day, and every release runs there before it reaches you.",
   ],
   short:
