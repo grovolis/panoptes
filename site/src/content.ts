@@ -11,6 +11,7 @@ export const links = {
   docs: "https://github.com/grovolis/panoptes#going-further",
   changelog: "https://github.com/grovolis/panoptes/blob/main/CHANGELOG.md",
   discussions: "https://github.com/grovolis/panoptes/discussions",
+  maker: "https://github.com/grovolis",
   security: "https://github.com/grovolis/panoptes/blob/main/SECURITY.md",
   licence: "https://github.com/grovolis/panoptes/blob/main/LICENSE",
   doc: (name: string) => `https://github.com/grovolis/panoptes/blob/main/docs/${name}.md`,
@@ -291,6 +292,23 @@ export const faq = {
       answer:
         "It is young: before 1.0, and maintained by one person who runs it every day. Released images are signed and carry their build provenance and an SBOM.",
     },
+  ],
+};
+
+export const maker = {
+  kicker: "Who makes it",
+  heading: "Made by a person, not a company.",
+  name: "Georgios Rovolis",
+  role: "Made and maintained by",
+  paragraphs: [
+    "Hi, I'm Georgios. I run a small home lab of Docker hosts and Home Assistant, and I kept finding out something had broken days after it did. Panoptes is what I wanted instead: something that reads the logs for me and speaks up only when it matters.",
+    "It watches my own hosts every day, and every release runs there before it reaches you.",
+  ],
+  short:
+    "I run a small home lab and kept finding out too late that something had broken. Panoptes reads the logs for me, watches my own hosts every day, and every release runs there first.",
+  links: [
+    { label: "@grovolis on GitHub", href: links.maker },
+    { label: "Say hello in Discussions", href: links.discussions },
   ],
 };
 
