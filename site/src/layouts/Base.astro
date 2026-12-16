@@ -52,12 +52,7 @@ const image = new URL(social, Astro.site);
     <meta name="twitter:card" content="summary_large_image" />
     {data.map((item) => <script is:inline type="application/ld+json" set:html={JSON.stringify(item)} />)}
     <!-- Before the first paint, so that a visitor who chose a theme never sees the other one. -->
-    <script is:inline>
-      try {
-        var theme = localStorage.getItem("panoptes-site.theme");
-        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-      } catch (e) {}
-    </script>
+    <script is:inline src="/theme.js"></script>
   </head>
   <body>
     <a class="skip" href="#content">Skip to the content</a>

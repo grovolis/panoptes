@@ -50,6 +50,24 @@ test("nothing is loaded from anywhere else, and everything it loads was built", 
   assert.doesNotMatch(home, /url\(["']?https?:/);
 });
 
+test("the page holds no inline script or style, and its headers refuse them", () => {
+  for (const name of ["index.html", "404.html"]) {
+    const html = read(name);
+    const inline = tags(html, "script").filter((tag) => !attribute(tag, "src") && !tag.includes('type="application/ld+json"'));
+    assert.deepEqual(inline, [], `${name} runs a script written into the page`);
+    assert.equal(tags(html, "style").length, 0, `${name} holds a style element`);
+    assert.doesNotMatch(html, /\sstyle="/, `${name} holds a style attribute`);
+  }
+  const headers = read("_headers");
+  const policy = /Content-Security-Policy: (.*)/.exec(headers)?.[1] ?? "";
+  const directives = Object.fromEntries(policy.split(";").map((part) => part.trim().split(/ (.*)/).slice(0, 2)));
+  assert.equal(directives["default-src"], "'self'");
+  assert.equal(directives["script-src"], "'self'");
+  assert.equal(directives["style-src"], "'self'");
+  assert.equal(directives["frame-ancestors"], "'none'");
+  assert.match(headers, /^\/_astro\/\*\n {2}Cache-Control: public, max-age=31536000, immutable$/m);
+});
+
 test("every picture has its words, and a decorative one says so with empty ones", () => {
   // An empty alt is written as the bare attribute.
   for (const tag of tags(home, "img")) assert.match(tag, /\salt(="[^"]*")?[\s>]/, tag);

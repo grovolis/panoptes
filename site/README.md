@@ -18,4 +18,4 @@ From the repository root, `make site` builds it, and `make typecheck` and `make 
 - The screenshots come from `docs/images/`, the brand marks from `docs/brand/` and the fonts from `web/public/fonts/`. They are read where they are, so a screenshot retaken by `make screenshots` reaches the site with its next build.
 - On a phone the page has a shape of its own: shorter words (the `short` and `phone` entries in `src/content.ts`), the app's phone screenshots in a row to swipe, and lists where the desktop has tiles and a table.
 - The page follows the visitor's light or dark setting, and the button in its navigation chooses one by hand, kept in that browser.
-- It loads nothing from another origin and sets no cookies. `tests/built.test.mjs` holds the built page to that, and to what a search engine is promised.
+- It loads nothing from another origin and sets no cookies, and no script or style is written into a page. `public/_headers` gives a host that reads it (Cloudflare, Netlify) the security headers and long caching for the hashed files. `tests/built.test.mjs` holds the built pages to all of that, and to what a search engine is promised.

@@ -1,0 +1,12 @@
+# What Cloudflare sends with the site's files. The page holds no inline script or style, which
+# tests/built.test.mjs holds, so the policy can refuse them all.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000
+
+# Every file under /_astro/ carries a hash of its contents in its name, so it never changes.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
