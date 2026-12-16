@@ -11,7 +11,8 @@ export const links = {
   docs: "https://github.com/grovolis/panoptes#going-further",
   changelog: "https://github.com/grovolis/panoptes/blob/main/CHANGELOG.md",
   discussions: "https://github.com/grovolis/panoptes/discussions",
-  maker: "https://github.com/grovolis",
+  maker: "https://rovolis.net/",
+  makerGitHub: "https://github.com/grovolis",
   security: "https://github.com/grovolis/panoptes/blob/main/SECURITY.md",
   licence: "https://github.com/grovolis/panoptes/blob/main/LICENSE",
   doc: (name: string) => `https://github.com/grovolis/panoptes/blob/main/docs/${name}.md`,
@@ -307,7 +308,8 @@ export const maker = {
   short:
     "I run a small home lab and kept finding out too late that something had broken. Panoptes reads the logs for me, watches my own hosts every day, and every release runs there first.",
   links: [
-    { label: "@grovolis on GitHub", href: links.maker },
+    { label: "More about me", href: links.maker },
+    { label: "@grovolis on GitHub", href: links.makerGitHub },
     { label: "Say hello in Discussions", href: links.discussions },
   ],
 };

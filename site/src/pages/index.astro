@@ -61,7 +61,14 @@ const data = [
     softwareVersion: version,
     license: "https://spdx.org/licenses/AGPL-3.0-only.html",
     downloadUrl: links.repo,
-    author: { "@type": "Person", name: maker.name, url: links.maker },
+    // The @id is the Person's on rovolis.net, so that a search engine reads the two as one person.
+    author: {
+      "@type": "Person",
+      "@id": `${links.maker}#person`,
+      name: maker.name,
+      url: links.maker,
+      sameAs: [links.makerGitHub],
+    },
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   },
   {
