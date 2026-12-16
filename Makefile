@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci audit screenshots tour
+.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci audit screenshots tour demo
 
 ACTIONLINT_IMAGE := docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
@@ -36,6 +36,10 @@ screenshots: build
 tour: build
 	uv run --group screenshots playwright install chromium
 	uv run --group screenshots python scripts/tour.py
+
+demo: build
+	uv run --group screenshots playwright install chromium
+	uv run --group screenshots python scripts/demo.py
 
 check: lint typecheck test
 
