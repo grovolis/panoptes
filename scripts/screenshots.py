@@ -77,6 +77,10 @@ SHOTS = [
     Shot("sign-in", lambda s: "/", signed_in=False),
     Shot("today-phone", lambda s: "/", viewport=PHONE),
     Shot("issue-phone", lambda s: f"/issues/{s.issues['disk']}", viewport=PHONE),
+    # The rest of the tour the website shows a visitor on a phone.
+    Shot("hosts-phone", lambda s: "/hosts", viewport=PHONE),
+    Shot("logs-phone", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=PHONE),
+    Shot("tuning-phone", lambda s: "/tuning", viewport=PHONE),
 ]
 
 

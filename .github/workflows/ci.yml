@@ -1,9 +1,10 @@
 name: CI
 
 on:
-  # A change to the documentation alone runs nothing: no test, build or image reads it (the image
-  # copies README.md as package metadata only). The secret scan reads the whole history, so a
-  # secret in such a change is still caught by the next run that does go.
+  # A change to the documentation alone runs nothing: no test or image reads it (the image
+  # copies README.md as package metadata only). The website does build from the pictures in docs/,
+  # and so does the secret scan read the whole history: a picture that breaks the one, or a secret
+  # in such a change, is caught by the next run that does go.
   pull_request:
     paths-ignore: &docs
       - "**.md"
@@ -88,6 +89,26 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # The public website in site/. Its tests build it and then read what was built.
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: site/package.json
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
 
   # Runs the Makefile target, so that the actionlint image is pinned in one place, where Renovate
   # updates it, and CI lints exactly as a contributor does.
@@ -222,7 +243,9 @@ jobs:
         with:
           node-version-file: web/package.json
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            site/package-lock.json
       - run: uv sync --frozen
       - run: make audit
 

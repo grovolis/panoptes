@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the locked dependencies, Python and web, against the published advisories. Needs the
+# Checks the locked dependencies, Python, web and website, against the published advisories. Needs the
 # network, so it is not part of `make check`. The exceptions it honours, and the date each one
 # must be reviewed by, are in audit-exceptions.toml. Works on macOS's bash 3.2 and on Linux.
 set -euo pipefail
@@ -33,6 +33,13 @@ npm --prefix web audit --audit-level=high --json >"$work/npm.json" || true
 $reader npm "$exceptions" "$work/npm.json" || {
     status=1
     npm --prefix web audit --audit-level=high || true
+}
+
+echo "== Website (npm audit)"
+npm --prefix site audit --audit-level=high --json >"$work/site.json" || true
+$reader npm "$exceptions" "$work/site.json" || {
+    status=1
+    npm --prefix site audit --audit-level=high || true
 }
 
 if [ "$status" -ne 0 ]; then

@@ -1,0 +1,16 @@
+---
+import Icon from "../components/Icon.astro";
+import { links } from "../content";
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Nothing here: Panoptes" description="This address leads nowhere on the Panoptes website." unlisted>
+  <div class="wrap lost">
+    <h1>Nothing here.</h1>
+    <p>This address leads nowhere. The home page says what Panoptes is, and the demo shows it.</p>
+    <div class="actions">
+      <a class="btn primary" href="/">Go to the home page</a>
+      <a class="btn" href={links.demo}>Try the live demo <Icon name="arrow" size={18} /></a>
+    </div>
+  </div>
+</Base>

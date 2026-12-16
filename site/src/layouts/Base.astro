@@ -1,0 +1,118 @@
+---
+import "../styles/site.css";
+import touchIcon from "../../../docs/brand/favicon/apple-touch-icon.png?url";
+import faviconIco from "../../../docs/brand/favicon/favicon.ico?url";
+import favicon from "../../../docs/brand/favicon/favicon.svg?url";
+import social from "../../../docs/brand/png/og-image-1200x630.png?url";
+import displayFont from "../../../web/public/fonts/red-hat-display-latin.woff2?url";
+import textFont from "../../../web/public/fonts/red-hat-text-latin.woff2?url";
+import Icon from "../components/Icon.astro";
+import Lockup from "../components/Lockup.astro";
+import { footer, links, nav, version } from "../content";
+
+interface Props {
+  title: string;
+  description: string;
+  /** Structured data for search engines, one object for each thing the page describes. */
+  data?: object[];
+  /** A page that should stay out of search results. */
+  unlisted?: boolean;
+}
+
+const { title, description, data = [], unlisted = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const image = new URL(social, Astro.site);
+---
+
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {unlisted ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    <meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0b0d" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href={faviconIco} sizes="48x48" />
+    <link rel="icon" href={favicon} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={touchIcon} />
+    <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Panoptes" />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Panoptes, a self-hosted log watcher for home labs." />
+    <meta name="twitter:card" content="summary_large_image" />
+    {data.map((item) => <script is:inline type="application/ld+json" set:html={JSON.stringify(item)} />)}
+    <!-- Before the first paint, so that a visitor who chose a theme never sees the other one. -->
+    <script is:inline>
+      try {
+        var theme = localStorage.getItem("panoptes-site.theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to the content</a>
+    <header class="nav">
+      <div class="wrap">
+        <a class="home" href="/" aria-label="Panoptes, home"><Lockup /></a>
+        <nav aria-label="Main">
+          <ul class="links">
+            {nav.map((item) => <li><a href={item.href.startsWith("#") ? `/${item.href}` : item.href}>{item.label}</a></li>)}
+          </ul>
+        </nav>
+        <button class="theme" type="button" data-theme-switch aria-label="Switch between the light and the dark theme">
+          <Icon name="sun" size={19} />
+        </button>
+        <a class="btn primary small demo" href={links.demo}>Try the demo</a>
+        <details class="menu">
+          <summary>Menu</summary>
+          <ul>
+            {nav.map((item) => <li><a href={item.href.startsWith("#") ? `/${item.href}` : item.href}>{item.label}</a></li>)}
+          </ul>
+        </details>
+      </div>
+    </header>
+    <main id="content">
+      <slot />
+    </main>
+    <footer class="foot">
+      <div class="wrap">
+        <div class="cols">
+          <div>
+            <Lockup />
+            <p>{footer.about}</p>
+          </div>
+          {
+            footer.columns.map((column) => (
+              <nav aria-label={column.title}>
+                <h2>{column.title}</h2>
+                <ul>
+                  {column.links.map((link) => (
+                    <li><a href={link.href.startsWith("#") ? `/${link.href}` : link.href}>{link.label}</a></li>
+                  ))}
+                </ul>
+              </nav>
+            ))
+          }
+        </div>
+        <div class="legal">
+          <span>Panoptes {version}. {footer.licence}</span>
+          <span>{footer.promise}</span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      import "../scripts/theme.ts";
+      import "../scripts/page.ts";
+    </script>
+  </body>
+</html>

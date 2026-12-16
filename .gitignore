@@ -12,6 +12,7 @@ dist/
 node_modules/
 web/dist/
 web/*.tsbuildinfo
+site/.astro/
 
 # Runtime data
 /data/
