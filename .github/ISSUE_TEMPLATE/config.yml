@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question
+    url: https://github.com/grovolis/panoptes/discussions/categories/q-a
+    about: Setting up, a model provider, an alert you did not expect. Ask in Discussions.
+  - name: Suggest an idea
+    url: https://github.com/grovolis/panoptes/discussions/categories/ideas
+    about: Talk an idea through before it becomes a feature request.
   - name: Report a security vulnerability
     url: https://github.com/grovolis/panoptes/security/advisories/new
     about: Report vulnerabilities privately, not in a public issue.
