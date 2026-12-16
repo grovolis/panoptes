@@ -1,0 +1,55 @@
+---
+// One screenshot in its light and its dark take. The dark sources follow the system's scheme
+// by their media query, which theme.ts rewrites when the visitor chooses a theme by hand, so
+// that only the take on show is ever fetched.
+import type { ImageMetadata } from "astro";
+import { getImage } from "astro:assets";
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  alt: string;
+  /** The widths to offer, in CSS pixels times the densities worth serving. */
+  widths: number[];
+  sizes: string;
+  /** Width over height of the crop; the whole picture when left out. */
+  ratio?: number;
+  /** Where the crop holds on to, as sharp names it. */
+  position?: string;
+  eager?: boolean;
+}
+
+const { light, dark, alt, widths, sizes, ratio, position = "left top", eager = false } = Astro.props;
+
+const offered = (image: ImageMetadata) => widths.filter((width) => width <= image.width);
+
+async function take(image: ImageMetadata, format: "avif" | "webp") {
+  const list = offered(image);
+  const width = list[list.length - 1] ?? image.width;
+  const crop = ratio ? { height: Math.round(width / ratio), fit: "cover" as const, position } : {};
+  return getImage({ src: image, format, width, widths: list, ...crop });
+}
+
+const [darkAvif, darkWebp, lightAvif, lightWebp] = await Promise.all([
+  take(dark, "avif"),
+  take(dark, "webp"),
+  take(light, "avif"),
+  take(light, "webp"),
+]);
+---
+
+<picture>
+  <source data-scheme="dark" media="(prefers-color-scheme: dark)" type="image/avif" srcset={darkAvif.srcSet.attribute} sizes={sizes} />
+  <source data-scheme="dark" media="(prefers-color-scheme: dark)" type="image/webp" srcset={darkWebp.srcSet.attribute} sizes={sizes} />
+  <source type="image/avif" srcset={lightAvif.srcSet.attribute} sizes={sizes} />
+  <source type="image/webp" srcset={lightWebp.srcSet.attribute} sizes={sizes} />
+  <img
+    src={lightWebp.src}
+    width={lightWebp.attributes.width}
+    height={lightWebp.attributes.height}
+    alt={alt}
+    loading={eager ? "eager" : "lazy"}
+    decoding={eager ? "sync" : "async"}
+    fetchpriority={eager ? "high" : undefined}
+  />
+</picture>

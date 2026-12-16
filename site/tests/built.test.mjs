@@ -1,0 +1,81 @@
+// Holds the built site to what a search engine and a careful visitor are promised. Run after
+// `astro build`, over site/dist.
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const dist = new URL("../dist/", import.meta.url);
+const read = (name) => readFileSync(new URL(name, dist), "utf8");
+const home = read("index.html");
+const ORIGIN = "https://panoptes.rovolis.net";
+
+const all = (html, pattern) => [...html.matchAll(pattern)].map((match) => match[1]);
+const attribute = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+const tags = (html, name) => all(html, new RegExp(`(<${name}\\b[^>]*>)`, "g"));
+// The few characters Astro writes as entities in text, with the ampersand last so that none is read twice.
+const unescaped = (html) => html.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
+
+test("the page says what it is, once", () => {
+  assert.equal(tags(home, "h1").length, 1);
+  const title = /<title>([^<]*)<\/title>/.exec(home)?.[1] ?? "";
+  assert.ok(title.length >= 30 && title.length <= 65, `title is ${title.length} characters`);
+  const description = attribute(tags(home, "meta").find((tag) => tag.includes('name="description"')) ?? "", "content") ?? "";
+  assert.ok(description.length >= 110 && description.length <= 165, `description is ${description.length} characters`);
+  assert.match(home, /<html lang="en-GB">/);
+});
+
+test("the home page names its own address, and the picture for a shared link exists", () => {
+  const canonical = tags(home, "link").find((tag) => tag.includes('rel="canonical"'));
+  assert.equal(attribute(canonical, "href"), `${ORIGIN}/`);
+  const image = attribute(tags(home, "meta").find((tag) => tag.includes('property="og:image"')), "content");
+  assert.ok(image.startsWith(`${ORIGIN}/`));
+  assert.ok(existsSync(new URL(`.${new URL(image).pathname}`, dist)));
+});
+
+test("nothing is loaded from anywhere else, and everything it loads was built", () => {
+  const loaded = [
+    ...tags(home, "img").map((tag) => attribute(tag, "src")),
+    ...tags(home, "script").map((tag) => attribute(tag, "src")),
+    ...tags(home, "link")
+      .filter((tag) => !tag.includes('rel="canonical"'))
+      .map((tag) => attribute(tag, "href")),
+    ...tags(home, "source").flatMap((tag) => (attribute(tag, "srcset") ?? "").split(",").map((entry) => entry.trim().split(" ")[0])),
+  ].filter(Boolean);
+  assert.ok(loaded.length > 20);
+  for (const address of loaded) {
+    assert.ok(address.startsWith("/") && !address.startsWith("//"), `${address} is not this site's own`);
+    assert.ok(existsSync(new URL(`.${address}`, dist)), `${address} was not built`);
+  }
+  assert.doesNotMatch(home, /url\(["']?https?:/);
+});
+
+test("every picture has its words, and a decorative one says so with empty ones", () => {
+  // An empty alt is written as the bare attribute.
+  for (const tag of tags(home, "img")) assert.match(tag, /\salt(="[^"]*")?[\s>]/, tag);
+});
+
+test("every link to a part of the page finds it", () => {
+  const ids = new Set(all(home, /\sid="([^"]+)"/g));
+  const parts = all(home, /\shref="\/?#([^"]+)"/g);
+  assert.ok(parts.length >= 6);
+  for (const part of parts) assert.ok(ids.has(part), `#${part} leads nowhere`);
+});
+
+test("the structured data parses, and says what the page says", () => {
+  const blocks = all(home, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g).map((block) => JSON.parse(block));
+  const kinds = blocks.map((block) => block["@type"]);
+  assert.deepEqual(kinds, ["WebSite", "SoftwareApplication", "FAQPage"]);
+  const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL("../../pyproject.toml", import.meta.url), "utf8"))[1];
+  assert.equal(blocks[1].softwareVersion, version);
+  const asked = all(home, /<summary>([\s\S]*?)<\/summary>/g).filter((summary) => summary !== "Menu").map(unescaped);
+  assert.deepEqual(blocks[2].mainEntity.map((entry) => entry.name), asked);
+});
+
+test("search engines are shown the home page and not the page for a wrong address", () => {
+  assert.ok(read("robots.txt").includes(`Sitemap: ${ORIGIN}/sitemap-index.xml`));
+  assert.ok(read("sitemap-index.xml").includes(`${ORIGIN}/sitemap-0.xml`));
+  const listed = all(read("sitemap-0.xml"), /<loc>([^<]+)<\/loc>/g);
+  assert.deepEqual(listed, [`${ORIGIN}/`]);
+  assert.match(read("404.html"), /<meta name="robots" content="noindex">/);
+});

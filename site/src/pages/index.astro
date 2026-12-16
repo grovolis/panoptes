@@ -1,0 +1,349 @@
+---
+import hostsDark from "../../../docs/images/hosts-dark.png";
+import hostsLight from "../../../docs/images/hosts-light.png";
+import hostsPhoneDark from "../../../docs/images/hosts-phone-dark.png";
+import hostsPhoneLight from "../../../docs/images/hosts-phone-light.png";
+import issuePhoneDark from "../../../docs/images/issue-phone-dark.png";
+import issuePhoneLight from "../../../docs/images/issue-phone-light.png";
+import issuesDark from "../../../docs/images/issues-dark.png";
+import issuesLight from "../../../docs/images/issues-light.png";
+import logsDark from "../../../docs/images/logs-dark.png";
+import logsLight from "../../../docs/images/logs-light.png";
+import logsPhoneDark from "../../../docs/images/logs-phone-dark.png";
+import logsPhoneLight from "../../../docs/images/logs-phone-light.png";
+import todayPhoneDark from "../../../docs/images/today-phone-dark.png";
+import todayPhoneLight from "../../../docs/images/today-phone-light.png";
+import todayDark from "../../../docs/images/today-quiet-dark.png";
+import todayLight from "../../../docs/images/today-quiet-light.png";
+import tuningDark from "../../../docs/images/tuning-dark.png";
+import tuningLight from "../../../docs/images/tuning-light.png";
+import tuningPhoneDark from "../../../docs/images/tuning-phone-dark.png";
+import tuningPhoneLight from "../../../docs/images/tuning-phone-light.png";
+import Icon from "../components/Icon.astro";
+import ThemedPicture from "../components/ThemedPicture.astro";
+import { closing, compare, faq, features, funnel, hero, how, links, meta, privacy, start, tour, version } from "../content";
+import type { Screen } from "../content";
+import Base from "../layouts/Base.astro";
+
+const shots: Record<Screen, { light: ImageMetadata; dark: ImageMetadata }> = {
+  today: { light: todayLight, dark: todayDark },
+  issues: { light: issuesLight, dark: issuesDark },
+  logs: { light: logsLight, dark: logsDark },
+  hosts: { light: hostsLight, dark: hostsDark },
+  tuning: { light: tuningLight, dark: tuningDark },
+};
+
+// The app's own phone layout, which a phone is shown in place of the desktop's.
+const phoneShots: Record<Screen, { light: ImageMetadata; dark: ImageMetadata }> = {
+  today: { light: todayPhoneLight, dark: todayPhoneDark },
+  issues: { light: issuePhoneLight, dark: issuePhoneDark },
+  logs: { light: logsPhoneLight, dark: logsPhoneDark },
+  hosts: { light: hostsPhoneLight, dark: hostsPhoneDark },
+  tuning: { light: tuningPhoneLight, dark: tuningPhoneDark },
+};
+
+// The corner of the app each of the two wide feature tiles shows.
+const peeks: (Screen | undefined)[] = ["today", "issues"];
+
+const site = Astro.site?.href ?? "/";
+const data = [
+  { "@context": "https://schema.org", "@type": "WebSite", name: "Panoptes", url: site },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Panoptes",
+    description: meta.description,
+    url: site,
+    applicationCategory: "DeveloperApplication",
+    operatingSystem: "Linux, in a Docker container",
+    softwareVersion: version,
+    license: "https://spdx.org/licenses/AGPL-3.0-only.html",
+    downloadUrl: links.repo,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faq.items.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: { "@type": "Answer", text: item.answer },
+    })),
+  },
+];
+---
+
+<Base title={meta.title} description={meta.description} data={data}>
+  <section class="hero" style="padding-bottom: 0">
+    <div class="wrap grid">
+      <div>
+        <p class="tag">{hero.tag}</p>
+        <h1>{hero.heading}</h1>
+        <p class="lede wide-only">{hero.lede}</p>
+        <p class="lede phone-only">{hero.short}</p>
+        <div class="actions">
+          <a class="btn primary" href={links.demo}>{hero.primary} <Icon name="arrow" size={18} /></a>
+          <a class="btn wide-only" href="#start">{hero.secondary}</a>
+          <a class="btn phone-only" href="#how">{hero.phoneSecondary}</a>
+        </div>
+      </div>
+      <div class="art">
+        <figure class="shot">
+          <ThemedPicture
+            light={issuesLight}
+            dark={issuesDark}
+            alt={hero.shotAlt}
+            widths={[640, 1040, 1560, 2080]}
+            sizes="(max-width: 980px) 100vw, 1040px"
+            eager
+          />
+        </figure>
+        <figure class="phone">
+          <ThemedPicture
+            light={todayPhoneLight}
+            dark={todayPhoneDark}
+            alt={hero.phoneAlt}
+            widths={[236, 472, 708]}
+            sizes="(max-width: 700px) 80vw, (max-width: 980px) 150px, 236px"
+            ratio={390 / 700}
+            position="top"
+            eager
+          />
+        </figure>
+      </div>
+    </div>
+    <div class="strip">
+      <div class="wrap">
+        <ol class="funnel">
+          {funnel.steps.map((step) => <li class:list={{ hot: step.hot }}><b>{step.figure}</b><span>{step.label}</span></li>)}
+        </ol>
+        <p class="funnel-note">{funnel.note}</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{features.kicker}</p>
+        <h2>{features.heading}</h2>
+        <p>{features.lede}</p>
+      </div>
+      <ul class="bento">
+        {
+          features.items.map((item, index) => {
+            const peek = peeks[index];
+            return (
+              <li class:list={{ wide: peek }}>
+                <span class="fi"><Icon name={item.icon} /></span>
+                <h3>{item.title}</h3>
+                <p class="wide-only">{item.text}</p>
+                <p class="phone-only">{item.short}</p>
+                {peek && (
+                  <div class:list={["peek", { right: peek === "issues" }]}>
+                    <ThemedPicture
+                      light={shots[peek].light}
+                      dark={shots[peek].dark}
+                      alt=""
+                      widths={[720, 1440]}
+                      sizes="720px"
+                      ratio={3.3}
+                      position={peek === "issues" ? "right top" : "left top"}
+                    />
+                  </div>
+                )}
+              </li>
+            );
+          })
+        }
+      </ul>
+    </div>
+  </section>
+
+  <section id="tour" class="band">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{tour.kicker}</p>
+        <h2>{tour.heading}</h2>
+        <p>{tour.lede}</p>
+      </div>
+      <div class="tabs wide-only" data-tabs>
+        <div class="tablist" role="tablist" aria-label={tour.label} aria-orientation="vertical">
+          {
+            tour.pages.map((page) => (
+              <button
+                type="button"
+                role="tab"
+                id={`tab-${page.screen}`}
+                aria-controls={`panel-${page.screen}`}
+                aria-selected={page.screen === tour.first ? "true" : "false"}
+                tabindex={page.screen === tour.first ? 0 : -1}
+              >
+                <b>{page.name}: {page.title}</b>
+                <span>{page.text}</span>
+              </button>
+            ))
+          }
+        </div>
+        <div class="panels">
+          {
+            tour.pages.map((page) => (
+              <figure
+                class="shot"
+                role="tabpanel"
+                id={`panel-${page.screen}`}
+                aria-labelledby={`tab-${page.screen}`}
+                hidden={page.screen !== tour.first}
+              >
+                <ThemedPicture
+                  light={shots[page.screen].light}
+                  dark={shots[page.screen].dark}
+                  alt={page.alt}
+                  widths={[640, 960, 1520]}
+                  sizes="(max-width: 980px) 100vw, 760px"
+                  ratio={16 / 10}
+                />
+              </figure>
+            ))
+          }
+        </div>
+      </div>
+      <ul class="reel phone-only" role="region" aria-label={tour.phoneLabel} tabindex="0">
+        {
+          tour.pages.map((page) => (
+            <li>
+              <figure class="handset">
+                <ThemedPicture
+                  light={phoneShots[page.screen].light}
+                  dark={phoneShots[page.screen].dark}
+                  alt={page.phoneAlt}
+                  widths={[280, 560, 780]}
+                  sizes="72vw"
+                  ratio={390 / 640}
+                  position="top"
+                />
+              </figure>
+              <h3>{page.name}</h3>
+              <p>{page.title.charAt(0).toUpperCase() + page.title.slice(1)}.</p>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="reel-hint phone-only">{tour.phoneHint}</p>
+      <!-- Without scripts the tabs cannot switch, so every page of the tour is shown. -->
+      <noscript>
+        <style>
+          [role="tabpanel"][hidden] {
+            display: block !important;
+          }
+          .tablist span {
+            display: block;
+          }
+        </style>
+      </noscript>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{how.kicker}</p>
+        <h2>{how.heading}</h2>
+      </div>
+      <ol class="how">
+        {how.steps.map((step, index) => <li><span class="n" aria-hidden="true">{index + 1}</span><h3>{step.title}</h3><p>{step.text}</p></li>)}
+      </ol>
+    </div>
+  </section>
+
+  <section id="privacy" class="inv">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{privacy.kicker}</p>
+        <h2>{privacy.heading}</h2>
+        <p>{privacy.lede} <a href={links.doc("privacy")}>{privacy.more}</a>.</p>
+      </div>
+      <ul class="privacy">
+        {privacy.items.map((item) => <li><Icon name="check" size={20} /><h3>{item.title}</h3><p>{item.text}</p></li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{compare.kicker}</p>
+        <h2>{compare.heading}</h2>
+      </div>
+      <div class="tablebox" tabindex="0" role="region" aria-label="Panoptes beside other kinds of tool">
+        <table>
+          <thead>
+            <tr>
+              <td></td>
+              {compare.columns.map((column, index) => <th scope="col" class:list={{ us: index === 0 }}>{column}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {
+              compare.rows.map((row) => (
+                <tr>
+                  <th scope="row">{row.question}</th>
+                  {row.answers.map((answer, index) => <td class:list={{ us: index === 0 }} data-label={compare.columns[index]}>{answer}</td>)}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="works">
+        {
+          compare.works.map((group) => (
+            <div>
+              <h3>{group.title}</h3>
+              <ul>{group.items.map((item) => <li>{item}</li>)}</ul>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section id="start" class="band">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{start.kicker}</p>
+        <h2>{start.heading}</h2>
+        <p class="wide-only">{start.lede}</p>
+        <p class="phone-only">{start.phone.lede}</p>
+      </div>
+      <button class="btn primary share phone-only" type="button" data-share hidden>{start.phone.share}</button>
+      <div class="codebox">
+        <pre class="code" tabindex="0"><code>{start.commands.join("\n")}</code></pre>
+        <button class="copy" type="button" data-copy hidden>Copy</button>
+      </div>
+      <p class="after">{start.after}</p>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <div class="lead">
+        <p class="kicker">{faq.kicker}</p>
+        <h2>{faq.heading}</h2>
+      </div>
+      <div class="faq">
+        {faq.items.map((item) => <details class="q"><summary>{item.question}</summary><p>{item.answer}</p></details>)}
+      </div>
+    </div>
+  </section>
+
+  <div class="cta inv">
+    <div class="wrap">
+      <h2>{closing.heading}</h2>
+      <div class="actions">
+        <a class="btn primary" href={links.demo}>{closing.primary} <Icon name="arrow" size={18} /></a>
+        <a class="btn ghost" href={links.repo}>{closing.secondary}</a>
+      </div>
+    </div>
+  </div>
+</Base>

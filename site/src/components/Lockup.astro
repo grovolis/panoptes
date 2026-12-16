@@ -1,0 +1,8 @@
+---
+// The brand's lockup, drawn in the text colour so that one drawing serves both themes.
+import lockup from "../../../docs/brand/svg/lockup-ink.svg?raw";
+
+const svg = lockup.replaceAll('fill="#121417"', 'fill="currentColor"').replace("<svg ", '<svg class="lockup" ');
+---
+
+<Fragment set:html={svg} />
