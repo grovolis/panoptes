@@ -7,7 +7,7 @@ Thank you for considering a contribution. Check the [open issues](https://github
 - The [good first issues](https://github.com/grovolis/panoptes/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and self-contained, each with the files to look at.
 - The [help wanted](https://github.com/grovolis/panoptes/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) issues are larger, or need knowledge of a platform the maintainer does not run. Say on the issue that you are taking it, so that two people do not work on it at once.
 - Questions, ideas and setups belong in [Discussions](https://github.com/grovolis/panoptes/discussions); an idea that takes shape there becomes an issue.
-- You can try Panoptes in the [demo](https://panoptes-demo.rovolis.workers.dev), with made-up data, before you set up a working copy.
+- You can try Panoptes in the [demo](https://demo-panoptes.rovolis.net), with made-up data, before you set up a working copy.
 
 ## Proposing a change
 
