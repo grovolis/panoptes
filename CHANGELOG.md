@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+Panoptes now makes far fewer issues from the same few lines and asks the model less often, tells an alert as the problems it holds, watches more than one Home Assistant and tests a provider's key as you enter it. The web app draws every click at once.
+
+To upgrade from 0.3, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.3` to `:0.4` and run `docker compose up -d`; `docker compose pull` alone stays within 0.3. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)). A problem still logging appears once more under its new name after the upgrade, since lines are now told apart differently. An agent of 0.3.0 still speaks this hub's protocol, but update its image to `0.4.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - Test a model provider's key. Saving a key in Settings, Model providers or in the setup wizard now tries it at once and says what came back: the provider answered and has the model the job uses, the model is not one the key can use, the key was refused, or the provider could not be reached. **Test key** beside a stored key tries it again, and **Test address** tries a local server that takes no key. A test saves nothing, a refused key stays stored until you replace it, and the key is sent only to the address it was saved for.
@@ -21,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An alert is told as its problems: thirteen cameras of one bridge dropping their streams is one line, "Camera stream dropped (13 issues)", with the cameras named after it, and a problem of a story already alerted on joins that alert. The digest lists a topic once in each part, with how many issues, hosts and streams it holds.
 - A story claims a cause only with evidence: a restart followed by errors, a dependency you set, one host or entity named by both, or an error that names the other. Issues that only began at the same time are told as having begun together, and nothing says one caused the other.
 - An observation counts its episodes, not the passes that found it: a device that went offline, came back and went offline again counts two. Its page, the digest and an alert say how often it began and for how long ("Went offline 9 times in the last 24 hours, the longest for 40 minutes"), and one that keeps coming back is marked as flapping without having to be resolved in between.
+- Every click is drawn at once. An action, a pane or a page appears in the frame you click it, and the hub's answer then confirms it or puts things back with its reason. Review, the conversation's offers and the pane no longer wait for one another, and acting on a selection, or taking an offer for several issues, is one request. A page is read ahead when the pointer rests on its link, each page's code loads on its own and the files are sent compressed, so the first load is about a third of its old size. The hub answers a read that nothing has changed from memory, and says in `Server-Timing` where a signed-in read's time went.
+- The database is written with `synchronous=NORMAL`: a crash or a power cut may lose the last few writes, which the next pass reads again, but never damages the file. Each night refreshes the statistics SQLite plans its queries with.
 - Housekeeping deletes noise that nobody touched: an issue judged ignore, resolved and quiet for 14 days, with no pin, mute, note, rule, conversation or alert, goes with its history.
 - Ignore suggestions moved to Tuning. Set aside no longer offers to add every suggested ignore rule at once. Each night Panoptes gathers the patterns of one topic on one host that the model keeps judging harmless and suggesting to ignore, seen on at least 3 of the last 14 days and never alerting, into one suggestion on the Tuning page. It shows the model's reason, what you give up, every pattern with how often it is seen, and how many days it was seen on. You can ignore them all or choose which, and Undo takes the rules back. Panoptes never adds one by itself. Set aside links to them, and a single pattern's Ignore this pattern stays on its row.
 
@@ -187,7 +195,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/grovolis/panoptes/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/grovolis/panoptes/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/grovolis/panoptes/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/grovolis/panoptes/releases/tag/v0.1.0
