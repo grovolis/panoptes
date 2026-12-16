@@ -192,6 +192,41 @@ async def test_an_issue_waiting_too_long_warns(engine: AsyncEngine) -> None:
     assert backlog.summary == "1 issue waits for a verdict; the oldest has waited 30 h."
 
 
+async def test_a_muted_issue_is_not_a_backlog(engine: AsyncEngine) -> None:
+    # Triage leaves a muted issue for after its mute, so it waits on purpose.
+    seed, source, stream = await a_hub_of(engine, 30)
+    waited = NOW - 30 * H
+    await seed.issue(
+        source,
+        stream,
+        "ERROR muted",
+        status="untriaged",
+        first_seen_ms=waited,
+        episode_started_ms=waited,
+        muted_until_ms=NOW + DAY,
+    )
+    backlog = (await checks(engine))["triage backlog"]
+    assert (backlog.status, backlog.summary) == ("ok", "No issue waits for a verdict.")
+
+
+async def test_an_issue_whose_mute_has_ended_is_counted(engine: AsyncEngine) -> None:
+    seed, source, stream = await a_hub_of(engine, 30)
+    waited = NOW - 30 * H
+    for title, until in (("ERROR was muted", NOW - H), ("ERROR still muted", NOW + H)):
+        await seed.issue(
+            source,
+            stream,
+            title,
+            status="untriaged",
+            first_seen_ms=waited,
+            episode_started_ms=waited,
+            muted_until_ms=until,
+        )
+    backlog = (await checks(engine))["triage backlog"]
+    assert backlog.status == "warn"
+    assert backlog.summary == "1 issue waits for a verdict; the oldest has waited 30 h."
+
+
 async def test_a_backlog_with_triage_off_is_ok(engine: AsyncEngine) -> None:
     seed, source, stream = await a_hub_of(engine, 30)
     waited = NOW - 30 * H

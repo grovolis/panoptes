@@ -576,7 +576,7 @@ async def _model_use(conn: AsyncConnection, now_ms: int, *, young: bool) -> Chec
 
 async def _backlog(conn: AsyncConnection, now_ms: int, *, triage_off: bool) -> Check:
     name = "triage backlog"
-    waiting = await figures.backlog(conn)
+    waiting = await figures.backlog(conn, now_ms)
     waits = f"{_plural(waiting.count, 'issue')} {'waits' if waiting.count == 1 else 'wait'}"
     if triage_off:
         return Check(name, "ok", f"Triage is off; {waits} for a verdict.")
