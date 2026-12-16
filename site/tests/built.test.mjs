@@ -13,7 +13,8 @@ const ORIGIN = "https://panoptes.rovolis.net";
 const all = (html, pattern) => [...html.matchAll(pattern)].map((match) => match[1]);
 const attribute = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 const tags = (html, name) => all(html, new RegExp(`(<${name}\\b[^>]*>)`, "g"));
-const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+// The few characters Astro writes as entities in text, with the ampersand last so that none is read twice.
+const unescaped = (html) => html.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
 
 test("the page says what it is, once", () => {
   assert.equal(tags(home, "h1").length, 1);
@@ -67,12 +68,12 @@ test("the structured data parses, and says what the page says", () => {
   assert.deepEqual(kinds, ["WebSite", "SoftwareApplication", "FAQPage"]);
   const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL("../../pyproject.toml", import.meta.url), "utf8"))[1];
   assert.equal(blocks[1].softwareVersion, version);
-  const asked = all(home, /<summary>([\s\S]*?)<\/summary>/g).filter((summary) => summary !== "Menu").map(text);
+  const asked = all(home, /<summary>([\s\S]*?)<\/summary>/g).filter((summary) => summary !== "Menu").map(unescaped);
   assert.deepEqual(blocks[2].mainEntity.map((entry) => entry.name), asked);
 });
 
 test("search engines are shown the home page and not the page for a wrong address", () => {
-  assert.match(read("robots.txt"), new RegExp(`Sitemap: ${ORIGIN}/sitemap-index.xml`));
+  assert.ok(read("robots.txt").includes(`Sitemap: ${ORIGIN}/sitemap-index.xml`));
   assert.ok(read("sitemap-index.xml").includes(`${ORIGIN}/sitemap-0.xml`));
   const listed = all(read("sitemap-0.xml"), /<loc>([^<]+)<\/loc>/g);
   assert.deepEqual(listed, [`${ORIGIN}/`]);
