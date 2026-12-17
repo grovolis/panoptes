@@ -179,6 +179,8 @@ stream_changes = Table(
     Column("kind", Text, nullable=False),
     Column("detail", JSON, nullable=False),
     Index("ix_stream_changes_stream_id", "stream_id"),
+    # The timeline reads them newest first across every stream.
+    Index("ix_stream_changes_at_ms", "at_ms"),
     sqlite_autoincrement=True,
 )
 
@@ -347,6 +349,8 @@ issue_events = Table(
     Column("type", Text, nullable=False),
     Column("detail", JSON, nullable=False),
     Index("ix_issue_events_issue_id", "issue_id"),
+    # The timeline reads them newest first across every issue.
+    Index("ix_issue_events_at_ms", "at_ms"),
     sqlite_autoincrement=True,
 )
 

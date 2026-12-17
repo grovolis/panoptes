@@ -24,6 +24,7 @@ from panoptes.api import (
     diagnostics,
     digests,
     doctor,
+    events,
     facts,
     handled,
     health,
@@ -349,6 +350,7 @@ def create_app(
     app.include_router(dashboard.router)
     app.include_router(attention.router)
     app.include_router(changes.router)
+    app.include_router(events.router)
     app.include_router(conversations.router)
     app.include_router(diagnostics.router)
     app.include_router(digests.router)

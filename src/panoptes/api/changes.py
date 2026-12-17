@@ -18,6 +18,7 @@ router = APIRouter()
 def _body(change: Change) -> dict[str, Any]:
     body = dataclasses.asdict(change)
     body["from"] = body.pop("from_")
+    del body["row_id"]
     return body
 
 

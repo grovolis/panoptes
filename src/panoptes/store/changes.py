@@ -2,7 +2,8 @@
 issues, of the services and of the hosts, newest first. Each row holds what the page words it
 from, never a sentence. Nothing here reads a source, and "now" is the caller's."""
 
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import and_, case, func, not_, or_, select
@@ -64,6 +65,33 @@ class Change:
     to: str | None = None
     # For a host that is back, when it went out of reach.
     since_ms: int | None = None
+    # The row it was read from, in its own table, which orders the changes of one millisecond.
+    row_id: int = field(default=0, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What a reader reads: the changes after `since_ms` up to `until_ms`, the newest `limit` of
+    each kind it reads, of one host or service when asked. Today's list keeps the defaults; the
+    timeline tells the owner's own resolves too and places a stop at the issue's last line."""
+
+    since_ms: int
+    until_ms: int
+    limit: int = MAX_CHANGES + 1
+    source_id: int | None = None
+    stream_id: int | None = None
+    kinds: Collection[str] = KINDS
+    owner_resolves: bool = False
+    stop_at_last_line: bool = False
+
+    def reads(self, *kinds: str) -> bool:
+        return any(kind in self.kinds for kind in kinds)
+
+
+def _order_of(kind: Any) -> Any:
+    """A kind's place in `KINDS`, so that a query that reads several orders them as the merge
+    does."""
+    return case({k: i for i, k in enumerate(KINDS)}, value=kind)
 
 
 def _own_bucket(now_ms: int) -> Any:
@@ -106,7 +134,7 @@ def _issue_columns(now_ms: int) -> list[Any]:
     ]
 
 
-def _issue_change(kind: str, at_ms: int, row: Any) -> Change:
+def _issue_change(kind: str, at_ms: int, row: Any, row_id: int) -> Change:
     needs = row.bucket == "needs" and row.rank is not None
     return Change(
         kind=kind,
@@ -118,43 +146,60 @@ def _issue_change(kind: str, at_ms: int, row: Any) -> Change:
         topic=row.topic or None,
         bucket=row.bucket,
         reason=_need_reason(row) if needs else None,
+        row_id=row_id,
     )
 
 
-async def _issue_events(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Change]:
+def _of(scope: Scope, source: Any, stream: Any) -> list[Any]:
+    """The rows of the host or service the scope asks for."""
+    return [
+        *([] if scope.source_id is None else [source == scope.source_id]),
+        *([] if scope.stream_id is None else [stream == scope.stream_id]),
+    ]
+
+
+async def _issue_events(conn: AsyncConnection, scope: Scope, now_ms: int) -> list[Change]:
     """An issue that began, got worse, came back or was resolved, from its history; what the
-    owner resolved is theirs and no news to them. A service gone silent is an issue too, told as
-    the service's."""
+    owner resolved is theirs and no news to them, unless the scope asks for it. A service gone
+    silent is an issue too, told as the service's."""
+    if not scope.reads(*_ISSUE_KINDS.values(), "service_silent"):
+        return []
     c, e = issues.c, issue_events.c
     silent = and_(c.kind == "observation", c.key == SILENT_KEY, e.type.in_(("created", "returned")))
     kind = case((silent, "service_silent"), else_=case(_ISSUE_KINDS, value=e.type))
+    theirs = or_(
+        e.type != "resolved",
+        func.coalesce(func.json_extract(e.detail, "$.by"), "") != "owner",
+    )
     rows = await conn.execute(
-        select(e.at_ms, kind.label("change"), *_issue_columns(now_ms))
+        select(e.id.label("event_id"), e.at_ms, kind.label("change"), *_issue_columns(now_ms))
         .select_from(issue_events)
         .join(issues, c.id == e.issue_id)
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
         .where(
-            e.at_ms > since_ms,
-            e.at_ms <= now_ms,
+            e.at_ms > scope.since_ms,
+            e.at_ms <= scope.until_ms,
             e.type.in_(list(_ISSUE_KINDS)),
-            or_(
-                e.type != "resolved",
-                func.coalesce(func.json_extract(e.detail, "$.by"), "") != "owner",
-            ),
+            kind.in_(list(scope.kinds)),
+            *([] if scope.owner_resolves else [theirs]),
             *_told(now_ms),
+            *_of(scope, c.source_id, c.stream_id),
         )
-        .order_by(e.at_ms.desc(), e.id.desc())
-        .limit(MAX_CHANGES + 1)
+        .order_by(e.at_ms.desc(), _order_of(kind), e.id.desc())
+        .limit(scope.limit)
     )
-    return [_issue_change(row.change, row.at_ms, row) for row in rows]
+    return [_issue_change(row.change, row.at_ms, row, row.event_id) for row in rows]
 
 
-async def _stopped(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Change]:
+async def _stopped(conn: AsyncConnection, scope: Scope, now_ms: int) -> list[Change]:
     """An open issue that went quiet since: nothing records it, so it is when it had not been
-    seen for as long as Gone quiet takes."""
+    seen for as long as Gone quiet takes, or for the timeline, which tells it only once it has,
+    when it was last seen."""
+    if not scope.reads("issue_stopped"):
+        return []
     c = issues.c
-    at_ms = c.last_seen_ms + STOPPED_MS
+    at_ms = c.last_seen_ms if scope.stop_at_last_line else c.last_seen_ms + STOPPED_MS
     rows = await conn.execute(
         select(at_ms.label("at_ms"), *_issue_columns(now_ms))
         .select_from(issues)
@@ -163,22 +208,24 @@ async def _stopped(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Ch
         .where(
             c.status != _RESOLVED,
             bucket_case(now_ms) == "stopped",
-            at_ms > since_ms,
-            at_ms <= now_ms,
+            at_ms > scope.since_ms,
+            at_ms <= scope.until_ms,
             *_told(now_ms),
+            *_of(scope, c.source_id, c.stream_id),
         )
         .order_by(at_ms.desc(), c.id.desc())
-        .limit(MAX_CHANGES + 1)
+        .limit(scope.limit)
     )
-    return [_issue_change("issue_stopped", row.at_ms, row) for row in rows]
+    return [_issue_change("issue_stopped", row.at_ms, row, row.id) for row in rows]
 
 
-def _service(kind: str, at_ms: int, row: Any, **more: Any) -> Change:
+def _service(kind: str, at_ms: int, row: Any, row_id: int | None = None, **more: Any) -> Change:
     return Change(
         kind=kind,
         at_ms=at_ms,
         source=Ref(row.source_id, row.source_name),
         stream=Ref(row.id, row.name),
+        row_id=row.id if row_id is None else row_id,
         **({"image": row.image} | more),
     )
 
@@ -194,8 +241,10 @@ def _stream_query(*columns: Any) -> Any:
     )
 
 
-async def _services(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Change]:
+async def _services(conn: AsyncConnection, scope: Scope) -> list[Change]:
     s, ch = streams.c, stream_changes.c
+    since_ms, until_ms = scope.since_ms, scope.until_ms
+    mine = _of(scope, s.source_id, s.id)
     other = streams.alias("listed")
     # The services a host was first listed with are the host being added, not news of theirs.
     first_listing = (
@@ -203,29 +252,37 @@ async def _services(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[C
         .where(other.c.source_id == s.source_id)
         .scalar_subquery()
     )
-    new = await conn.execute(
-        _stream_query(s.first_seen_ms)
-        .where(
-            s.first_seen_ms > since_ms, s.first_seen_ms <= now_ms, s.first_seen_ms > first_listing
+    found: list[Change] = []
+    if scope.reads("service_new"):
+        new = await conn.execute(
+            _stream_query(s.first_seen_ms)
+            .where(
+                s.first_seen_ms > since_ms,
+                s.first_seen_ms <= until_ms,
+                s.first_seen_ms > first_listing,
+                *mine,
+            )
+            .order_by(s.first_seen_ms.desc(), s.id.desc())
+            .limit(scope.limit)
         )
-        .order_by(s.first_seen_ms.desc(), s.id.desc())
-        .limit(MAX_CHANGES + 1)
-    )
-    found = [_service("service_new", row.first_seen_ms, row) for row in new]
+        found += [_service("service_new", row.first_seen_ms, row) for row in new]
     # Gone at some time after it was last listed, which is the latest the hub knows it was there.
-    gone = await conn.execute(
-        _stream_query(s.last_listed_ms)
-        .where(s.gone, s.last_listed_ms > since_ms, s.last_listed_ms <= now_ms)
-        .order_by(s.last_listed_ms.desc(), s.id.desc())
-        .limit(MAX_CHANGES + 1)
-    )
-    found += [_service("service_gone", row.last_listed_ms, row) for row in gone]
+    if scope.reads("service_gone"):
+        gone = await conn.execute(
+            _stream_query(s.last_listed_ms)
+            .where(s.gone, s.last_listed_ms > since_ms, s.last_listed_ms <= until_ms, *mine)
+            .order_by(s.last_listed_ms.desc(), s.id.desc())
+            .limit(scope.limit)
+        )
+        found += [_service("service_gone", row.last_listed_ms, row) for row in gone]
+    if not scope.reads("service_updated"):
+        return found
     updated = await conn.execute(
-        _stream_query(ch.at_ms, ch.kind, ch.detail)
+        _stream_query(ch.id.label("change_id"), ch.at_ms, ch.kind, ch.detail)
         .join(stream_changes, ch.stream_id == s.id)
-        .where(ch.kind.in_(_UPDATES), ch.at_ms > since_ms, ch.at_ms <= now_ms)
+        .where(ch.kind.in_(_UPDATES), ch.at_ms > since_ms, ch.at_ms <= until_ms, *mine)
         .order_by(ch.at_ms.desc(), ch.id.desc())
-        .limit(MAX_CHANGES + 1)
+        .limit(scope.limit)
     )
     for row in updated:
         versions = row.kind == "updated"
@@ -234,6 +291,7 @@ async def _services(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[C
                 "service_updated",
                 row.at_ms,
                 row,
+                row.change_id,
                 image=_said(row.detail, "image") or row.image,
                 from_=_said(row.detail, "from") if versions else None,
                 to=_said(row.detail, "to") if versions else None,
@@ -242,9 +300,11 @@ async def _services(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[C
     return found
 
 
-async def _hosts(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Change]:
+async def _hosts(conn: AsyncConnection, scope: Scope) -> list[Change]:
     """A host that went out of reach and one that came back, from the periods the passes keep,
-    with the host's issue for it where one was raised."""
+    with the host's issue for it where one was raised. A service's own changes hold none."""
+    if scope.stream_id is not None:
+        return []
     o, c = outages.c, issues.c
     raised = (
         select(func.max(c.id))
@@ -256,31 +316,42 @@ async def _hosts(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Chan
         )
         .scalar_subquery()
     )
-    began = and_(o.start_ms > since_ms, o.start_ms <= now_ms)
-    ended = and_(o.end_ms > since_ms, o.end_ms <= now_ms)
-    rows = await conn.execute(
-        select(
-            o.source_id,
-            sources.c.name,
-            o.start_ms,
-            o.end_ms,
-            began.label("began"),
-            func.coalesce(ended, False).label("ended"),
-            raised.label("issue_id"),
+    mine = [] if scope.source_id is None else [o.source_id == scope.source_id]
+    found: list[Change] = []
+    for kind, at in (("host_unreachable", o.start_ms), ("host_back", o.end_ms)):
+        if not scope.reads(kind):
+            continue
+        rows = await conn.execute(
+            select(
+                o.id,
+                o.source_id,
+                sources.c.name,
+                o.start_ms,
+                at.label("at_ms"),
+                raised.label("issue_id"),
+            )
+            .join(sources, sources.c.id == o.source_id)
+            .where(sources.c.enabled, at > scope.since_ms, at <= scope.until_ms, *mine)
+            .order_by(at.desc(), o.id.desc())
+            .limit(scope.limit)
         )
-        .join(sources, sources.c.id == o.source_id)
-        .where(sources.c.enabled, or_(began, ended))
-        .order_by(func.coalesce(o.end_ms, o.start_ms).desc(), o.id.desc())
-        .limit(MAX_CHANGES + 1)
-    )
-    found = []
-    for row in rows:
-        source = Ref(row.source_id, row.name)
-        if row.began:
-            found.append(Change("host_unreachable", row.start_ms, source, issue_id=row.issue_id))
-        if row.ended:
-            found.append(Change("host_back", row.end_ms, source, since_ms=row.start_ms))
+        for row in rows:
+            source = Ref(row.source_id, row.name)
+            if kind == "host_unreachable":
+                found.append(Change(kind, row.at_ms, source, issue_id=row.issue_id, row_id=row.id))
+            else:
+                found.append(Change(kind, row.at_ms, source, since_ms=row.start_ms, row_id=row.id))
     return found
+
+
+async def read_scope(conn: AsyncConnection, scope: Scope, *, now_ms: int) -> list[Change]:
+    """Every change of the scope's kinds, each kind's newest `scope.limit`, in no order."""
+    return [
+        *await _issue_events(conn, scope, now_ms),
+        *await _stopped(conn, scope, now_ms),
+        *await _services(conn, scope),
+        *await _hosts(conn, scope),
+    ]
 
 
 async def read_changes(
@@ -288,12 +359,7 @@ async def read_changes(
 ) -> tuple[list[Change], bool]:
     """What changed after `since_ms`, up to `now_ms`, the newest first and at most `MAX_CHANGES`,
     and whether there was more."""
-    found = [
-        *await _issue_events(conn, since_ms, now_ms),
-        *await _stopped(conn, since_ms, now_ms),
-        *await _services(conn, since_ms, now_ms),
-        *await _hosts(conn, since_ms, now_ms),
-    ]
+    found = await read_scope(conn, Scope(since_ms, now_ms), now_ms=now_ms)
     # Each kind was read newest first past a page, so the newest page of them all is among them.
     found.sort(
         key=lambda change: (
