@@ -15,10 +15,6 @@ from panoptes.store.model import holds_stored_key
 
 NO_SUCH_WATCH = "No such watch."
 NO_SUCH_ISSUE = "No such issue."
-# The cadences that need the sweep after a pass, which a later version adds.
-LATER = "This cadence comes in a later version."
-_TIMED = tuple(watches.EVERY)
-
 _CHOICE = ("loud", "cadence", "every_minutes", "through_quiet", "reason")
 
 router = APIRouter()
@@ -62,8 +58,6 @@ def _choice(body: dict[str, Any], allowed: tuple[str, ...]) -> watches.Choice:
         or not (reason is None or isinstance(reason, str))
     ):
         raise HTTPException(status_code=422, detail=INVALID_REQUEST)
-    if cadence in _TIMED:
-        raise HTTPException(status_code=422, detail=LATER)
     return watches.Choice(loud, cadence, every, through, reason)
 
 

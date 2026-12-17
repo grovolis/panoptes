@@ -161,9 +161,8 @@ async def test_a_body_of_the_wrong_shape_is_refused(
     [
         ({"loud": "shout"}, "Choose how loud and how often."),
         ({"every_minutes": 60}, "Choose how loud and how often."),
-        ({"cadence": "again", "every_minutes": 60}, "This cadence comes in a later version."),
-        ({"cadence": "escalate", "every_minutes": 60}, "This cadence comes in a later version."),
-        ({"cadence": "lasts", "every_minutes": 30}, "This cadence comes in a later version."),
+        ({"cadence": "again"}, "Choose how loud and how often."),
+        ({"cadence": "lasts", "every_minutes": 120}, "Choose how loud and how often."),
         ({"reason": "x" * 501}, "A reason can be at most 500 characters."),
     ],
 )
@@ -172,6 +171,15 @@ async def test_a_wrong_choice_is_refused_in_a_sentence(
 ) -> None:
     r = await post(signed_in, watch(place["issue"]) | changes)
     assert (r.status_code, r.json()) == (422, {"detail": sentence})
+
+
+@pytest.mark.parametrize(("cadence", "every"), [("again", 360), ("escalate", 120), ("lasts", 30)])
+async def test_a_timed_watch_is_made_with_its_wait(
+    signed_in: AsyncClient, place: dict[str, int], cadence: str, every: int
+) -> None:
+    r = await post(signed_in, watch(place["issue"], cadence=cadence, every_minutes=every))
+    assert r.status_code == 201, r.text
+    assert (r.json()["cadence"], r.json()["every_minutes"]) == (cadence, every)
 
 
 async def test_a_reason_holding_a_secret_is_refused_without_repeating_it(

@@ -63,6 +63,11 @@ How often is one of these:
 
 - **The first time**: an alert when it begins and each time it comes back, as Panoptes does for any alert, except that a problem that keeps coming and going (three returns in seven days) goes to the digest;
 - **Every time it comes back**: the same, and it alerts on every return even while it keeps coming and going.
+- **Again every few hours while it goes on** (1, 2, 6, 12 or 24): after an alert, another each time that long has passed, as long as the problem was seen since the last one;
+- **Only once it has lasted** (15, 30 or 60 minutes): in the digest until the problem has been seen for that long in one go, then one alert;
+- **In the digest, then an alert if it is still open after a few hours** (1, 2, 6, 12 or 24): one alert for each time the problem begins or comes back.
+
+An alert one of these three sends says why it came, as its own section: "Still going after 6 hours. This is alert 2 about it.", "Not resolved after 2 hours, so it is now an alert." or "It has gone on for 30 minutes." Each is checked at the end of every pass, joins the queue like any other alert, and is dropped if you mute or resolve the problem, or remove or quieten the watch, before it is sent.
 
 A watch may also go through quiet hours: an alert it raises is then sent at once rather than when the hours end. A watch on a topic follows the topic when Panoptes merges it into another.
 

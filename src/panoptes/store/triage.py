@@ -29,7 +29,7 @@ from panoptes.store.conversations import follow_merge, topic_key
 from panoptes.store.maintenance import mark_alert_held
 from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample, TidyTopic
-from panoptes.triage.severity import Severity
+from panoptes.triage.severity import EVERY_RETURN, SWEPT, Severity
 
 # Well inside SQLite's limit on the parameters of one statement.
 _CHUNK = 500
@@ -488,10 +488,10 @@ def _rank(severity: Any) -> Any:
 
 def _watched(below: Any, topic: str | None) -> Any:
     """`below`, unless the loudest watch that matches is louder, as `watch_over` and `pinned`
-    decide it: one that escalates, or on a flapping issue one that did not ask for every return,
-    is held to the digest."""
+    decide it: one that the sweep alerts, or on a flapping issue one that did not ask for every
+    return, is held to the digest."""
     w, i = watches.c, issues.c
-    held = or_(w.cadence == "escalate", and_(i.flapping, w.cadence != "back"))
+    held = or_(w.cadence.in_(SWEPT), and_(i.flapping, w.cadence != EVERY_RETURN))
     each = case((and_(w.loud == "alert", not_(held)), 2), else_=1)
     loudest = select(func.max(each)).where(watch_matches(topic)).scalar_subquery()
     return case(

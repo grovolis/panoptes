@@ -55,9 +55,9 @@ _RANK = {Severity.IGNORE: 0, Severity.DIGEST: 1, Severity.ALERT: 2}
 # The cadences a watch says how loud with from its verdict alone, past the digest on a flapping
 # issue: only the one that asked for every return.
 EVERY_RETURN = "back"
-# A watch that escalates is told in the digest until it has been open long enough to alert, which
-# the sweep decides, not the verdict.
-ESCALATES = "escalate"
+# A watch that escalates, or waits for a problem to have lasted, is told in the digest until the
+# sweep after a pass alerts it; the verdict alone never does.
+SWEPT = ("escalate", "lasts")
 
 
 def _pin(pin: str) -> Severity:
@@ -75,7 +75,7 @@ def watch_over(watched: Iterable[tuple[str, str]], *, flapping: bool) -> Severit
         if loud not in ("alert", "digest"):
             raise ValueError(f"A watch must be loud as an alert or a digest, not {loud!r}")
         level = Severity(loud)
-        if cadence == ESCALATES or (flapping and cadence != EVERY_RETURN):
+        if cadence in SWEPT or (flapping and cadence != EVERY_RETURN):
             level = min(level, Severity.DIGEST, key=_RANK.__getitem__)
         if found is None or _RANK[level] > _RANK[found]:
             found = level

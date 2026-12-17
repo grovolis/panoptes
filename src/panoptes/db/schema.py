@@ -669,6 +669,9 @@ alert_queue = Table(
     Column("queued_ms", BigInteger, nullable=False),
     # Since when the hourly cap has held it back.
     Column("held_since_ms", BigInteger),
+    # Null for a verdict's alert; for one a watch's sweep queued, its cadence: `again`, `escalate`
+    # or `lasts`, which lets it out though its severity is the digest's.
+    Column("why", Text),
 )
 
 # A stretch in which what the hosts did was expected: the owner's Docker or machine was being

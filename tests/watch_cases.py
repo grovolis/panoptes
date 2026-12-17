@@ -29,6 +29,9 @@ WATCH_CASES: list[tuple[dict[str, Any], Severity]] = [
     ({"flapping": True, "model": IGNORE, "watched": [("alert", "back")]}, ALERT),
     # One that escalates is in the digest until the sweep alerts it.
     ({"model": IGNORE, "watched": [("alert", "escalate")]}, DIGEST),
+    # So is one that waits for a problem to have lasted.
+    ({"model": IGNORE, "watched": [("alert", "lasts")]}, DIGEST),
+    ({"model": ALERT, "watched": [("alert", "lasts")]}, ALERT),
     # Of several, the loudest.
     ({"model": IGNORE, "watched": [("digest", "once"), ("alert", "once")]}, ALERT),
     ({"flapping": True, "watched": [("alert", "once"), ("alert", "back")]}, ALERT),
