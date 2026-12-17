@@ -49,6 +49,7 @@ LISTED: dict[str, int | None] = {
     "/api/sources/reach": 30,
     "/api/changes": 30,
     "/api/events": 30,
+    "/api/events/window": 30,
     "/api/tuning": 60,
     "/api/tuning/routines": 60,
     "/api/tuning/scorecard": 60,

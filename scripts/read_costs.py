@@ -38,6 +38,7 @@ PAGES: dict[str, tuple[str, ...]] = {
     "hosts": ("/api/sources", "/api/sources/lanes", "/api/sources/reach"),
     "logs": ("/api/sources/streams",),
     "timeline": ("/api/events",),
+    "lanes": ("/api/events/window",),
     "tuning": ("/api/tuning", "/api/tuning/scorecard", "/api/tuning/ledger", "/api/facts"),
     "settings": ("/api/settings/model", "/api/settings/pipeline", "/api/doctor"),
 }

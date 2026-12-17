@@ -300,22 +300,29 @@ async def _services(conn: AsyncConnection, scope: Scope) -> list[Change]:
     return found
 
 
-async def _hosts(conn: AsyncConnection, scope: Scope) -> list[Change]:
-    """A host that went out of reach and one that came back, from the periods the passes keep,
-    with the host's issue for it where one was raised. A service's own changes hold none."""
-    if scope.stream_id is not None:
-        return []
-    o, c = outages.c, issues.c
-    raised = (
+def _raised() -> Any:
+    """The host's issue for being out of reach, for a query over `outages`; the timeline's
+    lanes read outages with it too, so that the two never name different issues."""
+    c = issues.c
+    return (
         select(func.max(c.id))
         .where(
-            c.source_id == o.source_id,
+            c.source_id == outages.c.source_id,
             c.kind == "observation",
             c.key == UNREACHABLE_KEY,
             c.stream_id.is_(None),
         )
         .scalar_subquery()
     )
+
+
+async def _hosts(conn: AsyncConnection, scope: Scope) -> list[Change]:
+    """A host that went out of reach and one that came back, from the periods the passes keep,
+    with the host's issue for it where one was raised. A service's own changes hold none."""
+    if scope.stream_id is not None:
+        return []
+    o = outages.c
+    raised = _raised()
     mine = [] if scope.source_id is None else [o.source_id == scope.source_id]
     found: list[Change] = []
     for kind, at in (("host_unreachable", o.start_ms), ("host_back", o.end_ms)):

@@ -115,6 +115,7 @@ async def test_an_issue_from_beginning_to_end(signed_in: AsyncClient, seed: Seed
         "window": None,
         "alert": None,
         "spike": None,
+        "spell": None,
     }
     # A spell lasts until the next resolve after it.
     assert (began["until_ms"], back["until_ms"]) == (now - 2 * H, now - H)
