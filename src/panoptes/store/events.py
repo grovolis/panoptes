@@ -8,26 +8,40 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from sqlalchemy import exists, func, not_, select
+from sqlalchemy import and_, case, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
     channels,
     deliveries,
     issue_events,
+    issue_hours,
     issues,
     maintenance_events,
     maintenance_windows,
     notification_issues,
     notifications,
+    observation_spells,
+    outages,
     sources,
     spikes,
     story_members,
     streams,
 )
 from panoptes.pipeline.maintenance import HOST_WIDE
-from panoptes.store.changes import KINDS, Change, Scope, _issue_columns, read_scope
+from panoptes.store.changes import (
+    _RESOLVED,
+    KINDS,
+    Change,
+    Scope,
+    _issue_columns,
+    _own_bucket,
+    _raised,
+    read_scope,
+)
+from panoptes.store.changes import _told as _told_issues
 from panoptes.store.maintenance import window_views
+from panoptes.store.needs import SILENT_KEY
 from panoptes.store.views import Ref, _need_reason, _summary_line
 
 EVENT_KINDS = (*KINDS, "alert_sent", "maintenance", "spike")
@@ -40,6 +54,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 PAGE = 50
 MAX_PAGE = 100
+# The most a window's read gives; past it, what still needs the owner is kept first.
+MAX_MARKS = 1500
+HOUR_MS = 3_600_000
+# What a window reads by whether it overlaps: a spell, an outage, a window and a spike. The rest
+# happened at a moment, and are read when it is inside the window.
+_SPELL_KINDS = ("issue_new", "issue_returned", "service_silent")
+_POINT_CHANGES = ("service_new", "service_gone", "service_updated")
 # The kinds whose row is an issue's, and which last until the issue is next resolved.
 _OF_ISSUES = (*ISSUE_KINDS, "service_silent")
 _LASTING = ("issue_new", "issue_returned", "service_silent")
@@ -122,6 +143,17 @@ class SpikeFacts:
 
 
 @dataclass(frozen=True)
+class SpellFacts:
+    # The last line known to be of this spell, None for a silence still going; `exact` when it is
+    # that line's time, not the end of the last hour the spell was seen in.
+    end_ms: int | None
+    exact: bool
+    # Whether it is the issue's newest spell, the only one that can still be going.
+    latest: bool
+    worse_ms: Sequence[int]
+
+
+@dataclass(frozen=True)
 class Event:
     kind: str
     at_ms: int
@@ -135,6 +167,7 @@ class Event:
     window: WindowFacts | None = None
     alert: AlertFacts | None = None
     spike: SpikeFacts | None = None
+    spell: SpellFacts | None = None
     # The row it was read from, which orders the events of one millisecond as each reader does.
     row_id: int = field(default=0, repr=False, compare=False)
 
@@ -165,12 +198,22 @@ class _Read:
     source_id: int | None
     stream_id: int | None
     kinds: Collection[str]
+    # Read what lasted by whether it overlaps the bounds, not by when it began.
+    overlap: bool = False
 
     def mine(self, source: Any, stream: Any) -> list[Any]:
         return [
             *([] if self.source_id is None else [source == self.source_id]),
             *([] if self.stream_id is None else [stream == self.stream_id]),
         ]
+
+
+def _lasting(read: _Read, start: Any, end: Any) -> list[Any]:
+    """What began within the bounds, or with `overlap` what began by their end and had not ended
+    by their start: what a lane draws, including what began before its window."""
+    if not read.overlap:
+        return [start > read.since_ms, start <= read.until_ms]
+    return [start <= read.until_ms, or_(end.is_(None), end > read.since_ms)]
 
 
 def _key(event: Event | Change) -> tuple[int, int, int]:
@@ -282,8 +325,7 @@ async def _windows(conn: AsyncConnection, read: _Read, now_ms: int) -> list[Even
         await conn.execute(
             select(w.id, w.start_ms, w.end_ms, w.settled_ms)
             .where(
-                w.start_ms > read.since_ms,
-                w.start_ms <= read.until_ms,
+                *_lasting(read, w.start_ms, w.end_ms),
                 exists().where(issues.c.maintenance_id == w.id),
                 select(me.id)
                 .join(sources, sources.c.id == me.source_id)
@@ -351,8 +393,7 @@ async def _spikes(conn: AsyncConnection, read: _Read) -> list[Event]:
         .where(
             sources.c.enabled,
             not_(st.ignored),
-            sp.start_ms > read.since_ms,
-            sp.start_ms <= read.until_ms,
+            *_lasting(read, sp.start_ms, sp.end_ms),
             *read.mine(st.source_id, st.id),
         )
         .order_by(sp.start_ms.desc(), sp.id.desc())
@@ -515,3 +556,269 @@ async def read_events(
 
 def kinds_of(group: str | None) -> tuple[str, ...]:
     return EVENT_KINDS if group is None else GROUPS[group]
+
+
+@dataclass(frozen=True)
+class Host:
+    id: int
+    name: str
+    network: str | None
+
+
+@dataclass(frozen=True)
+class Window:
+    hosts: list[Host]
+    events: list[Event]
+    # Whether more was found than a window gives.
+    cut: bool
+
+
+async def _outages(conn: AsyncConnection, read: _Read) -> list[Event]:
+    """Each period a host was out of reach that overlaps, as one row lasting until it came back:
+    a lane draws it as one block, where the feed tells its two ends."""
+    if "host_unreachable" not in read.kinds or read.stream_id is not None:
+        return []
+    o = outages.c
+    rows = await conn.execute(
+        select(o.id, o.source_id, sources.c.name, o.start_ms, o.end_ms, _raised().label("issue"))
+        .join(sources, sources.c.id == o.source_id)
+        .where(
+            sources.c.enabled,
+            *_lasting(read, o.start_ms, o.end_ms),
+            *([] if read.source_id is None else [o.source_id == read.source_id]),
+        )
+        .order_by(o.start_ms.desc(), o.id.desc())
+        .limit(read.limit)
+    )
+    return [
+        Event(
+            kind="host_unreachable",
+            at_ms=row.start_ms,
+            until_ms=row.end_ms,
+            source=Ref(row.source_id, row.name),
+            stream=None,
+            host=HostFacts(row.issue, None),
+            row_id=row.id,
+        )
+        for row in rows
+    ]
+
+
+def _spell_end(
+    spell: Any,
+    latest: bool,
+    hours: Sequence[int],
+    episodes: Sequence[tuple[int, int]],
+) -> tuple[int | None, bool]:
+    """The last line known to be of a spell, and whether it is that line's own time. The hub
+    records no moment for a stop, so a spell ends where its lines were last seen: the issue's last
+    line for its newest spell, an observation's last sighting in that episode, and otherwise the
+    end of the last hour the spell was seen in."""
+    if spell.change == "service_silent" and spell.resolve_ms is None:
+        return None, True
+    if spell.observed:
+        bound = spell.resolve_ms if spell.resolve_ms is not None else spell.last_seen_ms
+        theirs = [(start, seen) for start, seen in episodes if start <= bound]
+        if theirs:
+            return min(theirs, key=lambda ep: abs(ep[0] - spell.at_ms))[1], True
+    if latest:
+        return spell.last_seen_ms, True
+    first_hour = spell.at_ms - spell.at_ms % HOUR_MS
+    until = spell.resolve_ms if spell.resolve_ms is not None else spell.last_seen_ms
+    seen = [hour for hour in hours if first_hour <= hour < until]
+    if not seen:
+        return spell.at_ms, False
+    return min(max(seen) + HOUR_MS, until), False
+
+
+async def _spells(conn: AsyncConnection, read: _Read, now_ms: int) -> list[Event]:
+    """Each spell of an issue, from its beginning or return to the resolve after it, that
+    overlaps the bounds by its lines; what still needs the owner first, then the newest."""
+    kinds = [k for k in _SPELL_KINDS if k in read.kinds]
+    if not kinds:
+        return []
+    c, e = issues.c, issue_events.c
+    later = issue_events.alias("later")
+    observed = c.kind == "observation"
+    kind = case(
+        (and_(observed, c.key == SILENT_KEY), "service_silent"),
+        (e.type == "returned", "issue_returned"),
+        else_="issue_new",
+    )
+    resolve = (
+        select(func.min(later.c.at_ms))
+        .where(later.c.issue_id == e.issue_id, later.c.type == "resolved", later.c.at_ms > e.at_ms)
+        .scalar_subquery()
+    )
+    query = (
+        select(
+            e.id.label("event_id"),
+            e.issue_id,
+            e.at_ms,
+            kind.label("change"),
+            resolve.label("resolve_ms"),
+            c.last_seen_ms,
+            observed.label("observed"),
+            c.source_id,
+            sources.c.name.label("source_name"),
+            c.stream_id,
+            streams.c.name.label("stream_name"),
+        )
+        .select_from(issue_events)
+        .join(issues, c.id == e.issue_id)
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+        .where(
+            e.type.in_(("created", "returned")),
+            e.at_ms <= read.until_ms,
+            or_(resolve.is_(None), resolve > read.since_ms),
+            # A log issue last seen before the bounds has no line in them; this keeps a week's
+            # window from walking every spell the hub keeps.
+            or_(observed, c.last_seen_ms > read.since_ms),
+            kind.in_(kinds),
+            *_told_issues(now_ms),
+            *read.mine(c.source_id, c.stream_id),
+        )
+        # Not by the index on `at_ms`: walking it back from the window's end would visit every
+        # older event the hub keeps, where starting from the issues seen in the window does not.
+        .order_by((e.at_ms + 0).desc(), e.id.desc())
+        .limit(read.limit)
+    )
+    # What still needs the owner is read apart, so that the newest never crowd it out; its group
+    # is worked out only for open issues, which are few.
+    needing = [
+        row.id
+        for row in await conn.execute(
+            select(c.id)
+            .select_from(issues)
+            .join(sources, sources.c.id == c.source_id)
+            .outerjoin(streams, streams.c.id == c.stream_id)
+            .where(c.status != _RESOLVED, _own_bucket(now_ms) == "needs")
+        )
+    ]
+    needs = (await conn.execute(query.where(c.id.in_(needing)))).all() if needing else []
+    taken = {row.event_id for row in needs}
+    rows = [*needs, *(row for row in await conn.execute(query) if row.event_id not in taken)]
+    if not rows:
+        return []
+    ids = list({row.issue_id for row in rows})
+    starts: dict[int, list[int]] = {}
+    worse: dict[int, list[int]] = {}
+    for r in await conn.execute(
+        select(e.issue_id, e.at_ms, e.type)
+        .where(e.issue_id.in_(ids), e.type.in_(("created", "returned", "escalated")))
+        .order_by(e.issue_id, e.at_ms, e.id)
+    ):
+        (worse if r.type == "escalated" else starts).setdefault(r.issue_id, []).append(r.at_ms)
+    latest = {issue_id: max(times) for issue_id, times in starts.items()}
+    # Only a spell the issue came back after is ended by its hours.
+    earlier = [row for row in rows if row.at_ms < latest.get(row.issue_id, row.at_ms)]
+    seen: dict[int, list[int]] = {}
+    if earlier:
+        h = issue_hours.c
+        first = min(row.at_ms for row in earlier)
+        for hour in await conn.execute(
+            select(h.issue_id, h.hour_ms)
+            .where(
+                h.issue_id.in_(list({row.issue_id for row in earlier})),
+                h.hour_ms >= first - first % HOUR_MS,
+            )
+            .order_by(h.issue_id, h.hour_ms)
+        ):
+            seen.setdefault(hour.issue_id, []).append(hour.hour_ms)
+    episodes: dict[int, list[tuple[int, int]]] = {}
+    observations = list({row.issue_id for row in rows if row.observed})
+    if observations:
+        sp = observation_spells.c
+        for ep in await conn.execute(
+            select(sp.issue_id, sp.started_ms, sp.last_seen_ms)
+            .where(sp.issue_id.in_(observations))
+            .order_by(sp.issue_id, sp.started_ms)
+        ):
+            episodes.setdefault(ep.issue_id, []).append((ep.started_ms, ep.last_seen_ms))
+    found = []
+    for row in rows:
+        newest = row.at_ms >= latest.get(row.issue_id, row.at_ms)
+        end_ms, exact = _spell_end(
+            row, newest, seen.get(row.issue_id, []), episodes.get(row.issue_id, [])
+        )
+        if end_ms is not None and end_ms <= read.since_ms:
+            continue
+        after = [t for t in starts.get(row.issue_id, []) if t > row.at_ms]
+        until = min([*after, *([] if row.resolve_ms is None else [row.resolve_ms])], default=None)
+        found.append(
+            Event(
+                kind=row.change,
+                at_ms=row.at_ms,
+                until_ms=row.resolve_ms,
+                source=Ref(row.source_id, row.source_name),
+                stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+                issue=_pending(row.issue_id),
+                spell=SpellFacts(
+                    end_ms=end_ms,
+                    exact=exact,
+                    latest=newest,
+                    worse_ms=[
+                        t
+                        for t in worse.get(row.issue_id, [])
+                        if t > row.at_ms and (until is None or t < until)
+                    ],
+                ),
+                row_id=row.event_id,
+            )
+        )
+    return found
+
+
+async def read_window(
+    conn: AsyncConnection,
+    *,
+    from_ms: int,
+    to_ms: int,
+    now_ms: int,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+    kinds: Collection[str] = EVENT_KINDS,
+) -> Window:
+    """Everything going on after `from_ms` up to `to_ms`: what lasted and overlaps it, and what
+    happened at a moment inside it, newest first, with every host still watched. At most
+    `MAX_MARKS`, keeping what still needs the owner, then the newest."""
+    cap = MAX_MARKS
+    at = _Read(from_ms, to_ms, cap + 1, source_id, stream_id, kinds)
+    over = replace(at, overlap=True)
+    points = [k for k in kinds if k in _POINT_CHANGES]
+    found: list[Event] = []
+    if points:
+        scope = Scope(from_ms, to_ms, cap + 1, source_id, stream_id, kinds=points)
+        found += [_from_change(c) for c in await read_scope(conn, scope, now_ms=now_ms)]
+    found += await _alerts(conn, at)
+    found += await _spells(conn, over, now_ms)
+    found += await _outages(conn, over)
+    found += await _windows(conn, over, now_ms)
+    found += await _spikes(conn, over)
+    facts, resolves = await _issue_facts(
+        conn, {e.issue.id for e in found if e.issue is not None}, now_ms
+    )
+    told = [t for e in found if (t := _told(e, facts, resolves)) is not None]
+
+    def needs_first(event: Event) -> tuple[int, int, int, int]:
+        needs = (
+            event.spell is not None
+            and event.spell.latest
+            and event.issue is not None
+            and event.issue.bucket == "needs"
+        )
+        return (0 if needs else 1, *_key(event))
+
+    told.sort(key=needs_first)
+    kept = sorted(told[:cap], key=_key)
+    s = sources.c
+    hosts = [
+        Host(row.id, row.name, row.network)
+        for row in await conn.execute(
+            select(s.id, s.name, s.network)
+            .where(s.enabled, *([] if source_id is None else [s.id == source_id]))
+            .order_by(func.lower(s.name), s.id)
+        )
+    ]
+    return Window(hosts, kept, len(told) > cap)
