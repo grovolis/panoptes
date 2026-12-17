@@ -65,7 +65,7 @@ async def test_an_issue_offers_its_ways_and_its_watches(
     assert r.status_code == 200, r.text
     assert r.json() == {
         "options": [
-            {"scope": "issue", "title": "Backup finished with skipped files"},
+            {"scope": "issue", "title": "Backup warnings"},
             {"scope": "topic_host", "title": "Backup warnings"},
             {"scope": "topic", "title": "Backup warnings"},
             {"scope": "stream", "title": "backup"},
@@ -92,7 +92,7 @@ async def test_make_list_change_and_remove(
     assert made == {
         "id": made["id"],
         "scope": "issue",
-        "title": "Backup finished with skipped files",
+        "title": "Backup warnings",
         "host": {"id": place["source"], "name": "db-1"},
         "service": {"id": place["stream"], "name": "backup"},
         "topic": None,

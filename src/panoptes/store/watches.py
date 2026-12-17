@@ -152,7 +152,9 @@ async def _issue(conn: AsyncConnection, issue_id: int) -> Any:
 
 
 def _options(issue: Any) -> list[Option]:
-    found = [Option(ISSUE, issue.title)]
+    # An issue is named as the app names it: by its topic where a model gave it one, else by its
+    # pattern.
+    found = [Option(ISSUE, issue.topic or issue.title)]
     # A source's own observations keep a topic of their own, which merges never touch.
     if issue.topic and not issue.source_wide:
         found += [Option(TOPIC_HOST, issue.topic), Option(TOPIC, issue.topic)]

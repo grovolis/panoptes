@@ -703,6 +703,7 @@ async def test_tuning_counts_something_under_every_tab_but_learning(
         "severity": 5,
         "quiet_hours": 2,
         "routines": 3,
+        "watches": 2,
     }
     assert body["today"]["candidates"] > body["today"]["ignored"] > 0
 

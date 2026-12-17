@@ -89,11 +89,28 @@ export function whatWords(entry: Entry): string {
       return `${where ?? "A service"} pinned to ${PINS[text(what.pin)] ?? "a severity"}`;
     case "routine":
       return `Routine ${text(what.name)} on ${where ?? "a service"}`;
+    case "watch":
+      return `Watch on ${watchTitle(what)}: ${text(what.loud) === "alert" ? "an alert" : "the digest"}`;
     case "rule_removed":
     case "fact_removed":
       return text(what.title);
     default:
       return "A change";
+  }
+}
+
+// What a watch watches, from the ledger's own fields. Its title is an
+// issue's, a topic or a service's name, shown only as text.
+function watchTitle(what: Record<string, unknown>): string {
+  const title = text(what.title);
+  switch (text(what.scope)) {
+    case "topic_host":
+    case "topic":
+      return `anything about “${title}”`;
+    case "stream":
+      return `everything ${title} logs`;
+    default:
+      return `“${title}”`;
   }
 }
 
@@ -229,8 +246,8 @@ export function Ledger() {
       )}
       {shown.kind === "shown" && shown.entries.length === 0 && (
         <p class="tu-note">
-          Nothing has been changed yet: no rule, fact, pin, quiet hours or
-          routine.
+          Nothing has been changed yet: no rule, fact, pin, quiet hours, routine
+          or watch.
         </p>
       )}
       {shown.kind === "shown" && shown.entries.length > 0 && (

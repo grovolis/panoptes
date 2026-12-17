@@ -12,6 +12,7 @@ import { Routines } from "./routines";
 import { IgnoreRules, type Today } from "./rules";
 import { Severity } from "./severity";
 import { Suggestions } from "./suggestions";
+import { Watches } from "./watches";
 import {
   type Counts,
   DAYS,
@@ -24,7 +25,8 @@ import {
 type Summary = { counts: Counts; today: Today };
 
 // Everything that shapes what Panoptes tells the owner, as tabs of one page:
-// what it suggests, what it has been told, what is ignored, pinned and held,
+// what it suggests, what it has been told, what the owner watches, what is
+// ignored, pinned and held,
 // the routines it knows and each host's first days.
 export function Tuning(props: {
   tab: TabName;
@@ -119,6 +121,7 @@ export function Tuning(props: {
         />
       )}
       {props.tab === "facts" && <Facts onChanged={changed} />}
+      {props.tab === "watches" && <Watches onChanged={changed} />}
       {props.tab === "rules" && (
         <IgnoreRules today={summary?.today ?? null} onChanged={changed} />
       )}

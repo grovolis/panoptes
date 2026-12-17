@@ -61,7 +61,7 @@ async def test_the_ways_an_issue_can_be_watched(hub: Hub) -> None:
         found = await watches.options(conn, hub.issue)
         missing = await watches.options(conn, 999)
     assert found == [
-        watches.Option("issue", "Backup finished with skipped files"),
+        watches.Option("issue", "Backup warnings"),
         watches.Option("topic_host", "Backup warnings"),
         watches.Option("topic", "Backup warnings"),
         watches.Option("stream", "backup"),
@@ -73,7 +73,10 @@ async def test_an_issue_without_a_topic_offers_no_topic(hub: Hub) -> None:
     bare = await hub.judged("Disk nearly full", topic="")
     async with hub.engine.connect() as conn:
         found = await watches.options(conn, bare)
-    assert [option.scope for option in found or []] == ["issue", "stream"]
+    assert [(option.scope, option.title) for option in found or []] == [
+        ("issue", "Disk nearly full"),
+        ("stream", "backup"),
+    ]
     with pytest.raises(ValueError, match="cannot be watched that way"):
         await hub.make("topic", issue_id=bare)
 

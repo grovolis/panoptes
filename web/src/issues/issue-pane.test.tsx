@@ -258,6 +258,7 @@ test("the pane's head is the state, the name, where it is and since when, and wh
     "Mute for a day M",
     "Mute for another length",
     "Ignore this pattern…",
+    "Watch this…",
   ]);
   expect(
     within(head).getByRole("link", { name: "Surrounding logs" }),
@@ -2446,4 +2447,147 @@ test("an offer taken in the conversation shows on the pane's head at once", asyn
     "Offered: Resolve. You took it.",
   );
   resolve.release();
+});
+
+const WATCH_OPTIONS = {
+  options: [
+    { scope: "issue", title: "Device not responding" },
+    { scope: "topic_host", title: "Backup warnings" },
+    { scope: "topic", title: "Backup warnings" },
+    { scope: "stream", title: "app" },
+  ],
+  watches: [],
+};
+
+function made(overrides: Body = {}): Body {
+  return {
+    id: 7,
+    scope: "topic_host",
+    title: "Backup warnings",
+    host: { id: 1, name: "nas" },
+    service: null,
+    topic: "Backup warnings",
+    loud: "alert",
+    cadence: "again",
+    every_minutes: 360,
+    through_quiet: true,
+    reason: "Copies matter.",
+    origin: "owner",
+    from_issue_id: 42,
+    created_ms: Date.now(),
+    changed_ms: Date.now(),
+    ...overrides,
+  };
+}
+
+test("Watch this asks how loud, how wide and how often, says what will happen and makes the watch", async () => {
+  const quiet = detail();
+  const fetched = open([{ body: quiet }, { body: quiet }], {
+    "GET /api/issues/42/watch": { body: WATCH_OPTIONS },
+    "POST /api/watches": { status: 201, body: made() },
+  });
+  await shown();
+  fireEvent.click(button("Watch this…"));
+  const sheet = await screen.findByRole("group", { name: "Watch this" });
+  await within(sheet).findByRole("radio", { name: /This issue/ });
+  expect(
+    within(sheet).getByRole("radio", { name: /This issue/ }),
+  ).toBeChecked();
+  expect(sheet).toHaveTextContent(
+    "From now on, this issue alerts you when it begins or comes back.",
+  );
+  fireEvent.click(
+    within(sheet).getByRole("radio", { name: /“Backup warnings” on nas/ }),
+  );
+  fireEvent.change(within(sheet).getByRole("combobox", { name: "How often" }), {
+    target: { value: "again" },
+  });
+  expect(
+    within(sheet).getByRole("combobox", { name: "Every" }),
+  ).toHaveDisplayValue("6 hours");
+  fireEvent.click(
+    within(sheet).getByRole("checkbox", { name: "Even during quiet hours" }),
+  );
+  fireEvent.input(
+    within(sheet).getByRole("textbox", { name: "Why it matters (optional)" }),
+    { target: { value: "  Copies matter.  " } },
+  );
+  expect(sheet).toHaveTextContent(
+    "From now on, anything about “Backup warnings” on nas alerts you, and again every 6 hours while it goes on, quiet hours included.",
+  );
+  fireEvent.click(within(sheet).getByRole("button", { name: "Watch" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Watching it.");
+  });
+  expect(fetched.to("POST /api/watches")[0]?.body).toEqual({
+    issue_id: 42,
+    scope: "topic_host",
+    loud: "alert",
+    cadence: "again",
+    every_minutes: 360,
+    through_quiet: true,
+    reason: "Copies matter.",
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Watch this" })).toBeNull();
+  });
+  // The pane reads the issue again, which the watch may have raised.
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42").length).toBe(2);
+  });
+});
+
+test("a watch to the digest offers only what needs no alert, and Escape takes the sheet back", async () => {
+  open(detail(), {
+    "GET /api/issues/42/watch": {
+      body: {
+        ...WATCH_OPTIONS,
+        watches: [made({ loud: "digest", cadence: "once" })],
+      },
+    },
+  });
+  await shown();
+  fireEvent.click(button("Watch this…"));
+  const sheet = await screen.findByRole("group", { name: "Watch this" });
+  expect(
+    await within(sheet).findByText(
+      /Already watched: Anything about “Backup warnings” on nas/,
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Digest" }));
+  expect(
+    within(within(sheet).getByRole("combobox", { name: "How often" }))
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual([
+    "When it begins or comes back",
+    "Every time, even if it keeps coming and going",
+  ]);
+  expect(within(sheet).queryByRole("checkbox")).toBeNull();
+  expect(sheet).toHaveTextContent(
+    "From now on, this issue goes in your digest.",
+  );
+  fireEvent.keyDown(sheet, { key: "Escape" });
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Watch this" })).toBeNull();
+  });
+  expect(button("Watch this…")).toHaveFocus();
+});
+
+test("a refusal is said in the sheet, which stays open", async () => {
+  open(detail(), {
+    "GET /api/issues/42/watch": { body: WATCH_OPTIONS },
+    "POST /api/watches": {
+      status: 422,
+      body: { detail: "A reason can be at most 500 characters." },
+    },
+  });
+  await shown();
+  fireEvent.click(button("Watch this…"));
+  const sheet = await screen.findByRole("group", { name: "Watch this" });
+  await within(sheet).findByRole("radio", { name: /This issue/ });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Watch" }));
+  expect(
+    await within(sheet).findByText("A reason can be at most 500 characters."),
+  ).toBeInTheDocument();
 });

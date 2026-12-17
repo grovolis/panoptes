@@ -385,3 +385,30 @@ async def test_the_newest_change_comes_first_and_the_ledger_is_read_in_pages(
     assert (first.total, rest.total, beyond.total) == (6, 6, 6)
     assert (len(first.entries), len(rest.entries), beyond.entries) == (3, 3, [])
     assert len(capped.entries) == 6
+
+
+async def test_a_watch_says_what_it_watches_and_how_loud(
+    engine: AsyncEngine, seed: Seed, now: int, app: tuple[int, int]
+) -> None:
+    await seed.insert(
+        schema.watches,
+        scope="stream",
+        source_id=app[0],
+        stream_id=app[1],
+        title="app",
+        loud="alert",
+        cadence="back",
+        reason="Not sent anywhere.",
+        origin="owner",
+        created_ms=now - DAY,
+        changed_ms=now - DAY,
+    )
+    found = await only(engine)
+    assert (found.kind, found.by, found.at_ms, place(found)) == (
+        "watch",
+        "owner",
+        now - DAY,
+        ("nas", "app"),
+    )
+    assert found.what == {"scope": "stream", "title": "app", "loud": "alert", "cadence": "back"}
+    assert found.since == {}
