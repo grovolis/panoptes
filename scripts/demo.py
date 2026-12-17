@@ -13,6 +13,7 @@ Run it with `make demo`, which builds the web app first.
 import argparse
 import asyncio
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -40,6 +41,8 @@ HOME = "https://github.com/grovolis/panoptes"
 MOST_PAGES = 600
 # Reads that are someone's own and would mean nothing in a shared demo.
 SKIPPED_READS = ("/api/auth/passkeys", "/api/access/")
+# An issue's own read, whose way to be watched is recorded beside it.
+_ISSUE = re.compile(r"/api/issues/\d+")
 # Pages whose links are followed but which are not worth recording a second time.
 NOT_FOLLOWED = ("/api/", "/sw.js", "/oauth/", "/.well-known/", "/mcp")
 # For a static host that reads a `_headers` file (Cloudflare Pages, Netlify). Scripts come only
@@ -143,6 +146,16 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
                     queued.add(link)
                     queue.append(link)
         await asyncio.gather(*pending)
+        # The ways each issue can be watched, which the app reads only once Watch this… is
+        # pressed, which a walk by links never does.
+        for key in sorted(k for k in out if _ISSUE.fullmatch(k)):
+            answer = await context.request.get(f"{base}{key}/watch")
+            if answer.ok:
+                out[f"{key}/watch"] = {
+                    "status": answer.status,
+                    "type": answer.headers.get("content-type", "application/json"),
+                    "body": await answer.text(),
+                }
         await context.close()
         await browser.close()
         return len(seen)
