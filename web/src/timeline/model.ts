@@ -26,6 +26,15 @@ export type WindowEvent = {
   at_ms: number;
 };
 
+// An issue's spell in a window's read: where its lines were last seen, and
+// whether that is to the minute or only the hour.
+export type SpellFacts = {
+  end_ms: number | null;
+  exact: boolean;
+  latest: boolean;
+  worse_ms: number[];
+};
+
 export type TimelineEvent = {
   kind: string;
   at_ms: number;
@@ -55,6 +64,8 @@ export type TimelineEvent = {
     more: number;
   } | null;
   spike: { lines: number; usual: number; times_usual: number } | null;
+  // Only in a window's read; the list's rows carry null.
+  spell?: SpellFacts | null;
 };
 
 export type EventsBody = {

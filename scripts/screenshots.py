@@ -53,6 +53,10 @@ async def _add_host(page: Page) -> None:
     await page.get_by_label("Name").first.fill("mail-1")
 
 
+async def _open_db(page: Page) -> None:
+    await page.get_by_role("button", name="db-1").first.click()
+
+
 _ALONE = re.compile(r"/api/issues/\d+/group$")
 _FAILED_LOAD = "Failed to load resource: the server responded with a status of 404 (Not Found)"
 
@@ -73,6 +77,13 @@ SHOTS = [
     Shot("logs", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=(1440, 1240)),
     # The evening as the timeline lists it, newest first.
     Shot("timeline", lambda s: "/timeline", viewport=(1440, 1100)),
+    # The same evening on one clock, db-1 opened to its services and its disk chosen.
+    Shot(
+        "timeline-lanes",
+        lambda s: "/timeline?view=lanes",
+        viewport=(1440, 1100),
+        prepare=_open_db,
+    ),
     Shot("tuning", lambda s: "/tuning", viewport=(1440, 1100)),
     Shot("status", lambda s: "/settings", viewport=(1440, 1100)),
     Shot("notifications", lambda s: "/settings/notifications"),

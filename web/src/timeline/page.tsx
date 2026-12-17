@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -31,6 +32,18 @@ import {
   RANGES,
   type TimelineEvent,
 } from "./model";
+import { LanesView } from "./lanes";
+import {
+  keepView,
+  type Lanes,
+  lanesOf,
+  pageAddress,
+  type View,
+  viewOf,
+  VIEWS,
+  windowPath,
+} from "./lanes-model";
+import { RowBody } from "./row";
 
 // The hosts the owner can choose between, as the Hosts page lists them.
 export const HOSTS_READ = "/api/sources";
@@ -40,7 +53,14 @@ type Host = { id: number; name: string; enabled: boolean };
 // The first page of the timeline as the address chooses it, for reading the
 // page ahead of the click that opens it.
 export function timelineFirstReads(query: URLSearchParams): string[] {
-  return [eventsPath(choiceOf(query), Date.now()), HOSTS_READ];
+  const choice = choiceOf(query);
+  const now = Date.now();
+  return [
+    viewOf(query) === "lanes"
+      ? windowPath(choice, lanesOf(query), now)
+      : eventsPath(choice, now),
+    HOSTS_READ,
+  ];
 }
 
 type Read = {
@@ -176,27 +196,7 @@ function Row(props: { row: EventRow; together: boolean }) {
         </button>
         {open && (
           <div class="evt-more">
-            {row.detail !== null && <p>{row.detail}</p>}
-            {row.steps.length > 0 && (
-              <ul class="evt-steps">
-                {row.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ul>
-            )}
-            {row.links.length > 0 && (
-              <p class="acts">
-                {row.links.map((link, at) => (
-                  <Link
-                    key={link.href}
-                    class={at === 0 ? "btn primary" : "btn"}
-                    href={link.href}
-                  >
-                    {link.words}
-                  </Link>
-                ))}
-              </p>
-            )}
+            <RowBody row={row} />
           </div>
         )}
       </div>
@@ -243,18 +243,67 @@ function Groups(props: { rows: EventRow[]; now: number }) {
   );
 }
 
-export function TimelinePage() {
-  const query = useQuery();
-  const choice = choiceOf(query);
+function Filters(props: {
+  choice: Choice;
+  hosts: Host[];
+  serviceName: string | null;
+  choose: (change: Partial<Choice>) => void;
+  serviceless: string;
+}) {
+  const { choice } = props;
+  return (
+    <div class="evt-tools">
+      <Seg<KindChoice>
+        label="Kind of event"
+        value={choice.kind}
+        options={KINDS}
+        onChange={(kind) => {
+          props.choose({ kind });
+        }}
+      />
+      <label class="evt-pick">
+        Host
+        <Select
+          value={choice.host === null ? "" : String(choice.host)}
+          onChange={(event) => {
+            const value = (event.target as HTMLSelectElement).value;
+            props.choose({
+              host: value === "" ? null : Number(value),
+              service: null,
+            });
+          }}
+        >
+          <option value="">All hosts</option>
+          {props.hosts
+            .filter((host) => host.enabled || host.id === choice.host)
+            .map((host) => (
+              <option key={host.id} value={String(host.id)}>
+                {host.name}
+              </option>
+            ))}
+        </Select>
+      </label>
+      {props.serviceName !== null && (
+        <p class="evt-service">
+          {`Only ${props.serviceName}. `}
+          <Link href={props.serviceless}>Show the whole host</Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ListView(props: {
+  choice: Choice;
+  hosts: Host[];
+  switcher: JSX.Element;
+  choose: (change: Partial<Choice>) => void;
+  addressOf: (choice: Choice) => string;
+}) {
+  const { choice } = props;
   const { read, error, busy, first, earlier } = useEvents(choice);
-  const hosts = useHosts();
   const now = Date.now();
   const heading = headingOf(choice.range, now);
-  useTitle("Timeline");
-
-  const choose = (change: Partial<Choice>) => {
-    navigate(addressOf({ ...choice, ...change }), { replace: true });
-  };
   const rows =
     read?.events.flatMap((event, at) => {
       const row = eventRow(event, at);
@@ -280,55 +329,25 @@ export function TimelinePage() {
                 : ledeOf(rows, read.next !== null, choice.range)}
           </p>
         </div>
-        <Seg<Range>
-          label="How far back"
-          value={choice.range}
-          options={RANGES}
-          onChange={(range) => {
-            choose({ range });
-          }}
-        />
-      </header>
-      <div class="evt-tools">
-        <Seg<KindChoice>
-          label="Kind of event"
-          value={choice.kind}
-          options={KINDS}
-          onChange={(kind) => {
-            choose({ kind });
-          }}
-        />
-        <label class="evt-pick">
-          Host
-          <Select
-            value={choice.host === null ? "" : String(choice.host)}
-            onChange={(event) => {
-              const value = (event.target as HTMLSelectElement).value;
-              choose({
-                host: value === "" ? null : Number(value),
-                service: null,
-              });
+        <div class="evt-views">
+          {props.switcher}
+          <Seg<Range>
+            label="How far back"
+            value={choice.range}
+            options={RANGES}
+            onChange={(range) => {
+              props.choose({ range });
             }}
-          >
-            <option value="">All hosts</option>
-            {hosts
-              .filter((host) => host.enabled || host.id === choice.host)
-              .map((host) => (
-                <option key={host.id} value={String(host.id)}>
-                  {host.name}
-                </option>
-              ))}
-          </Select>
-        </label>
-        {serviceName !== null && (
-          <p class="evt-service">
-            {`Only ${serviceName}. `}
-            <Link href={addressOf({ ...choice, service: null })}>
-              Show the whole host
-            </Link>
-          </p>
-        )}
-      </div>
+          />
+        </div>
+      </header>
+      <Filters
+        choice={choice}
+        hosts={props.hosts}
+        serviceName={serviceName}
+        choose={props.choose}
+        serviceless={props.addressOf({ ...choice, service: null })}
+      />
       {read === null ? (
         error === null ? (
           <Held words="Reading what happened." count={8} shape="row" />
@@ -376,6 +395,78 @@ export function TimelinePage() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+export function TimelinePage() {
+  const query = useQuery();
+  const choice = choiceOf(query);
+  const view = viewOf(query);
+  const lanes = lanesOf(query);
+  const hosts = useHosts();
+  useTitle("Timeline");
+
+  const address = (
+    next: Choice,
+    nextView: View = view,
+    nextLanes: Lanes = lanes,
+  ) => pageAddress(addressOf(next), nextView, nextLanes);
+  const choose = (change: Partial<Choice>) => {
+    navigate(address({ ...choice, ...change }), { replace: true });
+  };
+  const switcher = (
+    <Seg<View>
+      label="Show as"
+      value={view}
+      options={VIEWS}
+      onChange={(next) => {
+        keepView(next);
+        navigate(address(choice, next), { replace: true });
+      }}
+    />
+  );
+
+  if (view === "list") {
+    return (
+      <ListView
+        choice={choice}
+        hosts={hosts}
+        switcher={switcher}
+        choose={choose}
+        addressOf={(next) => address(next)}
+      />
+    );
+  }
+  return (
+    <div class="evt evt-wide">
+      <header class="evt-top">
+        <div>
+          <h1>Every host on one clock</h1>
+          <p class="evt-lede">
+            A bar is something that lasted, a mark something that happened once.
+            Choose anything to see what else was going on around it.
+          </p>
+        </div>
+        <div class="evt-views">{switcher}</div>
+      </header>
+      <LanesView
+        choice={choice}
+        lanes={lanes}
+        now={Date.now()}
+        filters={(serviceName) => (
+          <Filters
+            choice={choice}
+            hosts={hosts}
+            serviceName={serviceName}
+            choose={choose}
+            serviceless={address({ ...choice, service: null })}
+          />
+        )}
+        onLanes={(next) => {
+          navigate(address(choice, "lanes", next), { replace: true });
+        }}
+      />
     </div>
   );
 }
