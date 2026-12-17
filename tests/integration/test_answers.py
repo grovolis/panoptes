@@ -57,7 +57,7 @@ LISTED: dict[str, int | None] = {
     "/api/tuning/ledger": None,
     "/api/tuning/severity": None,
     "/api/facts": None,
-    "/api/watches": None,
+    "/api/watches": 60,
     "/api/ignore-rules": None,
     "/api/settings/pipeline": None,
     "/api/settings/model": None,

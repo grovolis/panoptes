@@ -105,9 +105,14 @@ async def test_make_list_change_and_remove(
         "from_issue_id": place["issue"],
         "created_ms": clock.now_ms,
         "changed_ms": clock.now_ms,
+        "matched": 0,
+        "alerted_anyway": 0,
     }
     assert await severity(engine, place["issue"]) == "alert"
-    assert (await signed_in.get("/api/watches")).json() == {"watches": [made]}
+    # Listed with what it matched in the last 30 days: the one issue, which Panoptes itself had
+    # put in the digest.
+    listed = made | {"matched": 1, "alerted_anyway": 0}
+    assert (await signed_in.get("/api/watches")).json() == {"watches": [listed]}
 
     r = await signed_in.patch(
         f"/api/watches/{made['id']}",

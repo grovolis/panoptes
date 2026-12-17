@@ -63,8 +63,8 @@ from seed import DAY, MIN, H, Seed
 
 KEY = "synthetic-provider-key-0123456789abcdef"
 WHY = (
-    "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue."
+    "Suggested by the model from {count} you gave on {host} when you resolved, muted, ignored or "
+    "watched an issue."
 )
 
 
@@ -1351,3 +1351,48 @@ async def test_what_the_owner_asked_in_a_conversation_is_a_reason_but_the_models
     [proposed] = found.proposed
     assert proposed.evidence["turn_ids"] == [asked]
     assert proposed.evidence["event_ids"] == []
+
+
+async def watched(
+    seed: Seed, issue_id: int | None, text: str | None, at_ms: int, origin: str = "owner"
+) -> int:
+    return await seed.insert(
+        schema.watches,
+        scope="topic",
+        topic="Backups failing",
+        title="Backups failing",
+        loud="alert",
+        cadence="once",
+        reason=text,
+        origin=origin,
+        from_issue_id=issue_id,
+        created_ms=at_ms,
+        changed_ms=at_ms,
+    )
+
+
+async def test_the_reasons_given_with_watches_are_sent_as_watched(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    ids = await setup_one(seed, now, "Backups take an hour.")
+    kept = await watched(seed, ids["issue"], "A skipped file means an incomplete copy.", now - MIN)
+    # A suggestion's watch, one with no reason, one whose issue has gone and one not yet made.
+    await watched(seed, ids["issue"], "Not the owner's.", now - 2 * MIN, origin="suggestion")
+    await watched(seed, ids["issue"], None, now - 3 * MIN)
+    await watched(seed, None, "No issue to tell it by.", now - 4 * MIN)
+    await watched(seed, ids["issue"], "Not yet.", now + MIN)
+    provider.script(facts_reply(("Skipped files mean an incomplete backup.", "s1")))
+    produced = await night(engine, box, now)
+    reasons = sent(provider)["reasons"]
+    assert [(entry["action"], entry["reason"]) for entry in reasons] == [
+        ("watched", "A skipped file means an incomplete copy."),
+        ("resolved", "Backups take an hour."),
+    ]
+    assert reasons[0]["stream"] == "s1"
+    assert reasons[0]["title"] == "backup <n> failed"
+    [only] = produced.proposed
+    assert only.evidence["event_ids"] == [ids["event"]]
+    assert only.evidence["watch_ids"] == [kept]
+    assert only.why == WHY.format(count="2 reasons", host="nas")
+    assert "watched an issue" in only.why

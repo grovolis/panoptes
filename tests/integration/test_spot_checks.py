@@ -283,3 +283,49 @@ async def test_a_check_is_forgotten_after_half_a_year(
     assert [c.week for c in await drawn(engine, now)] == [WEEK]
     async with engine.connect() as conn:
         assert await store.this_week(conn, "2026-07-06") == []
+
+
+async def test_one_of_the_three_leans_towards_a_host_where_a_silence_was_missed(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    hosts = [await seed.source(f"host-{n}") for n in range(8)]
+    for host in hosts:
+        await noise(seed, host, await seed.stream(host, "app"), f"chatter on {host}")
+    missed_on = hosts[5]
+    earlier = await seed.issue(missed_on, None, "an earlier silence", status="resolved")
+    await seed.insert(
+        schema.spot_checks,
+        week="2027-01-04",
+        issue_id=earlier,
+        created_ms=now - 8 * DAY,
+        answer="missed",
+        answered_ms=now - 2 * DAY,
+    )
+    names = {"host-5"}
+    for week in ("2027-01-11", "2027-01-18", "2027-01-25", "2027-02-01"):
+        found = await drawn(engine, now, week)
+        assert len(found) == 3
+        assert names & {check.source for check in found}, week
+
+
+async def test_a_miss_older_than_thirty_days_leans_nothing(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    hosts = [await seed.source(f"host-{n}") for n in range(8)]
+    for host in hosts:
+        await noise(seed, host, await seed.stream(host, "app"), f"chatter on {host}")
+    earlier = await seed.issue(hosts[5], None, "an earlier silence", status="resolved")
+    await seed.insert(
+        schema.spot_checks,
+        week="2026-11-30",
+        issue_id=earlier,
+        created_ms=now - 40 * DAY,
+        answer="missed",
+        answered_ms=now - 31 * DAY,
+    )
+    weeks = ("2027-01-11", "2027-01-18", "2027-01-25", "2027-02-01", "2027-02-08")
+    seen = [
+        "host-5" in {check.source for check in await drawn(engine, now, week)} for week in weeks
+    ]
+    # Drawn by the week's own order alone, it is not there every week.
+    assert not all(seen)

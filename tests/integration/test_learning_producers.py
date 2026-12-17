@@ -30,6 +30,7 @@ from panoptes.learning.rhythms import RHYTHMS
 from panoptes.learning.routines import ROUTINES
 from panoptes.learning.stale_facts import StaleFacts
 from panoptes.learning.upgrades import Upgrades
+from panoptes.learning.watching import WATCHING
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import DAY_MS, OPEN_LIFE_MS, Proposed, Status
 from seed import Seed
@@ -252,6 +253,7 @@ def test_the_registry_lists_the_producers(box: SecretBox) -> None:
         ROUTINES,
         DEPENDENCIES,
         IGNORABLE,
+        WATCHING,
     )
     assert isinstance(stale, StaleFacts)
     assert stale.box is box

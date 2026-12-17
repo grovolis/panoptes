@@ -23,6 +23,10 @@ export type Watch = {
   from_issue_id: number | null;
   created_ms: number;
   changed_ms: number;
+  // The issues it matched in the last 30 days, and how many of them Panoptes
+  // alerted on by itself.
+  matched?: number;
+  alerted_anyway?: number;
 };
 
 export type Option = { scope: Scope; title: string };
@@ -237,4 +241,14 @@ export function fromNow(
           escalate: `goes in your digest, then alerts you if it is still open after ${wait}`,
         }[choice.cadence];
   return `From now on, ${subject} ${told}${quiet}.`;
+}
+
+// What a watch adds, said only when everything it matched in the last 30
+// days alerted anyway.
+export function addsWords(watch: Watch): string | null {
+  const matched = watch.matched ?? 0;
+  if (matched === 0 || watch.alerted_anyway !== matched) return null;
+  return watch.cadence === "once"
+    ? "Panoptes alerted on everything this matched by itself, so it adds nothing."
+    : "Panoptes alerted on everything this matched by itself; the watch only adds the repeats.";
 }

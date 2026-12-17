@@ -57,7 +57,8 @@ _WORDS = re.compile(
 FIXED = """\
 You are the learning step of Panoptes, a self-hosted log watcher for small setups: a few Docker \
 hosts and a Home Assistant installation, looked after by one person who is not watching the logs. \
-When the owner resolves, mutes or ignores a problem, they can say why. Your task is to read the \
+When the owner resolves, mutes or ignores a problem, or asks to hear more about one than Panoptes \
+would have told them, they can say why. Your task is to read the \
 reasons they gave on one host and find what they say about the setup in general: short facts \
 that would help a later model, assessing new problems on this host, to rate them as the owner \
 would. Write in English.
@@ -67,7 +68,8 @@ The data section is a JSON document about one host. "source" is the host's name.
 lists the streams the reasons are about, each with a label ("id"), its name and its image. \
 "known" holds the facts about this setup that are already known, which you must not repeat. \
 "reasons" holds the owner's reasons, newest first, each with "action" (what the owner did: \
-"resolved", "muted" or "ignored", or "asked" for what the owner wrote while asking a model about \
+"resolved", "muted" or "ignored", "watched" for a problem the owner asked to be told about more \
+than Panoptes judged it worth, or "asked" for what the owner wrote while asking a model about \
 the problem), "stream" (the label of the stream, or an empty string for \
 the host as a whole), "reason" (the owner's words), and the problem it was given for: its \
 "title" (a log pattern with the parts that vary masked, or an observation's name), its "topic" \
@@ -133,15 +135,18 @@ class InvalidFacts(ValueError):
 
 
 ASKED = "asked"
+# A reason the owner gave with a watch: the problem matters more than Panoptes judged.
+WATCHED = "watched"
 
 
 @dataclass(frozen=True)
 class Reason:
-    # The issue event the reason was given with, or for `asked` the conversation's turn.
+    # The issue event the reason was given with, for `asked` the conversation's turn, or for
+    # `watched` the watch.
     event_id: int
     at_ms: int
-    # `resolved`, `muted` or `ignored`, or `asked` for what the owner wrote in a conversation
-    # with a model about the problem.
+    # `resolved`, `muted` or `ignored`, `watched` for a watch's reason, or `asked` for what the
+    # owner wrote in a conversation with a model about the problem.
     action: str
     stream_id: int | None
     reason: str
@@ -168,6 +173,8 @@ class BuiltDecisions:
     # When the newest of them was given, to which the source's marker moves once it is answered,
     # unless the day's room for suggestions leaves some of the answer's facts out.
     newest_ms: int
+    # The watches whose reasons it carries.
+    watch_ids: tuple[int, ...] = ()
 
 
 def build_decisions_request(
@@ -241,9 +248,10 @@ def build_decisions_request(
             timeout_s=timeout_s,
         ),
         {label: stream_id for stream_id, label in labels.items()} | {WHOLE: None},
-        tuple(r.event_id for r in kept if r.action != ASKED),
+        tuple(r.event_id for r in kept if r.action not in (ASKED, WATCHED)),
         tuple(r.event_id for r in kept if r.action == ASKED),
         max(r.at_ms for r in kept),
+        tuple(r.event_id for r in kept if r.action == WATCHED),
     )
 
 

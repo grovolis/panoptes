@@ -247,6 +247,48 @@ async def make(
     return await read(conn, watch_id)
 
 
+async def make_on_stream(
+    conn: AsyncConnection,
+    stream_id: int,
+    choice: Choice,
+    now_ms: int,
+    *,
+    origin: str = SUGGESTION,
+) -> Watch | None:
+    """Keep a watch on everything a stream logs, made from no issue, as an accepted suggestion
+    makes one; None when there is no such stream. Raises ValueError as `make` does."""
+    problem = choice_problem(choice)
+    if problem is not None:
+        raise ValueError(problem)
+    stream = (
+        await conn.execute(
+            select(streams.c.source_id, streams.c.name).where(streams.c.id == stream_id)
+        )
+    ).first()
+    if stream is None:
+        return None
+    if (await conn.scalar(select(func.count()).select_from(watches)) or 0) >= MAX_WATCHES:
+        raise ValueError(FULL)
+    watch_id = (
+        await conn.execute(
+            insert(watches)
+            .values(
+                scope=STREAM,
+                title=stream.name,
+                origin=origin,
+                source_id=stream.source_id,
+                stream_id=stream_id,
+                created_ms=now_ms,
+                changed_ms=now_ms,
+                **_chosen(choice),
+            )
+            .returning(watches.c.id)
+        )
+    ).scalar_one()
+    await refresh_severity(conn, await _open_matched(conn, watch_id))
+    return await read(conn, watch_id)
+
+
 async def change(conn: AsyncConnection, watch_id: int, choice: Choice, now_ms: int) -> Watch | None:
     """Change how loud, how often and why, never how wide; None when there is no such watch.
     Raises ValueError with a sentence for a choice that is wrong."""
@@ -446,3 +488,25 @@ def why_words(why: str | None, going_ms: int, sent: int) -> str | None:
     if why == "lasts":
         return f"It has gone on for {_spoken(going_ms)}."
     return None
+
+
+# How far back a watch's matches are read to tell whether it adds anything.
+_ADDS_MS = 30 * 86_400_000
+
+
+async def adds(conn: AsyncConnection, now_ms: int) -> dict[int, tuple[int, int]]:
+    """For each watch, the issues it matches that were seen in the last 30 days, and how many of
+    them Panoptes's own verdict alerted on before any watch, read from the verdict's base."""
+    i = issues.c
+    alerted = func.json_extract(i.verdict, "$.base") == "alert"
+    rows = await conn.execute(
+        select(
+            watches.c.id,
+            func.count(i.id),
+            func.count(i.id).filter(alerted),
+        )
+        .select_from(watches.join(issues, watch_matches()))
+        .where(i.last_seen_ms >= now_ms - _ADDS_MS, i.verdict.is_not(None))
+        .group_by(watches.c.id)
+    )
+    return {row[0]: (int(row[1]), int(row[2])) for row in rows}

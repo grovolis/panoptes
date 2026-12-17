@@ -71,6 +71,8 @@ An alert one of these three sends says why it came, as its own section: "Still g
 
 A watch may also go through quiet hours: an alert it raises is then sent at once rather than when the hours end. A watch on a topic follows the topic when Panoptes merges it into another.
 
+Panoptes learns from watches too. The reason you give with one is read each night with your other reasons, and may lead to a fact suggested on the Tuning page ([privacy.md](privacy.md) says what is sent). When you say in the weekly spot check that two or more of a service's silences in 30 days should have reached you, Panoptes suggests watching that service, its issues in the digest and an alert for one still open after two hours; only you can accept it, and one of the next weeks' three checks is drawn from that host where it can be. The Watches tab says when everything a watch matched in the last 30 days alerted anyway, so that a watch that adds nothing is easy to see.
+
 An alert's message is kept in the notification log even when no channel takes alerts. A pass that lost its run to another plans nothing, and the one that took over plans what waits. Under a dry run alerts are planned as usual, so the cool-down and the hourly limit behave as they would, and their deliveries are logged instead of sent. Each problem an alert notified gets an "alert sent" entry in its history when the first channel takes the message.
 
 ## Maintenance

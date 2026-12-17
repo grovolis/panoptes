@@ -210,3 +210,14 @@ async def test_a_topic_watch_follows_a_merge(hub: Hub) -> None:
     assert [watch.topic for watch in listed] == ["Slow backups"]
     assert await hub.severity(other) == "alert"
     assert await hub.severity(hub.issue) == "alert"
+
+
+async def test_what_a_watch_adds_is_counted_from_the_base_of_what_it_matched(hub: Hub) -> None:
+    anyway = await hub.judged("Backup failed", verdict={"base": "alert", "summary": ""})
+    await hub.judged("Backup slow", last_seen_ms=T - 31 * 86_400_000)
+    made = await hub.make("topic_host")
+    async with hub.engine.connect() as conn:
+        found = await watches.adds(conn, T)
+    # The judged issue and the one that alerted anyway; the slow one was seen too long ago.
+    assert found == {made.id: (2, 1)}
+    assert anyway

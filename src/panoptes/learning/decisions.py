@@ -32,6 +32,7 @@ from panoptes.db.schema import (
     sources,
     streams,
     suggestions,
+    watches,
 )
 from panoptes.learning.calls import (
     DEADLINE_MARGIN_S,
@@ -51,6 +52,7 @@ from panoptes.learning.decisions_request import (
     ASKED,
     MAX_FACTS_PER_REPLY,
     MAX_REASONS,
+    WATCHED,
     BuiltDecisions,
     Reason,
     RequestStream,
@@ -124,8 +126,8 @@ DECISIONS_SECONDS = 1800.0
 _ACTIONS = ("resolved", "muted", "ignored")
 
 WHY = (
-    "Suggested by the model from {count} you gave on {host} when you resolved, muted or ignored an "
-    "issue."
+    "Suggested by the model from {count} you gave on {host} when you resolved, muted, ignored or "
+    "watched an issue."
 )
 NO_MODEL = (
     "Learning from your reasons needs a model that Panoptes can call. Check the Model providers "
@@ -227,8 +229,9 @@ async def _reasons(
     )
     found: dict[int, list[Reason]] = {}
     said = await _said(conn, floor, now_ms)
-    # Newest first across both, so that the cap keeps the newest of either.
-    for row in sorted([*rows, *said], key=lambda r: (r.at_ms, r.id), reverse=True):
+    watched = await _watched(conn, floor, now_ms)
+    # Newest first across all three, so that the cap keeps the newest of any.
+    for row in sorted([*rows, *said, *watched], key=lambda r: (r.at_ms, r.id), reverse=True):
         if row.at_ms <= max(floor, markers.get(row.source_id, floor)):
             continue
         if not isinstance(row.reason, str) or not row.reason.strip():
@@ -272,6 +275,34 @@ async def _said(conn: AsyncConnection, floor: int, now_ms: int) -> list[Any]:
         .join(conversations, c.id == t.conversation_id)
         .join(issues, i.id == issue_id)
         .where(t.role == "owner", t.at_ms > floor, t.at_ms <= now_ms)
+    )
+    return list(rows)
+
+
+async def _watched(conn: AsyncConnection, floor: int, now_ms: int) -> list[Any]:
+    """The reasons the owner gave with their watches, as rows shaped as `_reasons` reads an
+    event's: each on the issue the watch was made from, while that issue is kept. A watch
+    Panoptes made from a suggestion has no reason of the owner's."""
+    w, i = watches.c, issues.c
+    rows = await conn.execute(
+        select(
+            w.id,
+            w.created_ms.label("at_ms"),
+            literal(WATCHED).label("type"),
+            w.reason,
+            i.source_id,
+            i.stream_id,
+            i.title,
+            i.topic,
+            func.json_extract(i.verdict, "$.summary").label("summary"),
+        )
+        .join(issues, i.id == w.from_issue_id)
+        .where(
+            w.origin == "owner",
+            w.reason.is_not(None),
+            w.created_ms > floor,
+            w.created_ms <= now_ms,
+        )
     )
     return list(rows)
 
@@ -523,6 +554,7 @@ class _Night:
                         built.event_ids,
                         call_id,
                         built.turn_ids,
+                        built.watch_ids,
                     )
                 )
             outcome = await offer_counted(conn, KIND, proposed, self.at())
@@ -546,6 +578,7 @@ def _proposed(
     event_ids: Sequence[int],
     call_id: int,
     turn_ids: Sequence[int] = (),
+    watch_ids: Sequence[int] = (),
 ) -> Proposed:
     digest = hashlib.sha256(normalised(text).encode()).hexdigest()[:16]
     if stream_id is None:
@@ -555,7 +588,9 @@ def _proposed(
     return Proposed(
         dedupe_key=f"{scope_key}:{digest}",
         title=f"Remember a fact about {_cut(name)}",
-        why=WHY.format(count=_count(len(event_ids) + len(turn_ids)), host=_cut(host)),
+        why=WHY.format(
+            count=_count(len(event_ids) + len(turn_ids) + len(watch_ids)), host=_cut(host)
+        ),
         # The fact is only ever in the proposal; the title and why are Panoptes's own words.
         proposal={"text": text, "source_id": source_id, "stream_id": stream_id},
         evidence={
@@ -564,7 +599,8 @@ def _proposed(
             "event_ids": list(event_ids),
             "call_id": call_id,
         }
-        | ({"turn_ids": list(turn_ids)} if turn_ids else {}),
+        | ({"turn_ids": list(turn_ids)} if turn_ids else {})
+        | ({"watch_ids": list(watch_ids)} if watch_ids else {}),
         strength=0,
         source_id=source_id,
         stream_id=stream_id,
