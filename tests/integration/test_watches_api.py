@@ -1,0 +1,211 @@
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock, Owner, csrf_headers, sign_in
+from panoptes.db import schema
+from seed import Seed
+
+INVALID = {"detail": "The request is not valid."}
+NO_SUCH_WATCH = {"detail": "No such watch."}
+NO_SUCH_ISSUE = {"detail": "No such issue."}
+NOT_OFFERED = {"detail": "This issue cannot be watched that way."}
+
+
+@pytest.fixture
+async def signed_in(account: Owner, client: AsyncClient) -> AsyncClient:
+    assert (await sign_in(client, account)).status_code == 200
+    return client
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+@pytest.fixture
+async def place(seed: Seed) -> dict[str, int]:
+    source = await seed.source("db-1")
+    stream = await seed.stream(source, "backup")
+    issue = await seed.issue(
+        source,
+        stream,
+        "Backup finished with skipped files",
+        status="open",
+        severity="digest",
+        verdict={"base": "digest", "summary": ""},
+        topic="Backup warnings",
+    )
+    return {"source": source, "stream": stream, "issue": issue}
+
+
+async def post(client: AsyncClient, body: Any) -> Any:
+    return await client.post("/api/watches", json=body, headers=await csrf_headers(client))
+
+
+def watch(issue: int, **changes: Any) -> dict[str, Any]:
+    return {"issue_id": issue, "scope": "issue", "loud": "alert", "cadence": "once"} | changes
+
+
+async def severity(engine: AsyncEngine, issue: int) -> str | None:
+    async with engine.connect() as conn:
+        found: str | None = await conn.scalar(
+            sa.select(schema.issues.c.severity).where(schema.issues.c.id == issue)
+        )
+        return found
+
+
+async def test_an_issue_offers_its_ways_and_its_watches(
+    signed_in: AsyncClient, place: dict[str, int]
+) -> None:
+    r = await signed_in.get(f"/api/issues/{place['issue']}/watch")
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "options": [
+            {"scope": "issue", "title": "Backup finished with skipped files"},
+            {"scope": "topic_host", "title": "Backup warnings"},
+            {"scope": "topic", "title": "Backup warnings"},
+            {"scope": "stream", "title": "backup"},
+        ],
+        "watches": [],
+    }
+    made = (await post(signed_in, watch(place["issue"], scope="stream"))).json()
+    r = await signed_in.get(f"/api/issues/{place['issue']}/watch")
+    assert [w["id"] for w in r.json()["watches"]] == [made["id"]]
+    for missing in ("999", "0", "x"):
+        r = await signed_in.get(f"/api/issues/{missing}/watch")
+        assert (r.status_code, r.json()) == (404, NO_SUCH_ISSUE)
+
+
+async def test_make_list_change_and_remove(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock, place: dict[str, int]
+) -> None:
+    r = await post(
+        signed_in,
+        watch(place["issue"], cadence="back", through_quiet=True, reason="Copies matter."),
+    )
+    assert r.status_code == 201, r.text
+    made = r.json()
+    assert made == {
+        "id": made["id"],
+        "scope": "issue",
+        "title": "Backup finished with skipped files",
+        "host": {"id": place["source"], "name": "db-1"},
+        "service": {"id": place["stream"], "name": "backup"},
+        "topic": None,
+        "loud": "alert",
+        "cadence": "back",
+        "every_minutes": None,
+        "through_quiet": True,
+        "reason": "Copies matter.",
+        "origin": "owner",
+        "from_issue_id": place["issue"],
+        "created_ms": clock.now_ms,
+        "changed_ms": clock.now_ms,
+    }
+    assert await severity(engine, place["issue"]) == "alert"
+    assert (await signed_in.get("/api/watches")).json() == {"watches": [made]}
+
+    r = await signed_in.patch(
+        f"/api/watches/{made['id']}",
+        json={"loud": "digest", "cadence": "once"},
+        headers=await csrf_headers(signed_in),
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["loud"], r.json()["reason"], r.json()["through_quiet"]) == (
+        "digest",
+        None,
+        False,
+    )
+    assert await severity(engine, place["issue"]) == "digest"
+
+    r = await signed_in.delete(f"/api/watches/{made['id']}", headers=await csrf_headers(signed_in))
+    assert r.status_code == 204
+    assert (await signed_in.get("/api/watches")).json() == {"watches": []}
+    for method in ("patch", "delete"):
+        r = await signed_in.request(
+            method.upper(),
+            f"/api/watches/{made['id']}",
+            json={"loud": "alert", "cadence": "once"} if method == "patch" else None,
+            headers=await csrf_headers(signed_in),
+        )
+        assert (r.status_code, r.json()) == (404, NO_SUCH_WATCH)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"scope": "host"},
+        {"issue_id": "1"},
+        {"issue_id": True},
+        {"loud": 1},
+        {"cadence": None},
+        {"every_minutes": "60"},
+        {"through_quiet": "yes"},
+        {"reason": 5},
+        {"colour": "red"},
+    ],
+)
+async def test_a_body_of_the_wrong_shape_is_refused(
+    signed_in: AsyncClient, place: dict[str, int], changes: dict[str, Any]
+) -> None:
+    r = await post(signed_in, watch(place["issue"]) | changes)
+    assert (r.status_code, r.json()) == (422, INVALID)
+
+
+@pytest.mark.parametrize(
+    ("changes", "sentence"),
+    [
+        ({"loud": "shout"}, "Choose how loud and how often."),
+        ({"every_minutes": 60}, "Choose how loud and how often."),
+        ({"cadence": "again", "every_minutes": 60}, "This cadence comes in a later version."),
+        ({"cadence": "escalate", "every_minutes": 60}, "This cadence comes in a later version."),
+        ({"cadence": "lasts", "every_minutes": 30}, "This cadence comes in a later version."),
+        ({"reason": "x" * 501}, "A reason can be at most 500 characters."),
+    ],
+)
+async def test_a_wrong_choice_is_refused_in_a_sentence(
+    signed_in: AsyncClient, place: dict[str, int], changes: dict[str, Any], sentence: str
+) -> None:
+    r = await post(signed_in, watch(place["issue"]) | changes)
+    assert (r.status_code, r.json()) == (422, {"detail": sentence})
+
+
+async def test_a_reason_holding_a_secret_is_refused_without_repeating_it(
+    signed_in: AsyncClient, place: dict[str, int]
+) -> None:
+    secret = "ghp_" + "b" * 36
+    r = await post(signed_in, watch(place["issue"], reason=f"My token is {secret}"))
+    assert r.status_code == 422
+    assert secret not in r.text
+    assert "key or a secret" in r.json()["detail"]
+
+
+async def test_a_scope_the_issue_does_not_offer_is_refused(
+    signed_in: AsyncClient, seed: Seed, place: dict[str, int]
+) -> None:
+    bare = await seed.issue(place["source"], None, "Host unreachable", status="open", topic="")
+    for scope in ("topic", "topic_host", "stream"):
+        r = await post(signed_in, watch(bare, scope=scope))
+        assert (r.status_code, r.json()) == (422, NOT_OFFERED)
+
+
+async def test_an_issue_that_is_not_there(signed_in: AsyncClient) -> None:
+    for issue in (999, 0, 2**63):
+        r = await post(signed_in, watch(issue))
+        assert (r.status_code, r.json()) == (404, NO_SUCH_ISSUE)
+
+
+async def test_a_reason_is_kept_as_text(signed_in: AsyncClient, place: dict[str, int]) -> None:
+    reason = '<img src=x onerror="alert(1)"> & "quotes"'
+    r = await post(signed_in, watch(place["issue"], reason=reason))
+    assert r.status_code == 201, r.text
+    assert r.headers["content-type"].startswith("application/json")
+    assert (await signed_in.get("/api/watches")).json()["watches"][0]["reason"] == reason
+
+
+async def test_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/watches")).status_code == 401

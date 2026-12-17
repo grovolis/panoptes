@@ -19,6 +19,7 @@ from panoptes.db.schema import (
     settings,
     sources,
     streams,
+    watches,
 )
 from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
@@ -223,9 +224,11 @@ async def tidy_examples(conn: AsyncConnection, topics: Sequence[str]) -> list[Ti
 async def merge_topics(conn: AsyncConnection, merges: Mapping[str, str]) -> int:
     """Give every issue holding each topic, in any case, on any source and in any status, the
     topic it was merged into; how many issues changed. Resolved ones too, so that one coming
-    back keeps the merged topic. An observation of a source as a whole keeps its own."""
+    back keeps the merged topic. An observation of a source as a whole keeps its own. A watch on a
+    merged topic follows it, and what it now matches is judged again under it."""
     i = issues.c
     changed = 0
+    followed: set[str] = set()
     for source, target in merges.items():
         result = await conn.execute(
             update(issues)
@@ -235,6 +238,26 @@ async def merge_topics(conn: AsyncConnection, merges: Mapping[str, str]) -> int:
         changed += result.rowcount
         await follow_merge(
             conn, await topic_key(conn, source), await topic_key(conn, topic_text(target))
+        )
+        moved = await conn.execute(
+            update(watches)
+            .where(func.lower(watches.c.topic) == func.lower(source))
+            .values(topic=topic_text(target))
+        )
+        if moved.rowcount:
+            followed.add(topic_text(target).lower())
+    if followed:
+        await refresh_severity(
+            conn,
+            (
+                await conn.execute(
+                    select(i.id).where(
+                        func.lower(i.topic).in_(followed), i.status != str(Status.RESOLVED)
+                    )
+                )
+            )
+            .scalars()
+            .all(),
         )
     return changed
 
@@ -439,10 +462,50 @@ class Written:
     alert: bool
 
 
-def _effective(base: object) -> object:
-    """The issue's pin, else its stream's, else `base`, as SQL over the row being updated. A stream
-    pin from a suggestion applies only to a log issue that is not a hard rule, and one on trial
-    not to an issue that got worse in this episode either, as in `stream_pin_over`."""
+def watch_matches(topic: str | None = None) -> Any:
+    """Whether a watch matches the issue row in hand, as SQL over both tables. `topic` stands in
+    for the row's own when a statement is writing a new one. A topic is compared in any case, and
+    an issue with none, or with "", matches no topic's watch."""
+    w, i = watches.c, issues.c
+    named = func.lower(i.topic if topic is None else literal(topic))
+    return or_(
+        and_(
+            w.scope == "issue",
+            w.source_id == i.source_id,
+            w.stream_id.is_not_distinct_from(i.stream_id),
+            w.kind == i.kind,
+            w.key == i.key,
+        ),
+        and_(w.scope == "topic_host", w.source_id == i.source_id, func.lower(w.topic) == named),
+        and_(w.scope == "topic", func.lower(w.topic) == named),
+        and_(w.scope == "stream", w.stream_id == i.stream_id),
+    )
+
+
+def _rank(severity: Any) -> Any:
+    return case((severity == "alert", 2), (severity == "digest", 1), else_=0)
+
+
+def _watched(below: Any, topic: str | None) -> Any:
+    """`below`, unless the loudest watch that matches is louder, as `watch_over` and `pinned`
+    decide it: one that escalates, or on a flapping issue one that did not ask for every return,
+    is held to the digest."""
+    w, i = watches.c, issues.c
+    held = or_(w.cadence == "escalate", and_(i.flapping, w.cadence != "back"))
+    each = case((and_(w.loud == "alert", not_(held)), 2), else_=1)
+    loudest = select(func.max(each)).where(watch_matches(topic)).scalar_subquery()
+    return case(
+        (and_(loudest == 2, _rank(below) < 2), "alert"),
+        (and_(loudest == 1, _rank(below) < 1), "digest"),
+        else_=below,
+    )
+
+
+def _effective(base: object, *, topic: str | None = None) -> object:
+    """The issue's pin, else the loudest of its watches and its stream's pin or else `base`, as
+    SQL over the row being updated. A stream pin from a suggestion applies only to a log issue
+    that is not a hard rule, and one on trial not to an issue that got worse in this episode
+    either, as in `stream_pin_over`."""
     own = streams.c.id == issues.c.stream_id
     stream_pin = select(streams.c.pin).where(own).scalar_subquery()
     origin = select(streams.c.pin_origin).where(own).scalar_subquery()
@@ -453,7 +516,7 @@ def _effective(base: object) -> object:
         (and_(origin == "trial", or_(spared, worse)), None),
         else_=stream_pin,
     )
-    return func.coalesce(issues.c.pin, applied, base)
+    return func.coalesce(issues.c.pin, _watched(func.coalesce(applied, base), topic))
 
 
 def _chunks(ids: Collection[int]) -> list[list[int]]:
@@ -520,7 +583,11 @@ async def write_verdict(
         .values(
             status=str(settled),
             verdict=body,
-            severity=_effective(str(verdict.base)),
+            # The topic is written by this same statement, whose SET reads the row as it was.
+            severity=_effective(
+                str(verdict.base),
+                topic=None if verdict.topic is None else topic_text(verdict.topic),
+            ),
             triaged_ms=now_ms,
             **({} if verdict.topic is None else {"topic": topic_text(verdict.topic)}),
         )

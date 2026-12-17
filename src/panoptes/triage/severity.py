@@ -1,7 +1,7 @@
 """How much an issue matters, decided in a fixed order in which the first rung that applies wins:
-the issue's pin, its stream's pin, a hard rule, a silent stream or a routine's missed run,
-flapping, a level below the one
-sent to triage, the model's verdict, and a digest when there is none.
+the issue's pin, the owner's watches, its stream's pin, a hard rule, a silent stream or a routine's
+missed run, flapping, a level below the one sent to triage, the model's verdict, and a digest when
+there is none.
 
 The order is split in two so that a pin can change without the issue being triaged again: the
 base is everything below the pins, and is kept with the verdict.
@@ -10,8 +10,13 @@ A stream pin that came from a suggestion rather than the owner applies only to t
 issues that are not hard rules, since what was learnt from the noise of its logs says nothing about
 a container that exits, restarts in a loop or is killed for memory, which the owner would not want
 hidden by a pin they never chose. A pin on trial is one Panoptes set alone: it binds what a
-suggested one binds, less any issue that has got worse since it began."""
+suggested one binds, less any issue that has got worse since it began.
 
+A watch is unlike the other rungs in that it only ever raises: what it says wins only when it is
+louder than everything below the issue's own pin. `store/triage.py` writes the same order as SQL,
+which is what is kept; `tests/integration/test_watch_rung.py` holds the two to one table."""
+
+from collections.abc import Iterable
 from enum import StrEnum
 
 
@@ -46,14 +51,49 @@ def base_severity(
     return found
 
 
-def pinned(issue_pin: str | None, stream_pin: str | None, base: Severity) -> Severity:
-    for pin in (issue_pin, stream_pin):
-        if pin is not None:
-            try:
-                return Severity(pin)
-            except ValueError:
-                raise ValueError(f"A pin must be alert, digest or ignore, not {pin!r}") from None
-    return base
+_RANK = {Severity.IGNORE: 0, Severity.DIGEST: 1, Severity.ALERT: 2}
+# The cadences a watch says how loud with from its verdict alone, past the digest on a flapping
+# issue: only the one that asked for every return.
+EVERY_RETURN = "back"
+# A watch that escalates is told in the digest until it has been open long enough to alert, which
+# the sweep decides, not the verdict.
+ESCALATES = "escalate"
+
+
+def _pin(pin: str) -> Severity:
+    try:
+        return Severity(pin)
+    except ValueError:
+        raise ValueError(f"A pin must be alert, digest or ignore, not {pin!r}") from None
+
+
+def watch_over(watched: Iterable[tuple[str, str]], *, flapping: bool) -> Severity | None:
+    """The loudest of the watches that match an issue, each given as its loudness and cadence,
+    or None when none does."""
+    found: Severity | None = None
+    for loud, cadence in watched:
+        if loud not in ("alert", "digest"):
+            raise ValueError(f"A watch must be loud as an alert or a digest, not {loud!r}")
+        level = Severity(loud)
+        if cadence == ESCALATES or (flapping and cadence != EVERY_RETURN):
+            level = min(level, Severity.DIGEST, key=_RANK.__getitem__)
+        if found is None or _RANK[level] > _RANK[found]:
+            found = level
+    return found
+
+
+def pinned(
+    issue_pin: str | None,
+    stream_pin: str | None,
+    base: Severity,
+    watch: Severity | None = None,
+) -> Severity:
+    if issue_pin is not None:
+        return _pin(issue_pin)
+    below = base if stream_pin is None else _pin(stream_pin)
+    if watch is not None and _RANK[watch] > _RANK[below]:
+        return watch
+    return below
 
 
 def stream_pin_over(
@@ -84,6 +124,7 @@ def effective_severity(
     silent: bool,
     flapping: bool,
     below_triage_level: bool,
+    watched: Iterable[tuple[str, str]] = (),
 ) -> Severity:
     base = base_severity(
         model=model,
@@ -92,4 +133,4 @@ def effective_severity(
         flapping=flapping,
         below_triage_level=below_triage_level,
     )
-    return pinned(issue_pin, stream_pin, base)
+    return pinned(issue_pin, stream_pin, base, watch_over(watched, flapping=flapping))

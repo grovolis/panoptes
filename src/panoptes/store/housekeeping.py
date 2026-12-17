@@ -111,6 +111,7 @@ from panoptes.db.schema import (
     stream_read_hours,
     streams,
     suggestions,
+    watches,
 )
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.audit import KEEP_MS as AUDIT_KEEP_MS
@@ -286,7 +287,7 @@ def _forgettable(before_ms: int) -> tuple[ColumnElement[bool], ...]:
     unresolved = exists().where(issues.c.stream_id == s.id, issues.c.status != Status.RESOLVED)
     owned = (
         exists().where(table.c.stream_id == s.id)
-        for table in (facts, ignore_rules, quiet_hours, routines)
+        for table in (facts, ignore_rules, quiet_hours, routines, watches)
     )
     return (s.gone, s.last_listed_ms < before_ms, ~or_(unresolved, *owned))
 

@@ -9,6 +9,7 @@ from panoptes.triage.severity import (
     pinned,
     stream_pin_over,
 )
+from watch_cases import WATCH_CASES
 
 ALERT, DIGEST, IGNORE = Severity.ALERT, Severity.DIGEST, Severity.IGNORE
 
@@ -142,3 +143,13 @@ def test_a_pin_on_trial_spares_what_a_suggested_one_does_and_an_issue_that_got_w
 def test_only_a_trial_lets_go_of_an_issue_that_got_worse(origin: str) -> None:
     found = stream_pin_over("digest", origin, kind="log", hard_rule=False, escalated=True)
     assert found == "digest"
+
+
+@pytest.mark.parametrize(("changes", "expected"), WATCH_CASES)
+def test_a_watch_only_raises(changes: dict[str, Any], expected: Severity) -> None:
+    assert severity(**changes) is expected
+
+
+def test_a_watch_of_no_known_loudness_is_refused() -> None:
+    with pytest.raises(ValueError, match="loud"):
+        severity(watched=[("shout", "once")])
