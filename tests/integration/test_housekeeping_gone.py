@@ -25,7 +25,7 @@ from seed import DAY, MIN, H, Seed
 NOW = 1_800_000_000_000
 
 # What the owner keeps on a stream, each of which holds it; a stream that is forgotten has none.
-OWNERS = frozenset({"facts", "ignore_rules", "quiet_hours", "routines"})
+OWNERS = frozenset({"facts", "ignore_rules", "quiet_hours", "routines", "watches"})
 
 
 def _pointing_at(target: sa.Table) -> list[tuple[sa.Table, sa.Column[Any]]]:
@@ -138,6 +138,19 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
     held.story = await story_of(seed, issue, resolved_ms=seed.now_ms - 9 * DAY)
     await seed.suggestion("about_an_issue", f"issue:{issue}", source_id=source, issue_id=issue)
     await seed.insert(schema.spot_checks, week="2026-11-30", issue_id=issue, created_ms=hour)
+    # A watch made from the issue on a topic, which outlives it and holds no stream.
+    await seed.insert(
+        schema.watches,
+        scope="topic",
+        topic="Job failures",
+        title="Job failures",
+        loud="alert",
+        cadence="once",
+        origin="owner",
+        from_issue_id=issue,
+        created_ms=hour,
+        changed_ms=hour,
+    )
     await seed.insert(
         schema.conversations,
         issue_id=issue,
@@ -372,6 +385,17 @@ HOLDS: dict[str, Hold] = {
         minutes=60,
         created_ms=NOW - 40 * DAY,
         origin="owner",
+    ),
+    "a watch": _row(
+        schema.watches,
+        of_source=True,
+        scope="stream",
+        title="job",
+        loud="alert",
+        cadence="once",
+        origin="owner",
+        created_ms=NOW - 40 * DAY,
+        changed_ms=NOW - 40 * DAY,
     ),
     "a routine": _row(
         schema.routines,

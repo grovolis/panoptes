@@ -40,7 +40,7 @@ from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
-from panoptes.store import spells
+from panoptes.store import spells, watches
 from panoptes.store.buckets import source_wide
 from panoptes.store.first_look import due_first_looks, mark_first_look, read_first_look
 from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
@@ -621,6 +621,7 @@ async def _read_queue(
             i.maintenance_id,
             i.quiet_hours_id,
             i.quiet_until_ms,
+            watches.through_quiet().label("through_quiet"),
             func.lower(i.topic).label("topic_key"),
             source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
@@ -652,9 +653,11 @@ async def _read_queue(
         # window's limit and grace it is an ordinary alert again, settled or not.
         if row.maintenance_id in unsettled:
             continue
-        # Left in the queue in the same way until its quiet hours end.
+        # Left in the queue in the same way until its quiet hours end, unless the owner watches it
+        # through them.
         if (
-            quiet_ms is not None
+            not row.through_quiet
+            and quiet_ms is not None
             and row.quiet_hours_id is not None
             and row.quiet_until_ms is not None
             and row.quiet_until_ms > quiet_ms

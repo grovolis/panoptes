@@ -969,6 +969,63 @@ async def test_a_muted_alert_in_quiet_hours_is_dropped(engine: AsyncEngine, plac
     assert await rows(engine, schema.alert_queue) == []
 
 
+async def watch_through(
+    engine: AsyncEngine, place: Place, stream: int, *, loud: str = "alert", through: bool = True
+) -> None:
+    """A watch on the stream that goes through quiet hours, or not."""
+    await place.seed.insert(
+        schema.watches,
+        scope="stream",
+        source_id=place.source,
+        stream_id=stream,
+        title="worker",
+        loud=loud,
+        cadence="once",
+        through_quiet=through,
+        origin="owner",
+        created_ms=T,
+        changed_ms=T,
+    )
+
+
+async def test_a_watch_that_goes_through_quiet_hours_is_not_held(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    issue = await place.alerting(worker, "ERROR first")
+    await hush(engine, place, issue, T + H)
+    await watch_through(engine, place, worker)
+    assert (await plan(engine)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {issue: "sent"}
+    assert await quiet_columns(engine, issue) == (None, None)
+
+
+@pytest.mark.parametrize(("loud", "through"), [("alert", False), ("digest", True)])
+async def test_only_a_watch_that_alerts_and_goes_through_lets_an_alert_out(
+    engine: AsyncEngine, place: Place, loud: str, through: bool
+) -> None:
+    worker = await place.stream("worker")
+    issue = await place.alerting(worker, "ERROR first")
+    await hush(engine, place, issue, T + H)
+    await watch_through(engine, place, worker, loud=loud, through=through)
+    assert (await plan(engine)).messages == 0
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [issue]
+
+
+async def test_a_watch_through_quiet_hours_still_drops_a_mute(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    issue = await place.alerting(worker, "ERROR first")
+    await hush(engine, place, issue, T + H)
+    await watch_through(engine, place, worker)
+    async with engine.begin() as conn:
+        assert await actions.set_mute(conn, issue, T + 2 * H, now_ms=T)
+    tally = await plan(engine)
+    assert (tally.messages, tally.dropped) == (0, 1)
+
+
 async def quiet_columns(engine: AsyncEngine, issue: int) -> tuple[int | None, int | None]:
     [row] = await rows(engine, schema.issues, schema.issues.c.id == issue)
     return row.quiet_hours_id, row.quiet_until_ms

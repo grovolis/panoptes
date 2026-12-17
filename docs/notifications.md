@@ -53,6 +53,19 @@ When triage settles a problem as an alert, the problem waits in a queue, and at 
 - at most `alerts_per_hour` messages (4 by default) are made in any rolling hour. A stream past that is held, with any stream that shares a topic with it, and the first pass with room makes one message, "N more problems in the last hour", with a line for each held problem, at most 20 of them. It counts as one alert and starts each stream's cool-down;
 - what you did after the verdict counts: a problem you muted, pinned to ignore (or whose stream you pinned so) or resolved before its message is made is not sent.
 
+### Watches
+
+Panoptes decides by itself what is worth an alert, and you can ask it to tell you more. A watch is a standing request to hear about something it would keep quiet, made from an issue: how loud (an alert, or the digest), how wide (this issue every time it appears, its topic on this host, its topic on any host, or everything a service logs), how often, and, if you like, why.
+
+A watch only ever raises. When a verdict is written, and at once when you make, change or remove a watch, the issues it matches are judged by the loudest watch that matches them, unless it is quieter than what Panoptes decided anyway. Making one sends nothing at once, since you are looking at the issue: it is about what comes next. Your own pin on an issue still wins over any watch, a muted issue is still not sent, a problem that was there before Panoptes watched still does not alert, and watches count against `alerts_per_hour` and the cool-down like any alert.
+
+How often is one of these:
+
+- **The first time**: an alert when it begins and each time it comes back, as Panoptes does for any alert, except that a problem that keeps coming and going (three returns in seven days) goes to the digest;
+- **Every time it comes back**: the same, and it alerts on every return even while it keeps coming and going.
+
+A watch may also go through quiet hours: an alert it raises is then sent at once rather than when the hours end. A watch on a topic follows the topic when Panoptes merges it into another.
+
 An alert's message is kept in the notification log even when no channel takes alerts. A pass that lost its run to another plans nothing, and the one that took over plans what waits. Under a dry run alerts are planned as usual, so the cool-down and the hourly limit behave as they would, and their deliveries are logged instead of sent. Each problem an alert notified gets an "alert sent" entry in its history when the first channel takes the message.
 
 ## Maintenance

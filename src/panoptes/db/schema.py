@@ -847,6 +847,54 @@ facts = Table(
     sqlite_autoincrement=True,
 )
 
+# The owner's watches: what to hear about beyond what Panoptes would tell by itself, how loud
+# (`alert` or `digest`) and how often. A watch matches by value, not by issue, so that a pattern
+# housekeeping deleted and later found again is watched as before: `issue` by the issue's unique
+# key, `topic_host` by a host and a topic, `topic` by a topic anywhere, `stream` by a stream. Its
+# `cadence` is `once`, `back` (every return, flapping or not), `again`, `lasts` or `escalate`, the
+# last three with `every_minutes`; `title` is what the owner saw when they made it.
+watches = Table(
+    "watches",
+    metadata,
+    _id(),
+    Column("scope", Text, nullable=False),
+    Column("source_id", Integer, _fk("sources.id")),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("kind", Text),
+    Column("key", Text),
+    Column("topic", Text),
+    Column("title", Text, nullable=False),
+    Column("loud", Text, nullable=False),
+    Column("cadence", Text, nullable=False),
+    Column("every_minutes", Integer),
+    Column("through_quiet", Boolean, nullable=False, server_default=false()),
+    Column("reason", Text),
+    Column("origin", Text, nullable=False),
+    Column("from_issue_id", Integer, ForeignKey("issues.id", ondelete="SET NULL")),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("changed_ms", BigInteger, nullable=False),
+    CheckConstraint(
+        "(scope = 'issue' AND source_id IS NOT NULL AND kind IS NOT NULL AND key IS NOT NULL"
+        " AND topic IS NULL)"
+        " OR (scope = 'topic_host' AND source_id IS NOT NULL AND stream_id IS NULL"
+        " AND kind IS NULL AND key IS NULL AND topic IS NOT NULL)"
+        " OR (scope = 'topic' AND source_id IS NULL AND stream_id IS NULL"
+        " AND kind IS NULL AND key IS NULL AND topic IS NOT NULL)"
+        " OR (scope = 'stream' AND source_id IS NOT NULL AND stream_id IS NOT NULL"
+        " AND kind IS NULL AND key IS NULL AND topic IS NULL)",
+        name="ck_watches_scope",
+    ),
+    CheckConstraint(
+        "(every_minutes IS NOT NULL) = (cadence IN ('again', 'lasts', 'escalate'))",
+        name="ck_watches_every",
+    ),
+    Index("ix_watches_source_id", "source_id"),
+    Index("ix_watches_stream_id", "stream_id"),
+    Index("ix_watches_from_issue_id", "from_issue_id"),
+    Index("ix_watches_lower_topic", text("lower(topic)")),
+    sqlite_autoincrement=True,
+)
+
 # Two or more issues that began together by the rule of `pipeline/stories.py`. `title`, `cause`
 # and `related` are a model's words for it, null until written; `resolved_ms` is set once every
 # issue whose story it is has resolved, and housekeeping counts from it.
