@@ -47,6 +47,7 @@ from panoptes.store import actions
 from panoptes.store import facts as facts_store
 from panoptes.store import quiet_hours as hours_store
 from panoptes.store import suggestions as suggestions_store
+from panoptes.store import watches as watches_store
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
 from panoptes.store.digests import insert_digest
 from panoptes.store.grants import create_token_grant
@@ -2572,6 +2573,7 @@ async def _tuning(seed: Seed, scene: Scene, phone: int) -> None:
     await _facts(seed, scene)
     await _pins(seed, scene)
     await _quiet_hours(seed, scene)
+    await _watches(seed, scene)
     await _night(seed, scene, phone)
     await _assistant(seed, scene)
 
@@ -2635,6 +2637,37 @@ async def _quiet_hours(seed: Seed, scene: Scene) -> None:
                 now_ms=_at(now, made),
                 origin=origin,
             )
+
+
+async def _watches(seed: Seed, scene: Scene) -> None:
+    """Two watches the owner made from issues, through the store: neither changes a severity
+    the scene shows, since one is on a resolved issue and the other holds to the digest until it
+    has been open two hours."""
+    now = seed.now_ms
+    async with seed.engine.begin() as conn:
+        for name, scope, choice, made in (
+            (
+                "cert",
+                watches_store.ISSUE,
+                watches_store.Choice(
+                    "alert", "again", 1440, reason="An expired certificate takes the mail down."
+                ),
+                "Mon 09:12",
+            ),
+            (
+                "lag",
+                watches_store.TOPIC_HOST,
+                watches_store.Choice(
+                    "alert",
+                    "escalate",
+                    120,
+                    through_quiet=True,
+                    reason="Lag that lasts means the replica is no use for a restore.",
+                ),
+                "Tue 21:40",
+            ),
+        ):
+            await watches_store.make(conn, scene.issues[name], scope, choice, _at(now, made))
 
 
 async def _night(seed: Seed, scene: Scene, phone: int) -> None:

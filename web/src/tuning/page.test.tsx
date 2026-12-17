@@ -51,6 +51,7 @@ const COUNTS = summary({
   severity: 3,
   quiet_hours: 1,
   routines: 4,
+  watches: 2,
 });
 
 test("the heading's sentence gives the alerts of 30 days and what the owner did with them", async () => {
@@ -105,7 +106,7 @@ test("without the figures the heading still says what the page is", async () => 
   expect(screen.queryByText("The hub could not read the figures.")).toBeNull();
 });
 
-test("the tabs are eight, each at its own address with its count", async () => {
+test("the tabs are nine, each at its own address with its count", async () => {
   openAt("/tuning/learning", { "GET /api/tuning": COUNTS });
   const tabs = await screen.findByRole("navigation", { name: "Tuning" });
   await within(tabs).findByRole("link", { name: /^Facts\s*5$/ });
@@ -120,6 +121,7 @@ test("the tabs are eight, each at its own address with its count", async () => {
   ).toEqual([
     ["Suggestions", "5", "/tuning"],
     ["Facts", "5", "/tuning/facts"],
+    ["Watches", "2", "/tuning/watches"],
     ["Ignore rules", "7", "/tuning/rules"],
     ["Severity", "3", "/tuning/severity"],
     ["Quiet hours", "1", "/tuning/quiet-hours"],
@@ -186,7 +188,7 @@ test("counts that cannot be read leave the tabs without them", async () => {
   });
   const tabs = await screen.findByRole("navigation", { name: "Tuning" });
   await waitFor(() => {
-    expect(within(tabs).getAllByRole("link")).toHaveLength(8);
+    expect(within(tabs).getAllByRole("link")).toHaveLength(9);
   });
   await Promise.resolve();
   expect(tabs.querySelector(".n")).toBeNull();

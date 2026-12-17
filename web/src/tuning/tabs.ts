@@ -6,6 +6,7 @@ import { midnight } from "../format";
 export type TabName =
   | "suggestions"
   | "facts"
+  | "watches"
   | "rules"
   | "severity"
   | "quiet-hours"
@@ -20,6 +21,7 @@ export type Counts = {
   severity: number;
   quiet_hours: number;
   routines: number;
+  watches: number;
 };
 
 // The tabs in their order, each with its address and the count it carries,
@@ -30,6 +32,7 @@ export const TABS: Record<
 > = {
   suggestions: { label: "Suggestions", href: "/tuning", of: "suggestions" },
   facts: { label: "Facts", href: "/tuning/facts", of: "facts" },
+  watches: { label: "Watches", href: "/tuning/watches", of: "watches" },
   rules: { label: "Ignore rules", href: "/tuning/rules", of: "rules" },
   severity: { label: "Severity", href: "/tuning/severity", of: "severity" },
   "quiet-hours": {

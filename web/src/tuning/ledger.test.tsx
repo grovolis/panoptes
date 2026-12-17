@@ -136,6 +136,18 @@ test("words what each kind of change is", () => {
     "Routine Nightly backup on app on nas",
   );
   expect(
+    what({
+      kind: "watch",
+      what: { scope: "topic", title: "Disk space", loud: "alert" },
+    }),
+  ).toBe("Watch on anything about “Disk space”: an alert");
+  expect(
+    what({
+      kind: "watch",
+      what: { scope: "issue", title: "Backup <b>failed</b>", loud: "digest" },
+    }),
+  ).toBe("Watch on “Backup <b>failed</b>”: the digest");
+  expect(
     what({ kind: "rule_removed", what: { title: "Stop ignoring deprecated" } }),
   ).toBe("Stop ignoring deprecated");
   // A kind from a later hub is not guessed at.
@@ -216,7 +228,7 @@ test("says so when nothing has been changed", async () => {
   open([]);
   expect(
     await within(await panel()).findByText(
-      "Nothing has been changed yet: no rule, fact, pin, quiet hours or routine.",
+      "Nothing has been changed yet: no rule, fact, pin, quiet hours, routine or watch.",
     ),
   ).toBeInTheDocument();
   expect(within(await panel()).queryByRole("table")).toBeNull();

@@ -74,6 +74,7 @@ async def test_an_empty_hub_counts_nothing(signed_in: AsyncClient) -> None:
             "severity": 0,
             "quiet_hours": 0,
             "routines": 0,
+            "watches": 0,
         },
         "today": {"candidates": 0, "ignored": 0},
     }
@@ -110,6 +111,18 @@ async def test_counts_what_each_tab_holds(signed_in: AsyncClient, seed: Seed) ->
     await routine(seed, nas, app, "Backup")
     await routine(seed, nas, db, "Vacuum")
     await offer(seed, nas, db, "Dump")
+    await seed.insert(
+        schema.watches,
+        scope="stream",
+        source_id=nas,
+        stream_id=db,
+        title="db",
+        loud="alert",
+        cadence="once",
+        origin="owner",
+        created_ms=now,
+        changed_ms=now,
+    )
 
     assert (await read(signed_in, "/api/tuning"))["counts"] == {
         # The offered routine is a suggestion until it is decided.
@@ -120,6 +133,7 @@ async def test_counts_what_each_tab_holds(signed_in: AsyncClient, seed: Seed) ->
         "severity": 4,
         "quiet_hours": 1,
         "routines": 2,
+        "watches": 1,
     }
 
 

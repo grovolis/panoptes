@@ -3183,6 +3183,107 @@ button.iss-chip[aria-disabled="true"] {
   flex-wrap: wrap;
 }
 
+/* Watch this: how loud, how wide and how often, in the panel under the
+   buttons. How wide is a column of choices, the picked one edged in ink as
+   the settings' choices are. */
+.iss-watch-row,
+.iss-watch-often {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.iss-watch-label {
+  min-width: 72px;
+}
+
+.iss-watch-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.iss-watch-wide {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.iss-watch-wide legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.iss-watch-wide label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.iss-watch-wide label.picked {
+  border-color: var(--ink);
+  background: var(--bg-sunk);
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.iss-watch-wide input,
+.iss-watch-check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--ink);
+}
+
+.iss-watch-wide b {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.iss-watch-wide small,
+.iss-watch-hint {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.iss-watch-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.iss-watch .iss-reason textarea {
+  max-width: 420px;
+  resize: vertical;
+}
+
+.iss-ask p.iss-watch-now {
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
 /* The table: one row a problem. */
 .issues table {
   width: 100%;

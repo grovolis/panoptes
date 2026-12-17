@@ -7,6 +7,7 @@ import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
 import { Seg } from "../ui";
 import { MAX_REASON, reasonOf } from "./reason";
+import { WatchPanel } from "./watch";
 
 // Every length a mute can have; a day is also the button's own.
 const MUTES: [string, number | null, string][] = [
@@ -219,17 +220,20 @@ export function IssueActs(props: {
   askIgnore?: number;
   // One issue alone unless said.
   scope?: ActScope;
+  // Told once a watch is made from the issue, which may have raised it.
+  onWatched?: () => void;
   children?: ComponentChildren;
 }) {
   const { issue, busy } = props;
   const scope = props.scope ?? { kind: "alone" };
   const group = scope.kind === "group" ? scope : null;
   const one = scope.kind === "one";
-  const [open, setOpen] = useState<"mute" | "ignore" | null>(null);
+  const [open, setOpen] = useState<"mute" | "ignore" | "watch" | null>(null);
   const [reason, setReason] = useState("");
   const [why, setWhy] = useState("");
   const more = useRef<HTMLButtonElement>(null);
   const ignore = useRef<HTMLButtonElement>(null);
+  const watchButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   // Whichever of Mute and Unmute is shown: the focus rests on it when the
   // button that was pressed has gone.
@@ -241,6 +245,7 @@ export function IssueActs(props: {
   const pressedOn = useRef(issue);
   const menuId = useId();
   const askId = useId();
+  const watchId = useId();
   const resolved = group === null && issue.status === "resolved";
   const ignorable =
     group === null ? fits(issue, { kind: "ignore" }) : group.ignorable > 0;
@@ -277,7 +282,12 @@ export function IssueActs(props: {
   }, [busy, issue]);
 
   function close() {
-    const trigger = open === "ignore" ? ignore.current : more.current;
+    const trigger =
+      open === "ignore"
+        ? ignore.current
+        : open === "watch"
+          ? watchButton.current
+          : more.current;
     setOpen(null);
     trigger?.focus();
   }
@@ -451,6 +461,31 @@ export function IssueActs(props: {
             : `Panoptes stops raising this pattern on ${issue.stream?.name ?? ""} and resolves this issue. `}
           <RulesWhere many={false} />
         </Ask>
+      )}
+      {group === null && (
+        <Act
+          button={watchButton}
+          busy={busy}
+          expanded={open === "watch"}
+          controls={watchId}
+          onClick={() => {
+            if (open === "watch") close();
+            else setOpen("watch");
+          }}
+        >
+          Watch this…
+        </Act>
+      )}
+      {open === "watch" && (
+        <WatchPanel
+          id={watchId}
+          issue={issue}
+          onCancel={close}
+          onDone={() => {
+            close();
+            props.onWatched?.();
+          }}
+        />
       )}
       {props.children}
     </div>

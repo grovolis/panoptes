@@ -16,6 +16,7 @@ from panoptes.db.schema import (
     sources,
     streams,
     suggestions,
+    watches,
 )
 from panoptes.store.suggestions import Status
 from panoptes.store.views import Ref
@@ -33,6 +34,7 @@ class Counts:
     severity: int
     quiet_hours: int
     routines: int
+    watches: int
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,7 @@ async def read_counts(conn: AsyncConnection, now_ms: int) -> Counts:
         + await _count(conn, issues, *_PINNED_ISSUE),
         quiet_hours=await _count(conn, quiet_hours),
         routines=await _count(conn, routines),
+        watches=await _count(conn, watches),
     )
 
 

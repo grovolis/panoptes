@@ -55,7 +55,7 @@ When triage settles a problem as an alert, the problem waits in a queue, and at 
 
 ### Watches
 
-Panoptes decides by itself what is worth an alert, and you can ask it to tell you more. A watch is a standing request to hear about something it would keep quiet, made from an issue: how loud (an alert, or the digest), how wide (this issue every time it appears, its topic on this host, its topic on any host, or everything a service logs), how often, and, if you like, why.
+Panoptes decides by itself what is worth an alert, and you can ask it to tell you more. A watch is a standing request to hear about something it would keep quiet, made with **Watch this…** on an issue's page and listed, to change or remove, under Tuning, Watches: how loud (an alert, or the digest), how wide (this issue every time it appears, its topic on this host, its topic on any host, or everything a service logs), how often, and, if you like, why.
 
 A watch only ever raises. When a verdict is written, and at once when you make, change or remove a watch, the issues it matches are judged by the loudest watch that matches them, unless it is quieter than what Panoptes decided anyway. Making one sends nothing at once, since you are looking at the issue: it is about what comes next. Your own pin on an issue still wins over any watch, a muted issue is still not sent, a problem that was there before Panoptes watched still does not alert, and watches count against `alerts_per_hour` and the cool-down like any alert.
 

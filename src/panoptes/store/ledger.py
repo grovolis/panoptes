@@ -1,8 +1,8 @@
 """Every standing change to how Panoptes judges, the owner's and its own, newest first: the
-ignore rules, the facts, the quiet hours, the stream pins and the routines as they are now, and
-the rules and facts a suggestion removed. Each says who made it and what it has done since,
-counted from what is stored. Nothing here claims a cause: a row with nothing countable has no
-counts, and none says that alerts fell because of it."""
+ignore rules, the facts, the quiet hours, the stream pins, the routines and the watches as they
+are now, and the rules and facts a suggestion removed. Each says who made it and what it has
+done since, counted from what is stored. Nothing here claims a cause: a row with nothing
+countable has no counts, and none says that alerts fell because of it."""
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -22,6 +22,7 @@ from panoptes.db.schema import (
     stream_changes,
     streams,
     suggestions,
+    watches,
 )
 from panoptes.pipeline.lifecycle import Status as IssueStatus
 from panoptes.store.quiet_hours import clock_of, day_names
@@ -326,6 +327,33 @@ async def _routines(conn: AsyncConnection, names: _Names) -> list[Entry]:
     return found
 
 
+async def _watches(conn: AsyncConnection, names: _Names) -> list[Entry]:
+    w = watches.c
+    rows = await conn.execute(
+        select(
+            w.scope, w.source_id, w.stream_id, w.title, w.loud, w.cadence, w.created_ms, w.origin
+        )
+        .order_by(w.created_ms.desc(), w.id.desc())
+        .limit(_MOST)
+    )
+    found = []
+    for row in rows:
+        source, stream = names.place(row.source_id, row.stream_id)
+        found.append(
+            Entry(
+                "watch",
+                row.created_ms,
+                # A watch is never made without the owner.
+                _by(row.origin, ACCEPTED),
+                source,
+                stream,
+                # The title is an issue's, a topic or a service's name, shown as text.
+                {"scope": row.scope, "title": row.title, "loud": row.loud, "cadence": row.cadence},
+            )
+        )
+    return found
+
+
 async def _removed(conn: AsyncConnection, names: _Names) -> list[Entry]:
     s = suggestions.c
     rows = await conn.execute(
@@ -363,6 +391,7 @@ async def read_ledger(
         *await _hours(conn, names, deciders),
         *await _pins(conn, names, deciders),
         *await _routines(conn, names),
+        *await _watches(conn, names),
         *await _removed(conn, names),
     ]
     if kinds:

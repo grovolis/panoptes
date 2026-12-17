@@ -1787,6 +1787,9 @@ export function IssuePane(props: {
                 onAct={(action) => {
                   props.onAct([head], action);
                 }}
+                onWatched={() => {
+                  void props.reloader.current?.();
+                }}
               >
                 {waitingLogs}
               </IssueActs>
@@ -1918,6 +1921,9 @@ export function IssuePane(props: {
             scope={group === null ? { kind: "alone" } : { kind: "one" }}
             onAct={(action) => {
               props.onAct([issue], action);
+            }}
+            onWatched={() => {
+              void props.reloader.current?.();
             }}
           >
             {logs !== null && (

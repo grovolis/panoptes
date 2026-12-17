@@ -428,7 +428,13 @@ test("Do something else shows Resolve, Mute and Ignore under the foot", async ()
     within(under)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["Resolve", "Mute for a day", "", "Ignore this pattern…"]);
+  ).toEqual([
+    "Resolve",
+    "Mute for a day",
+    "",
+    "Ignore this pattern…",
+    "Watch this…",
+  ]);
   fireEvent.click(within(under).getByRole("button", { name: "Resolve" }));
   await shown("Suggestion 2 of 2");
   expect(posts(fetched)).toEqual(["POST /api/issues/3/resolve"]);
