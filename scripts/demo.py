@@ -118,6 +118,7 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
             "/",
             "/issues",
             "/timeline",
+            "/timeline?view=lanes",
             "/hosts",
             "/logs",
             "/tuning",

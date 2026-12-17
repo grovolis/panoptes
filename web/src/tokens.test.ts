@@ -518,6 +518,7 @@ test("marks drawn in colour alone keep it under a forced palette", () => {
   for (const selector of [
     ".state > .mark",
     ".evl-mark",
+    ".evl-vmark",
     ".evl-key",
     ".cellstrip > *",
     "svg.bars",

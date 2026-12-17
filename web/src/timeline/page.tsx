@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { longDate } from "../format";
 import { kept, readKept } from "../kept";
+import { useMedia } from "../media";
 import { Link, navigate, useQuery } from "../router";
 import {
   Button,
@@ -405,6 +406,7 @@ export function TimelinePage() {
   const view = viewOf(query);
   const lanes = lanesOf(query);
   const hosts = useHosts();
+  const phone = useMedia("(max-width: 820px)");
   useTitle("Timeline");
 
   const address = (
@@ -444,8 +446,9 @@ export function TimelinePage() {
         <div>
           <h1>Every host on one clock</h1>
           <p class="evt-lede">
-            A bar is something that lasted, a mark something that happened once.
-            Choose anything to see what else was going on around it.
+            {phone
+              ? "Newest at the top. Tap anything to see what else was going on."
+              : "A bar is something that lasted, a mark something that happened once. Choose anything to see what else was going on around it."}
           </p>
         </div>
         <div class="evt-views">{switcher}</div>

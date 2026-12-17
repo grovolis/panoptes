@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { plural } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { kept, readKept } from "../kept";
+import { useMedia } from "../media";
 import { Button, ErrorAlert, Held, messageOf, Seg, State } from "../ui";
 import {
   aroundOf,
@@ -12,6 +13,7 @@ import {
   clockOf,
   firstChosen,
   type Lane,
+  type LaneGroup,
   type Lanes,
   lanesFrom,
   type Mark,
@@ -208,6 +210,150 @@ function Panel(props: {
   );
 }
 
+// A phone: the timeline's own width for one.
+const PHONE = "(max-width: 820px)";
+
+function along(at: number, from: number, to: number): number {
+  // From the top, newest first.
+  return ((to - Math.min(to, Math.max(from, at))) / (to - from)) * 100;
+}
+
+// The lanes turned on their side: time runs down, newest at the top, and a
+// column for each host, or for each service of the host opened.
+function Columns(props: {
+  groups: LaneGroup[];
+  opened: number | null;
+  onOpen: (host: number | null) => void;
+  from: number;
+  to: number;
+  now: number;
+  chosen: Mark | null;
+  onChoose: (mark: Mark) => void;
+}) {
+  const { from, to, now } = props;
+  const rows = props.groups.flatMap((group) => group.rows);
+  const opened = rows.find((row) => row.lane.host.id === props.opened) ?? null;
+  const columns =
+    opened === null
+      ? rows.map((row) => ({
+          lane: row.lane,
+          name: row.lane.host.name,
+          needs: row.needs,
+          opens: row.lane.host.id,
+        }))
+      : opened.services.map((lane) => ({
+          lane,
+          name: lane.stream?.name ?? "",
+          needs: lane.marks.some((mark) => mark.tone === "needs"),
+          opens: null,
+        }));
+  const hours = ticksOf(from, to, now);
+  return (
+    <div class="evl-phone">
+      {opened !== null && (
+        <p class="evl-opened">
+          <span>{`Services on ${opened.lane.host.name}`}</span>
+          <Button
+            quiet
+            onClick={() => {
+              props.onOpen(null);
+            }}
+          >
+            All hosts
+          </Button>
+        </p>
+      )}
+      <div class="evl-cols">
+        <div
+          class="evl-colgrid"
+          style={{
+            gridTemplateColumns: `44px repeat(${String(Math.max(1, columns.length))}, minmax(64px, 1fr))`,
+          }}
+        >
+          <span class="evl-colcorner" />
+          {columns.map((column) =>
+            column.opens === null ? (
+              <span
+                key={column.lane.key}
+                class={column.needs ? "evl-colname needs" : "evl-colname"}
+              >
+                {column.name}
+              </span>
+            ) : (
+              <button
+                key={column.lane.key}
+                type="button"
+                class={column.needs ? "evl-colname needs" : "evl-colname"}
+                aria-label={`${column.name}: show its services`}
+                onClick={() => {
+                  props.onOpen(column.opens);
+                }}
+              >
+                {column.name}
+              </button>
+            ),
+          )}
+          <div class="evl-hours" aria-hidden="true">
+            {to >= now - 60_000 && <span style={{ top: "0%" }}>now</span>}
+            {hours.map((tick) => (
+              <span
+                key={tick.at}
+                style={{ top: `${String(along(tick.at, from, to))}%` }}
+              >
+                {tick.words}
+              </span>
+            ))}
+          </div>
+          {columns.map((column) => (
+            <div
+              key={column.lane.key}
+              class="evl-col"
+              role="group"
+              aria-label={
+                column.lane.stream === null
+                  ? column.lane.host.name
+                  : `${column.lane.stream.name} on ${column.lane.host.name}`
+              }
+            >
+              {hours.map((tick) => (
+                <i
+                  key={tick.at}
+                  class="evl-hourline"
+                  style={{ top: `${String(along(tick.at, from, to))}%` }}
+                />
+              ))}
+              {column.lane.marks.map((mark) => {
+                const top = along(mark.end ?? mark.start, from, to);
+                const bottom = along(mark.start, from, to);
+                return (
+                  <button
+                    key={mark.key}
+                    type="button"
+                    class={`evl-vmark t-${mark.tone}${mark.end === null ? " point" : ""}${mark.key === props.chosen?.key ? " evl-picked" : ""}`}
+                    style={
+                      mark.end === null
+                        ? { top: `${String(top)}%` }
+                        : {
+                            top: `${String(top)}%`,
+                            height: `max(6px, ${String(bottom - top)}%)`,
+                          }
+                    }
+                    aria-label={labelOf(mark)}
+                    aria-pressed={mark.key === props.chosen?.key}
+                    onClick={() => {
+                      props.onChoose(mark);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LanesView(props: {
   choice: Choice;
   lanes: Lanes;
@@ -216,7 +362,11 @@ export function LanesView(props: {
   // The filters, given the chosen service's name once the window names it.
   filters: (serviceName: string | null) => JSX.Element;
 }) {
-  const { choice, lanes, now } = props;
+  const { choice, now } = props;
+  const phone = useMedia(PHONE);
+  // A phone shows a day at a time; the address keeps what a wide window chose.
+  const lanes = phone ? { span: 24 as const, to: props.lanes.to } : props.lanes;
+  const [phoneOpen, setPhoneOpen] = useState<number | null>(choice.host);
   const path = windowPath(choice, lanes, now);
   const { body, error, read } = useWindow(path);
   const [open, setOpen] = useState<ReadonlySet<number>>(
@@ -235,7 +385,14 @@ export function LanesView(props: {
     body === undefined ? boundsOf(lanes, now) : [body.from_ms, body.to_ms];
   const keptSince = body?.kept_since_ms ?? 0;
   const marks = body === undefined ? [] : marksOf(body.events, now);
-  const groups = body === undefined ? [] : lanesFrom(body.hosts, marks, open);
+  const groups =
+    body === undefined
+      ? []
+      : lanesFrom(
+          body.hosts,
+          marks,
+          phone ? new Set(phoneOpen === null ? [] : [phoneOpen]) : open,
+        );
   const chosen =
     marks.find((mark) => mark.key === chosenKey) ??
     (chosenKey === null ? firstChosen(marks) : null);
@@ -298,14 +455,16 @@ export function LanesView(props: {
     <div class="evl">
       {props.filters(serviceName)}
       <div class="evl-controls">
-        <Seg<"24" | "168">
-          label="How long a window"
-          value={preset as "24" | "168"}
-          options={PRESETS}
-          onChange={(value) => {
-            props.onLanes({ span: value === "168" ? 168 : 24, to: null });
-          }}
-        />
+        {!phone && (
+          <Seg<"24" | "168">
+            label="How long a window"
+            value={preset as "24" | "168"}
+            options={PRESETS}
+            onChange={(value) => {
+              props.onLanes({ span: value === "168" ? 168 : 24, to: null });
+            }}
+          />
+        )}
         <Button
           onClick={() => {
             props.onLanes(moved(lanes, -1, now, keptSince));
@@ -322,36 +481,38 @@ export function LanesView(props: {
         >
           Later
         </Button>
-        <span class="evl-zoom">
-          <button
-            type="button"
-            class="btn"
-            aria-label="Zoom out"
-            aria-disabled={lanes.span === 168 ? "true" : undefined}
-            onClick={() => {
-              if (lanes.span !== 168)
-                props.onLanes(
-                  zoomed(lanes, 1, now, keptSince, chosen?.start ?? null),
-                );
-            }}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            class="btn"
-            aria-label="Zoom in"
-            aria-disabled={lanes.span === 1 ? "true" : undefined}
-            onClick={() => {
-              if (lanes.span !== 1)
-                props.onLanes(
-                  zoomed(lanes, -1, now, keptSince, chosen?.start ?? null),
-                );
-            }}
-          >
-            +
-          </button>
-        </span>
+        {!phone && (
+          <span class="evl-zoom">
+            <button
+              type="button"
+              class="btn"
+              aria-label="Zoom out"
+              aria-disabled={lanes.span === 168 ? "true" : undefined}
+              onClick={() => {
+                if (lanes.span !== 168)
+                  props.onLanes(
+                    zoomed(lanes, 1, now, keptSince, chosen?.start ?? null),
+                  );
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              class="btn"
+              aria-label="Zoom in"
+              aria-disabled={lanes.span === 1 ? "true" : undefined}
+              onClick={() => {
+                if (lanes.span !== 1)
+                  props.onLanes(
+                    zoomed(lanes, -1, now, keptSince, chosen?.start ?? null),
+                  );
+              }}
+            >
+              +
+            </button>
+          </span>
+        )}
       </div>
       <p class="evl-window">{windowWords(from, to, now)}</p>
       {body === undefined ? (
@@ -372,168 +533,183 @@ export function LanesView(props: {
       ) : (
         <>
           <ErrorAlert message={error} />
-          <div class="evl-grid">
-            <div class="evl-names">
-              <div class="evl-axis" />
-              {groups.map((group) => (
-                <div key={group.network ?? ""} role="presentation">
-                  {group.network !== null && (
-                    <div class="evl-group">{group.network}</div>
-                  )}
-                  {group.rows.map((row) => (
-                    <div key={row.lane.key}>
-                      <div class="evl-name evl-host">
-                        <button
-                          type="button"
-                          aria-expanded={open.has(row.lane.host.id)}
-                          onClick={() => {
-                            const next = new Set(open);
-                            if (next.has(row.lane.host.id))
-                              next.delete(row.lane.host.id);
-                            else next.add(row.lane.host.id);
-                            setOpen(next);
-                          }}
-                        >
-                          <ChevronRightIcon />
-                          <span class="evl-hostname">{row.lane.host.name}</span>
-                          {row.needs && (
-                            <span class="evl-needs">Needs you</span>
-                          )}
-                        </button>
+          {phone ? (
+            <Columns
+              groups={groups}
+              opened={phoneOpen}
+              onOpen={setPhoneOpen}
+              from={from}
+              to={to}
+              now={now}
+              chosen={chosen}
+              onChoose={choose}
+            />
+          ) : (
+            <div class="evl-grid">
+              <div class="evl-names">
+                <div class="evl-axis" />
+                {groups.map((group) => (
+                  <div key={group.network ?? ""} role="presentation">
+                    {group.network !== null && (
+                      <div class="evl-group">{group.network}</div>
+                    )}
+                    {group.rows.map((row) => (
+                      <div key={row.lane.key}>
+                        <div class="evl-name evl-host">
+                          <button
+                            type="button"
+                            aria-expanded={open.has(row.lane.host.id)}
+                            onClick={() => {
+                              const next = new Set(open);
+                              if (next.has(row.lane.host.id))
+                                next.delete(row.lane.host.id);
+                              else next.add(row.lane.host.id);
+                              setOpen(next);
+                            }}
+                          >
+                            <ChevronRightIcon />
+                            <span class="evl-hostname">
+                              {row.lane.host.name}
+                            </span>
+                            {row.needs && (
+                              <span class="evl-needs">Needs you</span>
+                            )}
+                          </button>
+                        </div>
+                        {row.services.map((lane) => (
+                          <div key={lane.key} class="evl-name evl-service">
+                            {lane.stream?.name}
+                          </div>
+                        ))}
                       </div>
-                      {row.services.map((lane) => (
-                        <div key={lane.key} class="evl-name evl-service">
-                          {lane.stream?.name}
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <div
-              class="evl-plot"
-              ref={plot}
-              onPointerMove={(event) => {
-                if (event.pointerType !== "mouse") return;
-                const box = event.currentTarget.getBoundingClientRect();
-                if (box.width <= 0) return;
-                setCursor(
-                  Math.min(
-                    1,
-                    Math.max(0, (event.clientX - box.left) / box.width),
-                  ),
-                );
-              }}
-              onPointerLeave={() => {
-                setCursor(null);
-              }}
-            >
-              <div class="evl-axis" aria-hidden="true">
-                {ticks.map((tick) => (
-                  <span
-                    key={tick.at}
-                    style={{ left: `${String(pct(tick.at, from, to))}%` }}
-                  >
-                    {tick.words}
-                  </span>
+                    ))}
+                  </div>
                 ))}
-                {now >= from && now <= to && (
-                  <span
-                    class="now"
-                    style={{ left: `${String(pct(now, from, to))}%` }}
-                  >
-                    now
-                  </span>
-                )}
               </div>
-              {groups.map((group) => (
-                <div key={group.network ?? ""} role="presentation">
-                  {group.network !== null && <div class="evl-group" />}
-                  {group.rows.map((row) =>
-                    [row.lane, ...row.services].map((lane) => {
-                      const inTime = [...lane.marks].sort(
-                        (a, b) => a.start - b.start,
-                      );
-                      const tabbed =
-                        lane.marks.find((m) => m.key === chosen?.key) ??
-                        inTime[0];
-                      return (
-                        <div
-                          key={lane.key}
-                          class={`evl-track ${lane.stream === null ? "evl-host" : "evl-service"}`}
-                          role="group"
-                          aria-label={
-                            lane.stream === null
-                              ? lane.host.name
-                              : `${lane.stream.name} on ${lane.host.name}`
-                          }
-                        >
-                          {lane.marks.map((mark) => (
-                            <MarkButton
-                              key={mark.key}
-                              mark={mark}
-                              lane={lane}
-                              from={from}
-                              to={to}
-                              chosen={mark.key === chosen?.key}
-                              inTabOrder={mark.key === tabbed?.key}
-                              onChoose={choose}
-                              onKey={onKey}
-                            />
-                          ))}
-                          {lane.stream === null &&
-                            lane.marks
-                              .filter(
-                                (mark) =>
-                                  mark.tone === "maint" && mark.end !== null,
-                              )
-                              .map((mark) => (
-                                <span
-                                  key={`${mark.key}:n`}
-                                  class="evl-count"
-                                  aria-hidden="true"
-                                  style={{
-                                    left: `calc(${String(pct(mark.end ?? mark.start, from, to))}% + 6px)`,
-                                  }}
-                                >
-                                  {plural(
-                                    mark.event.window?.began ?? 0,
-                                    "issue",
-                                  )}
-                                </span>
-                              ))}
-                        </div>
-                      );
-                    }),
+              <div
+                class="evl-plot"
+                ref={plot}
+                onPointerMove={(event) => {
+                  if (event.pointerType !== "mouse") return;
+                  const box = event.currentTarget.getBoundingClientRect();
+                  if (box.width <= 0) return;
+                  setCursor(
+                    Math.min(
+                      1,
+                      Math.max(0, (event.clientX - box.left) / box.width),
+                    ),
+                  );
+                }}
+                onPointerLeave={() => {
+                  setCursor(null);
+                }}
+              >
+                <div class="evl-axis" aria-hidden="true">
+                  {ticks.map((tick) => (
+                    <span
+                      key={tick.at}
+                      style={{ left: `${String(pct(tick.at, from, to))}%` }}
+                    >
+                      {tick.words}
+                    </span>
+                  ))}
+                  {now >= from && now <= to && (
+                    <span
+                      class="now"
+                      style={{ left: `${String(pct(now, from, to))}%` }}
+                    >
+                      now
+                    </span>
                   )}
                 </div>
-              ))}
-              <div class="evl-lines" aria-hidden="true">
-                {ticks.map((tick) => (
-                  <i
-                    key={tick.at}
-                    style={{ left: `${String(pct(tick.at, from, to))}%` }}
-                  />
+                {groups.map((group) => (
+                  <div key={group.network ?? ""} role="presentation">
+                    {group.network !== null && <div class="evl-group" />}
+                    {group.rows.map((row) =>
+                      [row.lane, ...row.services].map((lane) => {
+                        const inTime = [...lane.marks].sort(
+                          (a, b) => a.start - b.start,
+                        );
+                        const tabbed =
+                          lane.marks.find((m) => m.key === chosen?.key) ??
+                          inTime[0];
+                        return (
+                          <div
+                            key={lane.key}
+                            class={`evl-track ${lane.stream === null ? "evl-host" : "evl-service"}`}
+                            role="group"
+                            aria-label={
+                              lane.stream === null
+                                ? lane.host.name
+                                : `${lane.stream.name} on ${lane.host.name}`
+                            }
+                          >
+                            {lane.marks.map((mark) => (
+                              <MarkButton
+                                key={mark.key}
+                                mark={mark}
+                                lane={lane}
+                                from={from}
+                                to={to}
+                                chosen={mark.key === chosen?.key}
+                                inTabOrder={mark.key === tabbed?.key}
+                                onChoose={choose}
+                                onKey={onKey}
+                              />
+                            ))}
+                            {lane.stream === null &&
+                              lane.marks
+                                .filter(
+                                  (mark) =>
+                                    mark.tone === "maint" && mark.end !== null,
+                                )
+                                .map((mark) => (
+                                  <span
+                                    key={`${mark.key}:n`}
+                                    class="evl-count"
+                                    aria-hidden="true"
+                                    style={{
+                                      left: `calc(${String(pct(mark.end ?? mark.start, from, to))}% + 6px)`,
+                                    }}
+                                  >
+                                    {plural(
+                                      mark.event.window?.began ?? 0,
+                                      "issue",
+                                    )}
+                                  </span>
+                                ))}
+                          </div>
+                        );
+                      }),
+                    )}
+                  </div>
                 ))}
-                {now >= from && now <= to && (
-                  <i
-                    class="now"
-                    style={{ left: `${String(pct(now, from, to))}%` }}
-                  />
+                <div class="evl-lines" aria-hidden="true">
+                  {ticks.map((tick) => (
+                    <i
+                      key={tick.at}
+                      style={{ left: `${String(pct(tick.at, from, to))}%` }}
+                    />
+                  ))}
+                  {now >= from && now <= to && (
+                    <i
+                      class="now"
+                      style={{ left: `${String(pct(now, from, to))}%` }}
+                    />
+                  )}
+                </div>
+                {cursor !== null && (
+                  <div
+                    class="evl-cursor"
+                    aria-hidden="true"
+                    style={{ left: `${String(cursor * 100)}%` }}
+                  >
+                    <span>{clockOf(from + cursor * (to - from))}</span>
+                  </div>
                 )}
               </div>
-              {cursor !== null && (
-                <div
-                  class="evl-cursor"
-                  aria-hidden="true"
-                  style={{ left: `${String(cursor * 100)}%` }}
-                >
-                  <span>{clockOf(from + cursor * (to - from))}</span>
-                </div>
-              )}
             </div>
-          </div>
+          )}
           {marks.length === 0 && (
             <p class="evt-none">Nothing happened on any host in this window.</p>
           )}
