@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+Panoptes now has a timeline: everything that happened to what it watches, newest first, as far back as it keeps.
+
+To upgrade from 0.4, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.4` to `:0.5` and run `docker compose up -d`; `docker compose pull` alone stays within 0.4. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)); the upgrade adds two indexes and changes nothing stored. An agent of 0.4.0 still speaks this hub's protocol, but update its image to `0.5.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - A timeline of everything that happened. A new page, **Timeline**, lists what happened to what Panoptes watches, newest first: issues that began, got worse, came back, went quiet or were resolved (by you, by an assistant or by themselves), services that appeared, went, were updated or went silent, hosts out of reach and back, the alerts sent and where they were delivered, windows of maintenance with how many issues came and went with them, and services logging far more than usual. Choose today, 7 days, 30 days or everything Panoptes keeps, issues, changes or alerts, and one host; a row opens in place with what Panoptes knows of it and the way to the issue, the host or the logs around it. It is reached from the sidebar, from **Everything today** on Today, from **This host's history** in a host's pane and **This service's history** in a service's, and by Jump. Its read, `GET /api/events`, pages back as far as the hub keeps.
@@ -199,7 +205,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/grovolis/panoptes/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/grovolis/panoptes/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/grovolis/panoptes/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/grovolis/panoptes/compare/v0.1.0...v0.2.0
