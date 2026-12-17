@@ -10,6 +10,7 @@ from panoptes.learning.rhythms import RHYTHMS
 from panoptes.learning.routines import ROUTINES
 from panoptes.learning.stale_facts import StaleFacts
 from panoptes.learning.upgrades import Upgrades
+from panoptes.learning.watching import WATCHING
 
 
 def producers(box: SecretBox) -> tuple[Producer, ...]:
@@ -21,6 +22,7 @@ def producers(box: SecretBox) -> tuple[Producer, ...]:
         ROUTINES,
         DEPENDENCIES,
         IGNORABLE,
+        WATCHING,
         StaleFacts(box),
         Decisions(box),
         Upgrades(box),

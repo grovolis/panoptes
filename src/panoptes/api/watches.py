@@ -20,7 +20,7 @@ _CHOICE = ("loud", "cadence", "every_minutes", "through_quiet", "reason")
 router = APIRouter()
 
 
-def _body(watch: watches.Watch) -> dict[str, Any]:
+def _body(watch: watches.Watch, seen: tuple[int, int] = (0, 0)) -> dict[str, Any]:
     return {
         "id": watch.id,
         "scope": watch.scope,
@@ -39,6 +39,10 @@ def _body(watch: watches.Watch) -> dict[str, Any]:
         "from_issue_id": watch.from_issue_id,
         "created_ms": watch.created_ms,
         "changed_ms": watch.changed_ms,
+        # The issues it matched in the last 30 days, and of those how many Panoptes alerted on
+        # by itself: a watch whose every match alerted anyway adds nothing but repeats.
+        "matched": seen[0],
+        "alerted_anyway": seen[1],
     }
 
 
@@ -73,11 +77,12 @@ async def _checked(request: Request, choice: watches.Choice) -> None:
 
 
 @router.get("/api/watches")
-@remembered(None)
+@remembered(60)
 async def listing(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await watches.listing(conn)
-    return JSONResponse({"watches": [_body(watch) for watch in found]})
+        seen = await watches.adds(conn, request.app.state.clock())
+    return JSONResponse({"watches": [_body(watch, seen.get(watch.id, (0, 0))) for watch in found]})
 
 
 @router.get("/api/issues/{issue_id}/watch")

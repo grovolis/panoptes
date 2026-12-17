@@ -12,6 +12,7 @@ import { choiceBody, WatchChoices } from "../issues/watch";
 import { useToast } from "../toast";
 import { Button, ErrorAlert, messageOf } from "../ui";
 import {
+  addsWords,
   type Choice,
   choiceOf,
   oftenWords,
@@ -203,7 +204,12 @@ export function Watches(props: { onChanged?: () => void }) {
             {rows.map((watch) => (
               <Fragment key={watch.id}>
                 <tr>
-                  <th scope="row">{watchedWords(watch)}</th>
+                  <th scope="row">
+                    {watchedWords(watch)}
+                    {addsWords(watch) !== null && (
+                      <span class="tu-under">{addsWords(watch)}</span>
+                    )}
+                  </th>
                   <td>{watch.loud === "alert" ? "Alert" : "Digest"}</td>
                   <td>{oftenWords(watch)}</td>
                   <td class="tu-quiet">{watch.reason ?? "No reason given"}</td>

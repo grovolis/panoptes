@@ -63,6 +63,7 @@ const FROM: Record<string, string> = {
   stale_rule: "From a rule gone quiet",
   stale_fact: "From a fact gone unused",
   dependency: "From stories that keep pairing two hosts",
+  watch: "From your spot checks",
   [IGNORE_TOPIC]: "From noise set aside",
 };
 
@@ -113,6 +114,8 @@ function effect(view: Suggestion): string | null {
           : "the other host";
       return `Problems on ${host} and ${on} that begin within minutes of each other are told as one story, with ${on} as where to look first. Nothing alerts more or less. You can remove it under Dependencies.`;
     }
+    case "watch":
+      return `Issues from ${stream} still go to the digest, and one still open after 2 hours alerts. ${STILL_ALERT} You can change or remove it under Watches.`;
     case "calibration":
     case "reflection":
     case "fact":

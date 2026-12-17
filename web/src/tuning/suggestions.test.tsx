@@ -380,7 +380,7 @@ test("a fact from the owner's reasons says each thing once and takes the card's 
         suggestion({
           kind: "fact",
           title: "Remember a fact about backup",
-          why: "Suggested by the model from 14 reasons you gave on nas when you resolved, muted or ignored an issue.",
+          why: "Suggested by the model from 14 reasons you gave on nas when you resolved, muted, ignored or watched an issue.",
           proposal: {
             text: "Backups run nightly.",
             source_id: 1,
@@ -564,6 +564,7 @@ test("says what accepting will do, for the kinds it knows", async () => {
           },
         }),
         suggestion({ id: 8, kind: "mcp_settle", title: "Resolve issue 4" }),
+        suggestion({ id: 9, kind: "watch", title: "Watch app on nas" }),
       ],
     }),
     "GET /api/ignore-rules": { body: { rules: [] } },
@@ -596,6 +597,10 @@ test("says what accepting will do, for the kinds it knows", async () => {
     [
       "Forget “Runs on the old disk.”",
       "If you accept. The fact is removed, and triage is no longer given it.",
+    ],
+    [
+      "Watch app on nas",
+      "If you accept. Issues from app still go to the digest, and one still open after 2 hours alerts. Crashes, running out of memory, failing health checks and losing contact still alert at once. You can change or remove it under Watches.",
     ],
     // An assistant's proposal says it in the hub's own sentence.
     ["Resolve issue 4", null],

@@ -1,6 +1,8 @@
 """The weekly spot check: three things a model judged noise, drawn each week so that the owner
-can say whether the silence was right. An alert the owner quietens is counted where it is sent;
-a problem never told of is counted nowhere unless someone looks, and this is the looking.
+can say whether the silence was right. Where the owner said one should have reached them in the
+last 30 days, one of the three is drawn from that host when it has a candidate. An alert the owner
+quietens is counted where it is sent; a problem never told of is counted nowhere unless someone
+looks, and this is the looking.
 
 Nothing here is sent to a model. A check's title and names are its issue's, text from a log,
 shown as text. A check goes when its issue does, so the tally covers what is still kept."""
@@ -28,6 +30,8 @@ _LOOK_BACK_MS = 7 * _DAY_MS
 _KEPT_MS = 180 * _DAY_MS
 # The most candidates a week's draw is made from, the newest.
 _MOST = 500
+# How far back a check the owner said was missed leans the draw towards its host.
+_LEAN_MS = 30 * _DAY_MS
 
 
 @dataclass(frozen=True)
@@ -103,7 +107,7 @@ async def draw(conn: AsyncConnection, week: str, now_ms: int) -> list[SpotCheck]
     alerted = exists().where(e.issue_id == i.id, e.type == "alert_sent")
     rows = list(
         await conn.execute(
-            select(i.id, i.stream_id)
+            select(i.id, i.stream_id, i.source_id)
             .where(
                 i.kind == "log",
                 i.hard_rule.is_(False),
@@ -124,6 +128,13 @@ async def draw(conn: AsyncConnection, week: str, now_ms: int) -> list[SpotCheck]
     rows.sort(key=lambda row: _order(week, row.id))
     chosen: list[Any] = []
     seen: set[int | None] = set()
+    # One of the three from a host where the owner said a silence was wrong, when there is one,
+    # so that the checks look again where Panoptes was too quiet.
+    missed = await _missed_hosts(conn, now_ms)
+    leaning = next((row for row in rows if row.source_id in missed), None)
+    if leaning is not None:
+        chosen.append(leaning)
+        seen.add(leaning.stream_id)
     # One from each stream first, so that one chatty service does not fill the week.
     for row in rows:
         if len(chosen) < DRAWN and row.stream_id not in seen:
@@ -138,6 +149,17 @@ async def draw(conn: AsyncConnection, week: str, now_ms: int) -> list[SpotCheck]
             [{"week": week, "issue_id": row.id, "created_ms": now_ms} for row in chosen],
         )
     return await this_week(conn, week)
+
+
+async def _missed_hosts(conn: AsyncConnection, now_ms: int) -> set[int]:
+    c = spot_checks.c
+    rows = await conn.execute(
+        select(issues.c.source_id)
+        .join(issues, issues.c.id == c.issue_id)
+        .where(c.answer == MISSED, c.answered_ms >= now_ms - _LEAN_MS)
+        .distinct()
+    )
+    return set(rows.scalars())
 
 
 async def untold(conn: AsyncConnection, week: str) -> list[SpotCheck]:

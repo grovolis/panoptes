@@ -141,3 +141,20 @@ test("with none it says how to make one", async () => {
     "No watches yet.On an issue Panoptes kept quiet, choose Watch this… to say how it should tell you from now on.",
   );
 });
+
+test("a watch whose every match alerted anyway says what it adds", async () => {
+  openAt("/tuning/watches", {
+    "GET /api/watches": listing([
+      watch({ cadence: "once", matched: 3, alerted_anyway: 3 }),
+      watch({ id: 2, matched: 2, alerted_anyway: 2 }),
+      watch({ id: 3, matched: 2, alerted_anyway: 1 }),
+    ]),
+  });
+  const found = await panel();
+  const [once, back, some] = rows(found);
+  expect(once).toHaveTextContent(
+    "Panoptes alerted on everything this matched by itself, so it adds nothing.",
+  );
+  expect(back).toHaveTextContent("the watch only adds the repeats.");
+  expect(some).not.toHaveTextContent("by itself");
+});
