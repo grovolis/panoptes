@@ -9423,6 +9423,173 @@ label.set-check,
   color: var(--ink-3);
 }
 
+/* The lanes on a phone: time runs down, newest at the top, a column for each
+   host. Past the width the columns scroll inside their own box, the hours
+   staying in view at the left. */
+.evl-phone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evl-opened {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.evl-cols {
+  overflow-x: auto;
+}
+
+.evl-colgrid {
+  display: grid;
+  grid-template-rows: auto 432px;
+  min-width: 0;
+}
+
+.evl-colcorner {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--bg);
+}
+
+.evl-colname {
+  min-width: 0;
+  padding: 0 4px 6px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--line-2);
+  background: none;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button.evl-colname {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.evl-colname.needs {
+  color: var(--amber-ink);
+}
+
+.evl-hours {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  margin-top: 8px;
+  background: var(--bg);
+}
+
+.evl-hours span {
+  position: absolute;
+  left: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  transform: translateY(-50%);
+}
+
+.evl-col {
+  position: relative;
+  margin-top: 8px;
+}
+
+.evl-hourline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.evl-vmark {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  width: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  cursor: pointer;
+  forced-color-adjust: none;
+}
+
+.evl-vmark.point {
+  z-index: 2;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: translate(-50%, -50%);
+}
+
+.evl-vmark.t-upd {
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.evl-vmark.t-maint,
+.evl-vmark.t-down {
+  width: 22px;
+}
+
+.evl-vmark.t-silent {
+  width: 2px;
+  border-radius: 0;
+  background: repeating-linear-gradient(
+    180deg,
+    var(--ink-3) 0 5px,
+    transparent 5px 9px
+  );
+}
+
+.evl-vmark.t-spike {
+  width: 3px;
+  border-radius: 0;
+  transform: translateX(8px);
+}
+
+.evl-vmark.evl-picked {
+  z-index: 3;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.evl-vmark:focus-visible {
+  z-index: 3;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The panel's two halves one above the other on a phone. */
+@media (max-width: 820px) {
+  .evl-panel {
+    padding: 16px;
+  }
+
+  .evl-what,
+  .evl-near {
+    flex-basis: 100%;
+  }
+
+  .evl-near li button {
+    grid-template-columns: 82px 18px minmax(0, 1fr);
+  }
+}
+
 /* A page of settings shown before setup is finished: read from the top. */
 .gate-col.page {
   align-self: start;

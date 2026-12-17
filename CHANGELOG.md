@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The timeline's lanes: every host on one clock. **Lanes**, beside **List** on the Timeline page, draws a window of a day or a week (and from an hour up with − and +) with a lane for each host, grouped by network, which opens to a lane for each of its services. What lasted is a bar (an issue from when it began to when its lines were last seen, a window of maintenance, a host out of reach, a service silent or logging far more than usual) and what happened once a mark (an alert, an update, a service that appeared or went). Choose one to see what Panoptes knows of it and what else was going on within half an hour of it, on any host; Earlier and Later move back as far as Panoptes keeps. On a phone the lanes run down the page, newest at the top, a column for each host. Its read, `GET /api/events/window`, gives everything that overlaps a window of up to a week.
+
 ## [0.5.0] - 2026-12-17
 
 Panoptes now has a timeline: everything that happened to what it watches, newest first, as far back as it keeps.

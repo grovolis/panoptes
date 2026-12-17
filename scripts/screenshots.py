@@ -95,6 +95,7 @@ SHOTS = [
     Shot("logs-phone", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=PHONE),
     Shot("tuning-phone", lambda s: "/tuning", viewport=PHONE),
     Shot("timeline-phone", lambda s: "/timeline", viewport=PHONE),
+    Shot("timeline-lanes-phone", lambda s: "/timeline?view=lanes", viewport=PHONE),
 ]
 
 

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import {
@@ -19,7 +19,21 @@ const WINDOW = `/api/events/window?from_ms=${String(NOW - 24 * H)}&to_ms=${Strin
 
 afterEach(() => {
   window.localStorage.clear();
+  vi.unstubAllGlobals();
 });
+
+// A window as narrow as a phone's.
+function stubPhone() {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 820px)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })),
+  );
+}
 
 function issue(id: number, topic: string, overrides: object = {}) {
   return {
@@ -297,4 +311,48 @@ test("text from a log is shown as text", async () => {
     name: "<img src=x onerror=alert(1)>",
   });
   expect(document.querySelector("img[src='x']")).toBeNull();
+});
+
+test("on a phone the lanes run down the page, a column for each host", async () => {
+  stubPhone();
+  // A week asked for on a wide window is a day on a phone.
+  const fetched = open(
+    { [`GET ${WINDOW}`]: body(EVENING) },
+    "/timeline?view=lanes&span=168",
+  );
+  await screen.findByText(
+    "Newest at the top. Tap anything to see what else was going on.",
+  );
+  expect(
+    await screen.findByRole("group", { name: "files-1" }),
+  ).toBeInTheDocument();
+  expect(fetched.to(`GET ${WINDOW}`)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "7 days" })).toBeNull();
+  // The disk is chosen, and its card is under the columns.
+  const panel = screen.getByRole("region", { name: "Chosen" });
+  expect(
+    within(panel).getByRole("heading", { level: 2, name: "Disk nearly full" }),
+  ).toBeVisible();
+  // A host's name opens it: its services become the columns.
+  fireEvent.click(
+    screen.getByRole("button", { name: "db-1: show its services" }),
+  );
+  expect(
+    screen.getByRole("group", { name: "backup on db-1" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "files-1" })).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "backup on db-1" })).getByRole(
+      "button",
+    ),
+  );
+  expect(
+    within(panel).getByRole("heading", {
+      level: 2,
+      name: "Backup running far longer than usual",
+    }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "All hosts" }));
+  expect(screen.getByRole("group", { name: "files-1" })).toBeInTheDocument();
 });
