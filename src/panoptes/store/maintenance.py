@@ -447,6 +447,12 @@ async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> lis
             .limit(MAX_WINDOWS)
         )
     ).all()
+    return await window_views(conn, rows)
+
+
+async def window_views(conn: AsyncConnection, rows: Sequence[Any]) -> list[WindowView]:
+    """Each of the windows `rows` name (`id`, `start_ms`, `end_ms`, `settled_ms`) as it is shown,
+    in their order; a window whose sources are gone explains nothing and is left out."""
     ids = [row.id for row in rows]
     # Three queries whatever the number of windows: Today reads this on every poll.
     counted = {
