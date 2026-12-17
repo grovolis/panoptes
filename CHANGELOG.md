@@ -6,8 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+You can now tell Panoptes when it should have spoken, and how often, and it learns from that too. The timeline draws every host on one clock.
+
+To upgrade from 0.5, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.5` to `:0.6` and run `docker compose up -d`; `docker compose pull` alone stays within 0.5. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)); the upgrade adds a table of watches and a column to the queue of alerts, and changes nothing stored. An agent of 0.5.0 still speaks this hub's protocol, but update its image to `0.6.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
+- Watches: tell Panoptes it should have told you. **Watch this…** on an issue asks how wide (this issue every time it appears, its topic on this host or on any host, or everything its service logs), how loud (an alert or the digest), how often and, if you like, why, and says in one sentence what will happen from now on. A watch only ever raises: your own pin on an issue still wins, a mute still holds, and watches count against the alerts an hour like any alert. How often is one of: when it begins or comes back; every time it comes back, even while it keeps coming and going; again every few hours while it goes on; only once it has gone on a while; or in the digest, then an alert if it is still open after a few hours. A repeat says why it came ("Still going after 6 hours. This is alert 2 about it."), and a watch may go through quiet hours. Making one sends nothing at once. Watches are listed, to change or remove, under a new **Watches** tab in Tuning, which says when one only repeats what Panoptes would have told you anyway, and in the ledger ([docs/notifications.md](docs/notifications.md)).
+- Learning in the other direction. The reason you give with a watch is read each night with your other reasons and may lead to a suggested fact. When you say in the weekly spot check that two or more of a service's silences in 30 days should have reached you, Panoptes suggests watching it, and only you can accept that; one of the next weeks' three checks is drawn from that host where it can be.
 - The timeline's lanes: every host on one clock. **Lanes**, beside **List** on the Timeline page, draws a window of a day or a week (and from an hour up with − and +) with a lane for each host, grouped by network, which opens to a lane for each of its services. What lasted is a bar (an issue from when it began to when its lines were last seen, a window of maintenance, a host out of reach, a service silent or logging far more than usual) and what happened once a mark (an alert, an update, a service that appeared or went). Choose one to see what Panoptes knows of it and what else was going on within half an hour of it, on any host; Earlier and Later move back as far as Panoptes keeps. On a phone the lanes run down the page, newest at the top, a column for each host. Its read, `GET /api/events/window`, gives everything that overlaps a window of up to a week.
 
 ## [0.5.0] - 2026-12-17
@@ -209,7 +217,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/grovolis/panoptes/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/grovolis/panoptes/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/grovolis/panoptes/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/grovolis/panoptes/compare/v0.2.0...v0.3.0

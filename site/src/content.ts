@@ -86,7 +86,7 @@ export const features = {
       icon: "sliders",
       title: "It learns from you",
       short: "Each night it suggests, and you decide.",
-      text: "Each night it proposes ignore rules, routines, quiet hours and facts from what it saw and what you did with its verdicts, and waits for you to accept them.",
+      text: "Each night it proposes ignore rules, routines, quiet hours and facts from what it saw and what you did with its verdicts, and waits for you to accept them. Tell it what it should have told you, and how often, and it learns from that too.",
     },
     {
       icon: "bell",
@@ -144,7 +144,7 @@ export const tour = {
       screen: "tuning",
       name: "Tuning",
       title: "see why it decides as it does",
-      text: "Its suggestions with their evidence, the facts you gave it, your ignore rules, quiet hours and routines. Nothing changes until you accept it.",
+      text: "Its suggestions with their evidence, the facts you gave it, what you asked it to watch, your ignore rules, quiet hours and routines. Nothing changes until you accept it.",
       alt: "The Tuning page's suggestions, each with its evidence beside it.",
       phoneAlt: "The Tuning page on a phone: a suggestion with its reason, waiting to be accepted.",
     },
