@@ -80,6 +80,8 @@ class AlertIssue:
     # For an observation that began more than once in the last day, how often and for how long,
     # in Panoptes's own words.
     episodes: str | None = None
+    # For an alert a watch sent after the verdict's, why it came, in Panoptes's own words.
+    again: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,7 +181,10 @@ def _count(problem: AlertProblem) -> str:
 
 
 def _how_often(issue: AlertIssue) -> list[Section]:
-    return [] if issue.episodes is None else [Section("How often", issue.episodes, False)]
+    found = [] if issue.episodes is None else [Section("How often", issue.episodes, False)]
+    if issue.again is not None:
+        found.append(Section("Why again", issue.again, False))
+    return found
 
 
 def alert_message(
@@ -426,6 +431,9 @@ async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally
     # First, so that what a window's message takes is gone from the queue read below and the
     # message counts against the hour before anything else.
     settled, settle_dropped = await _settle(conn, now_ms, settings, channels)
+    # What the owner's timed watches make due joins the queue before it is read, to be planned,
+    # held and capped as any alert is.
+    await watches.sweep(conn, now_ms)
     places, dropped = await _read_queue(conn, now_ms, quiet_ms=quiet_ms)
     if dropped:
         await _dequeue(conn, dropped)
@@ -608,6 +616,7 @@ async def _read_queue(
             q.issue_id,
             q.queued_ms,
             q.held_since_ms,
+            q.why,
             i.source_id,
             i.stream_id,
             i.title,
@@ -622,6 +631,10 @@ async def _read_queue(
             i.quiet_hours_id,
             i.quiet_until_ms,
             watches.through_quiet().label("through_quiet"),
+            watches.still_due().label("still_due"),
+            watches.sent_this_time().label("sent_this_time"),
+            i.episode_started_ms,
+            i.last_seen_ms,
             func.lower(i.topic).label("topic_key"),
             source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
@@ -642,11 +655,10 @@ async def _read_queue(
     places: dict[tuple[int, int | None], _Place] = {}
     dropped: list[int] = []
     for row in found_rows:
-        if (
-            (row.muted_until_ms or 0) > now_ms
-            or row.severity != Severity.ALERT
-            or row.status == Status.RESOLVED
-        ):
+        # One a watch queued goes by the watch, which may alert what the verdict kept in the
+        # digest, and lets go once the watch is removed or quietened.
+        wanted = row.still_due if row.why else row.severity == Severity.ALERT
+        if (row.muted_until_ms or 0) > now_ms or not wanted or row.status == Status.RESOLVED:
             dropped.append(row.issue_id)
             continue
         # Left in the queue as it is, neither held nor dropped, while its window is open; past the
@@ -678,7 +690,14 @@ async def _read_queue(
         place.first_queued_ms = min(place.first_queued_ms, row.queued_ms)
         place.held = place.held or row.held_since_ms is not None
         alert = _alert_issue(row.issue_id, row.title, row.verdict, row.topic)
-        place.issues.append(replace(alert, episodes=often.get(row.issue_id)))
+        going_ms = (row.last_seen_ms if row.why == "lasts" else now_ms) - row.episode_started_ms
+        place.issues.append(
+            replace(
+                alert,
+                episodes=often.get(row.issue_id),
+                again=watches.why_words(row.why, going_ms, row.sent_this_time or 0),
+            )
+        )
         # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
         if row.topic_key and not row.source_wide:
             place.topics.add(row.topic_key)

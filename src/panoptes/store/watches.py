@@ -13,10 +13,19 @@ since a later step may send it to a model, and shown as text."""
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, insert, select, update
+from sqlalchemy import and_, delete, exists, func, insert, literal, not_, or_, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issues, sources, streams, watches
+from panoptes.db.schema import (
+    alert_queue,
+    issues,
+    notification_issues,
+    notifications,
+    sources,
+    streams,
+    watches,
+)
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.buckets import source_wide
@@ -322,3 +331,116 @@ def through_quiet() -> Any:
     over the issue's row. Read where alerts leave the queue, once a verdict has named the topic."""
     w = watches.c
     return exists().where(and_(watch_matches(), w.through_quiet, w.loud == "alert"))
+
+
+_MINUTE_MS = 60_000
+# The cadences the sweep after a pass alerts by, in the order it reads them; an issue already
+# queued by one is not queued again by the next.
+SWEPT = ("again", "escalate", "lasts")
+
+
+def last_sent() -> Any:
+    """When the issue in hand was last sent in an alert, as SQL over its row; null if never."""
+    n, ni = notifications.c, notification_issues.c
+    return (
+        select(func.max(n.created_ms))
+        .join(notification_issues, ni.notification_id == n.id)
+        .where(ni.issue_id == issues.c.id, ni.role == "sent", n.kind == "alert")
+        # Read inside a watch's EXISTS, two levels below the issue it is about.
+        .correlate_except(notifications, notification_issues)
+        .scalar_subquery()
+    )
+
+
+def sent_this_time() -> Any:
+    """How many alerts the issue in hand was sent in since its episode began, as SQL."""
+    n, ni = notifications.c, notification_issues.c
+    return (
+        select(func.count())
+        .select_from(notification_issues.join(notifications, ni.notification_id == n.id))
+        .where(
+            ni.issue_id == issues.c.id,
+            ni.role == "sent",
+            n.kind == "alert",
+            n.created_ms >= issues.c.episode_started_ms,
+        )
+        .correlate_except(notifications, notification_issues)
+        .scalar_subquery()
+    )
+
+
+def _due(cadence: str, now_ms: int) -> Any:
+    """Whether a watch of this cadence that alerts makes the issue in hand due, as SQL."""
+    w, i = watches.c, issues.c
+    every = w.every_minutes * _MINUTE_MS
+    sent = last_sent()
+    if cadence == "again":
+        # Again while it goes on: alerted before, long enough ago, and seen since.
+        when = and_(
+            i.severity == "alert",
+            sent.is_not(None),
+            sent <= literal(now_ms) - every,
+            i.last_seen_ms > sent,
+        )
+    else:
+        # Once an episode: not yet alerted since it began.
+        unsent = or_(sent.is_(None), sent < i.episode_started_ms)
+        if cadence == "escalate":
+            when = and_(unsent, i.episode_started_ms <= literal(now_ms) - every)
+        else:
+            when = and_(unsent, i.last_seen_ms - i.episode_started_ms >= every)
+    return exists().where(
+        watch_matches(), w.loud == "alert", w.cadence == cadence, w.every_minutes.is_not(None), when
+    )
+
+
+async def sweep(conn: AsyncConnection, now_ms: int) -> int:
+    """Queue the issues a timed watch makes due now, each with the cadence that did; how many.
+    Only an issue still going, not muted, not there before Panoptes watched and not already
+    queued, so that what waits keeps its place and its reason."""
+    i = issues.c
+    queued = 0
+    for cadence in SWEPT:
+        due = select(i.id, literal(now_ms), literal(cadence)).where(
+            i.status != str(Status.RESOLVED),
+            not_(i.baseline),
+            or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
+            not_(exists().where(alert_queue.c.issue_id == i.id)),
+            _due(cadence, now_ms),
+        )
+        result = await conn.execute(
+            sqlite_insert(alert_queue)
+            .from_select(["issue_id", "queued_ms", "why"], due)
+            .on_conflict_do_nothing()
+        )
+        queued += max(result.rowcount, 0)
+    return queued
+
+
+def still_due() -> Any:
+    """Whether a watch of the cadence that queued the row in hand still matches its issue and
+    alerts, as SQL over `alert_queue` and `issues`: a watch removed or quietened since lets go."""
+    w = watches.c
+    return exists().where(watch_matches(), w.loud == "alert", w.cadence == alert_queue.c.why)
+
+
+def _spoken(ms: int) -> str:
+    minutes = max(ms, 0) // _MINUTE_MS
+    if minutes < 120:
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} hours"
+    return f"{hours // 24} days"
+
+
+def why_words(why: str | None, going_ms: int, sent: int) -> str | None:
+    """Why a watch sent this alert, in Panoptes's own words: how long the problem has gone on,
+    and for a reminder which alert about it this is."""
+    if why == "again":
+        return f"Still going after {_spoken(going_ms)}. This is alert {sent + 1} about it."
+    if why == "escalate":
+        return f"Not resolved after {_spoken(going_ms)}, so it is now an alert."
+    if why == "lasts":
+        return f"It has gone on for {_spoken(going_ms)}."
+    return None
