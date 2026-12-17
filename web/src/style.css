@@ -8716,6 +8716,206 @@ label.set-check,
   max-width: 520px;
 }
 
+/* Timeline: everything that happened, newest first, grouped by part of the
+   day and then by day. A row is its time, its state and name, where, and at
+   the right what is known of it now; it opens in place to say more and lead
+   on. The rows hang from a hairline down the time column. */
+.evt {
+  min-width: 0;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.evt-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px 24px;
+}
+
+.evt-top > div:first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.evt h1 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.evt-lede {
+  max-width: 68ch;
+  min-height: 1.45em;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.evt-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 24px;
+}
+
+.evt-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.evt-service {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.evt-service a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.evt-group-name {
+  padding: 22px 0 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.evt-rows,
+.evt-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evt-rows {
+  border-bottom: 1px solid var(--line);
+}
+
+.evt-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+
+.evt-time {
+  padding: 11px 0;
+  border-right: 1px solid var(--line-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.evt-body {
+  min-width: 0;
+  padding-left: 14px;
+}
+
+.evt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.evt-head:hover {
+  background: var(--bg-sunk);
+}
+
+.evt-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.evt-where {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.evt-now {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.evt-now.needs {
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+
+.evt-more {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--bg-sunk);
+  color: var(--ink-2);
+}
+
+.evt-more p + .acts,
+.evt-steps + .acts {
+  margin-top: 12px;
+}
+
+.evt-steps {
+  font-size: 13px;
+}
+
+.evt-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.evt-none {
+  padding: 28px 0;
+  border-top: 1px solid var(--line-2);
+  color: var(--ink-3);
+}
+
+.evt-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+/* A phone: the time over the row, and what is known now on a line of its
+   own. */
+@media (max-width: 820px) {
+  .evt-row {
+    grid-template-columns: 46px minmax(0, 1fr);
+  }
+
+  .evt-head {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .evt-now {
+    margin-left: 0;
+  }
+}
+
 /* A page of settings shown before setup is finished: read from the top. */
 .gate-col.page {
   align-self: start;

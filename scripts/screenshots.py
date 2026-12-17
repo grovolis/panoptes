@@ -71,6 +71,8 @@ SHOTS = [
     Shot("hosts-add", lambda s: "/hosts", prepare=_add_host),
     # Tall enough to reach the disk's warning at 22:38 among the hour's ignored connections.
     Shot("logs", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=(1440, 1240)),
+    # The evening as the timeline lists it, newest first.
+    Shot("timeline", lambda s: "/timeline", viewport=(1440, 1100)),
     Shot("tuning", lambda s: "/tuning", viewport=(1440, 1100)),
     Shot("status", lambda s: "/settings", viewport=(1440, 1100)),
     Shot("notifications", lambda s: "/settings/notifications"),
@@ -81,6 +83,7 @@ SHOTS = [
     Shot("hosts-phone", lambda s: "/hosts", viewport=PHONE),
     Shot("logs-phone", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=PHONE),
     Shot("tuning-phone", lambda s: "/tuning", viewport=PHONE),
+    Shot("timeline-phone", lambda s: "/timeline", viewport=PHONE),
 ]
 
 

@@ -81,7 +81,7 @@ function type(value: string) {
   fireEvent.input(box(), { target: { value } });
 }
 
-test("the box is a dialog over the page with its field focused and the six pages listed", () => {
+test("the box is a dialog over the page with its field focused and the seven pages listed", () => {
   open();
   const dialog = screen.getByRole("dialog", { name: "Jump to" });
   expect(dialog).toHaveAttribute("aria-modal", "true");
@@ -91,9 +91,10 @@ test("the box is a dialog over the page with its field focused and the six pages
     "placeholder",
     "Jump to a page, host, service or issue",
   );
-  expect(options().slice(0, 6)).toEqual([
+  expect(options().slice(0, 7)).toEqual([
     "TodayPage",
     "IssuesPage",
+    "TimelinePage",
     "HostsPage",
     "LogsPage",
     "TuningPage",

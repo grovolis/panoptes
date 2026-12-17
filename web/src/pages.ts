@@ -38,6 +38,7 @@ function code<M>(load: () => Promise<M>): Code<M> {
 export const ISSUES = code(() => import("./issues/page"));
 export const REVIEW = code(() => import("./issues/review"));
 export const HOSTS = code(() => import("./hosts/page"));
+export const TIMELINE = code(() => import("./timeline/page"));
 export const LOGS = code(() => import("./logs/logs"));
 export const DIGESTS = code(() => import("./digests/pages"));
 export const TUNING = code(() => import("./tuning/page"));
@@ -49,6 +50,7 @@ export const CONNECT = code(() => import("./auth/connect"));
 const BY_ROOT: Record<string, Code<unknown>> = {
   issues: ISSUES,
   hosts: HOSTS,
+  timeline: TIMELINE,
   logs: LOGS,
   digests: DIGESTS,
   tuning: TUNING,

@@ -1,7 +1,7 @@
 import type { Ahead } from "./ahead";
 import { DIGESTS } from "./digests/paths";
 import { SERVICES } from "./logs/paths";
-import { HOSTS, ISSUES } from "./pages";
+import { HOSTS, ISSUES, TIMELINE } from "./pages";
 import { match } from "./router";
 import {
   ACCESS,
@@ -72,6 +72,11 @@ export function firstReadsOf(href: string): Ahead[] {
   const host = match("/hosts/:id", path);
   if (host !== null && /^\d+$/.test(host.id ?? "")) {
     return [`/api/sources/${host.id ?? ""}/changes`];
+  }
+  if (match("/timeline", path) !== null) {
+    return [
+      { from: async () => (await TIMELINE.load()).timelineFirstReads(query) },
+    ];
   }
   if (match("/logs", path) !== null) return [SERVICES];
   if (match("/tuning", path) !== null) return tuningFirstReads();

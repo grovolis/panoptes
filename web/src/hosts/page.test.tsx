@@ -1498,6 +1498,11 @@ test("a service's pane shows its state, what runs, its lines, its trouble and it
   expect(
     within(shown).getByRole("link", { name: "Read its logs" }),
   ).toHaveAttribute("href", "/logs?stream=1");
+  expect(
+    within(shown)
+      .getByRole("link", { name: "This service's history" })
+      .getAttribute("href"),
+  ).toMatch(/^\/timeline\?range=30d&host=\d+&service=1$/);
   const bars = await within(shown).findByRole("img", {
     name: "1,230 lines read in the last 24 hours",
   });

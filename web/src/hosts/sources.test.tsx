@@ -157,6 +157,11 @@ test("the local Docker host can be turned off but not removed, renamed or tested
     .filter((label) => label !== null);
   expect(names).toEqual(["Move nas to another network", "Stop watching nas"]);
   expect(
+    within(local)
+      .getByRole("link", { name: "This host's history" })
+      .getAttribute("href"),
+  ).toMatch(/^\/timeline\?range=30d&host=\d+$/);
+  expect(
     within(local).getByText(/set by the hub's configuration/i),
   ).toBeInTheDocument();
   press("Stop watching nas");

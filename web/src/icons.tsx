@@ -46,6 +46,13 @@ export const IssuesIcon = () => (
   </Icon>
 );
 
+// A line down the page, and what happened beside it.
+export const TimelineIcon = () => (
+  <Icon>
+    <path d="M3.5 2v12M6.5 4.5h5M6.5 8h7M6.5 11.5h4" />
+  </Icon>
+);
+
 export const HostsIcon = () => (
   <Icon>
     <rect x="2" y="2.5" width="12" height="4.5" rx="1.2" />

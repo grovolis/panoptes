@@ -1770,6 +1770,9 @@ test("what changed since the owner last looked is listed with its state, its wor
     name: "Changed since you last looked",
   });
   expect(within(list).getByText("Yesterday at 22:14")).toBeVisible();
+  expect(
+    within(list).getByRole("link", { name: "Everything today" }),
+  ).toHaveAttribute("href", "/timeline");
   const rows = await within(list).findAllByRole("listitem");
   expect(
     rows.map((item) => [
