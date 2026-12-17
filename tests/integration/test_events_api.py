@@ -346,7 +346,7 @@ async def test_pages_follow_one_another_with_nothing_repeated_or_lost(
     await seed.insert(schema.outages, source_id=host, start_ms=burst, end_ms=burst + MIN)
 
     expected = 30 + 120 + 1 + 2
-    seen: list[tuple[str, int, Any]] = []
+    seen: list[tuple[str, int, Any, Any]] = []
     cursor = None
     pages = 0
     while True:
