@@ -24,6 +24,18 @@ test("an issue's pane reads its issue first, and a group's pane its group", () =
   expect(firstReadsOf("/settings/spending")).toEqual(["/api/settings/spend"]);
 });
 
+test("the timeline reads its first page as its address chooses, and the hosts", async () => {
+  const [ahead] = firstReadsOf("/timeline?kind=alerts&host=3");
+  if (typeof ahead !== "object")
+    throw new Error("the timeline's reads load its code");
+  const reads = await ahead.from();
+  expect(reads).toHaveLength(2);
+  expect(reads[0]).toMatch(
+    /^\/api\/events\?since_ms=\d+&kind=alerts&source_id=3$/,
+  );
+  expect(reads[1]).toBe("/api/sources");
+});
+
 test("a page the table does not know, or another site's, is read by no one", () => {
   expect(firstReadsOf("/settings/appearance")).toEqual([]);
   expect(firstReadsOf("https://example.invalid/issues/7")).toEqual([]);

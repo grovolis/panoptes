@@ -23,6 +23,7 @@ import {
   SETTINGS,
   SETUP,
   SIGN_IN,
+  TIMELINE,
   TUNING,
   useCode,
 } from "./pages";
@@ -68,6 +69,7 @@ const IssuesPage = apart(ISSUES, (m) => m.IssuesPage);
 const ReviewPage = apart(REVIEW, (m) => m.ReviewPage);
 const HostsPage = apart(HOSTS, (m) => m.HostsPage);
 const Logs = apart(LOGS, (m) => m.Logs);
+const TimelinePage = apart(TIMELINE, (m) => m.TimelinePage);
 const Digests = apart(DIGESTS, (m) => m.Digests);
 const Digest = apart(DIGESTS, (m) => m.Digest);
 const Tuning = apart(TUNING, (m) => m.Tuning);
@@ -244,6 +246,9 @@ function pageFor(
   }
   if (match("/logs", path) !== null) {
     return { current: "logs", body: <Logs />, whole: true };
+  }
+  if (match("/timeline", path) !== null) {
+    return { current: "timeline", body: <TimelinePage /> };
   }
   if (match("/digests", path) !== null) {
     // The digests are earlier days of Today.

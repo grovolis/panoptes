@@ -604,6 +604,12 @@ export function ServicePane(props: {
                 >
                   Read its logs
                 </Link>
+                <Link
+                  class="btn"
+                  href={`/timeline?range=30d&host=${String(context.host.id)}&service=${String(stream.id)}`}
+                >
+                  This service's history
+                </Link>
               </div>
             </>
           )}

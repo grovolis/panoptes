@@ -15,6 +15,7 @@ import type { PickerSource } from "./streams";
 export const PAGES: readonly (readonly [string, string])[] = [
   ["Today", "/"],
   ["Issues", "/issues"],
+  ["Timeline", "/timeline"],
   ["Hosts", "/hosts"],
   ["Logs", "/logs"],
   ["Tuning", "/tuning"],

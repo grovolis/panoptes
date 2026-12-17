@@ -124,6 +124,7 @@ function bar(): HTMLElement {
 const LINKS: [string, string][] = [
   ["Today", "/"],
   ["Issues", "/issues"],
+  ["Timeline", "/timeline"],
   ["Hosts", "/hosts"],
   ["Logs", "/logs"],
   ["Tuning", "/tuning"],
@@ -302,7 +303,7 @@ test("the sidebar holds the brand, Jump, the pages, the next read and the hub's 
   ]);
 });
 
-test("the sidebar's navigation has the six pages in order, each with its icon, Settings set apart", () => {
+test("the sidebar's navigation has the seven pages in order, each with its icon, Settings set apart", () => {
   renderShell({ needs: 0 });
   const nav = within(side()).getByRole("navigation", { name: "Pages" });
   const links = within(nav).getAllByRole("link");
@@ -322,14 +323,16 @@ test("the sidebar's navigation has the six pages in order, each with its icon, S
   expect(nav.querySelectorAll("hr")).toHaveLength(1);
 });
 
-test("the phone's bar has Today, Issues, Hosts, Tuning and Settings, and Logs is reached from them", () => {
+test("the phone's bar has Today, Issues, Hosts, Tuning and Settings, and Logs and Timeline are reached from them", () => {
   stubPhone();
   renderShell({ needs: 0, current: "hosts" });
   expect(bar()).toHaveAttribute("aria-label", "Pages");
   const links = within(bar()).getAllByRole("link");
   expect(
     links.map((link) => [link.textContent, link.getAttribute("href")]),
-  ).toEqual(LINKS.filter(([label]) => label !== "Logs"));
+  ).toEqual(
+    LINKS.filter(([label]) => label !== "Logs" && label !== "Timeline"),
+  );
   for (const link of links) {
     expect(link.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   }

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A timeline of everything that happened. A new page, **Timeline**, lists what happened to what Panoptes watches, newest first: issues that began, got worse, came back, went quiet or were resolved (by you, by an assistant or by themselves), services that appeared, went, were updated or went silent, hosts out of reach and back, the alerts sent and where they were delivered, windows of maintenance with how many issues came and went with them, and services logging far more than usual. Choose today, 7 days, 30 days or everything Panoptes keeps, issues, changes or alerts, and one host; a row opens in place with what Panoptes knows of it and the way to the issue, the host or the logs around it. It is reached from the sidebar, from **Everything today** on Today, from **This host's history** in a host's pane and **This service's history** in a service's, and by Jump. Its read, `GET /api/events`, pages back as far as the hub keeps.
+
 ## [0.4.0] - 2026-12-16
 
 Panoptes now makes far fewer issues from the same few lines and asks the model less often, tells an alert as the problems it holds, watches more than one Home Assistant and tests a provider's key as you enter it. The web app draws every click at once.

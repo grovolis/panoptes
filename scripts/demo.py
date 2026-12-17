@@ -114,7 +114,16 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
 
         page.on("response", lambda r: pending.append(asyncio.ensure_future(keep(r))))
         seen: set[str] = set()
-        queue = ["/", "/issues", "/hosts", "/logs", "/tuning", "/digests", "/settings"]
+        queue = [
+            "/",
+            "/issues",
+            "/timeline",
+            "/hosts",
+            "/logs",
+            "/tuning",
+            "/digests",
+            "/settings",
+        ]
         queued = set(queue)
         while queue and len(seen) < MOST_PAGES:
             path = queue.pop(0)

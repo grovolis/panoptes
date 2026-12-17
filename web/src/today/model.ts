@@ -925,7 +925,7 @@ export type ChangeRow = {
   atMs: number;
 };
 
-const ISSUE_CHANGES: Record<string, [Kind, string]> = {
+export const ISSUE_CHANGES: Record<string, [Kind, string]> = {
   issue_new: ["ongoing", "New"],
   issue_worse: ["ongoing", "Worse"],
   issue_returned: ["ongoing", "Came back"],

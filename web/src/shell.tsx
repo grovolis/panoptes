@@ -10,6 +10,7 @@ import {
   LogsIcon,
   SearchIcon,
   SettingsIcon,
+  TimelineIcon,
   TodayIcon,
   TuningIcon,
 } from "./icons";
@@ -27,7 +28,7 @@ import { faviconHref, NeedsContext, setBadge } from "./tab";
 import { State } from "./ui";
 
 export type Section =
-  "today" | "issues" | "hosts" | "logs" | "tuning" | "settings";
+  "today" | "issues" | "timeline" | "hosts" | "logs" | "tuning" | "settings";
 
 type Item = {
   section: Section;
@@ -39,6 +40,12 @@ type Item = {
 const PAGES: Item[] = [
   { section: "today", href: "/", label: "Today", icon: TodayIcon },
   { section: "issues", href: "/issues", label: "Issues", icon: IssuesIcon },
+  {
+    section: "timeline",
+    href: "/timeline",
+    label: "Timeline",
+    icon: TimelineIcon,
+  },
   { section: "hosts", href: "/hosts", label: "Hosts", icon: HostsIcon },
   { section: "logs", href: "/logs", label: "Logs", icon: LogsIcon },
   { section: "tuning", href: "/tuning", label: "Tuning", icon: TuningIcon },
@@ -51,8 +58,10 @@ const PAGES: Item[] = [
 ];
 
 // A phone's bar has room for five: the logs are reached from a host, a
-// service or an issue.
-const BAR = PAGES.filter((item) => item.section !== "logs");
+// service or an issue, and the timeline from Today, a host or a service.
+const BAR = PAGES.filter(
+  (item) => item.section !== "logs" && item.section !== "timeline",
+);
 
 // The width under which the bar stands in for the sidebar. The stylesheet
 // has the same figure, for the page's own measures.
@@ -199,7 +208,7 @@ function Navigation(props: {
   return (
     <nav class="nav" aria-label="Pages">
       {PAGES.flatMap((item) => [
-        // A rule sets Settings apart from the five pages above it.
+        // A rule sets Settings apart from the pages above it.
         item.section === "settings" ? <hr key="rule" /> : null,
         <Link
           key={item.href}

@@ -3,6 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Strip } from "../charts";
 import { clock, count, longDate } from "../format";
 import { Pane } from "../pane";
+import { Link } from "../router";
 import { State } from "../ui";
 import { PartsWaiting, Together, useLanded } from "../together";
 import {
@@ -259,7 +260,15 @@ export function HostPane(props: {
               {source.error}
             </p>
           )}
-          <div class="acts">{props.acts}</div>
+          <div class="acts">
+            {props.acts}
+            <Link
+              class="btn"
+              href={`/timeline?range=30d&host=${String(source.id)}`}
+            >
+              This host's history
+            </Link>
+          </div>
         </>
       }
     >

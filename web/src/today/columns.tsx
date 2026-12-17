@@ -109,6 +109,9 @@ export function Changes(props: {
         {props.since !== null && (
           <span class="sub">{lookedWords(props.since, props.now)}</span>
         )}
+        <Link class="more" href="/timeline">
+          Everything today
+        </Link>
       </div>
       {body === null ? (
         failed ? (
