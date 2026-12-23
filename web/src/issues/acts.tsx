@@ -5,6 +5,7 @@ import { Link } from "../router";
 import { type GroupScope, ignoreWords, muteWords, resolveWords } from "./group";
 import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
+import { useMedia } from "../media";
 import { Seg } from "../ui";
 import { MAX_REASON, reasonOf } from "./reason";
 import { WatchPanel } from "./watch";
@@ -204,6 +205,9 @@ export function Ask(props: {
 // call "this one", or the open issues of a group, which they count.
 export type ActScope = { kind: "alone" } | { kind: "one" } | GroupScope;
 
+// A phone, where the buttons used less often would push the assessment down.
+const PHONE = "(max-width: 600px)";
+
 // What can be done to one issue: Resolve or Reopen, Mute for a day at once or
 // for another length with a reason, Unmute, and Ignore this pattern, which
 // asks first. Each menu comes straight after its button, so that it is next
@@ -251,6 +255,22 @@ export function IssueActs(props: {
     group === null ? fits(issue, { kind: "ignore" }) : group.ignorable > 0;
   const muted = group === null ? issue.muted : group.muted;
   const suggested = props.suggested ?? null;
+  // Ignore and Watch behind one button until it is pressed. Only where there
+  // are both, since one button behind another saves nothing, and never where
+  // the model suggests the ignore.
+  const phone = useMedia(PHONE);
+  const [unfolded, setUnfolded] = useState(false);
+  const folded =
+    phone &&
+    !unfolded &&
+    group === null &&
+    ignorable &&
+    suggested !== "ignore_pattern";
+
+  // The button that was pressed has gone.
+  useEffect(() => {
+    if (unfolded) ignore.current?.focus();
+  }, [unfolded]);
 
   useEffect(() => {
     if (open === "mute") menu.current?.querySelector("button")?.focus();
@@ -416,7 +436,17 @@ export function IssueActs(props: {
           <ReasonField value={reason} onInput={setReason} />
         </div>
       )}
-      {ignorable && (
+      {folded && (
+        <Act
+          busy={busy}
+          onClick={() => {
+            setUnfolded(true);
+          }}
+        >
+          More…
+        </Act>
+      )}
+      {ignorable && !folded && (
         <Act
           button={ignore}
           busy={busy}
@@ -462,7 +492,7 @@ export function IssueActs(props: {
           <RulesWhere many={false} />
         </Ask>
       )}
-      {group === null && (
+      {group === null && !folded && (
         <Act
           button={watchButton}
           busy={busy}

@@ -1936,6 +1936,19 @@ export function IssuePane(props: {
       }
     >
       {props.aside}
+      <AssessmentPart
+        issue={issue}
+        busy={busy}
+        keys={props.keys}
+        assessing={assessing === issue.id}
+        error={refusal}
+        onAssess={assess}
+        onAsk={() => {
+          setTalkAbout("issue");
+          setTalk((n) => n + 1);
+        }}
+        onSuggested={takeSuggestion}
+      />
       {story !== null && shownMembers(story).length > 1 && (
         <Together
           issue={issue}
@@ -1958,19 +1971,6 @@ export function IssuePane(props: {
           </Link>
         </p>
       )}
-      <AssessmentPart
-        issue={issue}
-        busy={busy}
-        keys={props.keys}
-        assessing={assessing === issue.id}
-        error={refusal}
-        onAssess={assess}
-        onAsk={() => {
-          setTalkAbout("issue");
-          setTalk((n) => n + 1);
-        }}
-        onSuggested={takeSuggestion}
-      />
       {issue.before != null && (
         <SeenBefore before={issue.before} assessment={issue.assessment} />
       )}

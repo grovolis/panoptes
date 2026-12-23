@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- An issue's page puts the assessment, with what to do next, before the issues that began with it. On a phone, **Ignore this pattern…** and **Watch this…** wait behind **More…**, so that the assessment is on the first screen ([#271](https://github.com/grovolis/panoptes/issues/271)).
+
 ### Fixed
 
 - Today no longer says that the issues under a block should stop with it when nothing shows that it caused them. It says that they began with it, and that they may stop with it only where Panoptes found evidence tying them together ([#267](https://github.com/grovolis/panoptes/issues/267)).
