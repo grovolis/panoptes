@@ -13,7 +13,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tour-dark.gif">
-  <img src="docs/images/tour-light.gif" alt="A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the two issues that began with it and the model's assessment; the Hosts page opens the database it belongs to; and its logs say what became of each line, the disk warning marked as part of the issue.">
+  <img src="docs/images/tour-light.gif" alt="A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the model's assessment and the next step; the Hosts page opens the database it belongs to; and its logs say what became of each line, the disk warning marked as part of the issue.">
 </picture>
 
 **[Website](https://panoptes.rovolis.net)** · **[Live demo](https://demo-panoptes.rovolis.net)** · [Quick start](#quick-start) · [What it sends off your network](#what-it-sends-off-your-network) · [Documentation](#going-further) · [Changelog](CHANGELOG.md)
@@ -46,7 +46,7 @@ docker compose up -d
 docker compose logs panoptes
 ```
 
-The image is built for `linux/amd64` and `linux/arm64`, so it also runs on a Raspberry Pi with a 64-bit system. This runs the latest `0.6` release, and `docker compose pull` followed by `docker compose up -d` brings its fixes. To move to the next minor release, change the tag in `compose.yaml` after reading its section of the [changelog](CHANGELOG.md); Panoptes copies its database before it upgrades it, and [docs/backups.md](docs/backups.md) says how to go back. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+The image is built for `linux/amd64` and `linux/arm64`, so it also runs on a Raspberry Pi with a 64-bit system. This runs the latest `0.7` release, and `docker compose pull` followed by `docker compose up -d` brings its fixes. To move to the next minor release, change the tag in `compose.yaml` after reading its section of the [changelog](CHANGELOG.md); Panoptes copies its database before it upgrades it, and [docs/backups.md](docs/backups.md) says how to go back. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
 
 Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
 
@@ -83,7 +83,7 @@ The Issues page lists one row for each problem, under tabs by what to do, shaded
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
-  <img src="docs/images/issues-light.png" alt="The Issues page with the disk's issue open beside the list: the two issues that began with it, told as one story, and the model's assessment with its next step.">
+  <img src="docs/images/issues-light.png" alt="The Issues page with the disk's issue open beside the list: the model's assessment with its next step, and below it the issues that began with it, told as one story.">
 </picture>
 
 Both work on a phone, where alerts are opened.

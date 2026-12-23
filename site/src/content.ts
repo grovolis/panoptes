@@ -120,9 +120,9 @@ export const tour = {
       screen: "issues",
       name: "Issues",
       title: "one row for each real problem",
-      text: "An issue opens beside the list with the model's assessment: what happened, the likely cause and the next step. Issues that began together are told as one story.",
-      alt: "The Issues page with a disk's issue open beside the list: what began with it, the assessment and the next step.",
-      phoneAlt: "An issue on a phone: the disk nearly full, what began with it and what to do.",
+      text: "An issue opens beside the list with the model's assessment: what happened, the likely cause and the next step. Once you resolve it, note what fixed it, and see whether the fix has held.",
+      alt: "The Issues page with a disk's issue open beside the list: the assessment, the next step and what began with it.",
+      phoneAlt: "An issue on a phone: the disk nearly full, what happened and what to do.",
     },
     {
       screen: "logs",
