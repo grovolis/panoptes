@@ -1601,6 +1601,18 @@ test("an issue that began with others says so, with the story's words and each o
   ]);
 });
 
+test("the assessment comes before the story the issue is part of", async () => {
+  open(detail({ story: { id: 5, shown: 2, title: "The sensor" } }), {
+    "GET /api/stories/5": { body: story() },
+  });
+  await shown();
+  await within(pane()).findByRole("region", { name: "Began together" });
+  const names = within(pane())
+    .getAllByRole("heading", { level: 3 })
+    .map((heading) => heading.textContent);
+  expect(names.slice(0, 2)).toEqual(["Assessment", "Began together"]);
+});
+
 test("a story whose issues only began together claims no cause", async () => {
   open(
     detail({ story: { id: 5, shown: 2, title: "The sensor and its backup" } }),
@@ -1915,6 +1927,64 @@ test("a stream's severity that Panoptes set on trial says so and where to keep o
     "The issue's own choice wins over the service's. Set by Panoptes on trial: it applies to log issues only, lets go of one that gets worse, and is taken back if the service does. You can keep or undo it under Tuning.",
   );
 });
+
+// A window as narrow as a phone's.
+function onPhone() {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 600px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+}
+
+test("on a phone Ignore and Watch wait behind More, which shows them and hands the focus on", async () => {
+  onPhone();
+  open(detail());
+  await shown();
+  expect(
+    within(pane()).queryByRole("button", { name: /^Ignore this pattern/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(pane()).queryByRole("button", { name: /^Watch this/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(button("More…"));
+  await waitFor(() => {
+    expect(button(/^Ignore this pattern/)).toHaveFocus();
+  });
+  expect(button(/^Watch this/)).toBeInTheDocument();
+  expect(
+    within(pane()).queryByRole("button", { name: "More…" }),
+  ).not.toBeInTheDocument();
+});
+
+test.each([
+  ["on a wide window", false, {}],
+  [
+    "where it would hold one button",
+    true,
+    { kind: "observation", level: null, samples: [], hours: [] },
+  ],
+  [
+    "where Ignore is suggested",
+    true,
+    { assessment: { ...VERDICT, action: "ignore_pattern" } },
+  ],
+] as [string, boolean, Body][])(
+  "there is no More %s",
+  async (_, phone, overrides) => {
+    if (phone) onPhone();
+    open(detail(overrides));
+    await shown();
+    expect(
+      within(pane()).queryByRole("button", { name: "More…" }),
+    ).not.toBeInTheDocument();
+    expect(button(/^Watch this/)).toBeInTheDocument();
+  },
+);
 
 test("a mute takes a why at one tap, which a second tap takes back", async () => {
   const fetched = open(detail(), {
