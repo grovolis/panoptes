@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+Today now shows what its quiet rests on, so that "Nothing needs you" also tells you that Panoptes itself is working.
+
+To upgrade from 0.7, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.7` to `:0.8` and run `docker compose up -d`; `docker compose pull` alone stays within 0.7. The upgrade changes nothing in the database. An agent of 0.7.0 still speaks this hub's protocol, but update its image to `0.8.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - **What the quiet rests on.** Under its first sentence, Today now says whether Panoptes itself is working, in three lines: **Watching** (every host was read, and when), **Judging** (the model has judged what was found, and how much waits) and **Reaching you** (when a message was last sent). Each opens to its details. If a host can't be read, the model has stopped or no message gets through, that line says so, and a quiet day reads "Nothing needs you, as far as Panoptes can tell." ([#272](https://github.com/grovolis/panoptes/issues/272)).
@@ -241,7 +247,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/grovolis/panoptes/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/grovolis/panoptes/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/grovolis/panoptes/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/grovolis/panoptes/compare/v0.4.0...v0.5.0
