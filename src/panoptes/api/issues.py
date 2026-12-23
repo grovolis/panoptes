@@ -21,6 +21,7 @@ from panoptes.model.status import model_status
 from panoptes.pipeline.types import Level
 from panoptes.store import actions, conversations
 from panoptes.store.buckets import BUCKETS
+from panoptes.store.fixes import Fix, Fixes, read_fixes, set_fix
 from panoptes.store.groups import as_json as group_json
 from panoptes.store.groups import topic_group
 from panoptes.store.linked import LinkedChange
@@ -108,11 +109,18 @@ def _given(verdict: dict[str, Any]) -> dict[str, int] | None:
     return {"episodes": episodes, "facts": facts}
 
 
-def _before_body(times: Times | None) -> dict[str, Any] | None:
+def _before_body(times: Times | None, fixes: Fixes) -> dict[str, Any] | None:
     if times is None:
         return None
-    latest = [dataclasses.asdict(one) for one in times.earlier[-LATEST_TIMES:]]
+    latest = [
+        dataclasses.asdict(one) | {"fix": fixes.texts.get(one.ended_ms)}
+        for one in times.earlier[-LATEST_TIMES:]
+    ]
     return dataclasses.asdict(summed(times)) | {"latest": latest}
+
+
+def _fix_body(fix: Fix | None) -> dict[str, Any] | None:
+    return None if fix is None else dataclasses.asdict(fix)
 
 
 def _shown_action(found: IssueDetail) -> Action | None:
@@ -391,6 +399,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         found = await issue_detail(conn, wanted, now_ms=now_ms)
         status = await model_status(conn, request.app.state.box, now_ms)
         times = (await read_times(conn, [wanted], now_ms)).get(wanted)
+        fixes = await read_fixes(conn, wanted)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
     assessment = assessment_body(found.verdict)
@@ -411,7 +420,12 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         model=dataclasses.asdict(status),
         agent_details=_agent_details(found),
         related_issues=[issue_body(row) for row in found.related],
-        before=_before_body(times),
+        before=_before_body(times, fixes),
+        fix=_fix_body(fixes.now),
+        can_say_fix=fixes.may_write,
+        last_fix=None
+        if fixes.last is None
+        else dataclasses.asdict(fixes.last) | {"last_time": fixes.last_time},
         windows=[
             {
                 "onset_ms": w.onset_ms,
@@ -876,6 +890,37 @@ async def reason(request: Request, issue_id: str, body: Reason) -> JSONResponse:
     if not done:
         raise HTTPException(status_code=409, detail=NO_ACTION_FOR_REASON)
     return await _answer(request, wanted)
+
+
+NO_RESOLVE_TO_FIX = "Only an issue you resolved can say what fixed it."
+
+
+class FixNote(_Body):
+    text: StrictStr
+
+
+async def _keep_fix(request: Request, issue_id: str, text: str | None) -> JSONResponse:
+    wanted = parse_issue_id(issue_id)
+    async with request.app.state.engine.begin() as conn:
+        done = await set_fix(conn, wanted, text, request.app.state.clock())
+    _found(done is not None)
+    if not done:
+        raise HTTPException(status_code=409, detail=NO_RESOLVE_TO_FIX)
+    return await _answer(request, wanted)
+
+
+@router.put("/api/issues/{issue_id}/fix")
+async def keep_fix(request: Request, issue_id: str, body: FixNote) -> JSONResponse:
+    """What the owner says fixed the issue, kept with their resolve of it."""
+    text = " ".join(body.text.split())
+    if not 1 <= len(text) <= MAX_REASON:
+        raise HTTPException(status_code=422, detail=f"text must be 1 to {MAX_REASON} characters.")
+    return await _keep_fix(request, issue_id, text)
+
+
+@router.delete("/api/issues/{issue_id}/fix")
+async def remove_fix(request: Request, issue_id: str) -> JSONResponse:
+    return await _keep_fix(request, issue_id, None)
 
 
 @router.post("/api/issues/{issue_id}/reopen")

@@ -947,7 +947,7 @@ test("the hours an issue has needed the owner are amber, and the rest keep the r
   });
 });
 
-test("ticked rows are resolved together, every pattern of each, and can be put back and given a reason", async () => {
+test("ticked rows are resolved together, every pattern of each, and can be put back and told what fixed them", async () => {
   const fetched = open("/issues?tab=ongoing", {
     "POST /api/issues/2/resolve": { body: { ...BILLING, status: "resolved" } },
     "POST /api/issues/3/resolve": { body: { ...JOBS, status: "resolved" } },
@@ -957,10 +957,10 @@ test("ticked rows are resolved together, every pattern of each, and can be put b
     "POST /api/issues/3/reopen": { body: JOBS },
     "POST /api/issues/31/reopen": { body: JOBS_2 },
     "POST /api/issues/32/reopen": { body: JOBS_3 },
-    "POST /api/issues/2/reason": { body: {} },
-    "POST /api/issues/3/reason": { body: {} },
-    "POST /api/issues/31/reason": { body: {} },
-    "POST /api/issues/32/reason": { body: {} },
+    "PUT /api/issues/2/fix": { body: {} },
+    "PUT /api/issues/3/fix": { body: {} },
+    "PUT /api/issues/31/fix": { body: {} },
+    "PUT /api/issues/32/fix": { body: {} },
   });
   await listed("Failed jobs");
   fireEvent.click(
@@ -995,17 +995,20 @@ test("ticked rows are resolved together, every pattern of each, and can be put b
     expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
   });
   fireEvent.click(
-    within(toast()).getByRole("button", { name: "Add a reason" }),
+    within(toast()).getByRole("button", { name: "What fixed it?" }),
   );
-  fireEvent.input(within(toast()).getByRole("textbox", { name: "Reason" }), {
-    target: { value: "Fixed upstream" },
-  });
-  fireEvent.click(within(toast()).getByRole("button", { name: "Keep reason" }));
+  fireEvent.input(
+    within(toast()).getByRole("textbox", { name: "What fixed it" }),
+    {
+      target: { value: "Fixed upstream" },
+    },
+  );
+  fireEvent.click(within(toast()).getByRole("button", { name: "Keep note" }));
   await waitFor(() => {
-    expect(toast()).toHaveTextContent("Reason kept.");
+    expect(toast()).toHaveTextContent("Note kept.");
   });
-  expect(fetched.to("POST /api/issues/32/reason")[0]?.body).toEqual({
-    reason: "Fixed upstream",
+  expect(fetched.to("PUT /api/issues/32/fix")[0]?.body).toEqual({
+    text: "Fixed upstream",
   });
   key("z");
   await waitFor(() => {
@@ -1013,8 +1016,9 @@ test("ticked rows are resolved together, every pattern of each, and can be put b
   });
   // The toast says it at once, and the requests follow.
   await waitFor(() => {
-    expect(posts(fetched)).toHaveLength(12);
+    expect(posts(fetched)).toHaveLength(8);
   });
+  expect(fetched.calls.filter((c) => c.method === "PUT")).toHaveLength(4);
   expect(posts(fetched).slice(-4)).toEqual([
     "POST /api/issues/2/reopen",
     "POST /api/issues/3/reopen",

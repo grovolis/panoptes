@@ -317,12 +317,12 @@ a.brand {
 }
 
 /* A reason typed into the toast, which holds still meanwhile. */
-.toast-reason {
+.toast-fix {
   display: flex;
   gap: 8px;
 }
 
-.toast-reason .input {
+.toast-fix .input {
   width: min(320px, 50vw);
   min-height: 30px;
 }

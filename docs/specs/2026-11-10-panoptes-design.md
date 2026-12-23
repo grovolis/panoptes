@@ -306,6 +306,10 @@ This section is not in the first design. A week of a real hub after a forget sho
 
 The owner can ask for a pass from an issue's page, with **Check now**, and is told what it found of that issue. It is the pass a program asks for with `run_pass`, under the same limits and through the same scheduler, and it never counts a health check as clear. The hub, not the page, says whether the issue was seen, and says that it was not only where the issue's own service was read to the end in that pass: a pass ends whole though a host was out of reach.
 
+### 6.14 What fixed it (departure, 23 Dec)
+
+This section is not in the first design. When the owner resolves an issue they can say what fixed it, in up to 300 characters, and are shown it again if the problem comes back, with how long it stayed away. A note belongs to one resolution of the owner's (`store/fixes.py`, revision 0047) and is no key of the `resolved` event, which is deleted after `keep_resolved_days` when a note matters most: it goes only with the issue's row, and an issue that has one is never deleted as untouched noise. The pass that finds the issue again writes when on the note, so that one that came back twice is not said to have stayed away until the second time. A note is not a reason: the learning step does not read it, and it goes to no model, channel or program.
+
 ## 7. The model layer
 
 ### 7.1 Providers

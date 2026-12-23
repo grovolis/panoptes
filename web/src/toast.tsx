@@ -5,9 +5,9 @@ const SHOWN_MS = 5000;
 // Long enough to take back an action whose row has already left the list.
 export const UNDO_SHOWN_MS = 10_000;
 
-// `reason` keeps the owner's reason for what was just done and answers what
-// to say once it is kept.
-type Reason = (text: string) => Promise<string>;
+// `fix` keeps what the owner says fixed what they just resolved, and answers
+// what to say once it is kept.
+type KeepFix = (text: string) => Promise<string>;
 
 // A button of its own that the message offers, such as Reload, which holds the
 // toast until it is used.
@@ -16,7 +16,7 @@ export type ToastAction = { label: string; run: () => void };
 type Toast = {
   message: string;
   undo?: () => void;
-  reason?: Reason;
+  fix?: KeepFix;
   action?: ToastAction;
   announce: boolean;
 };
@@ -48,7 +48,7 @@ function set(toast: Toast | null, stay = false) {
 function show(
   message: string,
   undo?: () => void,
-  options: { announce?: boolean; reason?: Reason; action?: ToastAction } = {},
+  options: { announce?: boolean; fix?: KeepFix; action?: ToastAction } = {},
 ) {
   const announce = options.announce ?? true;
   set(
@@ -56,7 +56,7 @@ function show(
       message,
       announce,
       ...(undo === undefined ? {} : { undo }),
-      ...(options.reason === undefined ? {} : { reason: options.reason }),
+      ...(options.fix === undefined ? {} : { fix: options.fix }),
       ...(options.action === undefined ? {} : { action: options.action }),
     },
     options.action !== undefined,
@@ -68,8 +68,8 @@ export const raiseToast = show;
 
 // Corrects the message raised as `was`, if it is still the one shown, once
 // what it said at once turns out otherwise, as after an action the hub has
-// answered. Its time and a reason being typed into it stay; `bare` takes its
-// Undo and reason away, as when nothing was done.
+// answered. Its time and a note being typed into it stay; `bare` takes its
+// Undo and question away, as when nothing was done.
 export function amendToast(was: string, message: string, bare = false): void {
   if (current?.message !== was) return;
   const next: Toast = bare
@@ -80,8 +80,8 @@ export function amendToast(was: string, message: string, bare = false): void {
   for (const listener of listeners) listener(next, true);
 }
 
-// The toast holds still while a reason is typed into it.
-function ReasonForm(props: { reason: Reason }) {
+// The toast holds still while a note is typed into it.
+function FixForm(props: { fix: KeepFix }) {
   const field = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   useEffect(() => {
@@ -90,7 +90,7 @@ function ReasonForm(props: { reason: Reason }) {
   function keep() {
     const said = text.trim();
     if (said === "") return;
-    void props.reason(said).then(
+    void props.fix(said).then(
       (message) => {
         set({ message, announce: true });
       },
@@ -104,7 +104,7 @@ function ReasonForm(props: { reason: Reason }) {
   }
   return (
     <form
-      class="toast-reason"
+      class="toast-fix"
       onSubmit={(event) => {
         event.preventDefault();
         keep();
@@ -114,7 +114,7 @@ function ReasonForm(props: { reason: Reason }) {
         ref={field}
         class="input"
         type="text"
-        aria-label="Reason"
+        aria-label="What fixed it"
         maxLength={300}
         value={text}
         onInput={(event) => {
@@ -127,7 +127,7 @@ function ReasonForm(props: { reason: Reason }) {
           }
         }}
       />
-      <button type="submit">Keep reason</button>
+      <button type="submit">Keep note</button>
     </form>
   );
 }
@@ -141,7 +141,7 @@ export function Toaster(): JSX.Element {
   const [typing, setTyping] = useState(false);
   useEffect(() => {
     const take = (next: Toast | null, amended = false) => {
-      if (!amended || next?.reason === undefined) setTyping(false);
+      if (!amended || next?.fix === undefined) setTyping(false);
       setToast(next);
     };
     listeners.add(take);
@@ -160,19 +160,17 @@ export function Toaster(): JSX.Element {
           <span aria-hidden={toast.announce ? undefined : "true"}>
             {toast.message}
           </span>
-          {toast.reason !== undefined && typing && (
-            <ReasonForm reason={toast.reason} />
-          )}
-          {toast.reason !== undefined && !typing && (
+          {toast.fix !== undefined && typing && <FixForm fix={toast.fix} />}
+          {toast.fix !== undefined && !typing && (
             <button
               type="button"
               onClick={() => {
-                // Held while the reason is typed.
+                // Held while the note is typed.
                 set(toast, true);
                 setTyping(true);
               }}
             >
-              Add a reason
+              What fixed it?
             </button>
           )}
           {toast.action !== undefined && (

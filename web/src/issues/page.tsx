@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { keepFix } from "./fix";
 import { count, plural } from "../format";
 import { keep, kept, keptMark, readAheadAs } from "../kept";
 import { useBeside } from "../beside";
@@ -919,15 +920,11 @@ export function IssuesPage(props: {
           },
       action.kind === "resolve" && fitting.length > 0
         ? {
-            // A reason given after the resolve, kept with each it resolved.
-            reason: async (why: string) => {
-              const { done } = await sent;
-              for (const issue of done) {
-                await api("POST", `/api/issues/${String(issue.id)}/reason`, {
-                  reason: why,
-                });
-              }
-              return "Reason kept.";
+            // Kept with each it resolved.
+            fix: async (text: string) => {
+              const words = await keepFix((await sent).done, text);
+              void reload();
+              return words;
             },
           }
         : {},

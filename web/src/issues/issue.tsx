@@ -77,6 +77,15 @@ export type Assessment = {
   given?: { episodes: number; facts: number } | null;
 };
 
+// What the owner says fixed the issue, kept with one resolution of theirs.
+export type Fix = {
+  resolved_ms: number;
+  at_ms: number;
+  text: string;
+  // When it was found again after that resolution.
+  returned_ms: number | null;
+};
+
 // One of the earlier times an issue appeared, and what happened in it.
 export type EarlierTime = {
   began_ms: number;
@@ -86,6 +95,8 @@ export type EarlierTime = {
   ignored: boolean;
   // The owner's resolve ended it, not the hub's.
   by_owner: boolean;
+  // What the owner said fixed it that time.
+  fix?: string | null;
 };
 
 // The earlier times as triage is told them, in counts, and the latest of
@@ -161,6 +172,12 @@ export type IssueDetail = IssueRow & {
   related_issues?: IssueRow[];
   // Nothing for an issue seen once.
   before?: Before | null;
+  // The note of the resolution it has now, and whether it can have one.
+  fix?: Fix | null;
+  can_say_fix?: boolean;
+  // The latest note after which it came back, while it is not resolved.
+  // `last_time` says it came back into the present time, not an earlier one.
+  last_fix?: (Fix & { last_time: boolean }) | null;
   // Newest first; none for an issue whose beginnings kept no lines.
   windows?: KeptWindow[];
   // In the two hours before it last began, the most likely first.
