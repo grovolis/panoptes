@@ -202,7 +202,11 @@ export function NeedCard(props: {
         )}
         {block.others.length > 0 && (
           <ul class="with">
-            <li>Began with it, and should stop with it:</li>
+            <li>
+              {block.tied
+                ? "Began with it, and may stop with it:"
+                : "Began with it:"}
+            </li>
             {block.others.map((other) => (
               <li key={other.id}>
                 <Link class="more" href={`/issues/${String(other.id)}`}>

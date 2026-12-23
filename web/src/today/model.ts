@@ -182,7 +182,15 @@ export type StoryMember = {
   shown: boolean;
 };
 
-export type Story = { id: number; title: string; members: StoryMember[] };
+export type Story = {
+  id: number;
+  title: string;
+  members: StoryMember[];
+  // The member it most likely began with, and whether the hub found evidence
+  // tying that one to another ("caused") or only that they began together.
+  cause_issue_id?: number | null;
+  link?: "caused" | "related";
+};
 
 export type StoriesBody = { stories: Story[] };
 
@@ -451,6 +459,9 @@ export type NeedBlock = {
   ids: number[];
   // The other issues told with it: they began with it.
   others: { id: number; name: string; where: string }[];
+  // Evidence ties the block's own problem to the others, so that they may stop
+  // with it; without it they are only said to have begun together.
+  tied: boolean;
   // Its last 24 clock hours and its usual rate, where the hub gave them.
   values: number[] | null;
   usual: number | null;
@@ -478,6 +489,7 @@ function hostBlock(need: Need): NeedBlock {
     summary: need.error,
     ids: [],
     others: [],
+    tied: false,
     values: null,
     usual: null,
   };
@@ -505,6 +517,7 @@ function listedBlock(need: Need): NeedBlock {
     summary: need.summary,
     ids: one === null ? [] : [one],
     others: [],
+    tied: false,
     values: null,
     usual: null,
   };
@@ -605,6 +618,14 @@ export function needBlocks(
       summary: lead.summary,
       ids,
       others,
+      tied:
+        group.stories.size > 0 &&
+        [...group.stories].every(
+          (story) =>
+            story.link === "caused" &&
+            story.cause_issue_id != null &&
+            (head as Problem).ids.includes(story.cause_issue_id),
+        ),
       values: (head as Problem).last_day,
       usual: (head as Problem).baseline_per_hour,
     };

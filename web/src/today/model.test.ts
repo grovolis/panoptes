@@ -210,6 +210,28 @@ test("problems whose issues began together are one block, with the story's other
   expect(blocks[1]?.others).toEqual([]);
 });
 
+test("a block says the others may stop with it only where every story ties them to its own problem", () => {
+  const tied = (stories: Story[], ids = [1]) =>
+    needBlocks(
+      [need({ issue_id: 1 })],
+      [problem({ id: 1 }, { ids })],
+      stories,
+    )[0]?.tied;
+  const caused = { link: "caused", cause_issue_id: 1 } as const;
+  const one = story(3, [[1], [7]]);
+  expect(tied([{ ...one, ...caused }])).toBe(true);
+  // The cause may be another issue of the block's own problem.
+  expect(tied([{ ...one, ...caused, cause_issue_id: 2 }], [1, 2])).toBe(true);
+  expect(tied([{ ...one, link: "related", cause_issue_id: 1 }])).toBe(false);
+  // The evidence points at another issue, which this one would not end.
+  expect(tied([{ ...one, ...caused, cause_issue_id: 7 }])).toBe(false);
+  // A hub from before it looked for evidence says nothing of it.
+  expect(tied([one])).toBe(false);
+  const other = story(4, [[1], [8]]);
+  expect(tied([{ ...one, ...caused }, other])).toBe(false);
+  expect(tied([])).toBe(false);
+});
+
 test("a host out of reach and a stream not read are blocks, the host first, and its own issue is not told twice", () => {
   const blocks = needBlocks(
     [

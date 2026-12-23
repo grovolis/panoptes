@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Today no longer says that the issues under a block should stop with it when nothing shows that it caused them. It says that they began with it, and that they may stop with it only where Panoptes found evidence tying them together ([#267](https://github.com/grovolis/panoptes/issues/267)).
+
 ## [0.6.0] - 2026-12-17
 
 You can now tell Panoptes when it should have spoken, and how often, and it learns from that too. The timeline draws every host on one clock.
