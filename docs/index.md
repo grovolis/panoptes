@@ -7,7 +7,7 @@ description: A self-hosted log watcher for home labs that tells you only what ne
 
 **A self-hosted log watcher for home labs.** Panoptes reads the logs and health of your Docker hosts and Home Assistant, decides with a language model what matters, and tells you only when something needs your attention.
 
-![A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the two issues that began with it and the model's assessment; the Hosts page opens the database it belongs to; and its logs say what became of each line.](images/tour-light.gif)
+![A short tour of a made-up hub: Today says one thing needs you, a disk nearly full; its issue opens with the model's assessment and the next step; the Hosts page opens the database it belongs to; and its logs say what became of each line.](images/tour-light.gif)
 
 - **[Visit the website](https://panoptes.rovolis.net)**, which shows what it does.
 - **[Try the demo](https://demo-panoptes.rovolis.net)**, with made-up data and nothing to install.

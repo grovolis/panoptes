@@ -6,10 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+Panoptes now follows a problem past the moment you fix it. You can check an issue straight away, note what fixed it, and see whether the fix has held.
+
+To upgrade from 0.6, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.6` to `:0.7` and run `docker compose up -d`; `docker compose pull` alone stays within 0.6. The hub copies its database before it upgrades it ([docs/backups.md](docs/backups.md)); the upgrade adds a table of notes and a column to the table of hosts, and changes nothing stored. An agent of 0.6.0 still speaks this hub's protocol, but update its image to `0.7.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
-- **Did it hold.** The page of an issue you resolved now says whether it has stayed away, and what that rests on: "Holding. Not seen for 12 hours, and caddy has logged since." It says that only while the service has logged, the health check has been read or the job has run since. Otherwise it says that it can't tell yet, or can't tell because the host is out of reach, say ([#269](https://github.com/grovolis/panoptes/issues/269)). The upgrade adds a column to the table of hosts for it.
-- **What fixed it?** After you resolve an issue, the message at the foot of the page asks what fixed it, in place of asking for a reason, and the resolved issue's page has the same field to write or change it later. If the problem comes back, its page opens with what you wrote and how long it stayed away, and **Seen before** tells each time's note. Notes are for you alone: they are never sent to a model, a notification or an assistant ([docs/privacy.md](docs/privacy.md), [#268](https://github.com/grovolis/panoptes/issues/268)). The upgrade adds a table for them.
+- **Did it hold.** The page of an issue you resolved now says whether it has stayed away, and what that rests on: "Holding. Not seen for 12 hours, and caddy has logged since." It says that only while the service has logged, the health check has been read or the job has run since. Otherwise it says that it can't tell yet, or can't tell because the host is out of reach, say ([#269](https://github.com/grovolis/panoptes/issues/269)).
+- **What fixed it?** After you resolve an issue, the message at the foot of the page asks what fixed it, in place of asking for a reason, and the resolved issue's page has the same field to write or change it later. If the problem comes back, its page opens with what you wrote and how long it stayed away, and **Seen before** tells each time's note. Notes are for you alone: they are never sent to a model, a notification or an assistant ([docs/privacy.md](docs/privacy.md), [#268](https://github.com/grovolis/panoptes/issues/268)).
 - **Check now** on an issue's page. Once you have changed something, it asks Panoptes to read every host straight away and says what it found of that issue: not seen again, seen so many more times, or that the service could not be read in full, so nothing can be said. It shares the limits of the passes a connected assistant may ask for: none while one is running or within a minute of the last, and ten an hour. A check never counts a health problem as cleared; the scheduled reads still decide that ([#270](https://github.com/grovolis/panoptes/issues/270)).
 
 ### Changed
@@ -231,7 +237,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/grovolis/panoptes/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/grovolis/panoptes/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/grovolis/panoptes/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/grovolis/panoptes/compare/v0.3.0...v0.4.0

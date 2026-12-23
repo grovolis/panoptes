@@ -43,7 +43,7 @@ The hub writes it for each host; this is its shape, with the name, image, token 
 # The Panoptes agent for the host "media-box".
 services:
   panoptes-agent:
-    image: ghcr.io/grovolis/panoptes:0.6.0
+    image: ghcr.io/grovolis/panoptes:0.7.0
     command: agent
     restart: unless-stopped
     environment:
