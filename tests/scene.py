@@ -1090,8 +1090,51 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
                 text=spec.fix,
                 returned_ms=again,
             )
+    await _kept(seed, scene)
     await _outage(seed, scene, phone)
     await _silence(seed, scene)
+
+
+# The replica's lines around each time it fell behind today, as a pass keeps them: when, and which
+# of them the problem began with.
+_LAGGED = (
+    (
+        (
+            ("13:19:22", "restartpoint complete: wrote 212 buffers"),
+            ("13:20:04", "replication lag 31 s exceeds threshold 30 s"),
+            ("13:20:34", "replication lag 38 s exceeds threshold 30 s"),
+        ),
+        1,
+    ),
+    (
+        (
+            ("20:03:10", "restartpoint complete: wrote 4188 buffers"),
+            ("20:05:02", "could not write to the archive: waiting for db-1 to free its disk"),
+            ("20:05:41", "replication lag 34 s exceeds threshold 30 s"),
+            ("20:06:11", "replication lag 47 s exceeds threshold 30 s"),
+        ),
+        2,
+    ),
+)
+
+
+async def _kept(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    if "lag" not in scene.issues:
+        return
+    for lines, began in _LAGGED:
+        at = [_at(now, moment) for moment, _ in lines]
+        await seed.insert(
+            schema.issue_windows,
+            issue_id=scene.issues["lag"],
+            stream_id=scene.streams["db-1/replica"],
+            onset_ms=at[began],
+            lines=[[ms, text] for ms, (_, text) in zip(at, lines, strict=True)],
+            before=began,
+            after=len(lines) - began - 1,
+            last_ms=at[-1],
+            created_ms=at[-1],
+        )
 
 
 async def _outage(seed: Seed, scene: Scene, phone: int) -> None:

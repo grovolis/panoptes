@@ -144,6 +144,10 @@ export function coveredWords(found: Covered, rule: boolean): string {
       ? "It matches nothing Panoptes kept from the last 30 days."
       : "No issue of this service was seen in the last 30 days.";
   }
+  // A pin is on one service, which the question names.
+  if (!rule) {
+    return `It covers ${plural(found.issues, "issue")} from the last 30 days.`;
+  }
   const named = found.services.slice(0, MOST_NAMED);
   const rest = found.services.length - named.length;
   if (rest > 0) named.push(plural(rest, "other service"));
@@ -151,9 +155,8 @@ export function coveredWords(found: Covered, rule: boolean): string {
     named.length === 1
       ? (named[0] ?? "")
       : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1] ?? ""}`;
-  const open = !rule
-    ? ""
-    : found.open === 0
+  const open =
+    found.open === 0
       ? " None is open now."
       : ` ${count(found.open)} ${found.open === 1 ? "is" : "are"} open now and would be resolved.`;
   return `It covers ${plural(found.issues, "issue")} from the last 30 days, on ${where}.${open}`;
@@ -211,7 +214,7 @@ function useFound<T>(
 function Part(props: { children: ComponentChildren }) {
   const id = useId();
   return (
-    <section class="more" aria-labelledby={id}>
+    <section class="evi" aria-labelledby={id}>
       <h4 id={id}>Is there more to it?</h4>
       {props.children}
     </section>
@@ -233,7 +236,7 @@ function Waiting(props: {
 function Marked(props: { sign: boolean; children: ComponentChildren }) {
   return (
     <li class={props.sign ? "sign" : undefined}>
-      <span class="more-mark" aria-hidden="true">
+      <span class="evi-mark" aria-hidden="true">
         {props.sign ? "!" : "·"}
       </span>
       <span>{props.children}</span>
@@ -300,7 +303,7 @@ function AskModel(props: {
     return (
       <div
         ref={said}
-        class="more-answer"
+        class="evi-answer"
         role="group"
         aria-label="What the model says"
         tabIndex={-1}
@@ -317,7 +320,7 @@ function AskModel(props: {
     );
   }
   return (
-    <div class="more-ask">
+    <div class="evi-ask">
       <button
         type="button"
         class="iss-btn sm"
@@ -376,7 +379,7 @@ function One(props: { issue: number; onAsked?: () => void }) {
         </p>
       )}
       {found.windows.length > 0 && (
-        <details class="more-lines">
+        <details class="evi-lines">
           <summary>
             {found.windows.length === 1
               ? "Lines around it as it began"

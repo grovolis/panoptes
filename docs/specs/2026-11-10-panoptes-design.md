@@ -324,6 +324,17 @@ This section is not in the first design. Under Today's verdict three lines, alwa
 
 With trouble in any of them a quiet verdict reads "Nothing needs you, as far as Panoptes can tell."; a verdict that something needs the owner is unchanged. While the page cannot be refreshed the ticks go and the verdict is qualified the same way. The lines replace the lede's time of the last read and the note about an overdue one. They send nothing, ask the model nothing and add no setting.
 
+### 6.17 Is there more to it (departure, 24 Dec)
+
+This section is not in the first design. Where the owner is about to make something quieter, the question they are asked shows what the hub already knows that suggests it matters. It is worked out as it is read (`store/evidence.py`) and stored nowhere, reads no source and asks no model, and the buttons never wait for it.
+
+- **What counts as a sign:** a hard rule; a beginning within 5 minutes of a host going out of reach, unless that host was in maintenance; a beginning in the same story as an issue that alerted within a day; an alert of its own; having got worse; a fix the owner noted, of which only that there is one is said; the owner having said they would fix it. The days it was seen on and the times it came back are told as context. Times are compared and a cause is never claimed. With no sign it says what was looked for, and never that the issue is harmless; for an issue older than the history kept it says how far back that goes.
+- **Asking the model** is a button. It puts one fixed question to the issue's own conversation (section 7) and sends the lines around the issue with it (`with_logs`), as the conversation's own button would, once a conversation. Lines are kept only with an answer. It is not offered without a model or when no question is left.
+- **Where it is asked:** ignoring one issue, a selection or a group; a rule typed in Tuning, when the owner asks what it matches; and a pin to the digest or to noise, of an issue or a service, which until now was set at once. Any other pin still is. For a rule or a service's pin it says how many issues of the last 30 days it covers and the alerts sent about them. A typed pattern is run over the titles and samples kept, by the matcher a saved rule resolves by (`store/matching.py`) and under its limits, and says when it did not read everything.
+- **A watch** says what each way of watching would have matched in 30 days, by the statement a kept watch is matched with. It does not guess at the alerts it would add, which grouping, quiet hours and the hourly limit decide.
+
+An action the model offers in a conversation is not asked about again: its answer is there above it.
+
 ## 7. The model layer
 
 ### 7.1 Providers

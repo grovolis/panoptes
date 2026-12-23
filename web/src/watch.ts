@@ -257,6 +257,9 @@ export function wouldWords(option: Option): string | null {
   const { matched, alerted_anyway: anyway } = option;
   if (matched === undefined || anyway === undefined) return null;
   if (matched === 0) return "This would have matched nothing in 30 days.";
+  if (matched === 1) {
+    return `This would have matched 1 issue in 30 days, which ${anyway === 1 ? "alerted anyway" : "did not alert by itself"}.`;
+  }
   const found = `This would have matched ${plural(matched, "issue")} in 30 days`;
   return anyway === 0
     ? `${found}; Panoptes alerted on none of them by itself.`

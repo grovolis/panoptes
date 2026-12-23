@@ -21,6 +21,7 @@ import {
   savedWords,
   Weigh,
 } from "./evidence";
+import { wouldWords } from "../watch";
 
 const AT = new Date(2026, 11, 12, 9).getTime();
 const NONE: Evidence = {
@@ -307,6 +308,9 @@ test("what is covered, in words", () => {
   expect(coveredWords(many, true)).toBe(
     "It covers 6 issues from the last 30 days, on a on x, b on x, c on x and 2 other services. None is open now.",
   );
+  expect(coveredWords(many, false)).toBe(
+    "It covers 6 issues from the last 30 days.",
+  );
   expect(savedWords(0, true)).toBeNull();
   expect(savedWords(2, false)).toBe(
     "This choice would have saved you up to 2 alerts in 30 days.",
@@ -347,4 +351,34 @@ test("a quieter pin can be made while what is known is still being read, or take
   expect(onCancel).toHaveBeenCalledOnce();
   fireEvent.click(within(question).getByRole("button", { name: "Pin it" }));
   expect(onPin).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [undefined, undefined, null],
+  [0, 0, "This would have matched nothing in 30 days."],
+  [
+    1,
+    0,
+    "This would have matched 1 issue in 30 days, which did not alert by itself.",
+  ],
+  [1, 1, "This would have matched 1 issue in 30 days, which alerted anyway."],
+  [
+    3,
+    0,
+    "This would have matched 3 issues in 30 days; Panoptes alerted on none of them by itself.",
+  ],
+  [
+    6,
+    2,
+    "This would have matched 6 issues in 30 days; 2 of them alerted anyway.",
+  ],
+])("a watch over %s issues, %s alerted, says %s", (matched, anyway, words) => {
+  expect(
+    wouldWords({
+      scope: "issue",
+      title: "x",
+      ...(matched === undefined ? {} : { matched }),
+      ...(anyway === undefined ? {} : { alerted_anyway: anyway }),
+    }),
+  ).toBe(words);
 });
