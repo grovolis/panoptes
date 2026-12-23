@@ -257,6 +257,7 @@ test("the pane's head is the state, the name, where it is and since when, and wh
     "Resolve E",
     "Mute for a day M",
     "Mute for another length",
+    "Check now",
     "Ignore this pattern…",
     "Watch this…",
   ]);
@@ -1985,6 +1986,63 @@ test.each([
     expect(button(/^Watch this/)).toBeInTheDocument();
   },
 );
+
+test("Check now asks for a pass and says what it found of the issue, on a phone too", async () => {
+  onPhone();
+  let count = 41;
+  let ended: number | null = null;
+  const fetched = open(detail(), {
+    "GET /api/issues/42/check": () => {
+      const body = {
+        state: ended === null ? "waiting" : "seen",
+        ended_ms: ended,
+        count,
+      };
+      return { body };
+    },
+    "POST /api/passes": () => {
+      count = 44;
+      ended = Date.now();
+      return { status: 202, body: { at_ms: 1234 } };
+    },
+  });
+  await shown();
+  const before = fetched.to("GET /api/issues/42").length;
+  fireEvent.click(button("Check now"));
+  expect(button("Checking…")).toHaveAttribute("aria-disabled", "true");
+  await waitFor(
+    () => {
+      expect(pane().querySelector(".iss-checked")).toHaveTextContent(
+        /^Checked at \d\d:\d\d\. Seen 3 more times since the last read\.$/,
+      );
+    },
+    { timeout: 4_000 },
+  );
+  expect(button("Check now")).toBeInTheDocument();
+  expect(button("More…")).toBeInTheDocument();
+  expect(fetched.to("GET /api/issues/42").length).toBeGreaterThan(before);
+  expect(fetched.to("GET /api/issues/42/check?since_ms=1234")).toHaveLength(1);
+});
+
+test("a check the hub refuses says why beside the button", async () => {
+  open(detail({ status: "resolved", bucket: null }), {
+    "GET /api/issues/42/check": {
+      body: { state: "seen", ended_ms: 1, count: 41 },
+    },
+    "POST /api/passes": {
+      status: 409,
+      body: { detail: "Try again in a minute." },
+    },
+  });
+  await shown();
+  fireEvent.click(button("Check now"));
+  await waitFor(() => {
+    expect(pane().querySelector(".iss-checked")).toHaveTextContent(
+      "Try again in a minute.",
+    );
+  });
+  expect(button("Check now")).toBeInTheDocument();
+});
 
 test("a mute takes a why at one tap, which a second tap takes back", async () => {
   const fetched = open(detail(), {

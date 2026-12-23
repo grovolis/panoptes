@@ -226,6 +226,10 @@ export function IssueActs(props: {
   scope?: ActScope;
   // Told once a watch is made from the issue, which may have raised it.
   onWatched?: () => void;
+  // Asks the hub to read every host now, where the page can say what it
+  // finds of the issue.
+  onCheck?: () => void;
+  checking?: boolean;
   children?: ComponentChildren;
 }) {
   const { issue, busy } = props;
@@ -435,6 +439,11 @@ export function IssueActs(props: {
           <WhyField value={why} onChange={setWhy} />
           <ReasonField value={reason} onInput={setReason} />
         </div>
+      )}
+      {props.onCheck !== undefined && (
+        <Act busy={props.checking === true} onClick={props.onCheck}>
+          {props.checking === true ? "Checking…" : "Check now"}
+        </Act>
       )}
       {folded && (
         <Act
