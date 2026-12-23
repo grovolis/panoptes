@@ -20,6 +20,7 @@ import { statusWord } from "../states";
 import { useToast } from "../toast";
 import { messageOf, Select, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
+import { useCheck } from "./check";
 import { conversationPath, type Subject } from "./conversation";
 import { ConversationPart, type DrawOffer } from "./conversation-part";
 import { doneWords, type Group } from "./group";
@@ -1637,6 +1638,16 @@ export function IssuePane(props: {
       landed(talkPath, talked),
   );
 
+  const { checking, said, check } = useCheck(known, props.now, () =>
+    props.reloader.current?.(),
+  );
+  // Always there, so that a screen reader hears it change.
+  const checked = (
+    <p aria-live="polite" class="iss-checked">
+      {said}
+    </p>
+  );
+
   // Before the next issue is given to the page below, so that leaving this
   // one never clears what the next one, drawn at once, has said.
   useLayoutEffect(() => {
@@ -1790,9 +1801,12 @@ export function IssuePane(props: {
                 onWatched={() => {
                   void props.reloader.current?.();
                 }}
+                onCheck={check}
+                checking={checking}
               >
                 {waitingLogs}
               </IssueActs>
+              {checked}
             </>
           )
         }
@@ -1925,6 +1939,8 @@ export function IssuePane(props: {
             onWatched={() => {
               void props.reloader.current?.();
             }}
+            onCheck={check}
+            checking={checking}
           >
             {logs !== null && (
               <Link class="iss-more" href={logs}>
@@ -1932,6 +1948,7 @@ export function IssuePane(props: {
               </Link>
             )}
           </IssueActs>
+          {checked}
         </>
       }
     >

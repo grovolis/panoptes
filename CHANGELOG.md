@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Check now** on an issue's page. Once you have changed something, it asks Panoptes to read every host straight away and says what it found of that issue: not seen again, seen so many more times, or that the service could not be read in full, so nothing can be said. It shares the limits of the passes a connected assistant may ask for: none while one is running or within a minute of the last, and ten an hour. A check never counts a health problem as cleared; the scheduled reads still decide that ([#270](https://github.com/grovolis/panoptes/issues/270)).
+
 ### Changed
 
 - An issue's page puts the assessment, with what to do next, before the issues that began with it. On a phone, **Ignore this pattern…** and **Watch this…** wait behind **More…**, so that the assessment is on the first screen ([#271](https://github.com/grovolis/panoptes/issues/271)).
