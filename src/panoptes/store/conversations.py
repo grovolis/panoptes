@@ -414,17 +414,28 @@ async def has_context(conn: AsyncConnection, conversation_id: int) -> bool:
     return found is not None
 
 
-async def add_context(conn: AsyncConnection, conversation_id: int, text: str, now_ms: int) -> None:
+async def add_context(conn: AsyncConnection, conversation_id: int, text: str, now_ms: int) -> bool:
     """Lines Panoptes sends on the owner's word, which go with the next question and every one
-    after it. A question is not counted for them."""
-    await conn.execute(
-        insert(conversation_turns).values(
-            conversation_id=conversation_id, role="context", text=text, at_ms=now_ms
+    after it, once in a conversation: False when it has some. A question is not counted for them."""
+    c = conversation_turns.c
+    # In one statement, since a question and the button for the logs may both be adding some.
+    already = (
+        select(literal(1)).where(c.conversation_id == conversation_id, c.role == "context").exists()
+    )
+    added = await conn.execute(
+        insert(conversation_turns).from_select(
+            ["conversation_id", "role", "text", "at_ms"],
+            select(
+                literal(conversation_id), literal("context"), literal(text), literal(now_ms)
+            ).where(~already),
         )
     )
+    if added.rowcount == 0:
+        return False
     await conn.execute(
         update(conversations).where(conversations.c.id == conversation_id).values(updated_ms=now_ms)
     )
+    return True
 
 
 async def newest_sample_ms(conn: AsyncConnection, issue_id: int) -> int | None:

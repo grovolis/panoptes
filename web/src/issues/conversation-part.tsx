@@ -306,17 +306,14 @@ export function ConversationPart(props: {
 
   useEffect(() => {
     if ((props.again ?? 0) === 0 || subject === undefined) return;
-    let wanted = true;
-    readConversation(subject, true).then(
+    const asked = subject;
+    readConversation(asked, true).then(
       (read) => {
-        if (wanted) setLoaded({ kind: "read", read });
+        if (here(asked)) setLoaded({ kind: "read", read });
       },
       // What was read before stays drawn.
       () => undefined,
     );
-    return () => {
-      wanted = false;
-    };
   }, [props.again]);
 
   useEffect(() => {

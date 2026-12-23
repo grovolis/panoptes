@@ -20,7 +20,8 @@ export type Evidence = {
   matters: boolean;
   always_raised: boolean;
   outages: (Times & { host: string }) | null;
-  beside: (Times & { issue_id: number; name: string }) | null;
+  beside:
+    (Times & { issue_id: number; name: string; together: boolean }) | null;
   alerts: Times | null;
   alerts_30d: number;
   worse: Times | null;
@@ -87,17 +88,17 @@ export function signs(found: Evidence, now: number): ComponentChildren[] {
     );
   }
   if (found.beside !== null) {
-    const { times, issue_id, name } = found.beside;
+    const { times, issue_id, name, together } = found.beside;
     const link = <Link href={`/issues/${String(issue_id)}`}>{name}</Link>;
     said.push(
       times === 1 ? (
         <>
-          It began together with {link}, which alerted,{" "}
-          {onDay(found.beside, now)}.
+          It began {together ? "together with" : "within an hour of"} {link},
+          which alerted, {onDay(found.beside, now)}.
         </>
       ) : (
         <>
-          It began together with something that alerted {often(times)},{" "}
+          It began within an hour of something that alerted {often(times)},{" "}
           {onDay(found.beside, now)} with {link}.
         </>
       ),
@@ -139,6 +140,9 @@ function noSigns(issues: number): string {
 
 // How much a rule or a pin takes, in one sentence.
 export function coveredWords(found: Covered, rule: boolean): string {
+  if (found.issues === 0 && found.cut_short) {
+    return "It matches nothing in the part Panoptes read.";
+  }
   if (found.issues === 0) {
     return rule
       ? "It matches nothing Panoptes kept from the last 30 days."
@@ -157,9 +161,11 @@ export function coveredWords(found: Covered, rule: boolean): string {
       : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1] ?? ""}`;
   const open =
     found.open === 0
-      ? " None is open now."
+      ? found.cut_short
+        ? ""
+        : " None is open now."
       : ` ${count(found.open)} ${found.open === 1 ? "is" : "are"} open now and would be resolved.`;
-  return `It covers ${plural(found.issues, "issue")} from the last 30 days, on ${where}.${open}`;
+  return `It covers ${found.cut_short ? "at least " : ""}${plural(found.issues, "issue")} from the last 30 days, on ${where}.${open}`;
 }
 
 export function savedWords(alerts: number, rule: boolean): string | null {
@@ -169,7 +175,9 @@ export function savedWords(alerts: number, rule: boolean): string | null {
 
 // Whether a choice of severity is one that tells the owner less.
 export function quieter(from: Pin | null, to: Pin | null): boolean {
-  return to === "ignore" || (to === "digest" && from !== "ignore");
+  return (
+    to !== from && (to === "ignore" || (to === "digest" && from !== "ignore"))
+  );
 }
 
 type Read<T> =
@@ -269,12 +277,14 @@ function AskModel(props: {
       live.current = false;
     };
   }, []);
-  // The button that was pressed has gone.
+  // The button that was pressed has gone. A focus that has moved on since, to
+  // the reason being typed, stays where it is: letters are keys elsewhere.
   useEffect(() => {
-    if (answer !== null) said.current?.focus();
+    const active = document.activeElement;
+    if (answer !== null && (active === null || active === document.body)) {
+      said.current?.focus();
+    }
   }, [answer]);
-
-  if (found.questions_left === 0) return null;
 
   async function ask() {
     if (asking) return;
@@ -388,11 +398,15 @@ function One(props: { issue: number; onAsked?: () => void }) {
           <KeptWindows windows={found.windows} open />
         </details>
       )}
-      <AskModel
-        issue={props.issue}
-        found={found}
-        {...(props.onAsked === undefined ? {} : { onAsked: props.onAsked })}
-      />
+      {found.questions_left > 0 && (
+        <div aria-live="polite">
+          <AskModel
+            issue={props.issue}
+            found={found}
+            {...(props.onAsked === undefined ? {} : { onAsked: props.onAsked })}
+          />
+        </div>
+      )}
     </Part>
   );
 }

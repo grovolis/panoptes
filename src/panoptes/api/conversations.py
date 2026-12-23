@@ -373,7 +373,9 @@ async def _logs(request: Request, subject: Subject) -> JSONResponse:
         first = thread.member_ids[0]
     text = await _lines_around(request, first)
     async with state.engine.begin() as conn:
-        await store.add_context(conn, thread.id, text, now_ms)
+        # A question may have taken them along while they were read.
+        if not await store.add_context(conn, thread.id, text, now_ms):
+            raise HTTPException(status_code=409, detail=SENT_ALREADY)
     return await _read(request, subject)
 
 

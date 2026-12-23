@@ -555,3 +555,42 @@ test("an action offered is drawn through the page, which is given its issues and
     );
   });
 });
+
+test("an issue's thread read again never lands under another subject's tab", async () => {
+  const again = held({
+    body: read(thread({ turns: [turnOf("The issue's answer.")] })),
+  });
+  stubApi({
+    "GET /api/issues/42/conversation": [{ body: read(null) }, again.reply],
+    "GET /api/stories/7/conversation": {
+      body: read(thread({ turns: [turnOf("The story's answer.")] })),
+    },
+  });
+  const subjects: Subject[] = [
+    { kind: "issue", id: 42 },
+    { kind: "story", id: 7, members: 3 },
+  ];
+  const part = (n: number) => (
+    <ConversationPart
+      subjects={subjects}
+      now={Date.now()}
+      focus={0}
+      again={n}
+    />
+  );
+  const { rerender } = render(part(0));
+  await screen.findByText(/^Ask the model about this issue\./);
+  rerender(part(1));
+  fireEvent.click(
+    screen.getByRole("button", { name: "The 3 that began together" }),
+  );
+  await screen.findByText("The story's answer.");
+  again.release();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByText("The story's answer.")).toBeInTheDocument();
+  expect(screen.queryByText("The issue's answer.")).toBeNull();
+});
+
+function turnOf(text: string): Turn {
+  return { id: 9, role: "model", text, at_ms: 1 };
+}

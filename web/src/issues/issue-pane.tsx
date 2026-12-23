@@ -1134,10 +1134,12 @@ function Details(props: {
   } | null>(null);
   const own = issue.pin as Pin | null;
   function choose(what: "issue" | "stream", pin: Pin | null) {
-    if (
-      pin !== null &&
-      quieter(what === "issue" ? own : issue.stream_pin, pin)
-    ) {
+    const now = what === "issue" ? own : issue.stream_pin;
+    if (pin === now) {
+      setAsking(null);
+      return;
+    }
+    if (pin !== null && quieter(now, pin)) {
       setAsking({ what, pin });
       return;
     }

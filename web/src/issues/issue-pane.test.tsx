@@ -1492,6 +1492,10 @@ test("a quieter severity shows what is known first, and Cancel puts the choice b
   fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
   expect(own.value).toBe("");
   expect(own).toHaveFocus();
+  // Choosing what is already in force takes the question back too.
+  fireEvent.change(own, { target: { value: "ignore" } });
+  fireEvent.change(own, { target: { value: "" } });
+  expect(screen.queryByRole("group", { name: /^Pin this issue/ })).toBeNull();
   expect(posts(fetched)).toEqual([]);
 });
 
@@ -1542,10 +1546,14 @@ test("the ignore question shows what is known, and what it asks the model is in 
 });
 
 test("the two severity choices say what each applies to, and each asks the hub and says so", async () => {
-  const fetched = open(detail(), {
-    "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },
-    "POST /api/streams/11/pin": { body: {} },
-  });
+  // The issue as the hub reads it back, once the first choice is in.
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ pin: "alert" }) }],
+    {
+      "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },
+      "POST /api/streams/11/pin": { body: {} },
+    },
+  );
   await shown();
   const own = within(pane()).getByLabelText("Severity for this issue");
   const stream = within(pane()).getByLabelText(

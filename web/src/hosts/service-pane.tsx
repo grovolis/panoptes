@@ -502,6 +502,10 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
 
   function choose(value: string) {
     const next = value === "" ? null : (value as Pin);
+    if (next === pin) {
+      setAsking(null);
+      return;
+    }
     if (next !== null && quieter(pin, next)) {
       setAsking(next);
       return;

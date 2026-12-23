@@ -240,6 +240,10 @@ export function Severity(props: { onChanged?: () => void }) {
   }
 
   function choose(target: Target, pin: Pin | null) {
+    if (pin === target.row.pin) {
+      setAsking(null);
+      return;
+    }
     if (pin !== null && quieter(target.row.pin, pin)) {
       setAsking({ ...target, pin });
       return;

@@ -88,12 +88,40 @@ test.each<[Partial<OneEvidence>, string]>([
     `!It began within 5 minutes of a host going out of reach twice, last on 12 Dec${YEAR} with db-1.`,
   ],
   [
-    { beside: { times: 1, latest_ms: AT, issue_id: 7, name: "Disk full" } },
+    {
+      beside: {
+        times: 1,
+        latest_ms: AT,
+        issue_id: 7,
+        name: "Disk full",
+        together: true,
+      },
+    },
     `!It began together with Disk full, which alerted, on 12 Dec${YEAR}.`,
   ],
   [
-    { beside: { times: 3, latest_ms: AT, issue_id: 7, name: "Disk full" } },
-    `!It began together with something that alerted 3 times, last on 12 Dec${YEAR} with Disk full.`,
+    {
+      beside: {
+        times: 3,
+        latest_ms: AT,
+        issue_id: 7,
+        name: "Disk full",
+        together: true,
+      },
+    },
+    `!It began within an hour of something that alerted 3 times, last on 12 Dec${YEAR} with Disk full.`,
+  ],
+  [
+    {
+      beside: {
+        times: 1,
+        latest_ms: AT,
+        issue_id: 7,
+        name: "Disk full",
+        together: false,
+      },
+    },
+    `!It began within an hour of Disk full, which alerted, on 12 Dec${YEAR}.`,
   ],
   [
     { alerts: { times: 1, latest_ms: AT } },
@@ -116,7 +144,13 @@ test("the issue it began with is a link, and four signs are the most", async () 
   one({
     always_raised: true,
     outages: { times: 1, latest_ms: AT, host: "db-1" },
-    beside: { times: 1, latest_ms: AT, issue_id: 7, name: "<b>Disk</b>" },
+    beside: {
+      times: 1,
+      latest_ms: AT,
+      issue_id: 7,
+      name: "<b>Disk</b>",
+      together: true,
+    },
     alerts: { times: 1, latest_ms: AT },
     worse: { times: 1, latest_ms: AT },
     days_seen: 2,
@@ -201,6 +235,7 @@ test("the button asks the issue's own conversation once, with the lines, and sho
   expect(part()).toHaveTextContent(
     "Sends the lines around it too. Uses 1 of the 11 questions left in its conversation.",
   );
+  button.focus();
   fireEvent.click(button);
   fireEvent.click(button);
   expect(button).toHaveTextContent("Asking the model…");
@@ -285,7 +320,7 @@ test("a pattern says what it covers, how it was looked for and what it would hav
   render(<Weigh of={{ what: "rule", value: "x" }} />);
   await within(part()).findByText(/^It covers/);
   expect([...part().querySelectorAll("p")].map((p) => p.textContent)).toEqual([
-    "It covers 2 issues from the last 30 days, on app on nas. 1 is open now and would be resolved.",
+    "It covers at least 2 issues from the last 30 days, on app on nas. 1 is open now and would be resolved.",
     "Panoptes found no sign of more to any of them: none has alerted or got worse, and nothing that alerted began with them.",
     "Looked for in the titles and the sample lines Panoptes kept, not in every line logged.",
     "There was too much to read it all, so there may be more.",
@@ -311,6 +346,9 @@ test("what is covered, in words", () => {
   expect(coveredWords(many, false)).toBe(
     "It covers 6 issues from the last 30 days.",
   );
+  expect(coveredWords({ ...COVERED, cut_short: true }, true)).toBe(
+    "It matches nothing in the part Panoptes read.",
+  );
   expect(savedWords(0, true)).toBeNull();
   expect(savedWords(2, false)).toBe(
     "This choice would have saved you up to 2 alerts in 30 days.",
@@ -325,6 +363,8 @@ test("only a choice that tells the owner less is asked about", () => {
   expect(quieter("ignore", "digest")).toBe(false);
   expect(quieter(null, "alert")).toBe(false);
   expect(quieter("ignore", null)).toBe(false);
+  expect(quieter("ignore", "ignore")).toBe(false);
+  expect(quieter("digest", "digest")).toBe(false);
 });
 
 test("a quieter pin can be made while what is known is still being read, or taken back", async () => {
@@ -381,4 +421,32 @@ test.each([
       ...(anyway === undefined ? {} : { alerted_anyway: anyway }),
     }),
   ).toBe(words);
+});
+
+test("an answer leaves the focus with a reason being typed", async () => {
+  const reply = held({ body: answered("sent") });
+  stubApi({
+    [EVIDENCE]: { body: { ...ONE, questions_left: 11 } },
+    [ASK]: reply.reply,
+  });
+  render(
+    <>
+      <MoreToIt issues={[42]} />
+      <input aria-label="Reason" />
+    </>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Ask the model/ }),
+  );
+  const reason = screen.getByLabelText("Reason");
+  reason.focus();
+  reply.release();
+  const said = await screen.findByRole("group", {
+    name: "What the model says",
+  });
+  await waitFor(() => {
+    expect(said.closest("[aria-live]")).not.toBeNull();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(reason).toHaveFocus();
 });

@@ -93,13 +93,54 @@ async def test_the_days_it_was_seen_on(seed: Seed) -> None:
     assert found.days_seen == 2
 
 
-async def test_it_began_as_a_host_went_out_of_reach(seed: Seed) -> None:
+async def test_a_pass_that_told_of_it_late_is_not_when_it_began(seed: Seed) -> None:
     _, _, issue = await place(seed)
     db = await seed.source("db-1")
+    told_ms = seed.now_ms - 3 * DAY + 50 * MIN
+    await event(seed, issue, told_ms, "created")
+    await seed.insert(schema.outages, source_id=db, start_ms=told_ms, end_ms=told_ms + H)
+    assert (await told(seed, issue)).outages is None
+
+
+async def test_how_near_it_began_to_what_alerted_is_told(seed: Seed) -> None:
+    source, stream, issue = await place(seed)
     onset = seed.now_ms - 3 * DAY
-    # Told again by the pass that found it, a few minutes after its line: one beginning.
-    await event(seed, issue, onset + 4 * MIN, "created")
-    await event(seed, issue, seed.now_ms - DAY, "returned")
+    before = await seed.issue(source, stream, "ERROR disk full")
+    far = await seed.issue(source, stream, "ERROR upstream")
+    story = await seed.insert(schema.stories, began_ms=onset, created_ms=onset)
+    for member, gap in ((issue, 0), (before, 55), (far, 61)):
+        await seed.put(
+            schema.story_members,
+            story_id=story,
+            issue_id=member,
+            onset_ms=onset - gap * MIN,
+            joined_by="late",
+        )
+    await event(seed, far, onset, "alert_sent")
+    assert (await told(seed, issue)).beside is None
+    await event(seed, before, onset, "alert_sent")
+    found = (await told(seed, issue)).beside
+    assert found is not None
+    assert (found.issue_id, found.together) == (before, False)
+
+
+async def test_it_began_as_a_host_went_out_of_reach(seed: Seed) -> None:
+    _, stream, issue = await place(seed)
+    db = await seed.source("db-1")
+    onset = seed.now_ms - 3 * DAY
+    # Kept a few minutes apart by a window: one beginning.
+    for began in (onset + 4 * MIN, seed.now_ms - DAY):
+        await seed.insert(
+            schema.issue_windows,
+            issue_id=issue,
+            stream_id=stream,
+            onset_ms=began,
+            lines=[[began, "WARN retrying"]],
+            before=0,
+            after=0,
+            last_ms=began,
+            created_ms=began,
+        )
     for start in (onset + 3 * MIN, seed.now_ms - DAY - 5 * MIN, seed.now_ms - 2 * DAY):
         await seed.insert(schema.outages, source_id=db, start_ms=start, end_ms=start + H)
     found = await told(seed, issue)
@@ -163,6 +204,7 @@ async def test_it_began_with_something_that_alerted(seed: Seed) -> None:
     assert found.beside is not None
     assert (found.beside.times, found.beside.issue_id) == (1, other)
     assert found.beside.name == "Disk full"
+    assert found.beside.together
     # Its own alert is told as its own.
     theirs = await told(seed, other)
     assert theirs.beside is None and theirs.alerts is not None
@@ -192,6 +234,22 @@ async def test_what_a_rule_covers_with_what_matters_first(seed: Seed) -> None:
     assert not everywhere.cut_short
     assert set(here.ids) == {quiet, loud, by_line}
     assert whole.ids == [elsewhere]
+
+
+async def test_the_open_issues_are_read_before_the_resolved(
+    seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, stream, _ = await place(seed, "retrying 1", status="resolved")
+    still = await seed.issue(source, stream, "retrying 2", status="open")
+    from panoptes.store import evidence
+
+    # The clock is read to set the deadline, then before each chunk and each text.
+    ticks = iter([0.0, 0.0, 0.0])
+    monkeypatch.setattr(evidence, "_monotonic", lambda: next(ticks, 99.0))
+    async with seed.engine.connect() as conn:
+        found = await covered(conn, now_ms=seed.now_ms, pattern="retrying")
+    assert found.ids == [still]
+    assert found.cut_short
 
 
 async def test_a_pin_on_a_service_leaves_an_issue_with_its_own(seed: Seed) -> None:

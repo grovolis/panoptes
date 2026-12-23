@@ -5,6 +5,7 @@ compared and a cause is never claimed, and an issue with nothing here is not sai
 only that nothing was found."""
 
 import time
+from bisect import bisect_left, bisect_right
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -26,7 +27,7 @@ from panoptes.db.schema import (
 )
 from panoptes.pipeline import patterns
 from panoptes.pipeline.lifecycle import Status
-from panoptes.pipeline.stories import TOGETHER_MS
+from panoptes.pipeline.stories import LATE_MS, TOGETHER_MS
 from panoptes.store.matching import MAX_RULE_ISSUES, Look, matching
 from panoptes.store.needs import UNREACHABLE_KEY
 from panoptes.store.scorecard import by_owner
@@ -41,7 +42,7 @@ SEEN_DAYS = 14
 COVERED_DAYS = 30
 # The issues that matter named in one answer; the rest are counted.
 MOST_NAMED = 5
-# A pass tells of a beginning a while after its first line, which is the same beginning.
+# The same beginning may be kept a little apart by a window and by a story.
 _SAME_MS = 15 * _MIN_MS
 # How long after a story began an alert of one of its issues still belongs to it.
 _ALERTED_MS = _DAY_MS
@@ -67,13 +68,15 @@ class Outages:
 
 @dataclass(frozen=True)
 class Beside:
-    """The times it began together with an issue that then alerted."""
+    """The times it began within an hour of an issue of the same story that then alerted."""
 
     times: int
     latest_ms: int
     issue_id: int
     # A model's topic or a line's title: shown as text.
     name: str
+    # Whether the latest was within minutes, which is what "together" may be said of.
+    together: bool
 
 
 @dataclass(frozen=True)
@@ -130,11 +133,9 @@ class Covered:
     cut_short: bool = False
 
 
-def _beginnings(precise: Iterable[int], told: Iterable[int]) -> list[int]:
-    """When an issue began each time, oldest first: by its lines where that is kept, else by the
-    pass that told of it."""
+def _beginnings(at_ms: Iterable[int]) -> list[int]:
     kept: list[int] = []
-    for at in sorted({*precise, *told}):
+    for at in sorted(set(at_ms)):
         if not kept or at - kept[-1] > _SAME_MS:
             kept.append(at)
     return kept
@@ -143,20 +144,18 @@ def _beginnings(precise: Iterable[int], told: Iterable[int]) -> list[int]:
 async def _onsets(
     conn: AsyncConnection, ids: Sequence[int], rows: dict[int, Any]
 ) -> dict[int, list[int]]:
-    e, w, m = issue_events.c, issue_windows.c, story_members.c
-    precise: dict[int, set[int]] = {i: {row.onset_ms} for i, row in rows.items() if row.onset_ms}
-    told: dict[int, set[int]] = {}
+    """When each issue began, by its own lines alone. The pass that told of a beginning may be a
+    whole interval late, too coarse to hold against the minutes of an outage, so a beginning known
+    only by its event is not counted."""
+    w, m = issue_windows.c, story_members.c
+    began: dict[int, set[int]] = {i: {row.onset_ms} for i, row in rows.items() if row.onset_ms}
     for query in (
         select(w.issue_id, w.onset_ms).where(w.issue_id.in_(ids)),
         select(m.issue_id, m.onset_ms).where(m.issue_id.in_(ids)),
     ):
         for issue_id, at_ms in await conn.execute(query):
-            precise.setdefault(issue_id, set()).add(at_ms)
-    for issue_id, at_ms in await conn.execute(
-        select(e.issue_id, e.at_ms).where(e.issue_id.in_(ids), e.type.in_(("created", "returned")))
-    ):
-        told.setdefault(issue_id, set()).add(at_ms)
-    return {i: _beginnings(precise.get(i, ()), told.get(i, ())) for i in ids}
+            began.setdefault(issue_id, set()).add(at_ms)
+    return {i: _beginnings(began.get(i, ())) for i in ids}
 
 
 async def _unplanned(conn: AsyncConnection) -> list[tuple[int, str]]:
@@ -184,17 +183,32 @@ async def _unplanned(conn: AsyncConnection) -> list[tuple[int, str]]:
 
 
 def _beside_outages(began: list[int], down: list[tuple[int, str]]) -> Outages | None:
+    """`down` is in order of time, and may be long for a host that comes and goes."""
     found: list[tuple[int, str]] = []
     for at in began:
-        near = [one for one in down if abs(one[0] - at) <= TOGETHER_MS]
-        if near:
-            found.append((at, min(near, key=lambda one: abs(one[0] - at))[1]))
+        first = bisect_left(down, at - TOGETHER_MS, key=lambda one: one[0])
+        last = bisect_right(down, at + TOGETHER_MS, key=lambda one: one[0])
+        if first < last:
+            found.append((at, min(down[first:last], key=lambda one: abs(one[0] - at))[1]))
     return Outages(len(found), found[-1][0], found[-1][1]) if found else None
 
 
 async def _beside(conn: AsyncConnection, ids: Sequence[int]) -> dict[int, Beside]:
     mine, other = story_members.alias("mine"), story_members.alias("other")
     e, i = issue_events.c, issues.c
+    # A story takes issues that began up to an hour after it, so how near it was is told too.
+    gap = func.abs(other.c.onset_ms - mine.c.onset_ms)
+    alerted = (
+        select(e.id)
+        .where(
+            e.issue_id == other.c.issue_id,
+            e.type == "alert_sent",
+            e.at_ms >= other.c.onset_ms,
+            e.at_ms <= other.c.onset_ms + _ALERTED_MS,
+        )
+        .correlate(other)
+        .exists()
+    )
     rows = await conn.execute(
         select(
             mine.c.issue_id.label("of"),
@@ -202,33 +216,27 @@ async def _beside(conn: AsyncConnection, ids: Sequence[int]) -> dict[int, Beside
             mine.c.onset_ms,
             i.id,
             func.coalesce(func.nullif(i.topic, ""), i.title).label("name"),
+            gap.label("gap"),
         )
-        .distinct()
         .select_from(
             mine.join(
                 other,
                 and_(other.c.story_id == mine.c.story_id, other.c.issue_id != mine.c.issue_id),
-            )
-            .join(issues, i.id == other.c.issue_id)
-            .join(
-                issue_events,
-                and_(
-                    e.issue_id == other.c.issue_id,
-                    e.type == "alert_sent",
-                    e.at_ms >= other.c.onset_ms,
-                    e.at_ms <= other.c.onset_ms + _ALERTED_MS,
-                ),
-            )
+            ).join(issues, i.id == other.c.issue_id)
         )
-        .where(mine.c.issue_id.in_(ids))
-        .order_by(mine.c.onset_ms, i.id.desc())
+        .where(mine.c.issue_id.in_(ids), gap <= LATE_MS, alerted)
+        # The latest time, and of that the issue that began nearest, comes last.
+        .order_by(mine.c.onset_ms, gap.desc(), i.id.desc())
     )
     seen: dict[int, set[int]] = {}
     latest: dict[int, Any] = {}
     for row in rows:
         seen.setdefault(row.of, set()).add(row.story_id)
         latest[row.of] = row
-    return {of: Beside(len(seen[of]), row.onset_ms, row.id, row.name) for of, row in latest.items()}
+    return {
+        of: Beside(len(seen[of]), row.onset_ms, row.id, row.name, row.gap <= TOGETHER_MS)
+        for of, row in latest.items()
+    }
 
 
 async def _did(conn: AsyncConnection, ids: Sequence[int], now_ms: int) -> dict[int, Any]:
@@ -390,6 +398,9 @@ async def covered(
         ids = ids[:MAX_RULE_ISSUES]
     else:
         compiled = patterns.compile_user_pattern(pattern)
-        ids = [one async for one in matching(conn, compiled, where, look)]
+        # The open ones first: those the rule would resolve are not to be the ones left unread.
+        resolved = i.status == str(Status.RESOLVED)
+        ids = [one async for one in matching(conn, compiled, [*where, ~resolved], look)]
+        ids += [one async for one in matching(conn, compiled, [*where, resolved], look)]
     found = await weigh(conn, ids, now_ms=now_ms, noted=noted)
     return replace(found, cut_short=look.cut_short)

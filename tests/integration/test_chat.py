@@ -979,6 +979,36 @@ async def test_a_question_can_take_the_logs_with_it(
     assert [t["role"] for t in again.json()["thread"]["turns"]].count("context") == 1
 
 
+async def test_lines_sent_while_a_question_is_answered_are_not_sent_twice(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stub(state: Any, stream_id: int, **how: Any) -> Any:
+        return a_line(hub)
+
+    monkeypatch.setattr(view, "read_stream", stub)
+    await hub.configure()
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+    hub.model.script(reply(), reply())
+    await client.post(path, json={"text": "Why?"}, headers=headers)
+    real = store.has_context
+
+    async def not_yet(conn: Any, conversation_id: int) -> bool:
+        # As the question saw it, the moment before the button's lines were kept.
+        monkeypatch.setattr(store, "has_context", real)
+        return False
+
+    assert (await client.post(f"{path}/logs", headers=headers)).status_code == 200
+    monkeypatch.setattr(store, "has_context", not_yet)
+    asked = await client.post(path, json={"text": "More?", "with_logs": True}, headers=headers)
+    assert asked.status_code == 200, asked.text
+    assert [t["role"] for t in asked.json()["thread"]["turns"]].count("context") == 1
+    monkeypatch.setattr(store, "has_context", not_yet)
+    assert (await client.post(f"{path}/logs", headers=headers)).status_code == 409
+
+
 async def test_a_question_goes_without_lines_that_cannot_be_had(
     hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
