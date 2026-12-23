@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
+from panoptes.db import schema
 from panoptes.pipeline.scheduler import Admission
 from seed import MIN, Seed
 
@@ -117,6 +118,8 @@ async def test_nothing_is_said_until_a_pass_begun_since_has_ended(
         # The host was out of reach, or the stream was not listed, could not be read or is gone.
         ({}, {"last_listed_ms": 0}, {}, "not_read"),
         ({"last_ok_ms": 0}, {}, {}, "not_read"),
+        # Lost on the way: its streams were listed, and this one's log may not have been read.
+        ({"last_ok_ms": 0, "unreachable_since_ms": 0}, {"last_listed_ms": 0}, {}, "not_read"),
         ({"last_ok_ms": 0}, {"last_listed_ms": 0, "last_error": "No answer."}, {}, "not_read"),
         ({"last_ok_ms": 0}, {"last_listed_ms": 0, "gone": True}, {}, "not_read"),
         ({"last_ok_ms": 0}, {"last_listed_ms": 0, "logs_available": False}, {}, "not_read"),
@@ -153,8 +156,13 @@ async def test_a_health_check_needs_no_logs_and_a_host_s_own_only_the_host(
     app = await seed.stream(host, "app", last_listed_ms=seed.now_ms, logs_available=False)
     unhealthy = await seed.observation(host, app, "unhealthy")
     whole = await seed.observation(host, None, "slow")
+    away = await seed.observation(host, None, "unreachable")
     await seed.run(seed.now_ms)
     assert (await found(signed_in, unhealthy, seed.now_ms))["state"] == "not_seen"
+    # The host answered, but not its own checks: only its being out of reach is known to be over.
+    assert (await found(signed_in, away, seed.now_ms))["state"] == "not_seen"
+    assert (await found(signed_in, whole, seed.now_ms))["state"] == "not_read"
+    await seed.update(schema.sources, host, last_checked_ms=seed.now_ms)
     assert (await found(signed_in, whole, seed.now_ms))["state"] == "not_seen"
 
 

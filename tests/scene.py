@@ -549,6 +549,10 @@ class _Issue:
     resolved: str | None = None
     # What the owner said when they resolved it.
     reason: str | None = None
+    # What the owner says fixed it, with the resolve above or, for one that came back with its
+    # last span, with one at the moment given.
+    fix: str | None = None
+    fixed: str | None = None
     # For a routine's run that overran, the routine, whose observation it is.
     routine: str | None = None
 
@@ -598,13 +602,15 @@ _ISSUES = (
         Level.WARNING,
         (("13:20", "13:50"), ("20:05", "20:40")),
         38,
-        "The replica fell more than 30 seconds behind twice today and caught up by itself each "
-        "time.",
+        "The replica fell more than 30 seconds behind twice today, and the second time it caught "
+        "up by itself.",
         "The second time overlaps the long backup.",
         lines=(
             ("20:05:41", "replication lag 34 s exceeds threshold 30 s"),
             ("20:40:02", "replication lag back under threshold"),
         ),
+        fix="Restarted the replica.",
+        fixed="13:50",
     ),
     _Issue(
         "billing",
@@ -800,6 +806,7 @@ _ISSUES = (
         severity="alert",
         alerted="Mon 14:10",
         resolved="Mon 14:40",
+        fix="Raised the memory limit to 3 GB.",
         reason="Raised the memory limit to 3 GB. The nightly report needs more since 4.12.",
     ),
 )
@@ -1002,6 +1009,9 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
         }
         if spec.resolved is not None:
             values |= {"status": "resolved", "resolved_ms": _at(now, spec.resolved)}
+        again = None if spec.fixed is None else _at(now, spec.spans[-1][0])
+        if again is not None:
+            values |= {"episode_started_ms": again, "returns": [again]}
         if spec.level is None:
             key = spec.name
             if spec.routine is not None:
@@ -1058,7 +1068,24 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
             await _alert(seed, phone, _at(now, spec.alerted), issue_id, place, words)
         if spec.resolved is not None:
             said = {} if spec.reason is None else {"by": "owner", "reason": spec.reason}
+            if spec.fix is not None:
+                said["by"] = "owner"
             await _event(seed, issue_id, _at(now, spec.resolved), "resolved", **said)
+        if spec.fixed is not None and again is not None:
+            await _event(seed, issue_id, _at(now, spec.fixed), "resolved", by="owner")
+            await _event(seed, issue_id, again, "returned")
+        if spec.fix is not None:
+            when = spec.fixed or spec.resolved
+            assert when is not None
+            fixed_ms = _at(now, when)
+            await seed.insert(
+                schema.fixes,
+                issue_id=issue_id,
+                resolved_ms=fixed_ms,
+                at_ms=fixed_ms + MIN,
+                text=spec.fix,
+                returned_ms=again,
+            )
     await _outage(seed, scene, phone)
     await _silence(seed, scene)
 
@@ -1676,6 +1703,8 @@ def _told(day: Day) -> _Told:
             ("13:20:41", "replication lag 34 s exceeds threshold 30 s"),
             ("13:50:02", "replication lag back under threshold"),
         ),
+        fix=None,
+        fixed=None,
     )
     issues = tuple(
         lag if issue.name == "lag" else issue

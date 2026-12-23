@@ -591,6 +591,26 @@ test("what fixed it can be changed and removed", async () => {
   expect(fetched.to("PUT /api/issues/42/fix")).toHaveLength(0);
 });
 
+test("an issue you resolved says whether it held", async () => {
+  open(
+    detail({
+      ...RESOLVED,
+      hold: {
+        state: "holding",
+        on: "logged",
+        since_ms: Date.now() - 12 * H,
+        read_ms: Date.now(),
+        routine: null,
+        runs: 0,
+      },
+    }),
+  );
+  await shown();
+  expect(part("Did it hold")).toHaveTextContent(
+    "Holding. Not seen for 12 hours, and app has logged since.",
+  );
+});
+
 test("an issue the hub resolved does not ask", async () => {
   open(detail({ ...RESOLVED, can_say_fix: false }));
   await shown();

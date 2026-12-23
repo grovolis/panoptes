@@ -87,6 +87,8 @@ sources = Table(
     Column("first_reached_ms", BigInteger),
     Column("first_checked_ms", BigInteger),
     Column("last_ok_ms", BigInteger),
+    # When a pass last read its own checks, which one that reaches it may not manage.
+    Column("last_checked_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),
     # What the host last said of itself: Docker's and the kernel's versions and the boot, read
