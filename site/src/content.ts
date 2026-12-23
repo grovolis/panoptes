@@ -112,8 +112,8 @@ export const tour = {
       screen: "today",
       name: "Today",
       title: "one sentence, then the evidence",
-      text: "Today opens with whether anything needs you. On a quiet day it says so, lists what it handled without you, and shows what the day's lines narrowed to and what the model cost.",
-      alt: "Today on a quiet day: nothing needs you, and three things were handled without you.",
+      text: "Today opens with whether anything needs you, and whether Panoptes itself is working. On a quiet day it lists what it handled without you, and shows what the day's lines narrowed to and what the model cost.",
+      alt: "Today on a quiet day: nothing needs you, every host was read, the findings are judged and messages get through.",
       phoneAlt: "Today on a phone: one thing needs you, a disk nearly full.",
     },
     {
