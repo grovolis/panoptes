@@ -1263,7 +1263,7 @@ test("the issues that began with it are listed under a block, and Resolve and Mu
   });
   const block = await screen.findByRole("article");
   const list = await within(block).findByRole("list");
-  expect(list).toHaveTextContent(/^Began with it, and should stop with it:/);
+  expect(list).toHaveTextContent(/^Began with it:/);
   expect(
     within(list)
       .getAllByRole("link")
@@ -1300,6 +1300,38 @@ test("the issues that began with it are listed under a block, and Resolve and Mu
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await screen.findByText("Unmuted.");
   expect(fetched.to("POST /api/issues/3/unmute")).toHaveLength(1);
+});
+
+test("the issues under a block may stop with it only where evidence ties them to it", async () => {
+  const members = [1, 2].map((id) => ({
+    issue_id: id,
+    title: `issue ${String(id)}`,
+    source: { id: 1, name: "nas" },
+    stream: { id: 12, name: "db" },
+    bucket: "needs",
+    shown: true,
+  }));
+  open(attention([need({ issue_id: 1 })]), {
+    [NEEDS]: problems([problem({ id: 1 })]),
+    "GET /api/stories": {
+      body: {
+        stories: [
+          {
+            id: 4,
+            title: "Began together",
+            members,
+            cause_issue_id: 1,
+            link: "caused",
+          },
+        ],
+      },
+    },
+    "GET /api/issues/1": detail(),
+  });
+  const block = await screen.findByRole("article");
+  expect(await within(block).findByRole("list")).toHaveTextContent(
+    /^Began with it, and may stop with it:/,
+  );
 });
 
 test("one issue is resolved by its own word, and a refusal is said", async () => {
