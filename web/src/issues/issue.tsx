@@ -86,6 +86,30 @@ export type Fix = {
   returned_ms: number | null;
 };
 
+// Whether an issue the owner resolved has stayed away, as the hub worked out,
+// and what that rests on.
+export type Hold = {
+  state: "holding" | "waiting" | "unknown";
+  on:
+    | "logged"
+    | "ran"
+    | "checked"
+    | "silent"
+    | "not_run"
+    | "not_checked"
+    | "ignored"
+    | "off"
+    | "host"
+    | "checks"
+    | "gone"
+    | "skipped"
+    | "service";
+  since_ms: number;
+  read_ms: number | null;
+  routine: string | null;
+  runs: number;
+};
+
 // One of the earlier times an issue appeared, and what happened in it.
 export type EarlierTime = {
   began_ms: number;
@@ -175,6 +199,7 @@ export type IssueDetail = IssueRow & {
   // The note of the resolution it has now, and whether it can have one.
   fix?: Fix | null;
   can_say_fix?: boolean;
+  hold?: Hold | null;
   // The latest note after which it came back, while it is not resolved.
   // `last_time` says it came back into the present time, not an earlier one.
   last_fix?: (Fix & { last_time: boolean }) | null;

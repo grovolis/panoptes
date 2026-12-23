@@ -310,6 +310,10 @@ The owner can ask for a pass from an issue's page, with **Check now**, and is to
 
 This section is not in the first design. When the owner resolves an issue they can say what fixed it, in up to 300 characters, and are shown it again if the problem comes back, with how long it stayed away. A note belongs to one resolution of the owner's (`store/fixes.py`, revision 0047) and is no key of the `resolved` event, which is deleted after `keep_resolved_days` when a note matters most: it goes only with the issue's row, and an issue that has one is never deleted as untouched noise. The pass that finds the issue again writes when on the note, so that one that came back twice is not said to have stayed away until the second time. A note is not a reason: the learning step does not read it, and it goes to no model, channel or program.
 
+### 6.15 Did it hold (departure, 23 Dec)
+
+This section is not in the first design. The page of an issue the owner resolved says whether it has stayed away, worked out as it is read (`store/holding.py`) and stored nowhere. It is `holding` only on evidence: its service has logged since, its health check has been read since or, where its stream is a routine's, the routine has run since. Without that it is `waiting`, and `unknown` while what it is about is not read (`store/reading.py`, which Check now shares) or a rule ignores its pattern. It is never called fixed, and makes no status, alert or line in the digest. A pass writes when it read a host's own checks (`sources.last_checked_ms`, revision 0048), since a host can answer while they do not.
+
 ## 7. The model layer
 
 ### 7.1 Providers

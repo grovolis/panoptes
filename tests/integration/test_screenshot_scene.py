@@ -301,6 +301,20 @@ async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
     assert body["totals"]["ignore_suggestions"] == 1
 
 
+async def test_a_fix_that_held_and_one_that_did_not(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    held = (await client.get(f"/api/issues/{scene.issues['oom']}")).json()
+    assert held["fix"]["text"] == "Raised the memory limit to 3 GB."
+    assert (held["hold"]["state"], held["hold"]["on"]) == ("holding", "logged")
+    back = (await client.get(f"/api/issues/{scene.issues['lag']}")).json()
+    assert (back["last_fix"]["text"], back["last_fix"]["last_time"]) == (
+        "Restarted the replica.",
+        True,
+    )
+
+
 async def test_a_named_issue_has_its_type_its_name_and_its_lines(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:

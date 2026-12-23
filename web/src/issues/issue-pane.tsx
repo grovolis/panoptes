@@ -25,6 +25,7 @@ import { conversationPath, type Subject } from "./conversation";
 import { ConversationPart, type DrawOffer } from "./conversation-part";
 import { FixPart, LastFix } from "./fix";
 import { doneWords, type Group } from "./group";
+import { HoldLine } from "./hold";
 import { hoursByDay, hoursSince } from "./hours";
 import {
   type Assessment,
@@ -1962,6 +1963,11 @@ export function IssuePane(props: {
     >
       {props.aside}
       {issue.last_fix != null && <LastFix fix={issue.last_fix} />}
+      {issue.hold != null && (
+        <Section title="Did it hold">
+          <HoldLine hold={issue.hold} issue={issue} now={props.now} />
+        </Section>
+      )}
       {issue.can_say_fix === true && (
         <Section title="What fixed it">
           <FixPart

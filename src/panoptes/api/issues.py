@@ -24,6 +24,7 @@ from panoptes.store.buckets import BUCKETS
 from panoptes.store.fixes import Fix, Fixes, read_fixes, set_fix
 from panoptes.store.groups import as_json as group_json
 from panoptes.store.groups import topic_group
+from panoptes.store.holding import read_hold
 from panoptes.store.linked import LinkedChange
 from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
@@ -400,6 +401,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         status = await model_status(conn, request.app.state.box, now_ms)
         times = (await read_times(conn, [wanted], now_ms)).get(wanted)
         fixes = await read_fixes(conn, wanted)
+        hold = await read_hold(conn, wanted)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
     assessment = assessment_body(found.verdict)
@@ -423,6 +425,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         before=_before_body(times, fixes),
         fix=_fix_body(fixes.now),
         can_say_fix=fixes.may_write,
+        hold=None if hold is None else dataclasses.asdict(hold),
         last_fix=None
         if fixes.last is None
         else dataclasses.asdict(fixes.last) | {"last_time": fixes.last_time},

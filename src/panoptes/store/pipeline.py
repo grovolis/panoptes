@@ -240,6 +240,7 @@ async def mark_reached(
     values: dict[str, Any] = {"first_reached_ms": func.coalesce(sources.c.first_reached_ms, now_ms)}
     if checked:
         values["first_checked_ms"] = func.coalesce(sources.c.first_checked_ms, now_ms)
+        values["last_checked_ms"] = now_ms
     await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
 
 

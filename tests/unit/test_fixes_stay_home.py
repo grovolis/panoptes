@@ -13,6 +13,8 @@ ALLOWED = {
     "db/schema.py",
     # Shows them to the owner.
     "api/issues.py",
+    # Asks only whether the resolve was the owner's.
+    "store/holding.py",
     # Writes when the problem came back.
     "pipeline/runner.py",
     # Keeps an issue that has one.
