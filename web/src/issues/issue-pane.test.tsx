@@ -238,6 +238,25 @@ function button(name: string | RegExp): HTMLElement {
   return within(pane()).getByRole("button", { name });
 }
 
+const EVIDENCE = {
+  issue_id: 42,
+  matters: false,
+  always_raised: false,
+  outages: null,
+  beside: null,
+  alerts: null,
+  alerts_30d: 0,
+  worse: null,
+  fix_noted: false,
+  will_fix: false,
+  days_seen: 0,
+  returns: 0,
+  kept_days: null,
+  windows: [],
+  questions_left: 0,
+  questions: 12,
+};
+
 test("the pane's head is the state, the name, where it is and since when, and what can be done", async () => {
   open(detail());
   const here = await shown();
@@ -1451,6 +1470,77 @@ test("an observation counts its episodes and says how long they held", async () 
   expect(said.map(([dt]) => dt)).not.toContain("Occurrences");
 });
 
+test("a quieter severity shows what is known first, and Cancel puts the choice back", async () => {
+  const fetched = open(detail(), {
+    "GET /api/issues/42/evidence": {
+      body: { ...EVIDENCE, alerts: { times: 3, latest_ms: Date.now() } },
+    },
+  });
+  await shown();
+  const own = within(pane()).getByLabelText<HTMLSelectElement>(
+    "Severity for this issue",
+  );
+  own.focus();
+  fireEvent.change(own, { target: { value: "digest" } });
+  const question = screen.getByRole("group", {
+    name: "Pin this issue to Digest only?",
+  });
+  expect(
+    await within(question).findByText(/^It alerted 3 times, last on/),
+  ).toBeInTheDocument();
+  expect(own.value).toBe("digest");
+  fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  expect(own.value).toBe("");
+  expect(own).toHaveFocus();
+  expect(posts(fetched)).toEqual([]);
+});
+
+test("the ignore question shows what is known, and what it asks the model is in the conversation below", async () => {
+  const thread = {
+    id: 1,
+    model: "synthetic-model",
+    privacy: "standard",
+    member_ids: [42],
+    created_ms: Date.now(),
+    updated_ms: Date.now(),
+    closed_ms: null,
+    questions_used: 1,
+    questions_left: 11,
+    cost_micro: 0,
+    sent: "{}",
+    turns: [
+      { id: 1, role: "owner", text: "Asked.", at_ms: Date.now() },
+      { id: 2, role: "model", text: "The pool is full.", at_ms: Date.now() },
+    ],
+  };
+  const answered = { ...CONVERSATION, thread };
+  open(detail(), {
+    "GET /api/issues/42/evidence": {
+      body: { ...EVIDENCE, fix_noted: true, questions_left: 12 },
+    },
+    "GET /api/issues/42/conversation": [
+      { body: CONVERSATION },
+      { body: answered },
+    ],
+    "POST /api/issues/42/conversation": { body: { ...answered, logs: "sent" } },
+  });
+  await shown();
+  fireEvent.click(button(/^Ignore this pattern/));
+  const question = screen.getByRole("group", { name: "Ignore this pattern?" });
+  expect(
+    await within(question).findByText("You wrote down what fixed it before."),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(question).getByRole("button", { name: /^Ask the model/ }),
+  );
+  expect(
+    await within(question).findByText("The pool is full."),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(within(pane()).getAllByText("The pool is full.")).toHaveLength(2);
+  });
+});
+
 test("the two severity choices say what each applies to, and each asks the hub and says so", async () => {
   const fetched = open(detail(), {
     "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },
@@ -1478,6 +1568,9 @@ test("the two severity choices say what each applies to, and each asks the hub a
   });
   await idle();
   fireEvent.change(stream, { target: { value: "ignore" } });
+  // A choice that tells the owner less is asked about first.
+  expect(fetched.to("POST /api/streams/11/pin")).toHaveLength(0);
+  fireEvent.click(button("Pin it"));
   await waitFor(() => {
     expect(toast()).toHaveTextContent("Pinned to Noise.");
   });
@@ -1522,6 +1615,7 @@ test("a severity the hub refuses goes back and says why", async () => {
     "Severity for this issue",
   );
   fireEvent.change(own, { target: { value: "ignore" } });
+  fireEvent.click(button("Pin it"));
   expect(own.value).toBe("ignore");
   refused.release();
   await waitFor(() => {
@@ -2641,15 +2735,15 @@ test("a severity chosen shows at once, before the hub answers, and leaves the pa
   expect(own).not.toHaveAttribute("aria-disabled");
   expect(toast()).toHaveTextContent("Pinned to Always alert.");
   fireEvent.change(streamPin, { target: { value: "ignore" } });
+  fireEvent.click(button("Pin it"));
   expect(streamPin.value).toBe("ignore");
   expect(button(/^Resolve/)).not.toHaveAttribute("aria-disabled");
   pin.release();
   stream.release();
   await waitFor(() => {
-    expect(posts(fetched)).toEqual([
-      "POST /api/issues/42/pin",
-      "POST /api/streams/11/pin",
-    ]);
+    expect(
+      posts(fetched).filter((path) => path !== "POST /api/evidence"),
+    ).toEqual(["POST /api/issues/42/pin", "POST /api/streams/11/pin"]);
   });
   expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
     pin: "ignore",
@@ -2709,7 +2803,12 @@ test("an offer taken in the conversation shows on the pane's head at once", asyn
 const WATCH_OPTIONS = {
   options: [
     { scope: "issue", title: "Device not responding" },
-    { scope: "topic_host", title: "Backup warnings" },
+    {
+      scope: "topic_host",
+      title: "Backup warnings",
+      matched: 6,
+      alerted_anyway: 2,
+    },
     { scope: "topic", title: "Backup warnings" },
     { scope: "stream", title: "app" },
   ],
@@ -2746,6 +2845,7 @@ test("Watch this asks how loud, how wide and how often, says what will happen an
   await shown();
   fireEvent.click(button("Watch this…"));
   const sheet = await screen.findByRole("group", { name: "Watch this" });
+  expect(sheet).not.toHaveTextContent("This would have matched");
   await within(sheet).findByRole("radio", { name: /This issue/ });
   expect(
     within(sheet).getByRole("radio", { name: /This issue/ }),
@@ -2792,6 +2892,17 @@ test("Watch this asks how loud, how wide and how often, says what will happen an
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42").length).toBe(2);
   });
+});
+
+test("a way to watch says what it would have matched, as it is chosen", async () => {
+  open(detail(), { "GET /api/issues/42/watch": { body: WATCH_OPTIONS } });
+  await shown();
+  fireEvent.click(button("Watch this…"));
+  const sheet = await screen.findByRole("group", { name: "Watch this" });
+  fireEvent.click((await within(sheet).findAllByRole("radio"))[1] as Element);
+  expect(sheet).toHaveTextContent(
+    "This would have matched 6 issues in 30 days; 2 of them alerted anyway.",
+  );
 });
 
 test("a watch to the digest offers only what needs no alert, and Escape takes the sheet back", async () => {

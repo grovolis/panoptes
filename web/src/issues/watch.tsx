@@ -21,6 +21,7 @@ import {
   watchedWords,
   withCadence,
   withLoud,
+  wouldWords,
 } from "../watch";
 import type { IssueRow } from "./issue";
 
@@ -275,6 +276,9 @@ export function WatchPanel(props: {
               );
             })}
           </fieldset>
+          {picked !== undefined && wouldWords(picked) !== null && (
+            <p>{wouldWords(picked)}</p>
+          )}
           <WatchChoices choice={choice} onChange={setChoice} />
           {picked !== undefined && (
             <p class="iss-watch-now">

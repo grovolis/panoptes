@@ -63,7 +63,9 @@ async def test_an_issue_offers_its_ways_and_its_watches(
 ) -> None:
     r = await signed_in.get(f"/api/issues/{place['issue']}/watch")
     assert r.status_code == 200, r.text
-    assert r.json() == {
+    body = r.json()
+    offered = [{"scope": o["scope"], "title": o["title"]} for o in body["options"]]
+    assert body | {"options": offered} == {
         "options": [
             {"scope": "issue", "title": "Backup warnings"},
             {"scope": "topic_host", "title": "Backup warnings"},
@@ -222,3 +224,30 @@ async def test_a_reason_is_kept_as_text(signed_in: AsyncClient, place: dict[str,
 
 async def test_needs_a_session(client: AsyncClient) -> None:
     assert (await client.get("/api/watches")).status_code == 401
+
+
+async def test_each_way_to_watch_says_what_it_would_have_matched(
+    signed_in: AsyncClient, seed: Seed, place: dict[str, int]
+) -> None:
+    other = await seed.stream(place["source"], "other")
+    away = await seed.source("web-1")
+    far = await seed.stream(away, "backup")
+    judged = {"status": "open", "verdict": {"base": "alert", "summary": ""}}
+    await seed.issue(place["source"], other, "a", topic="backup WARNINGS", **judged)
+    await seed.issue(away, far, "b", topic="Backup warnings", **judged)
+    old = seed.now_ms - 31 * 86_400_000
+    await seed.issue(place["source"], place["stream"], "c", last_seen_ms=old, **judged)
+    found = (await signed_in.get(f"/api/issues/{place['issue']}/watch")).json()
+    assert {o["scope"]: (o["matched"], o["alerted_anyway"]) for o in found["options"]} == {
+        "issue": (1, 0),
+        "topic_host": (2, 1),
+        "topic": (3, 2),
+        "stream": (1, 0),
+    }
+    # The same as the watch then says of itself.
+    for scope in ("issue", "topic_host", "topic", "stream"):
+        assert (await post(signed_in, watch(place["issue"], scope=scope))).status_code == 201
+    listed = (await signed_in.get("/api/watches")).json()["watches"]
+    assert {w["scope"]: (w["matched"], w["alerted_anyway"]) for w in listed} == {
+        o["scope"]: (o["matched"], o["alerted_anyway"]) for o in found["options"]
+    }

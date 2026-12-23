@@ -1847,17 +1847,30 @@ test("the severity of everything on a service is chosen in its pane, with where 
 });
 
 test("a refused severity keeps the one it had and shows why", async () => {
-  await openAt("/hosts/1/services/1", {
+  const fetched = await openAt("/hosts/1/services/1", {
     ...TOLD,
     "POST /api/streams/1/pin": {
       status: 404,
       body: { detail: "No such stream." },
     },
+    "POST /api/evidence": { hang: true },
   });
   const select = await within(pane()).findByLabelText(
     "Severity for everything on postgres",
   );
   fireEvent.change(select, { target: { value: "ignore" } });
+  const question = within(pane()).getByRole("group", {
+    name: "Pin everything on postgres to Noise?",
+  });
+  expect(fetched.to("POST /api/streams/1/pin")).toHaveLength(0);
+  fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  expect(select).toHaveValue("");
+  fireEvent.change(select, { target: { value: "ignore" } });
+  fireEvent.click(within(pane()).getByRole("button", { name: "Pin it" }));
+  expect(fetched.to("POST /api/evidence")[0]?.body).toEqual({
+    what: "pin",
+    stream_id: 1,
+  });
   expect(
     await within(pane()).findByText("No such stream."),
   ).toBeInTheDocument();

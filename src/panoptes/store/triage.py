@@ -462,11 +462,12 @@ class Written:
     alert: bool
 
 
-def watch_matches(topic: str | None = None) -> Any:
+def watch_matches(topic: str | None = None, by: Any = watches) -> Any:
     """Whether a watch matches the issue row in hand, as SQL over both tables. `topic` stands in
     for the row's own when a statement is writing a new one. A topic is compared in any case, and
-    an issue with none, or with "", matches no topic's watch."""
-    w, i = watches.c, issues.c
+    an issue with none, or with "", matches no topic's watch. `by` is another table of the same
+    columns, for watches not made yet."""
+    w, i = by.c, issues.c
     named = func.lower(i.topic if topic is None else literal(topic))
     return or_(
         and_(

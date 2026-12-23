@@ -45,6 +45,7 @@ from panoptes.store.views import (
     list_issues,
     table_page,
 )
+from panoptes.store.windows import Window
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.agent_text import AgentFacts, agent_text, group_text
 from panoptes.triage.assess import ALREADY_ASSESSING, assess_issue
@@ -366,6 +367,14 @@ async def looked(request: Request) -> JSONResponse:
     return JSONResponse({"since_ms": since_ms})
 
 
+def window_body(window: Window) -> dict[str, Any]:
+    return {
+        "onset_ms": window.onset_ms,
+        "trigger": window.trigger,
+        "lines": [{"at_ms": at, "text": text} for at, text in window.lines],
+    }
+
+
 def _linked_body(change: LinkedChange) -> dict[str, Any]:
     return {
         "at_ms": change.at_ms,
@@ -429,14 +438,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         last_fix=None
         if fixes.last is None
         else dataclasses.asdict(fixes.last) | {"last_time": fixes.last_time},
-        windows=[
-            {
-                "onset_ms": w.onset_ms,
-                "trigger": w.trigger,
-                "lines": [{"at_ms": at, "text": text} for at, text in w.lines],
-            }
-            for w in found.windows
-        ],
+        windows=[window_body(w) for w in found.windows],
         linked_changes=[_linked_body(c) for c in found.linked],
         spike=None if found.spike is None else _spike_body(found.spike),
         episodes=None

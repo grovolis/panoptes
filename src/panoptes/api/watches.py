@@ -94,9 +94,19 @@ async def issue_watch(request: Request, issue_id: str) -> JSONResponse:
         if offered is None:
             raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
         matching = await watches.of_issue(conn, wanted)
+        would = await watches.would_match(conn, wanted, request.app.state.clock())
     return JSONResponse(
         {
-            "options": [{"scope": option.scope, "title": option.title} for option in offered],
+            "options": [
+                {
+                    "scope": option.scope,
+                    "title": option.title,
+                    # What a watch this wide matched in the last 30 days, as one kept says it.
+                    "matched": would[option.scope][0],
+                    "alerted_anyway": would[option.scope][1],
+                }
+                for option in offered
+            ],
             "watches": [_body(watch) for watch in matching],
         }
     )

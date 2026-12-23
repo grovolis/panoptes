@@ -125,3 +125,8 @@ async def came_back(conn: AsyncConnection, issue_id: int, resolved_ms: int, now_
         .where(f.issue_id == issue_id, f.resolved_ms == resolved_ms)
         .values(returned_ms=now_ms)
     )
+
+
+async def noted(conn: AsyncConnection) -> set[int]:
+    """The issues the owner once wrote a fix for, and none of what they wrote."""
+    return set((await conn.execute(select(fixes.c.issue_id).distinct())).scalars())

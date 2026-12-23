@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.errors import log_unexpected
@@ -133,20 +133,41 @@ async def ask(
     *,
     redactor: Redactor,
     asking: Asking,
+    context: str | None = None,
 ) -> Asked:
+    """Ask the model a question about the subject. `context` is lines the owner sends with it,
+    kept in the thread before the question, and only when the question is answered."""
     problem = question_problem(text)
     if problem is not None:
         return Asked(problem, "invalid")
     if not asking.claim(subject):
         return Asked(ANSWERING, "busy")
     try:
-        return await _ask(engine, box, subject, text, now_ms, redactor)
+        return await _ask(engine, box, subject, text, now_ms, redactor, context)
     except Exception as exc:
         # By its type alone: the message could quote a log line, a question or a reply.
         log_unexpected(logger, "a question the owner asked the model", exc)
         return Asked(UNEXPECTED, "refused")
     finally:
         asking.release(subject)
+
+
+async def questions_left(
+    conn: AsyncConnection, box: SecretBox, subject: Subject, now_ms: int
+) -> int:
+    """How many more questions the subject's conversation can be asked now: none without a model,
+    past a limit, or in a thread begun under another privacy level."""
+    gate = await triage_gate(conn, box, now_ms)
+    if not gate.available or gate.model is None:
+        return 0
+    if await store.calls_in_hour(conn, JOB, now_ms) >= CALLS_PER_HOUR:
+        return 0
+    thread = await store.open_thread(conn, subject)
+    if thread is None:
+        return QUESTIONS
+    if gate.settings.privacy == "strict" and thread.privacy != "strict":
+        return 0
+    return max(QUESTIONS - thread.turns_used, 0)
 
 
 async def restart(engine: AsyncEngine, subject: Subject, now_ms: int) -> bool:
@@ -169,6 +190,7 @@ async def _ask(
     question_typed: str,
     now_ms: int,
     redactor: Redactor,
+    context: str | None,
 ) -> Asked:
     async with engine.connect() as conn:
         found = await members_of(conn, subject, now_ms)
@@ -200,10 +222,11 @@ async def _ask(
             data = _Data(made.text, made.members, made.hidden)
         else:
             data = _Data(thread.data, thread.member_ids, thread.hidden)
-        texts = [turn.text for turn in before] + [question]
+        lines = [] if context is None else [context]
+        texts = [turn.text for turn in before] + lines + [question]
         speakers: list[Literal["owner", "model"]] = [
             "model" if turn.role == "model" else "owner" for turn in before
-        ] + ["owner"]
+        ] + ["owner"] * (len(lines) + 1)
         sent, reveal = await _turns(
             engine, texts, names, redactor, data.hidden if strict or data.hidden else None, now_ms
         )
@@ -260,6 +283,8 @@ async def _ask(
             )
         else:
             thread_id = thread.id
+        if context is not None:
+            await store.add_context(conn, thread_id, context, now_ms)
         await store.add_exchange(
             conn,
             thread_id,

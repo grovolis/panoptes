@@ -913,3 +913,158 @@ async def test_an_offer_taken_for_many_issues_in_one_request_is_told_so_on_each_
         (issue, "conversation"),
         (other, None),
     ]
+
+
+def a_line(hub: Hub, text: str = "ERROR db down") -> Any:
+    return view.StreamRead(
+        source_id=1,
+        found=[
+            view.Line(
+                ts_ns=hub.seed.now_ms * 1_000_000,
+                stderr=False,
+                level=None,
+                text=text,
+                shape=None,  # type: ignore[arg-type]
+                shown="",
+            )
+        ],
+        made=[],
+        stored=None,  # type: ignore[arg-type]
+        position=0,
+        cut=False,
+        skipped=False,
+        rules_cut_short=False,
+    )
+
+
+async def test_a_question_can_take_the_logs_with_it(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = 0
+
+    async def stub(state: Any, stream_id: int, **how: Any) -> Any:
+        nonlocal read
+        read += 1
+        return a_line(hub)
+
+    monkeypatch.setattr(view, "read_stream", stub)
+    await hub.configure()
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+
+    # Nothing is kept of a question that got no answer, its lines included.
+    hub.model.script(Status(500))
+    body = {"text": "More to it?", "with_logs": True}
+    assert (await client.post(path, json=body, headers=headers)).status_code == 422
+    assert await hub.thread(issue) is None
+
+    hub.model.script(reply("Nothing more."), reply())
+    asked = await client.post(path, json=body, headers=headers)
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["logs"] == "sent"
+    assert [t["role"] for t in asked.json()["thread"]["turns"]] == ["context", "owner", "model"]
+    assert asked.json()["thread"]["questions_used"] == 1
+    said = hub.model.turns_of(hub.sent())
+    assert [who for who, _ in said] == ["owner", "owner"]
+    assert said[0][1].startswith("Lines Panoptes sent on the owner's word: 1 of app")
+    assert said[1][1] == "More to it?"
+
+    # Sent once in a conversation.
+    before = read
+    again = await client.post(path, json=body, headers=headers)
+    assert again.json()["logs"] == "sent_before"
+    assert read == before
+    assert [t["role"] for t in again.json()["thread"]["turns"]].count("context") == 1
+
+
+async def test_a_question_goes_without_lines_that_cannot_be_had(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def gone(state: Any, stream_id: int, **how: Any) -> Any:
+        raise view.LogsRefused("gone", 404, view.CONTAINER_GONE)
+
+    monkeypatch.setattr(view, "read_stream", gone)
+    await hub.configure()
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/conversation"
+    hub.model.script(reply(), reply())
+    asked = await client.post(path, json={"text": "More?", "with_logs": True}, headers=headers)
+    assert (asked.status_code, asked.json()["logs"]) == (200, "none")
+    assert [t["role"] for t in asked.json()["thread"]["turns"]] == ["owner", "model"]
+    # Not said of a question that did not ask for them.
+    plain = await client.post(path, json={"text": "And?"}, headers=headers)
+    assert "logs" not in plain.json()
+
+
+async def test_the_lines_are_hidden_under_strict(
+    hub: Hub, account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stub(state: Any, stream_id: int, **how: Any) -> Any:
+        return a_line(hub, "ERROR db down at 10.0.0.7")
+
+    monkeypatch.setattr(view, "read_stream", stub)
+    await hub.configure(privacy="strict")
+    issue = await hub.issue()
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    hub.model.script(reply())
+    asked = await client.post(
+        f"/api/issues/{issue}/conversation",
+        json={"text": "More?", "with_logs": True},
+        headers=headers,
+    )
+    assert asked.status_code == 200, asked.text
+    said = hub.model.turns_of(hub.sent())
+    assert said[0][1].startswith("Lines Panoptes sent")
+    assert "10.0.0.7" not in json.dumps(hub.sent())
+
+
+async def test_the_evidence_says_how_many_questions_are_left_and_shows_the_kept_lines(
+    hub: Hub, account: Owner, client: AsyncClient
+) -> None:
+    issue = await hub.issue()
+    async with hub.engine.connect() as conn:
+        found = sa.select(schema.issues.c.stream_id).where(schema.issues.c.id == issue)
+        stream = (await conn.execute(found)).scalar_one()
+    began = hub.seed.now_ms - 2 * MIN
+    await hub.seed.insert(
+        schema.issue_windows,
+        issue_id=issue,
+        stream_id=stream,
+        onset_ms=began,
+        lines=[[began - 1, "INFO pool full"], [began, "ERROR db down"]],
+        before=1,
+        after=0,
+        last_ms=began,
+        created_ms=began,
+    )
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    path = f"/api/issues/{issue}/evidence"
+    first = (await client.get(path)).json()
+    assert first["questions_left"] == 0
+    assert first["windows"] == [
+        {
+            "onset_ms": began,
+            "trigger": 1,
+            "lines": [
+                {"at_ms": began - 1, "text": "INFO pool full"},
+                {"at_ms": began, "text": "ERROR db down"},
+            ],
+        }
+    ]
+    await hub.configure()
+    assert (await client.get(path)).json()["questions_left"] == 12
+    hub.model.script(reply())
+    asked = await client.post(
+        f"/api/issues/{issue}/conversation", json={"text": "Why?"}, headers=headers
+    )
+    assert asked.status_code == 200
+    assert (await client.get(path)).json()["questions_left"] == 11
+    # A thread begun without Strict takes no more questions under it.
+    await hub.configure(privacy="strict")
+    assert (await client.get(path)).json()["questions_left"] == 0

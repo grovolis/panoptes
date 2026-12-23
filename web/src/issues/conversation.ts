@@ -55,6 +55,8 @@ export type Conversation = {
   thread: Thread | null;
   earlier: Thread[];
   limits: { questions: number; question_chars: number; calls_per_hour: number };
+  // What became of the lines a question was to take with it.
+  logs?: "sent" | "sent_before" | "none";
 };
 
 export function pathOf(subject: Subject): string {
@@ -94,9 +96,12 @@ export function readConversation(
 export function askAbout(
   subject: Subject,
   text: string,
+  // An issue's question may take the lines around it along.
+  withLogs = false,
 ): Promise<Conversation> {
   return api<Conversation>("POST", withQuery(subject, pathOf(subject)), {
     text,
+    ...(withLogs ? { with_logs: true } : {}),
   });
 }
 

@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import { clock, count, dateOf, plural } from "../format";
+import { Weigh, type Weighed } from "../issues/evidence";
 import { StreamOptions, useSources } from "../streams";
 import { Button, ErrorAlert, Select, State, TextField, useAction } from "../ui";
 import { Act, Confirm, daysAgo, Empty, Failed, Reading, Table } from "./parts";
@@ -248,7 +249,26 @@ function AddRule(props: {
   const [note, setNote] = useState("");
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const action = useAction();
+  // What the form held when the owner asked what it matches.
+  const [looked, setLooked] = useState<Weighed | null>(null);
   const streamId = useId();
+  const named = stream === "" ? {} : { stream_id: Number(stream) };
+  const wanted: Weighed | null =
+    kind === "regex"
+      ? value === ""
+        ? null
+        : { what: "rule", value, ...named }
+      : stream === ""
+        ? null
+        : { what: "rule", ...named };
+  // Typing goes on past an answer, which then is of another pattern. A whole
+  // stream is chosen in one go, so it needs no asking.
+  const weighed =
+    kind === "stream"
+      ? wanted
+      : JSON.stringify(looked) === JSON.stringify(wanted)
+        ? looked
+        : null;
 
   function submit() {
     setErrors({});
@@ -347,6 +367,20 @@ function AddRule(props: {
           </p>
         )}
       </div>
+      {kind === "regex" && weighed === null && (
+        <div>
+          <Button
+            quiet
+            disabled={wanted === null}
+            onClick={() => {
+              setLooked(wanted);
+            }}
+          >
+            See what it matches
+          </Button>
+        </div>
+      )}
+      {weighed !== null && <Weigh of={weighed} />}
       <TextField
         label="Note (optional)"
         value={note}

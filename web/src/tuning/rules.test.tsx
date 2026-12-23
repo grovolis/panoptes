@@ -274,6 +274,39 @@ test("adding a regex rule posts it, lists it and closes the form", async () => {
   expect(screen.getByRole("button", { name: "Add a rule" })).toHaveFocus();
 });
 
+test("a pattern says what it matches when asked, and not of a pattern typed since", async () => {
+  const fetched = open({
+    "GET /api/ignore-rules": rules([]),
+    "POST /api/evidence": {
+      body: {
+        issues: 2,
+        open: 0,
+        services: ["app on nas"],
+        alerts: 0,
+        worth: [],
+        worth_total: 0,
+        cut_short: false,
+      },
+    },
+  });
+  await startAdding();
+  const look = screen.getByRole("button", { name: "See what it matches" });
+  expect(look).toHaveAttribute("aria-disabled", "true");
+  fill("Pattern", "retrying");
+  expect(fetched.to("POST /api/evidence")).toHaveLength(0);
+  press("See what it matches");
+  expect(await screen.findByText(/^It covers 2 issues/)).toBeInTheDocument();
+  expect(fetched.to("POST /api/evidence")[0]?.body).toEqual({
+    what: "rule",
+    value: "retrying",
+  });
+  fill("Pattern", "retrying job");
+  expect(screen.queryByText(/^It covers 2 issues/)).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "See what it matches" }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+});
+
 test("a whole-stream rule sends the stream and no pattern", async () => {
   const fetched = open({
     "GET /api/ignore-rules": rules([]),

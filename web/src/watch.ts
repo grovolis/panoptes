@@ -2,6 +2,8 @@
 // uses for them. A watch's title is an issue's title, a topic or a service's
 // name: text from a log or a model, shown only as text.
 
+import { count, plural } from "./format";
+
 export type Scope = "issue" | "topic_host" | "topic" | "stream";
 export type Loud = "alert" | "digest";
 export type Cadence = "once" | "back" | "again" | "lasts" | "escalate";
@@ -29,7 +31,14 @@ export type Watch = {
   alerted_anyway?: number;
 };
 
-export type Option = { scope: Scope; title: string };
+export type Option = {
+  scope: Scope;
+  title: string;
+  // What a watch this wide would have matched in the last 30 days, and how
+  // much of it Panoptes alerted on by itself.
+  matched?: number;
+  alerted_anyway?: number;
+};
 
 // What the owner chooses beyond how wide, which a watch can change later.
 export type Choice = {
@@ -241,6 +250,17 @@ export function fromNow(
           escalate: `goes in your digest, then alerts you if it is still open after ${wait}`,
         }[choice.cadence];
   return `From now on, ${subject} ${told}${quiet}.`;
+}
+
+// What a way to watch would have matched, before it is chosen.
+export function wouldWords(option: Option): string | null {
+  const { matched, alerted_anyway: anyway } = option;
+  if (matched === undefined || anyway === undefined) return null;
+  if (matched === 0) return "This would have matched nothing in 30 days.";
+  const found = `This would have matched ${plural(matched, "issue")} in 30 days`;
+  return anyway === 0
+    ? `${found}; Panoptes alerted on none of them by itself.`
+    : `${found}; ${count(anyway)} of them alerted anyway.`;
 }
 
 // What a watch adds, said only when everything it matched in the last 30
