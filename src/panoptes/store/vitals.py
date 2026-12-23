@@ -17,6 +17,10 @@ DAY_MS = 86_400_000
 # The days before the last one that make the baseline of a daily figure.
 BASELINE_DAYS = 7
 
+# A pass sends at most `triage_max_groups` (25 by default) and runs every few minutes, so this
+# many waiting, or one waiting this long, means triage is not keeping up or not running.
+BACKLOG_COUNT = 100
+BACKLOG_AGE_MS = 6 * 3_600_000
 _PENDING = tuple(str(status) for status in AWAITING_VERDICT)
 
 
@@ -103,6 +107,13 @@ async def model_use(conn: AsyncConnection, now_ms: int) -> ModelUse:
         )
     ).one()
     return ModelUse(calls, int(row[0]), int(row[1]))
+
+
+def behind(waiting: Backlog, now_ms: int) -> bool:
+    """Whether more issues wait for a verdict, or one has for longer, than a pass or two explain."""
+    return waiting.count >= BACKLOG_COUNT or (
+        waiting.oldest_ms is not None and now_ms - waiting.oldest_ms > BACKLOG_AGE_MS
+    )
 
 
 async def backlog(conn: AsyncConnection, now_ms: int) -> Backlog:

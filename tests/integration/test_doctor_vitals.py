@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes import doctor
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.store import vitals
 from panoptes.store.model import set_model_settings
 from seed import DAY, H, Seed
 
@@ -168,11 +169,11 @@ async def test_spend_well_inside_the_cap_is_ok(engine: AsyncEngine, box: SecretB
 
 async def test_a_long_backlog_warns(engine: AsyncEngine) -> None:
     seed, source, stream = await a_hub_of(engine, 30)
-    for number in range(doctor.BACKLOG_COUNT):
+    for number in range(vitals.BACKLOG_COUNT):
         await seed.issue(source, stream, f"ERROR waiting {number}", status="new")
     backlog = (await checks(engine))["triage backlog"]
     assert backlog.status == "warn"
-    assert backlog.summary.startswith(f"{doctor.BACKLOG_COUNT} issues wait for a verdict;")
+    assert backlog.summary.startswith(f"{vitals.BACKLOG_COUNT} issues wait for a verdict;")
     fixes_name_a_settings_page(backlog)
 
 

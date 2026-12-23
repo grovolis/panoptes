@@ -76,7 +76,7 @@ On a day when nothing needs you it says so, and lists what it handled without yo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-quiet-dark.png">
-  <img src="docs/images/today-quiet-light.png" alt="Today on a quiet day: nothing needs you, and an update of Home Assistant, an alert that resolved and a recreated container were handled without you.">
+  <img src="docs/images/today-quiet-light.png" alt="Today on a quiet day: nothing needs you, with three lines saying that every host was read, everything found was judged and messages get through, and an update of Home Assistant, an alert that resolved and a recreated container were handled without you.">
 </picture>
 
 The Issues page lists one row for each problem, under tabs by what to do, shaded by how far it is above its usual rate. An issue opens beside the list with the assessment, the evidence and what can be done about it.

@@ -314,6 +314,16 @@ This section is not in the first design. When the owner resolves an issue they c
 
 This section is not in the first design. The page of an issue the owner resolved says whether it has stayed away, worked out as it is read (`store/holding.py`) and stored nowhere. It is `holding` only on evidence: its service has logged since, its health check has been read since or, where its stream is a routine's, the routine has run since. Without that it is `waiting`, and `unknown` while what it is about is not read (`store/reading.py`, which Check now shares) or a rule ignores its pattern. It is never called fixed, and makes no status, alert or line in the digest. A pass writes when it read a host's own checks (`sources.last_checked_ms`, revision 0048), since a host can answer while they do not.
 
+### 6.16 What the quiet rests on (departure, 23 Dec)
+
+This section is not in the first design. Under Today's verdict three lines, always in the same order, say what it rests on: that the hosts are read, that what is found is judged, and that a message would reach the owner. They are worked out as the dashboard is read (`store/assurance.py`, `assurance` in `GET /api/dashboard`) and stored nowhere, and each opens in place to its evidence. A line is `ok`, `trouble` or `chosen`, the last where the owner set it so (no model, no channel that takes alerts, dry run).
+
+- **Watching** is trouble while a host is out of reach or was last read more than two intervals ago, or a service or a host's own checks could not be read. Its time is that of the host read longest ago. A host not read yet is told and is no trouble.
+- **Judging** is trouble while the model is off for a reason the owner did not choose, while its last request failed and something waits for a verdict, or past the limits `panoptes doctor` holds a backlog to (`store/vitals.py`). It says that everything was judged, never that it was judged rightly.
+- **Reaching you** looks at the channels that are on and take alerts. One is failing when a message to it has failed for good, or twice and is still being tried, since the last that was sent. It is trouble when every one is failing; when only some are, the line says so. "Sent" means that the channel took the message, not that a device showed it.
+
+With trouble in any of them a quiet verdict reads "Nothing needs you, as far as Panoptes can tell."; a verdict that something needs the owner is unchanged. While the page cannot be refreshed the ticks go and the verdict is qualified the same way. The lines replace the lede's time of the last read and the note about an overdue one. They send nothing, ask the model nothing and add no setting.
+
 ## 7. The model layer
 
 ### 7.1 Providers

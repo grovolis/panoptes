@@ -104,6 +104,7 @@ function dashboard(
     interval_seconds?: number;
     next_digest_ms?: number | null;
     heartbeat?: Body;
+    assurance?: Body;
   } = {},
 ): Body {
   const now = Date.now();
@@ -152,6 +153,40 @@ function dashboard(
     interval_seconds: overrides.interval_seconds ?? 300,
     next_digest_ms:
       overrides.next_digest_ms === undefined ? null : overrides.next_digest_ms,
+    assurance: {
+      watching: {
+        state: "ok",
+        why: null,
+        read_ms: now - 30_000,
+        hosts: [{ id: 1, name: "nas", read_ms: now - 30_000, why: null }],
+        services: [],
+        services_unread: 0,
+        ignored: 0,
+      },
+      judging: {
+        state: "ok",
+        why: null,
+        waiting: 0,
+        oldest_ms: null,
+        answered_ms: now - 60_000,
+      },
+      reaching: {
+        state: "ok",
+        why: null,
+        sent_ms: now - 40_000,
+        since_ms: null,
+        channels: [
+          {
+            id: 1,
+            name: "Email",
+            sent_ms: now - 40_000,
+            failing_since_ms: null,
+            error: null,
+          },
+        ],
+      },
+      ...overrides.assurance,
+    },
     heartbeat: {
       configured: false,
       last_ms: null,
@@ -161,6 +196,15 @@ function dashboard(
     },
   };
 }
+
+const lines = () =>
+  within(screen.getByRole("list", { name: "What this rests on" }))
+    .getAllByRole("listitem")
+    .map((line) => [
+      within(line).getAllByRole("img")[0]?.getAttribute("aria-label"),
+      line.querySelector("b")?.textContent,
+      line.querySelector("button > span")?.textContent,
+    ]);
 
 function attention(needs: Body[] = [need()], verdict: Body = {}): Body {
   return dashboard({
@@ -483,7 +527,9 @@ test("a refresh that fails keeps the last answer and says it is out of date", as
   expect(await screen.findByText(/could not be refreshed/)).toHaveTextContent(
     "The database is busy.",
   );
-  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
+  expect(
+    screen.getByText("Nothing needs you, as far as Panoptes can tell."),
+  ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
@@ -661,8 +707,8 @@ test("refreshes every interval and on focus, with what is read beside it, and th
   vi.setSystemTime(new Date(2026, 10, 20, 12, 0));
   const fetched = open([
     { body: dashboard({ interval_seconds: 60 }) },
-    { body: dashboard({ interval_seconds: 60, verdict: { streams: 7 } }) },
-    { body: dashboard({ interval_seconds: 60, verdict: { streams: 8 } }) },
+    { body: dashboard({ interval_seconds: 60, pipeline: { triaged: 7 } }) },
+    { body: dashboard({ interval_seconds: 60, pipeline: { triaged: 8 } }) },
     { status: 502 },
   ]);
   await screen.findByText("Nothing needs you.");
@@ -677,7 +723,7 @@ test("refreshes every interval and on focus, with what is read beside it, and th
     await vi.advanceTimersByTimeAsync(61_000);
   });
   expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
-  expect(await screen.findByText(/7 services were last read/)).toBeVisible();
+  expect(await screen.findByText(/^7 patterns judged today/)).toBeVisible();
   for (const beside of [
     "GET /api/sources/lanes",
     "GET /api/handled",
@@ -697,13 +743,17 @@ test("refreshes every interval and on focus, with what is read beside it, and th
     fireEvent.focus(window);
   });
   expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
-  expect(await screen.findByText(/8 services were last read/)).toBeVisible();
+  expect(await screen.findByText(/^8 patterns judged today/)).toBeVisible();
 
   // The hub stops answering: the verdict stays, but says how old it is.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3 * 60_000);
   });
-  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
+  expect(
+    screen.getByText("Nothing needs you, as far as Panoptes can tell."),
+  ).toBeInTheDocument();
+  // Old evidence is no evidence.
+  expect(lines().map(([look]) => look)).toEqual(Array(3).fill("Not known now"));
   const note = screen.getByText(/could not be refreshed/);
   expect(note.closest(".note")).toHaveTextContent(/^Out of date/);
 });
@@ -853,19 +903,78 @@ test("a session that ends with a 401 forgets the count and the run", async () =>
   expectBarForgotten();
 });
 
-test("a verdict from a run more than two intervals old says so", async () => {
-  open(
-    dashboard({
-      verdict: {
-        last_run_ms: Date.now() - 11 * MIN,
-        next_run_ms: Date.now() - 6 * MIN,
-      },
-    }),
+test("three lines say what the verdict rests on, in the same order", async () => {
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  expect(lines()).toEqual([
+    [
+      "Working",
+      "Watching",
+      expect.stringMatching(/^1 host read (at )?.*\d\d:\d\d$/),
+    ],
+    ["Working", "Judging", "46 patterns judged today, none waiting"],
+    [
+      "Working",
+      "Reaching you",
+      expect.stringMatching(/^Last message sent (at )?.*\d\d:\d\d$/),
+    ],
+  ]);
+});
+
+const FAILING = {
+  judging: {
+    state: "trouble",
+    why: "failing",
+    waiting: 12,
+    oldest_ms: Date.now() - H,
+    answered_ms: null,
+  },
+};
+
+test("trouble keeps its place and qualifies the verdict", async () => {
+  open(dashboard({ assurance: FAILING }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Nothing needs you, as far as Panoptes can tell.",
+  });
+  expect(lines()[1]).toEqual([
+    "In trouble",
+    "Judging",
+    "The model is not answering. 12 problems are waiting.",
+  ]);
+});
+
+test("trouble leaves the sentence alone when something needs the owner", async () => {
+  open({
+    ...attention(),
+    assurance: dashboard({ assurance: FAILING }).assurance,
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "One thing needs you.",
+  });
+  expect(lines()[1]?.[0]).toBe("In trouble");
+});
+
+test("a line opens to its details and closes again", async () => {
+  open(dashboard());
+  const button = await screen.findByRole("button", { name: /Reaching you/ });
+  expect(screen.queryByText("Email")).toBeNull();
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Email")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute(
+    "href",
+    "/settings/notifications",
   );
-  await screen.findByText("Nothing needs you.");
-  expect(
-    screen.getByText(/last run finished .* more than two intervals ago/i),
-  ).toBeInTheDocument();
+  fireEvent.click(button);
+  expect(screen.queryByText("Email")).toBeNull();
+});
+
+test("no lines stand under a hub that watches nothing", async () => {
+  open(dashboard({ verdict: { state: "empty", sources: 0 } }));
+  await screen.findByText("Not watching anything yet.");
+  expect(screen.queryByRole("list", { name: "What this rests on" })).toBeNull();
 });
 
 test("a dashboard the hub refuses says so and can be read again", async () => {
@@ -905,7 +1014,11 @@ test("a read the hub never answers is given up, and the verdict says it is old",
   await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
-  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
+  expect(
+    screen.getByText("Nothing needs you, as far as Panoptes can tell."),
+  ).toBeInTheDocument();
+  // Old evidence is no evidence.
+  expect(lines().map(([look]) => look)).toEqual(Array(3).fill("Not known now"));
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
 });
 
@@ -1013,11 +1126,11 @@ test("a quiet day says what carries on and shows what was handled where the need
     }),
   });
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
-  expect(
-    await screen.findByText(
-      `8 known problems are carrying on as usual, and the digest at ${clock(digest, digest)} covers them. 1 host and 1 service were last read at ${clock(Date.now() - 30_000)}.`,
-    ),
-  ).toBeVisible();
+  const known = await screen.findByRole("link", { name: "8 known problems" });
+  expect(known).toHaveAttribute("href", "/issues?tab=ongoing");
+  expect(known.closest(".lede")).toHaveTextContent(
+    `8 known problems are carrying on as usual, and the digest at ${clock(digest, digest)} covers them.`,
+  );
   const today = region("Handled without you today");
   const links = await within(today).findAllByRole("link");
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -1184,11 +1297,10 @@ test("what needs the owner is a block with its state, where, since when, the ass
   expect(
     within(region("What needs you")).getByRole("link", { name: "and 6 more" }),
   ).toHaveAttribute("href", "/issues");
-  expect(
-    await screen.findByText(
-      /^1 other problem is known and carrying on as usual\. 1 host and 1 service were last read at/,
-    ),
-  ).toBeVisible();
+  const other = await screen.findByRole("link", { name: "1 other problem" });
+  expect(other.closest(".lede")).toHaveTextContent(
+    /^1 other problem is known and carrying on as usual\.$/,
+  );
   // Handled sits in the right-hand column while something needs the owner.
   expect(region("Handled without you").closest(".cols")).not.toBeNull();
   expect(deletedClassesIn()).toEqual([]);

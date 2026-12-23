@@ -2064,10 +2064,114 @@ svg.bars .mk-text {
   letter-spacing: -0.02em;
 }
 
+/* What the verdict rests on: three lines that keep their places, each a mark,
+   a name and its evidence, and opening to the rest. */
+.today .assurance {
+  display: grid;
+  gap: 2px;
+  max-width: 96ch;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today .assurance button {
+  display: grid;
+  grid-template-columns: 16px 104px minmax(0, auto) 14px;
+  justify-content: start;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.today .assurance button:hover {
+  color: var(--ink);
+}
+
+.today .assurance b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.today .assurance svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.today .assurance .a-ok svg:first-child {
+  stroke: var(--green);
+}
+
+.today .assurance .a-trouble svg:first-child {
+  stroke: var(--red);
+}
+
+.today .assurance .a-trouble button {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.today .assurance .turn {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+}
+
+.today .assurance button[aria-expanded="true"] .turn {
+  transform: rotate(180deg);
+}
+
+.today .assurance .more {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 12px 26px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.today .assurance dl {
+  display: grid;
+  gap: 4px;
+}
+
+.today .assurance dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.today .assurance dt {
+  color: var(--ink);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.today .assurance dd {
+  margin: 0;
+}
+
+.today .assurance p a {
+  margin-right: 16px;
+}
+
 .today .lede {
   max-width: 76ch;
-  min-height: 44px;
-  margin-top: 8px;
+  min-height: 22px;
+  margin-top: 10px;
   color: var(--ink-2);
   font-size: 15px;
 }
@@ -2115,6 +2219,7 @@ svg.bars .mk-text {
 
 .today a.more,
 .today .lede a,
+.today .assurance p a,
 .today .note a,
 .today .sieve .cost a,
 .today p.sub a {
@@ -2131,6 +2236,7 @@ svg.bars .mk-text {
 
 .today a.more:hover,
 .today .lede a:hover,
+.today .assurance p a:hover,
 .today .note a:hover,
 .today .sieve .cost a:hover,
 .today p.sub a:hover {
@@ -2710,6 +2816,21 @@ svg.bars .mk-text {
     font-size: 27px;
   }
 
+  .today .assurance {
+    width: 100%;
+  }
+
+  .today .assurance button {
+    grid-template-columns: 16px 92px minmax(0, 1fr) 14px;
+    align-items: start;
+    font-size: 14px;
+  }
+
+  .today .assurance dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
   .today .tools {
     justify-content: flex-start;
   }
@@ -2786,6 +2907,17 @@ svg.bars .mk-text {
 /* On a touch screen every link and button of the page is a 44 px target. */
 @media (pointer: coarse) {
   .today .waiting .btn {
+    min-height: 44px;
+  }
+
+  .today .assurance button {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .today .assurance p a {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 

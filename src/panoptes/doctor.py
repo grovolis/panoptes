@@ -89,10 +89,6 @@ CALLS_MULTIPLE = 3
 CALLS_FLOOR = 200
 # A month as a cap is counted against, at its longest, for what a day's rate would come to.
 MONTH_DAYS = 31
-# A pass sends at most `triage_max_groups` (25 by default) and runs every few minutes, so this
-# many waiting, or one waiting this long, means triage is not keeping up or not running.
-BACKLOG_COUNT = 100
-BACKLOG_AGE_MS = 6 * 3_600_000
 # A host that gained more streams in a week than it had before, and at least this many, is
 # making containers of passing names (one-off jobs, a name with a random part), each a new
 # stream whose every line is new; a deploy that recreates containers keeps their names.
@@ -584,7 +580,7 @@ async def _backlog(conn: AsyncConnection, now_ms: int, *, triage_off: bool) -> C
         return Check(name, "ok", "No issue waits for a verdict.")
     age_ms = now_ms - waiting.oldest_ms
     summary = f"{waits} for a verdict; the oldest has waited {_age(age_ms)}."
-    if waiting.count >= BACKLOG_COUNT or age_ms > BACKLOG_AGE_MS:
+    if figures.behind(waiting, now_ms):
         return Check(
             name,
             "warn",

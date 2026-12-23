@@ -4,6 +4,7 @@ import { clock, count, dayAt, plural } from "../format";
 import type { MaintenanceWindow } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 import type { Kind } from "../ui";
+import type { Assurance } from "./assurance";
 
 export const H = 3_600_000;
 const DAY = 24 * H;
@@ -122,6 +123,7 @@ export type DashboardBody = {
   can_wait_more: number;
   pipeline: Pipeline;
   model: ModelStatus;
+  assurance: Assurance;
   heartbeat: Heartbeat;
   sources: SourceView[];
   interval_seconds: number;
@@ -360,10 +362,13 @@ export function thingsOf(verdict: Verdict): number {
   return verdict.things ?? verdict.needs;
 }
 
-export function sentence(verdict: Verdict): string {
+// `doubt` is that something keeps Panoptes from being sure that nothing does.
+export function sentence(verdict: Verdict, doubt = false): string {
   switch (verdict.state) {
     case "quiet":
-      return "Nothing needs you.";
+      return doubt
+        ? "Nothing needs you, as far as Panoptes can tell."
+        : "Nothing needs you.";
     case "attention": {
       const things = Math.max(1, thingsOf(verdict));
       if (things === 1) return "One thing needs you.";
