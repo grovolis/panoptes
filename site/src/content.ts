@@ -303,10 +303,10 @@ export const maker = {
   role: "Made and maintained by",
   paragraphs: [
     "Hi, I'm Georgios. I run a small home lab of Docker hosts and Home Assistant, and I kept finding out something had broken days after it did. Panoptes is what I wanted instead, something that reads the logs for me and speaks up only when it matters.",
-    "It watches my own hosts every day, and every release runs there before it reaches you.",
+    "It watches my own hosts every day.",
   ],
   short:
-    "I run a small home lab and kept finding out too late that something had broken. Panoptes reads the logs for me, watches my own hosts every day, and every release runs there first.",
+    "I run a small home lab and kept finding out too late that something had broken. Panoptes reads the logs for me, and watches my own hosts every day.",
   links: [
     { label: "More about me", href: links.maker },
     { label: "@grovolis on GitHub", href: links.makerGitHub },
