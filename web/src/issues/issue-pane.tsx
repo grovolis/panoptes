@@ -23,6 +23,7 @@ import { Act, IssueActs, Key, WHY_SAID } from "./acts";
 import { useCheck } from "./check";
 import { conversationPath, type Subject } from "./conversation";
 import { ConversationPart, type DrawOffer } from "./conversation-part";
+import { FixPart, LastFix } from "./fix";
 import { doneWords, type Group } from "./group";
 import { hoursByDay, hoursSince } from "./hours";
 import {
@@ -1014,7 +1015,14 @@ function SeenBefore(props: { before: Before; assessment: Assessment | null }) {
             <time dateTime={new Date(time.began_ms).toISOString()}>
               {dateOf(time.began_ms)}
             </time>
-            <div>{earlierWords(time)}</div>
+            <div>
+              {earlierWords(time)}
+              {time.fix != null && (
+                <p>
+                  You wrote: <q>{time.fix}</q>
+                </p>
+              )}
+            </div>
           </li>
         ))}
       </ol>
@@ -1953,6 +1961,18 @@ export function IssuePane(props: {
       }
     >
       {props.aside}
+      {issue.last_fix != null && <LastFix fix={issue.last_fix} />}
+      {issue.can_say_fix === true && (
+        <Section title="What fixed it">
+          <FixPart
+            key={issue.id}
+            issue={issue}
+            fix={issue.fix ?? null}
+            busy={busy}
+            run={props.run}
+          />
+        </Section>
+      )}
       <AssessmentPart
         issue={issue}
         busy={busy}

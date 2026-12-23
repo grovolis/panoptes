@@ -1240,3 +1240,19 @@ conversation_turns = Table(
     Index("ix_conversation_turns_conversation_id", "conversation_id"),
     sqlite_autoincrement=True,
 )
+
+# What the owner says fixed an issue, one for each resolution of theirs, kept for as long as the
+# issue's row where the resolution's own event is pruned. `returned_ms` is when a pass found the
+# issue again after that resolution, null while none has.
+fixes = Table(
+    "fixes",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("resolved_ms", BigInteger, nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("returned_ms", BigInteger),
+    UniqueConstraint("issue_id", "resolved_ms", name="uq_fixes_issue_id_resolved_ms"),
+    sqlite_autoincrement=True,
+)

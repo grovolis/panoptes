@@ -74,6 +74,7 @@ TABLES = [
     "oauth_clients",
     "oauth_codes",
     "watches",
+    "fixes",
 ]
 
 
@@ -835,6 +836,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         created_ms=1,
         changed_ms=1,
     )
+    await _insert(engine, schema.fixes, issue_id=issue, resolved_ms=1, at_ms=1, text="New disk.")
     story = await _insert(engine, schema.stories, began_ms=1, created_ms=1)
     await _insert(
         engine,
@@ -1154,6 +1156,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "mcp_audit",
         "proposal_submissions",
         "watches",
+        "fixes",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name

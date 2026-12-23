@@ -1442,4 +1442,5 @@ async def test_detail_lists_the_earlier_times_and_their_counts(
         "ignored": False,
         "by_owner": False,
         "why": None,
+        "fix": None,
     }

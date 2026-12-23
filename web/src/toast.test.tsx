@@ -125,59 +125,59 @@ test("hides its message from a screen reader when something else says it, and ke
   expect(undo).toHaveBeenCalledTimes(1);
 });
 
-function ReasonTrigger(props: { reason: (text: string) => Promise<string> }) {
+function FixTrigger(props: { fix: (text: string) => Promise<string> }) {
   const toast = useToast();
   return (
     <button
       type="button"
       onClick={() => {
-        toast("Resolved 1.", undefined, { reason: props.reason });
+        toast("Resolved 1.", undefined, { fix: props.fix });
       }}
     >
-      Go reason
+      Go fix
     </button>
   );
 }
 
-test("a reason can be added from the toast, which stays while it is typed", async () => {
-  const reason = vi.fn(() => Promise.resolve("Reason kept."));
+test("what fixed it can be said from the toast, which stays while it is typed", async () => {
+  const fix = vi.fn(() => Promise.resolve("Note kept."));
   render(
     <>
-      <ReasonTrigger reason={reason} />
+      <FixTrigger fix={fix} />
       <Toaster />
     </>,
   );
-  fireEvent.click(screen.getByText("Go reason"));
-  fireEvent.click(screen.getByRole("button", { name: "Add a reason" }));
-  const field = screen.getByRole("textbox", { name: "Reason" });
+  fireEvent.click(screen.getByText("Go fix"));
+  fireEvent.click(screen.getByRole("button", { name: "What fixed it?" }));
+  const field = screen.getByRole("textbox", { name: "What fixed it" });
   expect(field).toHaveFocus();
   await act(() => {
     vi.advanceTimersByTime(10_000);
   });
   fireEvent.input(field, { target: { value: "Replaced the disk." } });
-  fireEvent.click(screen.getByRole("button", { name: "Keep reason" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep note" }));
   await act(async () => {
     await Promise.resolve();
   });
-  expect(reason).toHaveBeenCalledWith("Replaced the disk.");
-  expect(document.querySelector(".toaster")).toHaveTextContent("Reason kept.");
+  expect(fix).toHaveBeenCalledWith("Replaced the disk.");
+  expect(document.querySelector(".toaster")).toHaveTextContent("Note kept.");
 });
 
-test("escape leaves the reason unsaid", () => {
-  const reason = vi.fn(() => Promise.resolve("Reason kept."));
+test("escape leaves it unsaid", () => {
+  const fix = vi.fn(() => Promise.resolve("Note kept."));
   render(
     <>
-      <ReasonTrigger reason={reason} />
+      <FixTrigger fix={fix} />
       <Toaster />
     </>,
   );
-  fireEvent.click(screen.getByText("Go reason"));
-  fireEvent.click(screen.getByRole("button", { name: "Add a reason" }));
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "Reason" }), {
+  fireEvent.click(screen.getByText("Go fix"));
+  fireEvent.click(screen.getByRole("button", { name: "What fixed it?" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "What fixed it" }), {
     key: "Escape",
   });
   expect(document.querySelector(".toaster")).toBeEmptyDOMElement();
-  expect(reason).not.toHaveBeenCalled();
+  expect(fix).not.toHaveBeenCalled();
 });
 
 test("a message with an action stays until the action is used", async () => {

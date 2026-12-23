@@ -75,7 +75,7 @@ from panoptes.sources.base import (
     UsesSettings,
 )
 from panoptes.store import bursts as burst_store
-from panoptes.store import maintenance, quiet_hours, spells, stories
+from panoptes.store import fixes, maintenance, quiet_hours, spells, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
 from panoptes.store import spikes as spike_store
@@ -1716,6 +1716,12 @@ async def _observe_issue(
         keep_recent=run.settings.samples_recent,
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
+    if (
+        Transition.RETURNED in transitions
+        and stored is not None
+        and stored.state.resolved_ms is not None
+    ):
+        await fixes.came_back(conn, issue_id, stored.state.resolved_ms, run.now_ms)
     if stored is None or observed.began_ms != stored.state.began_ms:
         tally.began.append(issue_id)
         if group.trigger is not None and key.stream_id is not None:

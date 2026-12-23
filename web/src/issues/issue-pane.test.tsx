@@ -508,7 +508,7 @@ test("Resolve posts, says so, and its toast offers Undo and a reason", async () 
     ],
     {
       "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
-      "POST /api/issues/42/reason": { body: {} },
+      "PUT /api/issues/42/fix": { body: {} },
       "POST /api/issues/42/reopen": { body: row() },
     },
   );
@@ -525,19 +525,108 @@ test("Resolve posts, says so, and its toast offers Undo and a reason", async () 
   expect(within(pane()).queryByRole("button", { name: /^Mute/ })).toBeNull();
   expect(within(pane()).queryByRole("button", { name: /Ignore/ })).toBeNull();
   fireEvent.click(
-    within(toast()).getByRole("button", { name: "Add a reason" }),
+    within(toast()).getByRole("button", { name: "What fixed it?" }),
   );
-  fireEvent.input(within(toast()).getByRole("textbox", { name: "Reason" }), {
-    target: { value: "New battery" },
-  });
-  fireEvent.click(within(toast()).getByRole("button", { name: "Keep reason" }));
+  fireEvent.input(
+    within(toast()).getByRole("textbox", { name: "What fixed it" }),
+    {
+      target: { value: "New battery" },
+    },
+  );
+  fireEvent.click(within(toast()).getByRole("button", { name: "Keep note" }));
   await waitFor(() => {
-    expect(toast()).toHaveTextContent("Reason kept.");
+    expect(toast()).toHaveTextContent("Note kept.");
   });
-  expect(fetched.to("POST /api/issues/42/reason")[0]?.body).toEqual({
-    reason: "New battery",
+  expect(fetched.to("PUT /api/issues/42/fix")[0]?.body).toEqual({
+    text: "New battery",
   });
 });
+
+const FIX = {
+  resolved_ms: new Date(2026, 10, 8, 9, 0).getTime(),
+  at_ms: new Date(2026, 10, 8, 9, 5).getTime(),
+  text: "<b>Replaced</b> the disk.",
+  returned_ms: null,
+};
+const RESOLVED = { status: "resolved", bucket: null, can_say_fix: true };
+
+test("an issue you resolved asks what fixed it, and keeps it", async () => {
+  const fetched = open(
+    [{ body: detail(RESOLVED) }, { body: detail({ ...RESOLVED, fix: FIX }) }],
+    { "PUT /api/issues/42/fix": { body: row() } },
+  );
+  await shown();
+  const field = within(part("What fixed it")).getByRole("textbox");
+  // Nothing is sent of an empty field.
+  fireEvent.click(button("Keep note"));
+  fireEvent.input(field, { target: { value: " New disk. " } });
+  fireEvent.click(button("Keep note"));
+  await waitFor(() => {
+    expect(part("What fixed it").querySelector("q")).toHaveTextContent(
+      "<b>Replaced</b> the disk.",
+    );
+  });
+  expect(toast()).toHaveTextContent("Note kept.");
+  expect(fetched.to("PUT /api/issues/42/fix").map((c) => c.body)).toEqual([
+    { text: "New disk." },
+  ]);
+});
+
+test("what fixed it can be changed and removed", async () => {
+  const fetched = open(detail({ ...RESOLVED, fix: FIX }), {
+    "PUT /api/issues/42/fix": { body: row() },
+    "DELETE /api/issues/42/fix": { body: row() },
+  });
+  await shown();
+  fireEvent.click(button("Change"));
+  const field = within(part("What fixed it")).getByRole("textbox");
+  expect(field).toHaveValue("<b>Replaced</b> the disk.");
+  expect(field).toHaveFocus();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Remove"));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Note removed.");
+  });
+  expect(fetched.to("DELETE /api/issues/42/fix")).toHaveLength(1);
+  expect(fetched.to("PUT /api/issues/42/fix")).toHaveLength(0);
+});
+
+test("an issue the hub resolved does not ask", async () => {
+  open(detail({ ...RESOLVED, can_say_fix: false }));
+  await shown();
+  expect(
+    within(pane()).queryByRole("region", { name: "What fixed it" }),
+  ).toBeNull();
+});
+
+test.each([
+  [true, "Last time, 8 Nov."],
+  [false, "On 8 Nov."],
+])(
+  "an issue that is back opens with what fixed it (last time: %s)",
+  async (last_time, words) => {
+    open(
+      detail({
+        assessment: VERDICT,
+        last_fix: {
+          ...FIX,
+          returned_ms: FIX.resolved_ms + 23 * 24 * H + 5 * H,
+          last_time,
+        },
+      }),
+    );
+    await shown();
+    const note = pane().querySelector(".body > .iss-note") as HTMLElement;
+    expect(note).toHaveTextContent(
+      `${words} You wrote: <b>Replaced</b> the disk. It stayed away for 23 days.`,
+    );
+    // Before the assessment, which was made without it.
+    expect(
+      note.compareDocumentPosition(part("Assessment")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  },
+);
 
 test("a resolved issue can be reopened from its pane", async () => {
   const fetched = open(detail({ status: "resolved", bucket: null }), {
@@ -1787,6 +1876,26 @@ function before(overrides: Body = {}): Body {
     ...overrides,
   };
 }
+
+test("an earlier time tells what fixed it then", async () => {
+  const at = new Date(2026, 10, 1, 8, 0).getTime();
+  open(
+    detail({
+      before: before({
+        latest: [
+          earlierTime(at),
+          earlierTime(at + DAY, { by_owner: true, fix: "New disk." }),
+        ],
+      }),
+    }),
+  );
+  await shown();
+  const items = within(part("Seen before")).getAllByRole("listitem");
+  expect(items.map((li) => li.querySelector("q")?.textContent)).toEqual([
+    undefined,
+    "New disk.",
+  ]);
+});
 
 test("an issue seen once has no section for earlier times", async () => {
   open(detail({ assessment: VERDICT, before: null }));

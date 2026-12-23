@@ -138,6 +138,7 @@ async def fill(seed: Seed, source: int, stream: int, title: str) -> Filled:
     held.story = await story_of(seed, issue, resolved_ms=seed.now_ms - 9 * DAY)
     await seed.suggestion("about_an_issue", f"issue:{issue}", source_id=source, issue_id=issue)
     await seed.insert(schema.spot_checks, week="2026-11-30", issue_id=issue, created_ms=hour)
+    await seed.insert(schema.fixes, issue_id=issue, resolved_ms=hour, at_ms=hour, text="New disk.")
     # A watch made from the issue on a topic, which outlives it and holds no stream.
     await seed.insert(
         schema.watches,

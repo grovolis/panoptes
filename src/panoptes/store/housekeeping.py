@@ -23,8 +23,9 @@ What is kept, each period a pipeline setting:
   shorter: then its row goes too, with everything that hangs from it. Nobody had a hand in it when
   it has no pin and no mute, no event of the owner's or an assistant's, no conversation that
   names it, no fingerprint rule made from it, no answered spot check, no alert, no accepted
-  suggestion and no place in a story still open. Only one resolved since the cutoff last applied
-  is judged, since an older one's events, the owner's among them, are already gone;
+  suggestion, no note of what fixed it and no place in a story still open. Only one resolved
+  since the cutoff last applied is judged, since an older one's events, the owner's among them,
+  are already gone;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
@@ -37,8 +38,8 @@ What is kept, each period a pipeline setting:
 - a stream whose container is gone for `keep_gone_days` after it was last listed, and beyond
   that for as long as something of the owner's hangs on it: an issue that is not resolved, a
   fact, an ignore rule, quiet hours or a routine. Then it is forgotten, with everything that
-  exists only because of it: its pin, its resolved issues with their samples, events, hours and
-  places in stories, its hours, patterns, bursts, changes and checkpoint, what it did in a
+  exists only because of it: its pin, its resolved issues with their notes, samples, events, hours
+  and places in stories, its hours, patterns, bursts, changes and checkpoint, what it did in a
   maintenance window, and the suggestions about it or its issues. Digests, notifications, model
   calls and programs' calls record the past and stay, no longer pointing at it. Its events go
   whatever `RESOLVED_PRUNED_BEFORE` says, since that cutoff is read for the streams still there.
@@ -81,6 +82,7 @@ from panoptes.db.schema import (
     deliveries,
     digests,
     facts,
+    fixes,
     grant_tokens,
     ignore_rules,
     issue_events,
@@ -346,6 +348,8 @@ def _untouched_noise(quiet_before: int, judged_from: int | None) -> tuple[Column
     checked = exists().where(spot_checks.c.issue_id == i.id, spot_checks.c.answer.is_not(None))
     alerted = exists().where(notification_issues.c.issue_id == i.id)
     accepted = exists().where(suggestions.c.issue_id == i.id, suggestions.c.status == "accepted")
+    # A note's own resolution is the owner's doing, whose event may be gone.
+    noted = exists().where(fixes.c.issue_id == i.id)
     in_story = exists().where(
         story_members.c.issue_id == i.id,
         stories.c.id == story_members.c.story_id,
@@ -359,7 +363,7 @@ def _untouched_noise(quiet_before: int, judged_from: int | None) -> tuple[Column
         *(() if judged_from is None else (i.resolved_ms >= judged_from,)),
         i.pin.is_(None),
         i.muted_until_ms.is_(None),
-        ~or_(acted, talked, ruled, checked, alerted, accepted, in_story),
+        ~or_(acted, talked, ruled, checked, alerted, accepted, in_story, noted),
     )
 
 

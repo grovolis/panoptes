@@ -143,14 +143,26 @@ async def test_noise_the_owner_had_a_hand_in_stays(engine: AsyncEngine) -> None:
         schema.story_members, story_id=story, issue_id=in_story, onset_ms=OLD, joined_by="together"
     )
 
+    fixed = await noise(seed, source, stream, "WARN fixed")
+    await seed.insert(schema.fixes, issue_id=fixed, resolved_ms=OLD, at_ms=OLD, text="New disk.")
+
     before = await issue_ids(engine)
     pruned = await housekeep(engine, NOW)
 
     assert pruned.noise_issues == 0
     assert await issue_ids(engine) == before
-    assert {pinned, muted, talked, in_group, ruled, checked, alerted, accepted, in_story} <= set(
-        before
-    )
+    assert {
+        pinned,
+        muted,
+        talked,
+        in_group,
+        ruled,
+        checked,
+        alerted,
+        accepted,
+        in_story,
+        fixed,
+    } <= set(before)
     assert set(acted) <= set(before)
 
 
