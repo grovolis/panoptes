@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **What the quiet rests on.** Under its first sentence, Today now says whether Panoptes itself is working, in three lines: **Watching** (every host was read, and when), **Judging** (the model has judged what was found, and how much waits) and **Reaching you** (when a message was last sent). Each opens to its details. If a host can't be read, the model has stopped or no message gets through, that line says so, and a quiet day reads "Nothing needs you, as far as Panoptes can tell." ([#272](https://github.com/grovolis/panoptes/issues/272)).
+
 ## [0.7.0] - 2026-12-23
 
 Panoptes now follows a problem past the moment you fix it. You can check an issue straight away, note what fixed it, and see whether the fix has held.

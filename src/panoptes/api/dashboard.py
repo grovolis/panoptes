@@ -15,6 +15,7 @@ from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
 from panoptes.pipeline.scheduler import scheduled_interval, scheduled_next_ms
 from panoptes.store.activity import HOURS
+from panoptes.store.assurance import read_assurance
 from panoptes.store.history import MAX_WEEK_HOURS, sent_by_hour, volume_by_source
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import read_dashboard, read_timeline
@@ -53,11 +54,24 @@ async def dashboard(request: Request) -> JSONResponse:
             next_pass_ms=scheduled_next_ms(request.app.state),
         )
         status = await model_status(conn, request.app.state.box, now_ms)
+        assurance = await read_assurance(
+            conn,
+            now_ms=now_ms,
+            interval_seconds=interval,
+            model_state=status.state,
+            model_reason=status.reason,
+            preset=status.preset,
+        )
         digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
         beat = await read_summary(conn)
     return JSONResponse(
         dataclasses.asdict(found)
-        | {"model": dataclasses.asdict(status), "next_digest_ms": digest_ms, "heartbeat": beat}
+        | {
+            "model": dataclasses.asdict(status),
+            "assurance": dataclasses.asdict(assurance),
+            "next_digest_ms": digest_ms,
+            "heartbeat": beat,
+        }
     )
 
 

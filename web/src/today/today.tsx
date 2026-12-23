@@ -6,6 +6,7 @@ import { useMedia } from "../media";
 import { Link } from "../router";
 import type { RunTiming } from "../run";
 import { Button, Held, State, useTitle } from "../ui";
+import { AssuranceLines, inDoubt } from "./assurance";
 import { Changes, Handled, Known, Waiting } from "./columns";
 import { HostDay } from "./hostday";
 import {
@@ -57,8 +58,8 @@ function readLine(verdict: Verdict, intervalS: number, now: number): string {
   return `${what} Last read ${clock(verdict.last_run_ms, now)}.`;
 }
 
-// The line of facts under the verdict: what else is going on and when the
-// hosts were last read, or what the hub is still waiting for.
+// The line of facts under what the verdict rests on: what else is going on,
+// or what the hub is still waiting for.
 function Lede(props: {
   body: DashboardBody;
   // The known problems that carry on, once they have been counted.
@@ -77,29 +78,33 @@ function Lede(props: {
   if (verdict.state === "reading" || verdict.last_run_ms === null) {
     return <p class="lede">{readLine(verdict, body.interval_seconds, now)}</p>;
   }
-  const read = `${plural(verdict.sources, "host")} and ${plural(verdict.streams, "service")} were last read at ${clock(verdict.last_run_ms, now)}.`;
-  let known = "";
-  if (ongoing !== null && ongoing > 0) {
-    known =
-      verdict.state === "attention"
-        ? `${plural(ongoing, "other problem")} ${ongoing === 1 ? "is" : "are"} known and carrying on as usual. `
-        : `${plural(ongoing, "known problem")} ${ongoing === 1 ? "is" : "are"} carrying on as usual, and ${digestWords(body.next_digest_ms, now)} covers ${ongoing === 1 ? "it" : "them"}. `;
-  }
-  return <p class="lede">{`${known}${read}`}</p>;
+  // Counted by a read of its own, whose place is kept until it answers.
+  if (ongoing === null) return <p class="lede" />;
+  if (ongoing === 0) return null;
+  const one = ongoing === 1;
+  const attention = verdict.state === "attention";
+  return (
+    <p class="lede">
+      <Link href="/issues?tab=ongoing">
+        {plural(ongoing, attention ? "other problem" : "known problem")}
+      </Link>
+      {attention
+        ? ` ${one ? "is" : "are"} known and carrying on as usual.`
+        : ` ${one ? "is" : "are"} carrying on as usual, and ${digestWords(body.next_digest_ms, now)} covers ${one ? "it" : "them"}.`}
+    </p>
+  );
 }
 
+// Why what the page shows may no longer be so, null while it is refreshed.
+// That the hub's own reads have stopped is the Watching line's to say.
 function staleText(loaded: Loaded, error: string | null, now: number) {
   const { body, at } = loaded;
   const limit = 2 * body.interval_seconds * 1000;
-  const last = body.verdict.last_run_ms;
   // A refresh that failed says so at once: what is shown may have been kept
   // from an earlier visit.
   if (now - at > limit || error !== null) {
     const text = `This was read at ${clock(at, now)} and could not be refreshed since.`;
     return error === null ? text : `${text} ${error}`;
-  }
-  if (last !== null && now - last > limit) {
-    return `The last run finished at ${clock(last, now)}, more than two intervals ago.`;
   }
   return null;
 }
@@ -138,13 +143,12 @@ function recoveryNotice(left: number): string {
 // date, that the heartbeat fails, and that the recovery codes are running low.
 function Notes(props: {
   loaded: Loaded | null;
-  error: string | null;
+  stale: string | null;
   now: number;
   recoveryCodesLeft: number | null;
 }) {
-  const { loaded, now } = props;
+  const { loaded, stale, now } = props;
   const left = props.recoveryCodesLeft;
-  const stale = loaded === null ? null : staleText(loaded, props.error, now);
   const heartbeat = loaded?.body.heartbeat;
   const failing =
     heartbeat !== undefined && heartbeat.configured && heartbeat.ok === false;
@@ -287,6 +291,7 @@ export function Today(props: {
       ? 0
       : Math.max(blocks.length, thingsOf(body.verdict)) - shown.length;
   const first = lanes.body?.first_hour_ms ?? firstHour(now);
+  const stale = loaded === null ? null : staleText(loaded, error, now);
   const reload = () => {
     void load();
   };
@@ -298,8 +303,25 @@ export function Today(props: {
       <div class="head">
         <div>
           <h1 class="verdict">
-            {body === undefined ? "Today" : sentence(body.verdict)}
+            {body === undefined
+              ? "Today"
+              : sentence(
+                  body.verdict,
+                  stale !== null || inDoubt(body.assurance),
+                )}
           </h1>
+          {body !== undefined &&
+            watching &&
+            body.verdict.last_run_ms !== null && (
+              <AssuranceLines
+                found={body.assurance}
+                model={body.model}
+                judged={body.pipeline.triaged}
+                told={body.pipeline.digest_items + body.pipeline.alerts}
+                old={stale !== null}
+                now={now}
+              />
+            )}
           {body !== undefined ? (
             <Lede
               body={body}
@@ -309,7 +331,7 @@ export function Today(props: {
           ) : (
             error === null && (
               <div class="lede">
-                <Held words="Reading the hub." count={2} shape="line" />
+                <Held words="Reading the hub." count={4} shape="line" />
               </div>
             )
           )}
@@ -324,7 +346,7 @@ export function Today(props: {
 
       <Notes
         loaded={loaded}
-        error={error}
+        stale={stale}
         now={now}
         recoveryCodesLeft={props.recoveryCodesLeft}
       />

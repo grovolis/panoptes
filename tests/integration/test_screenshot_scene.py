@@ -301,6 +301,27 @@ async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
     assert body["totals"]["ignore_suggestions"] == 1
 
 
+async def test_a_quiet_day_rests_on_three_things_that_work(
+    quiet_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, _ = quiet_client
+    body = (await client.get("/api/dashboard")).json()
+    assert body["verdict"]["state"] == "quiet"
+    assert {k: v["state"] for k, v in body["assurance"].items()} == dict.fromkeys(
+        ("watching", "judging", "reaching"), "ok"
+    )
+
+
+async def test_the_same_day_with_the_model_stopped_is_quiet_and_in_doubt(
+    settings: Settings, engine: AsyncEngine, box: SecretBox
+) -> None:
+    async for client, _ in _signed_in(settings, engine, box, "capped"):
+        body = (await client.get("/api/dashboard")).json()
+        assert body["verdict"]["state"] == "quiet"
+        judging = body["assurance"]["judging"]
+        assert (judging["state"], judging["why"]) == ("trouble", "off")
+
+
 async def test_a_fix_that_held_and_one_that_did_not(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:

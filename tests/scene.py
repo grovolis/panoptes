@@ -82,8 +82,9 @@ _DAYS_BACK = {"Thu": 0, "Wed": 1, "Tue": 2, "Mon": 3, "Sun": 4, "Sat": 5, "Fri":
 
 
 # How the evening is told: as the story has it, with the disk needing the owner; the same with
-# `build-1` out of reach since 22:26; or with the backup run as usual and nothing needing them.
-Day = Literal["bad", "unreachable", "quiet"]
+# `build-1` out of reach since 22:26; with the backup run as usual and nothing needing them; or
+# that quiet day with the model stopped at the month's cap, so that the quiet is not to be trusted.
+Day = Literal["bad", "unreachable", "quiet", "capped"]
 
 
 @dataclass
@@ -159,6 +160,9 @@ async def build_scene(
     scene = Scene(day=day, out_of_reach=_DOWN.host if day == "unreachable" else None)
     await _account(engine, box, now_ms)
     phone = await _settings(engine, box, now_ms)
+    if day == "capped":
+        async with engine.begin() as conn:
+            await set_model_settings(conn, {"monthly_cap_usd": "0.01"}, box=box)
     await _hosts(seed, scene)
     await _home_assistant_token(engine, box, scene, now_ms)
     await _routines(seed, scene)
@@ -1687,7 +1691,7 @@ class _Told:
 
 @functools.cache
 def _told(day: Day) -> _Told:
-    if day != "quiet":
+    if day not in ("quiet", "capped"):
         return _Told(_ISSUES, _PLACES, _BURSTS, _SENT)
     # The backup ran its usual forty minutes and wrote one copy: the disk never filled, the
     # replica fell behind only in the afternoon, and the evening sent the model what an
