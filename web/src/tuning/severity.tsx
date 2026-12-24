@@ -170,7 +170,7 @@ function PinForm(props: { onPinned: () => void; onCancel: () => void }) {
         </Select>
       </div>
       <div class="field">
-        <label for={pinId}>Its log issues</label>
+        <label for={pinId}>Its issues</label>
         <Select
           id={pinId}
           value={pin}
@@ -355,9 +355,10 @@ export function Severity(props: { onChanged?: () => void }) {
     <section class="tuning" aria-label="Severity">
       <div class="tu-bar">
         <p>
-          A pin sets how loud the log issues of a stream, or one issue, are,
+          A pin sets how loud the issues of a stream, or one issue, are,
           whatever the model makes of them: always alert, digest only, or noise.
-          Container and host problems keep their own severity.
+          One you set on a stream covers its container's problems too, such as a
+          crash. One Panoptes suggested or is trying out covers log issues only.
         </p>
         <Act
           primary
@@ -408,7 +409,7 @@ export function Severity(props: { onChanged?: () => void }) {
             <thead>
               <tr>
                 <th scope="col">Stream</th>
-                <th scope="col">Its log issues</th>
+                <th scope="col">Its issues</th>
                 <th scope="col">Set by</th>
               </tr>
             </thead>
@@ -422,7 +423,7 @@ export function Severity(props: { onChanged?: () => void }) {
                   </th>
                   <td class="tu-pick">
                     <PinSelect
-                      label={`Log issues of ${on(row.name, row.source.name)}`}
+                      label={`Issues of ${on(row.name, row.source.name)}`}
                       value={picked({ what: "stream", row })}
                       busy={busy}
                       onChange={(pin) => {

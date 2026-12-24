@@ -93,19 +93,17 @@ test("lists the pinned streams with who set each pin, and the issues with a pin 
     "/hosts/1",
   );
   expect(
-    within(app).getByRole("combobox", { name: "Log issues of app on nas" }),
+    within(app).getByRole("combobox", { name: "Issues of app on nas" }),
   ).toHaveValue("digest");
   expect(app).toHaveTextContent("You");
   expect(
     within(mqtt).getByRole("combobox", {
-      name: "Log issues of mqtt on edge-1",
+      name: "Issues of mqtt on edge-1",
     }),
   ).toHaveValue("ignore");
   expect(mqtt).toHaveTextContent("A suggestion you accepted");
   expect(
-    within(
-      within(app).getByRole("combobox", { name: "Log issues of app on nas" }),
-    )
+    within(within(app).getByRole("combobox", { name: "Issues of app on nas" }))
       .getAllByRole("option")
       .map((o) => o.textContent),
   ).toEqual(["Always alert", "Digest only", "Noise", "As assessed"]);
@@ -147,7 +145,7 @@ test("changing a stream's pin posts it, says so and makes the pin the owner's", 
   });
   await panel();
   const select = screen.getByRole("combobox", {
-    name: "Log issues of mqtt on edge-1",
+    name: "Issues of mqtt on edge-1",
   });
   fireEvent.change(select, { target: { value: "digest" } });
   await waitFor(() => {
@@ -172,7 +170,7 @@ test("As assessed takes a stream's pin away, and Undo puts it back", async () =>
   });
   await panel();
   fireEvent.change(
-    screen.getByRole("combobox", { name: "Log issues of app on nas" }),
+    screen.getByRole("combobox", { name: "Issues of app on nas" }),
     { target: { value: "" } },
   );
   await waitFor(() => {
@@ -237,7 +235,7 @@ test("a choice made while another change is on its way is put back, and the sele
   });
   await panel();
   const first = screen.getByRole("combobox", {
-    name: "Log issues of app on nas",
+    name: "Issues of app on nas",
   });
   first.focus();
   fireEvent.change(first, { target: { value: "alert" } });
@@ -247,7 +245,7 @@ test("a choice made while another change is on its way is put back, and the sele
   expect(first).toBeEnabled();
   expect(first).toHaveFocus();
   const other = screen.getByRole("combobox", {
-    name: "Log issues of mqtt on edge-1",
+    name: "Issues of mqtt on edge-1",
   });
   fireEvent.change(other, { target: { value: "alert" } });
   expect(other).toHaveValue("ignore");
@@ -269,7 +267,7 @@ test("a refused change shows the hub's sentence and reads the pins again", async
   });
   await panel();
   fireEvent.change(
-    screen.getByRole("combobox", { name: "Log issues of app on nas" }),
+    screen.getByRole("combobox", { name: "Issues of app on nas" }),
     { target: { value: "alert" } },
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("No such stream.");
@@ -298,7 +296,7 @@ test("with nothing pinned it says so, and what a pin is", async () => {
   const shown = await panel();
   expect(within(shown).getByText("Nothing is pinned.")).toBeVisible();
   expect(shown).toHaveTextContent(
-    "A pin sets how loud the log issues of a stream, or one issue, are, whatever the model makes of them: always alert, digest only, or noise. Container and host problems keep their own severity.",
+    "A pin sets how loud the issues of a stream, or one issue, are, whatever the model makes of them: always alert, digest only, or noise. One you set on a stream covers its container's problems too, such as a crash. One Panoptes suggested or is trying out covers log issues only.",
   );
   expect(within(shown).queryByRole("table")).toBeNull();
 });
@@ -339,7 +337,7 @@ test("a stream is pinned here, from the streams still listed", async () => {
     "Choose the stream to pin.",
   );
   fireEvent.change(which, { target: { value: "12" } });
-  fireEvent.change(within(form).getByLabelText("Its log issues"), {
+  fireEvent.change(within(form).getByLabelText("Its issues"), {
     target: { value: "alert" },
   });
   press("Pin the stream");

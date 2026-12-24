@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Choosing a quieter severity (**Digest only** or **Noise**) for an issue or a service now shows the same and asks before it is set. A louder one, or **As assessed**, is still set at once ([#273](https://github.com/grovolis/panoptes/issues/273)).
 
+### Fixed
+
+- Tuning's **Severity** said that container problems keep their own severity whatever you pin. A severity you set on a service has always covered them too, such as a crash; only one that Panoptes suggested or is trying out leaves them alone. The page now says so.
+
 ## [0.8.0] - 2026-12-23
 
 Today now shows what its quiet rests on, so that "Nothing needs you" also tells you that Panoptes itself is working.
