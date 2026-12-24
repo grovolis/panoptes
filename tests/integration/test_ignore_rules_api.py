@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.pipeline import patterns
-from panoptes.store import actions
+from panoptes.store import actions, matching
 from panoptes.store.pipeline import note_rule_matches
 from seed import DAY, MIN, H, Seed
 
@@ -357,8 +357,8 @@ async def test_a_pattern_rule_looks_at_a_bounded_number_of_issues(
     source = await seed.source()
     stream = await seed.stream(source, "app")
     issues = [await seed.issue(source, stream, f"WARNING timed out {n}") for n in range(5)]
-    monkeypatch.setattr(actions, "MAX_RULE_ISSUES", 3)
-    monkeypatch.setattr(actions, "RULE_CHUNK", 2)
+    monkeypatch.setattr(matching, "MAX_RULE_ISSUES", 3)
+    monkeypatch.setattr(matching, "RULE_CHUNK", 2)
     r = await add(signed_in, {"kind": "regex", "value": "timed out"})
     assert r.json()["resolved"] == 3
     assert [(await state(seed.engine, i))[0] == "resolved" for i in issues] == [True] * 3 + [

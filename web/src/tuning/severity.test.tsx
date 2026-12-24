@@ -203,6 +203,11 @@ test("an issue's own pin is changed and removed here too", async () => {
     name: "Severity of ERROR slow query after <n> ms",
   });
   fireEvent.change(select, { target: { value: "ignore" } });
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(0);
+  expect(
+    screen.getByRole("group", { name: "Pin this issue to Noise?" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Pin it" }));
   await waitFor(() => {
     expect(toast()).toHaveTextContent("Pinned to Noise.");
   });

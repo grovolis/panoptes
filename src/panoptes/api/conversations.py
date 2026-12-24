@@ -2,12 +2,13 @@
 share a topic: the thread, a question, Start again.
 Every text in an answer came from logs, the owner or the model, and the web app shows it as text."""
 
+import contextlib
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api import logs as view
@@ -50,6 +51,12 @@ class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: StrictStr
+
+
+class IssueQuestion(Question):
+    # The lines around the issue go with the question, once in a conversation: the owner's word
+    # for them is the button that sets this.
+    with_logs: StrictBool = False
 
 
 # Why an offer can no longer be taken, in the owner's words.
@@ -185,7 +192,9 @@ async def _read(request: Request, subject: Subject) -> JSONResponse:
         return JSONResponse(await _body(conn, subject, request.app.state.clock()))
 
 
-async def _ask(request: Request, subject: Subject, body: Question) -> JSONResponse:
+async def _ask(
+    request: Request, subject: Subject, body: Question, context: str | None = None
+) -> dict[str, Any]:
     state = request.app.state
     asked = await ask(
         state.engine,
@@ -195,10 +204,12 @@ async def _ask(request: Request, subject: Subject, body: Question) -> JSONRespon
         state.clock(),
         redactor=state.redactor,
         asking=state.asking,
+        context=context,
     )
     if asked.refused is not None:
         raise HTTPException(status_code=_STATUS[asked.code or "refused"], detail=asked.refused)
-    return await _read(request, subject)
+    async with state.engine.connect() as conn:
+        return await _body(conn, subject, state.clock())
 
 
 async def _restart(request: Request, subject: Subject) -> JSONResponse:
@@ -212,8 +223,21 @@ async def issue_conversation(request: Request, issue_id: str) -> JSONResponse:
 
 
 @router.post("/api/issues/{issue_id}/conversation")
-async def ask_issue(request: Request, issue_id: str, body: Question) -> JSONResponse:
-    return await _ask(request, await _issue_subject(request, issue_id), body)
+async def ask_issue(request: Request, issue_id: str, body: IssueQuestion) -> JSONResponse:
+    subject = await _issue_subject(request, issue_id)
+    if not body.with_logs:
+        return JSONResponse(await _ask(request, subject, body))
+    async with request.app.state.engine.connect() as conn:
+        thread = await store.open_thread(conn, subject)
+        sent = thread is not None and await store.has_context(conn, thread.id)
+    context = None
+    if not sent:
+        # The question is worth asking without them, so why they cannot be had refuses nothing.
+        with contextlib.suppress(HTTPException):
+            context = await _lines_around(request, subject.issue_id)
+    # What became of the lines asked for, which the page says beside the answer.
+    logs = "sent_before" if sent else "none" if context is None else "sent"
+    return JSONResponse(await _ask(request, subject, body, context) | {"logs": logs})
 
 
 @router.post("/api/issues/{issue_id}/conversation/restart")
@@ -228,7 +252,7 @@ async def story_conversation(request: Request, story_id: str) -> JSONResponse:
 
 @router.post("/api/stories/{story_id}/conversation")
 async def ask_story(request: Request, story_id: str, body: Question) -> JSONResponse:
-    return await _ask(request, await _story_subject(request, story_id), body)
+    return JSONResponse(await _ask(request, await _story_subject(request, story_id), body))
 
 
 @router.post("/api/stories/{story_id}/conversation/restart")
@@ -244,7 +268,7 @@ async def topic_conversation(request: Request, source: str, topic: str) -> JSONR
 
 @router.post("/api/topics/conversation")
 async def ask_topic(request: Request, source: str, topic: str, body: Question) -> JSONResponse:
-    return await _ask(request, await _topic_subject(request, source, topic), body)
+    return JSONResponse(await _ask(request, await _topic_subject(request, source, topic), body))
 
 
 @router.post("/api/topics/conversation/restart")
@@ -347,8 +371,22 @@ async def _logs(request: Request, subject: Subject) -> JSONResponse:
             raise HTTPException(status_code=409, detail=SENT_ALREADY)
         # The first label of a thread is always one it is about, never context.
         first = thread.member_ids[0]
-        issue = await issue_for_triage(conn, first, 0)
-        at_ms = await store.newest_sample_ms(conn, first)
+    text = await _lines_around(request, first)
+    async with state.engine.begin() as conn:
+        # A question may have taken them along while they were read.
+        if not await store.add_context(conn, thread.id, text, now_ms):
+            raise HTTPException(status_code=409, detail=SENT_ALREADY)
+    return await _read(request, subject)
+
+
+async def _lines_around(request: Request, issue_id: int) -> str:
+    """The redacted lines around the newest sample of an issue, as a turn carries them, or those
+    kept when it began where the source no longer has them; refused with a sentence when there
+    are none."""
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        issue = await issue_for_triage(conn, issue_id, 0)
+        at_ms = await store.newest_sample_ms(conn, issue_id)
     if issue is None or issue.stream_id is None:
         raise HTTPException(status_code=409, detail=NO_LOGS)
     centre = issue.last_seen_ms if at_ms is None else at_ms
@@ -370,19 +408,15 @@ async def _logs(request: Request, subject: Subject) -> JSONResponse:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
         refused = exc
     if found:
-        text = _lines_text(stream, found, from_ms)
-    else:
-        # What the source no longer has, or cannot give now, may still be in what was kept.
-        async with state.engine.connect() as conn:
-            kept = await windows.for_issue(conn, first, limit=1)
-        if not kept:
-            if refused is not None:
-                raise HTTPException(status_code=refused.status, detail=refused.detail)
-            raise HTTPException(status_code=409, detail=NONE_FOUND)
-        text = _kept_text(stream, kept[0])
-    async with state.engine.begin() as conn:
-        await store.add_context(conn, thread.id, text, now_ms)
-    return await _read(request, subject)
+        return _lines_text(stream, found, from_ms)
+    # What the source no longer has, or cannot give now, may still be in what was kept.
+    async with state.engine.connect() as conn:
+        kept = await windows.for_issue(conn, issue_id, limit=1)
+    if not kept:
+        if refused is not None:
+            raise HTTPException(status_code=refused.status, detail=refused.detail)
+        raise HTTPException(status_code=409, detail=NONE_FOUND)
+    return _kept_text(stream, kept[0])
 
 
 @router.post("/api/issues/{issue_id}/conversation/logs")

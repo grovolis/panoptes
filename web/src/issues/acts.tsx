@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { Link } from "../router";
+import { MoreToIt } from "./evidence";
 import { type GroupScope, ignoreWords, muteWords, resolveWords } from "./group";
 import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
@@ -152,6 +153,8 @@ export function Ask(props: {
   onCancel: () => void;
   // An ignore keeps the owner's reason with its rule.
   reason?: boolean;
+  // What Panoptes knows that bears on the answer.
+  more?: ComponentChildren;
   id?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -178,6 +181,7 @@ export function Ask(props: {
         {props.title}
       </h3>
       <p>{props.children}</p>
+      {props.more}
       {props.reason === true && (
         <>
           <WhyField value={why} onChange={setWhy} />
@@ -230,6 +234,8 @@ export function IssueActs(props: {
   // finds of the issue.
   onCheck?: () => void;
   checking?: boolean;
+  // Told once the model was asked about the issue from here.
+  onAsked?: () => void;
   children?: ComponentChildren;
 }) {
   const { issue, busy } = props;
@@ -484,6 +490,14 @@ export function IssueActs(props: {
               : "Ignore the pattern"
           }
           reason
+          more={
+            <MoreToIt
+              issues={group === null ? [issue.id] : group.ignores}
+              {...(props.onAsked === undefined
+                ? {}
+                : { onAsked: props.onAsked })}
+            />
+          }
           onConfirm={(said, tapped) => {
             act({
               kind: "ignore",

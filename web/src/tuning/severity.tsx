@@ -8,6 +8,7 @@ import {
 
 import { api } from "../api";
 import { ago, count } from "../format";
+import { PinQuestion, quieter, Weigh } from "../issues/evidence";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { statusWord } from "../states";
@@ -184,6 +185,9 @@ function PinForm(props: { onPinned: () => void; onCancel: () => void }) {
           ))}
         </Select>
       </div>
+      {stream !== "" && quieter(null, pin) && (
+        <Weigh of={{ what: "pin", stream_id: Number(stream) }} />
+      )}
       <ErrorAlert message={error} />
       <div class="tu-acts">
         <Button type="submit" primary disabled={busy}>
@@ -206,9 +210,11 @@ export function Severity(props: { onChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A choice that tells the owner less, asked about before it is made.
+  const [asking, setAsking] = useState<(Target & { pin: Pin }) | null>(null);
   const { shown, stale, load, change } = useRead<Pins>(
     "/api/tuning/severity",
-    busy || adding,
+    busy || adding || asking !== null,
   );
   const toast = useToast();
   const live = useRef(true);
@@ -231,6 +237,55 @@ export function Severity(props: { onChanged?: () => void }) {
   function path(target: Target): string {
     const kind = target.what === "stream" ? "streams" : "issues";
     return `/api/${kind}/${String(target.row.id)}/pin`;
+  }
+
+  function choose(target: Target, pin: Pin | null) {
+    if (pin === target.row.pin) {
+      setAsking(null);
+      return;
+    }
+    if (pin !== null && quieter(target.row.pin, pin)) {
+      setAsking({ ...target, pin });
+      return;
+    }
+    setAsking(null);
+    void set(target, pin);
+  }
+
+  // What a row's field shows: the choice asked about, while it is.
+  function picked(target: Target): Pin {
+    return asking !== null &&
+      asking.what === target.what &&
+      asking.row.id === target.row.id
+      ? asking.pin
+      : target.row.pin;
+  }
+
+  function question(what: Target["what"]) {
+    if (asking === null || asking.what !== what) return null;
+    return (
+      <PinQuestion
+        key={`${what}-${String(asking.row.id)}-${asking.pin}`}
+        pin={asking.pin}
+        subject={
+          asking.what === "stream"
+            ? `everything on ${on(asking.row.name, asking.row.source.name)}`
+            : "this issue"
+        }
+        of={
+          asking.what === "stream"
+            ? { stream: asking.row.id }
+            : { issue: asking.row.id }
+        }
+        onPin={() => {
+          setAsking(null);
+          void set(asking, asking.pin);
+        }}
+        onCancel={() => {
+          setAsking(null);
+        }}
+      />
+    );
   }
 
   async function set(target: Target, pin: Pin | null) {
@@ -368,10 +423,10 @@ export function Severity(props: { onChanged?: () => void }) {
                   <td class="tu-pick">
                     <PinSelect
                       label={`Log issues of ${on(row.name, row.source.name)}`}
-                      value={row.pin}
+                      value={picked({ what: "stream", row })}
                       busy={busy}
                       onChange={(pin) => {
-                        void set({ what: "stream", row }, pin);
+                        choose({ what: "stream", row }, pin);
                       }}
                     />
                   </td>
@@ -380,6 +435,7 @@ export function Severity(props: { onChanged?: () => void }) {
               ))}
             </tbody>
           </Table>
+          {question("stream")}
         </>
       )}
       {pins !== null && pins.issues.length > 0 && (
@@ -411,10 +467,10 @@ export function Severity(props: { onChanged?: () => void }) {
                   <td class="tu-pick">
                     <PinSelect
                       label={`Severity of ${row.title}`}
-                      value={row.pin}
+                      value={picked({ what: "issue", row })}
                       busy={busy}
                       onChange={(pin) => {
-                        void set({ what: "issue", row }, pin);
+                        choose({ what: "issue", row }, pin);
                       }}
                     />
                   </td>
@@ -426,6 +482,7 @@ export function Severity(props: { onChanged?: () => void }) {
               ))}
             </tbody>
           </Table>
+          {question("issue")}
           {more > 0 && (
             <p class="tu-foot">
               and {count(more)} more, seen longer ago; each shows its pin on its

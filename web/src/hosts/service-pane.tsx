@@ -3,6 +3,7 @@ import { useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { type BarMark, Bars, Strip } from "../charts";
 import { clock, count, dateOf, midnight, plural } from "../format";
+import { PinQuestion, quieter } from "../issues/evidence";
 import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Pattern } from "../pattern";
@@ -492,13 +493,28 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
   const [error, setError] = useState<string | null>(null);
   // Each choice is sent after the one before has been answered.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // A choice that tells the owner less, asked about before it is made.
+  const [asking, setAsking] = useState<Pin | null>(null);
   const toast = useToast();
   const pin = chosen === null ? stream.pin : chosen.pin;
   const origin: PinOrigin | null =
     chosen === null ? stream.pin_origin : chosen.pin === null ? null : "owner";
 
-  function change(value: string) {
+  function choose(value: string) {
     const next = value === "" ? null : (value as Pin);
+    if (next === pin) {
+      setAsking(null);
+      return;
+    }
+    if (next !== null && quieter(pin, next)) {
+      setAsking(next);
+      return;
+    }
+    setAsking(null);
+    change(next);
+  }
+
+  function change(next: Pin | null) {
     const before = chosen;
     setChosen({ pin: next });
     setError(null);
@@ -527,15 +543,30 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
     <section>
       <SelectField
         label={`Severity for everything on ${stream.name}`}
-        value={pin ?? ""}
+        value={asking ?? pin ?? ""}
         options={PINS}
         hint={
           pin === null || origin === null
             ? "Each issue is assessed on its own. An issue's own choice wins over this one."
             : `${ORIGINS[origin]} An issue's own choice wins over this one.`
         }
-        onChange={change}
+        onChange={choose}
       />
+      {asking !== null && (
+        <PinQuestion
+          key={asking}
+          pin={asking}
+          subject={`everything on ${stream.name}`}
+          of={{ stream: stream.id }}
+          onPin={() => {
+            setAsking(null);
+            change(asking);
+          }}
+          onCancel={() => {
+            setAsking(null);
+          }}
+        />
+      )}
       <ErrorAlert message={error} />
     </section>
   );

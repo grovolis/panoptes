@@ -23,6 +23,7 @@ import { Act, IssueActs, Key, WHY_SAID } from "./acts";
 import { useCheck } from "./check";
 import { conversationPath, type Subject } from "./conversation";
 import { ConversationPart, type DrawOffer } from "./conversation-part";
+import { PinQuestion, quieter } from "./evidence";
 import { FixPart, LastFix } from "./fix";
 import { doneWords, type Group } from "./group";
 import { HoldLine } from "./hold";
@@ -46,6 +47,7 @@ import {
   type Sample,
   severityWord,
 } from "./issue";
+import { KeptWindows } from "./kept-lines";
 import { IssueLink } from "./issue-link";
 import { kindText } from "./kinds";
 import { drawnOver } from "./pending";
@@ -947,33 +949,7 @@ function Kept(props: { windows: KeptWindow[] }) {
         Redacted on the hub and kept with the issue, so they can be read after
         the service&rsquo;s own logs are gone.
       </p>
-      {props.windows.map((window, index) => (
-        <details
-          key={`${String(window.onset_ms)}-${String(index)}`}
-          class="iss-kept"
-          open={index === 0}
-        >
-          <summary>
-            {`Began ${clock(window.onset_ms)} · ${plural(window.lines.length, "line")}`}
-          </summary>
-          <div class="iss-lines">
-            <pre>
-              {window.lines.map((line, at) => (
-                <span
-                  key={at}
-                  {...(at === window.trigger ? { "data-began": "" } : {})}
-                >
-                  <time dateTime={new Date(line.at_ms).toISOString()}>
-                    {clock(line.at_ms)}
-                  </time>{" "}
-                  <Redacted text={line.text} />
-                  {"\n"}
-                </span>
-              ))}
-            </pre>
-          </div>
-        </details>
-      ))}
+      <KeptWindows windows={props.windows} open />
     </Section>
   );
 }
@@ -1147,9 +1123,30 @@ function Details(props: {
   busy: boolean;
   onPin: (pin: Pin | null) => void;
   onStreamPin: (pin: Pin | null) => void;
+  onAsked: () => void;
 }) {
   const { issue } = props;
   const stream = issue.stream;
+  // A choice that tells the owner less, asked about before it is made.
+  const [asking, setAsking] = useState<{
+    what: "issue" | "stream";
+    pin: Pin;
+  } | null>(null);
+  const own = issue.pin as Pin | null;
+  function choose(what: "issue" | "stream", pin: Pin | null) {
+    const now = what === "issue" ? own : issue.stream_pin;
+    if (pin === now) {
+      setAsking(null);
+      return;
+    }
+    if (pin !== null && quieter(now, pin)) {
+      setAsking({ what, pin });
+      return;
+    }
+    setAsking(null);
+    if (what === "issue") props.onPin(pin);
+    else props.onStreamPin(pin);
+  }
   return (
     <Section title="Details">
       <dl class="iss-kv">
@@ -1232,15 +1229,17 @@ function Details(props: {
         <dd>{clock(issue.last_seen_ms)}</dd>
         <PinSelect
           label="Severity for this issue"
-          value={issue.pin as Pin | null}
+          value={asking?.what === "issue" ? asking.pin : own}
           suggested={issue.assessment?.action?.startsWith("pin_") === true}
           busy={props.busy}
-          onChange={props.onPin}
+          onChange={(pin) => {
+            choose("issue", pin);
+          }}
         />
         {stream !== null && (
           <PinSelect
             label={`Severity for everything on ${stream.name}`}
-            value={issue.stream_pin}
+            value={asking?.what === "stream" ? asking.pin : issue.stream_pin}
             busy={props.busy}
             hint={
               issue.stream_pin_origin === "suggestion"
@@ -1249,10 +1248,37 @@ function Details(props: {
                   ? `The issue's own choice wins over the service's. ${TRIAL_PIN_NOTE}`
                   : "The issue's own choice wins over the service's."
             }
-            onChange={props.onStreamPin}
+            onChange={(pin) => {
+              choose("stream", pin);
+            }}
           />
         )}
       </dl>
+      {asking !== null && (
+        <PinQuestion
+          key={`${asking.what}-${asking.pin}`}
+          pin={asking.pin}
+          subject={
+            asking.what === "issue"
+              ? "this issue"
+              : `everything on ${stream?.name ?? "this service"}`
+          }
+          of={
+            asking.what === "stream" && stream !== null
+              ? { stream: stream.id }
+              : { issue: issue.id }
+          }
+          onAsked={props.onAsked}
+          onPin={() => {
+            setAsking(null);
+            if (asking.what === "issue") props.onPin(asking.pin);
+            else props.onStreamPin(asking.pin);
+          }}
+          onCancel={() => {
+            setAsking(null);
+          }}
+        />
+      )}
     </Section>
   );
 }
@@ -1568,6 +1594,7 @@ export function IssuePane(props: {
   const [askIgnore, setAskIgnore] = useState(0);
   // Counts up each time the owner asks to talk, which focuses the box.
   const [talk, setTalk] = useState(0);
+  const [askedHere, setAskedHere] = useState(0);
   const [talkAbout, setTalkAbout] = useState<Subject["kind"]>("issue");
   const live = useRef(true);
   // The issue the pane is on now. A request for another, started before the
@@ -1912,6 +1939,12 @@ export function IssuePane(props: {
     });
   }
 
+  // The model was asked from a question on this page, so its conversation has
+  // more in it.
+  function asked() {
+    setAskedHere((n) => n + 1);
+  }
+
   function takeSuggestion() {
     if (suggested === null || issue === null) return;
     if (suggested.run === "ignore") {
@@ -1950,6 +1983,7 @@ export function IssuePane(props: {
             }}
             onCheck={check}
             checking={checking}
+            onAsked={asked}
           >
             {logs !== null && (
               <Link class="iss-more" href={logs}>
@@ -2024,6 +2058,7 @@ export function IssuePane(props: {
         focus={talk}
         about={talkAbout}
         onOffer={props.onOffer}
+        again={askedHere}
       />
       <Activity issue={issue} now={props.now} month={month} />
       <Linked issue={issue} />
@@ -2042,6 +2077,7 @@ export function IssuePane(props: {
       <Details
         issue={issue}
         busy={busy}
+        onAsked={asked}
         onPin={(pinTo) => {
           pin("issue", `/api/issues/${String(issue.id)}/pin`, pinTo);
         }}

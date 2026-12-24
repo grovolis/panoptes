@@ -13,7 +13,20 @@ since a later step may send it to a model, and shown as text."""
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, insert, literal, not_, or_, select, update
+from sqlalchemy import (
+    and_,
+    cast,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    not_,
+    or_,
+    select,
+    union_all,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -494,19 +507,40 @@ def why_words(why: str | None, going_ms: int, sent: int) -> str | None:
 _ADDS_MS = 30 * 86_400_000
 
 
-async def adds(conn: AsyncConnection, now_ms: int) -> dict[int, tuple[int, int]]:
-    """For each watch, the issues it matches that were seen in the last 30 days, and how many of
-    them Panoptes's own verdict alerted on before any watch, read from the verdict's base."""
+async def _seen(
+    conn: AsyncConnection, by: Any, key: Any, now_ms: int
+) -> dict[Any, tuple[int, int]]:
     i = issues.c
     alerted = func.json_extract(i.verdict, "$.base") == "alert"
     rows = await conn.execute(
-        select(
-            watches.c.id,
-            func.count(i.id),
-            func.count(i.id).filter(alerted),
-        )
-        .select_from(watches.join(issues, watch_matches()))
+        select(key, func.count(i.id), func.count(i.id).filter(alerted))
+        .select_from(by.join(issues, watch_matches(by=by)))
         .where(i.last_seen_ms >= now_ms - _ADDS_MS, i.verdict.is_not(None))
-        .group_by(watches.c.id)
+        .group_by(key)
     )
     return {row[0]: (int(row[1]), int(row[2])) for row in rows}
+
+
+async def would_match(
+    conn: AsyncConnection, issue_id: int, now_ms: int
+) -> dict[str, tuple[int, int]]:
+    """For each way the issue can be watched, what `adds` would say of the watch."""
+    issue = await _issue(conn, issue_id)
+    if issue is None:
+        return {}
+    names = ("scope", "source_id", "stream_id", "kind", "key", "topic")
+    types = {name: watches.c[name].type for name in names}
+    ways = [
+        select(*(cast(literal(row.get(name)), types[name]).label(name) for name in names))
+        for option in _options(issue)
+        for row in ({"scope": option.scope} | _matched_by(issue, option.scope),)
+    ]
+    offered = union_all(*ways).subquery()
+    found = await _seen(conn, offered, offered.c.scope, now_ms)
+    return {option.scope: found.get(option.scope, (0, 0)) for option in _options(issue)}
+
+
+async def adds(conn: AsyncConnection, now_ms: int) -> dict[int, tuple[int, int]]:
+    """For each watch, the issues it matches that were seen in the last 30 days, and how many of
+    them Panoptes's own verdict alerted on before any watch, read from the verdict's base."""
+    return await _seen(conn, watches, watches.c.id, now_ms)

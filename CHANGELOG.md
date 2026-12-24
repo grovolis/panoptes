@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Is there more to it?** Before you ignore a pattern, Panoptes now shows what it already knows that suggests the issue matters: whether it began as a host went out of reach or close to something that alerted, whether it has alerted or got worse, and whether you once fixed it or said you would. It also opens the lines kept as it began. If it finds nothing it says what it looked for, and never that ignoring is safe. **Ask the model if there's more to it** puts the question to the issue's own conversation, with the lines around the issue, and shows the answer there and then; it uses one of the conversation's questions and is never asked unless you press it. The same is shown for several issues at once, for a rule typed in Tuning (**See what it matches**) and for a whole service, with how many issues it covers and how many alerts it would have saved you ([#273](https://github.com/grovolis/panoptes/issues/273)).
+- **Watch this…** says how many issues of the last 30 days each way of watching would have matched, and how many of them alerted anyway ([#273](https://github.com/grovolis/panoptes/issues/273)).
+
+### Changed
+
+- Choosing a quieter severity (**Digest only** or **Noise**) for an issue or a service now shows the same and asks before it is set. A louder one, or **As assessed**, is still set at once ([#273](https://github.com/grovolis/panoptes/issues/273)).
+
 ## [0.8.0] - 2026-12-23
 
 Today now shows what its quiet rests on, so that "Nothing needs you" also tells you that Panoptes itself is working.

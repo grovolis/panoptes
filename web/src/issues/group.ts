@@ -60,20 +60,23 @@ export type GroupScope = {
   some: boolean;
   // Every open one is muted, so the group can be unmuted as one.
   muted: boolean;
-  // How many of the open ones are log patterns that can be ignored.
+  // How many of the open ones are log patterns that can be ignored, and which.
   ignorable: number;
+  ignores: number[];
 };
 
 export function scopeOf(group: Group): GroupScope {
   const open = openOf(group);
+  const ignores = open
+    .filter((member) => member.kind === "log" && member.stream !== null)
+    .map((member) => member.id);
   return {
     kind: "group",
     open: open.length,
     some: group.resolved > 0,
     muted: open.length > 0 && open.every((member) => member.muted),
-    ignorable: open.filter(
-      (member) => member.kind === "log" && member.stream !== null,
-    ).length,
+    ignorable: ignores.length,
+    ignores,
   };
 }
 

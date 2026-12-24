@@ -27,6 +27,7 @@ import {
   type TabName,
   TABS,
 } from "./address";
+import { MoreToIt } from "./evidence";
 import type { Group } from "./group";
 import { openOf } from "./group";
 import { FilterFold } from "./filter-fold";
@@ -1473,6 +1474,7 @@ export function IssuesPage(props: {
           ignoring.length === 1 ? "Ignore the pattern" : "Ignore the patterns"
         }
         reason
+        more={<MoreToIt issues={ignoring.map((issue) => issue.id)} />}
         onConfirm={(why) => {
           const rows = asking.rows;
           setAsking(null);

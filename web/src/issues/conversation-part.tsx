@@ -260,6 +260,8 @@ export function ConversationPart(props: {
   onChanged?: () => void;
   // Where the page draws an action offered as its own, at once.
   onOffer?: DrawOffer;
+  // Counts up when a question was asked elsewhere on the page.
+  again?: number;
 }) {
   const [chosen, setChosen] = useState(0);
   const subject = props.subjects[Math.min(chosen, props.subjects.length - 1)];
@@ -301,6 +303,18 @@ export function ConversationPart(props: {
       wanted = false;
     };
   }, [key]);
+
+  useEffect(() => {
+    if ((props.again ?? 0) === 0 || subject === undefined) return;
+    const asked = subject;
+    readConversation(asked, true).then(
+      (read) => {
+        if (here(asked)) setLoaded({ kind: "read", read });
+      },
+      // What was read before stays drawn.
+      () => undefined,
+    );
+  }, [props.again]);
 
   useEffect(() => {
     if (props.focus === 0) return;

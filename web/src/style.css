@@ -3271,6 +3271,7 @@ button.iss-chip[aria-disabled="true"] {
 .iss-ask,
 .iss-menu {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   width: 100%;
   margin: 6px 0;
@@ -3295,6 +3296,86 @@ button.iss-chip[aria-disabled="true"] {
   max-width: 70ch;
   color: var(--ink-2);
   font-size: 13px;
+}
+
+/* Is there more to it? What Panoptes knows, inside the question it bears on.
+   The mark is a sign's own, so that the words need no colour. */
+/* Never wider than the question: the kept lines scroll in their own box. */
+.evi {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.evi h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.evi ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evi ul:empty {
+  display: none;
+}
+
+.evi li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.evi li.sign {
+  color: var(--ink);
+}
+
+.evi-mark {
+  font-weight: 700;
+  text-align: center;
+}
+
+.evi-lines summary {
+  cursor: pointer;
+}
+
+.evi-lines .iss-kept {
+  margin-top: 8px;
+}
+
+/* The lines scroll inside the question, never the page. */
+.evi-lines .iss-lines {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.evi-ask {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.evi small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.evi-answer {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
 }
 
 .iss-reason {
