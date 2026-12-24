@@ -120,7 +120,7 @@ export const tour = {
       screen: "issues",
       name: "Issues",
       title: "one row for each real problem",
-      text: "An issue opens beside the list with the model's assessment: what happened, the likely cause and the next step. Once you resolve it, note what fixed it, and see whether the fix has held.",
+      text: "An issue opens beside the list with the model's assessment: what happened, the likely cause and the next step. Before you ignore one, it shows what suggests there is more to it. Once you resolve one, note what fixed it, and see whether the fix has held.",
       alt: "The Issues page with a disk's issue open beside the list: the assessment, the next step and what began with it.",
       phoneAlt: "An issue on a phone: the disk nearly full, what happened and what to do.",
     },
