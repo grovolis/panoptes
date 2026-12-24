@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+Before you ignore something or make it quieter, Panoptes now shows you whether there may be more to it, and can ask the model.
+
+To upgrade from 0.8, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.8` to `:0.9` and run `docker compose up -d`; `docker compose pull` alone stays within 0.8. The upgrade changes nothing in the database. An agent of 0.8.0 still speaks this hub's protocol, but update its image to `0.9.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - **Is there more to it?** Before you ignore a pattern, Panoptes now shows what it already knows that suggests the issue matters: whether it began as a host went out of reach or close to something that alerted, whether it has alerted or got worse, and whether you once fixed it or said you would. It also opens the lines kept as it began. If it finds nothing it says what it looked for, and never that ignoring is safe. **Ask the model if there's more to it** puts the question to the issue's own conversation, with the lines around the issue, and shows the answer there and then; it uses one of the conversation's questions and is never asked unless you press it. The same is shown for several issues at once, for a rule typed in Tuning (**See what it matches**) and for a whole service, with how many issues it covers and how many alerts it would have saved you ([#273](https://github.com/grovolis/panoptes/issues/273)).
@@ -260,7 +266,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/grovolis/panoptes/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/grovolis/panoptes/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/grovolis/panoptes/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/grovolis/panoptes/compare/v0.5.0...v0.6.0
