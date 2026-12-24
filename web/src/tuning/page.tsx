@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { kept, readKept } from "../kept";
-import { type Tab, Tabs, useTitle } from "../ui";
+import { type Place, SidePages } from "../side";
+import { useTitle } from "../ui";
 import { Dependencies } from "./dependencies";
 import { Facts } from "./facts";
 import { Learning } from "./learning";
@@ -16,18 +17,22 @@ import { Watches } from "./watches";
 import {
   type Counts,
   DAYS,
+  GROUPS,
   NOISE,
   summaryPath,
   TABS,
   type TabName,
 } from "./tabs";
 
+// The width under which the list would leave the tables and the suggestions'
+// evidence too little room.
+const NARROW = "(max-width: 1180px)";
+
 type Summary = { counts: Counts; today: Today };
 
-// Everything that shapes what Panoptes tells the owner, as tabs of one page:
-// what it suggests, what it has been told, what the owner watches, what is
-// ignored, pinned and held,
-// the routines it knows and each host's first days.
+// Everything that shapes what Panoptes tells the owner, in three groups beside
+// the part shown: what there is to review, how loud things are, and what it
+// has been told or has found out.
 export function Tuning(props: {
   tab: TabName;
   onSuggestions?: (open: number) => void;
@@ -90,14 +95,21 @@ export function Tuning(props: {
     if (props.tab !== "suggestions") setOpen(null);
   }, [props.tab]);
 
-  const tabs: Tab[] = Object.values(TABS).map((tab) => ({
-    href: tab.href,
-    label: tab.label,
-    ...(tab.of === "suggestions" && open !== null
-      ? { count: open }
-      : summary === null || tab.of === undefined
-        ? {}
-        : { count: summary.counts[tab.of] }),
+  function counted(tab: (typeof TABS)[TabName]): Place {
+    const { href, label, of } = tab;
+    if (of === "suggestions" && open !== null) {
+      return { href, label, count: open };
+    }
+    return summary === null || of === undefined
+      ? { href, label }
+      : { href, label, count: summary.counts[of] };
+  }
+
+  const groups = GROUPS.map((name) => ({
+    name,
+    places: Object.values(TABS)
+      .filter((tab) => tab.group === name)
+      .map(counted),
   }));
 
   return (
@@ -110,26 +122,35 @@ export function Tuning(props: {
           {noise !== null && ` ${noiseSentence(noise, DAYS)}`}
         </p>
       </div>
-      <Tabs label="Tuning" tabs={tabs} current={href} />
-      {props.tab === "suggestions" && (
-        <Suggestions
-          onChanged={changed}
-          onCount={(now) => {
-            setOpen(now);
-            props.onSuggestions?.(now);
-          }}
+      <div class="tuning-split">
+        <SidePages
+          label="Tuning"
+          groups={groups}
+          current={href}
+          narrow={NARROW}
         />
-      )}
-      {props.tab === "facts" && <Facts onChanged={changed} />}
-      {props.tab === "watches" && <Watches onChanged={changed} />}
-      {props.tab === "rules" && (
-        <IgnoreRules today={summary?.today ?? null} onChanged={changed} />
-      )}
-      {props.tab === "severity" && <Severity onChanged={changed} />}
-      {props.tab === "quiet-hours" && <QuietHours onChanged={changed} />}
-      {props.tab === "routines" && <Routines />}
-      {props.tab === "dependencies" && <Dependencies onChanged={changed} />}
-      {props.tab === "learning" && <Learning />}
+        <div class="tuning-main">
+          {props.tab === "suggestions" && (
+            <Suggestions
+              onChanged={changed}
+              onCount={(now) => {
+                setOpen(now);
+                props.onSuggestions?.(now);
+              }}
+            />
+          )}
+          {props.tab === "facts" && <Facts onChanged={changed} />}
+          {props.tab === "watches" && <Watches onChanged={changed} />}
+          {props.tab === "rules" && (
+            <IgnoreRules today={summary?.today ?? null} onChanged={changed} />
+          )}
+          {props.tab === "severity" && <Severity onChanged={changed} />}
+          {props.tab === "quiet-hours" && <QuietHours onChanged={changed} />}
+          {props.tab === "routines" && <Routines />}
+          {props.tab === "dependencies" && <Dependencies onChanged={changed} />}
+          {props.tab === "learning" && <Learning />}
+        </div>
+      </div>
     </div>
   );
 }

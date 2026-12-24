@@ -59,7 +59,7 @@ function rows(found: HTMLElement): HTMLElement[] {
     .filter((row) => within(row).queryByRole("rowheader") !== null);
 }
 
-test("the tab sits after Facts with its count, and lists each watch", async () => {
+test("the page is listed under How loud with its count, and lists each watch", async () => {
   openAt("/tuning/watches", {
     "GET /api/tuning": summary({ watches: 2 }),
     "GET /api/watches": listing([watch(), TOPIC]),
@@ -71,7 +71,7 @@ test("the tab sits after Facts with its count, and lists each watch", async () =
       .getAllByRole("link")
       .map((link) => link.textContent)
       .slice(1, 4),
-  ).toEqual(["Facts0", "Watches2", "Ignore rules0"]);
+  ).toEqual(["Learning", "Watches2", "Severity0"]);
   expect(
     rows(found).map((row) =>
       [

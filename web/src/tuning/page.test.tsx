@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { deletedClassesIn } from "../test-helpers";
 import { noiseSentence, type SourceNoise } from "./noise";
@@ -106,35 +106,83 @@ test("without the figures the heading still says what the page is", async () => 
   expect(screen.queryByText("The hub could not read the figures.")).toBeNull();
 });
 
-test("the tabs are nine, each at its own address with its count", async () => {
+const LISTED = [
+  ["Review", ["Suggestions 5", "/tuning"], ["Learning", "/tuning/learning"]],
+  [
+    "How loud",
+    ["Watches 2", "/tuning/watches"],
+    ["Severity 3", "/tuning/severity"],
+    ["Ignore rules 7", "/tuning/rules"],
+    ["Quiet hours 1", "/tuning/quiet-hours"],
+  ],
+  [
+    "What it knows",
+    ["Facts 5", "/tuning/facts"],
+    ["Routines 4", "/tuning/routines"],
+    ["Dependencies", "/tuning/dependencies"],
+  ],
+];
+
+test("the nine parts are listed in three groups, each at its own address with its count", async () => {
   openAt("/tuning/learning", { "GET /api/tuning": COUNTS });
-  const tabs = await screen.findByRole("navigation", { name: "Tuning" });
-  await within(tabs).findByRole("link", { name: /^Facts\s*5$/ });
+  const nav = await screen.findByRole("navigation", { name: "Tuning" });
+  await within(nav).findByRole("link", { name: /^Facts\s*5$/ });
   expect(
-    within(tabs)
-      .getAllByRole("link")
-      .map((a) => [
-        a.firstChild?.textContent,
-        a.querySelector(".n")?.textContent,
-        a.getAttribute("href"),
+    within(nav)
+      .getAllByRole("list")
+      .map((list) => [
+        document.getElementById(list.getAttribute("aria-labelledby") ?? "")
+          ?.textContent,
+        ...within(list)
+          .getAllByRole("link")
+          .map((a) => [
+            [...a.childNodes].map((n) => n.textContent).join(" "),
+            a.getAttribute("href"),
+          ]),
       ]),
-  ).toEqual([
-    ["Suggestions", "5", "/tuning"],
-    ["Facts", "5", "/tuning/facts"],
-    ["Watches", "2", "/tuning/watches"],
-    ["Ignore rules", "7", "/tuning/rules"],
-    ["Severity", "3", "/tuning/severity"],
-    ["Quiet hours", "1", "/tuning/quiet-hours"],
-    ["Routines", "4", "/tuning/routines"],
-    ["Dependencies", undefined, "/tuning/dependencies"],
-    // Learning explains and counts nothing.
-    ["Learning", undefined, "/tuning/learning"],
-  ]);
-  // No count is set on the amber: a suggestion is an offer, not a need.
-  expect(tabs.querySelector(".n.hot")).toBeNull();
+  ).toEqual(LISTED);
+  expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(
+    "Learning",
+  );
+  expect(screen.queryByRole("combobox", { name: "Tuning page" })).toBeNull();
 });
 
-test("a tab opens in place, and the page's own reads are not made again for it", async () => {
+test("in a narrow window the list is a picker, with the counts, that goes to the part chosen", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 1180px)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })),
+  );
+  openAt("/tuning/learning", {
+    "GET /api/tuning": COUNTS,
+    "GET /api/facts": { body: { facts: [] } },
+  });
+  await screen.findByRole("option", { name: "Facts (5)" });
+  const picker = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Tuning page",
+  });
+  expect(picker.value).toBe("/tuning/learning");
+  expect(
+    [...picker.querySelectorAll("optgroup")].map((group) => [
+      group.label,
+      ...[...group.querySelectorAll("option")].map((o) => [
+        o.text.replace(/[()]/g, ""),
+        o.value,
+      ]),
+    ]),
+  ).toEqual(LISTED);
+  expect(screen.queryByRole("navigation", { name: "Tuning" })).toBeNull();
+  fireEvent.change(picker, { target: { value: "/tuning/facts" } });
+  expect(await screen.findByRole("region", { name: "Facts" })).toBeVisible();
+  expect(window.location.pathname).toBe("/tuning/facts");
+  expect(picker.value).toBe("/tuning/facts");
+});
+
+test("a part opens in place, and the page's own reads are not made again for it", async () => {
   const fetched = openAt("/tuning", {
     "GET /api/tuning": COUNTS,
     "GET /api/facts": { body: { facts: [] } },
@@ -151,7 +199,7 @@ test("a tab opens in place, and the page's own reads are not made again for it",
   expect(fetched.to("GET /api/diagnostics/noise")).toHaveLength(1);
 });
 
-test("on another tab the shell is told the open suggestions the page counted", async () => {
+test("on another part the shell is told the open suggestions the page counted", async () => {
   openAt("/tuning/facts", {
     "GET /api/tuning": COUNTS,
     "GET /api/facts": { body: { facts: [] } },
@@ -181,7 +229,7 @@ test("the counts are read again when the window comes back", async () => {
   expect(fetched.to("GET /api/tuning")).toHaveLength(2);
 });
 
-test("counts that cannot be read leave the tabs without them", async () => {
+test("counts that cannot be read leave the list without them", async () => {
   openAt("/tuning", {
     "GET /api/tuning": { status: 500, body: { detail: "No counts." } },
     "GET /api/suggestions": { hang: true },
