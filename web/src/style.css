@@ -6858,6 +6858,7 @@ button.iss-chip[aria-disabled="true"] {
 
   .tuning-split .side-picker {
     max-width: 360px;
+    margin-bottom: 24px;
   }
 }
 
@@ -6876,6 +6877,12 @@ button.iss-chip[aria-disabled="true"] {
 
 .tuning > section:first-of-type > h2,
 .tuning > section:first-of-type > .tu-head > h2 {
+  margin-top: 0;
+}
+
+/* A part's first words stand level with the first of the list beside them,
+   whatever space the same piece needs lower down. */
+.tuning > :is(.tu-bar, .tu-head, .tu-told):first-child {
   margin-top: 0;
 }
 
