@@ -24,25 +24,68 @@ export type Counts = {
   watches: number;
 };
 
-// The tabs in their order, each with its address and the count it carries,
-// if it carries one.
+// What the owner is there to do, in the order the page lists it.
+export const GROUPS = ["Review", "How loud", "What it knows"] as const;
+
+// The page's parts in their order, each under its group, with its address and
+// the count it carries, if it carries one.
 export const TABS: Record<
   TabName,
-  { label: string; href: string; of?: keyof Counts }
+  {
+    label: string;
+    href: string;
+    group: (typeof GROUPS)[number];
+    of?: keyof Counts;
+  }
 > = {
-  suggestions: { label: "Suggestions", href: "/tuning", of: "suggestions" },
-  facts: { label: "Facts", href: "/tuning/facts", of: "facts" },
-  watches: { label: "Watches", href: "/tuning/watches", of: "watches" },
-  rules: { label: "Ignore rules", href: "/tuning/rules", of: "rules" },
-  severity: { label: "Severity", href: "/tuning/severity", of: "severity" },
+  suggestions: {
+    label: "Suggestions",
+    href: "/tuning",
+    group: "Review",
+    of: "suggestions",
+  },
+  learning: { label: "Learning", href: "/tuning/learning", group: "Review" },
+  watches: {
+    label: "Watches",
+    href: "/tuning/watches",
+    group: "How loud",
+    of: "watches",
+  },
+  severity: {
+    label: "Severity",
+    href: "/tuning/severity",
+    group: "How loud",
+    of: "severity",
+  },
+  rules: {
+    label: "Ignore rules",
+    href: "/tuning/rules",
+    group: "How loud",
+    of: "rules",
+  },
   "quiet-hours": {
     label: "Quiet hours",
     href: "/tuning/quiet-hours",
+    group: "How loud",
     of: "quiet_hours",
   },
-  routines: { label: "Routines", href: "/tuning/routines", of: "routines" },
-  dependencies: { label: "Dependencies", href: "/tuning/dependencies" },
-  learning: { label: "Learning", href: "/tuning/learning" },
+  facts: {
+    label: "Facts",
+    href: "/tuning/facts",
+    group: "What it knows",
+    of: "facts",
+  },
+  routines: {
+    label: "Routines",
+    href: "/tuning/routines",
+    group: "What it knows",
+    of: "routines",
+  },
+  dependencies: {
+    label: "Dependencies",
+    href: "/tuning/dependencies",
+    group: "What it knows",
+  },
 };
 
 export function isTab(name: string): name is TabName {

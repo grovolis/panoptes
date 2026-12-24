@@ -42,9 +42,9 @@ export function Learning() {
           itself; those that make it quieter in a way that ends by itself it
           makes on trial for 14 days, and takes back at once if the service gets
           worse. Anything that could hide a problem for good, and anything a
-          model wrote, waits for you. Both are on the{" "}
-          <Link href="/tuning">Suggestions</Link> tab, where you can take any of
-          it back or turn it off.
+          model wrote, waits for you. Both are under{" "}
+          <Link href="/tuning">Suggestions</Link>, where you can take any of it
+          back or turn it off.
         </p>
       </section>
       <section aria-label="Noise">

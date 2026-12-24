@@ -1548,6 +1548,80 @@ svg.bars .mk-text {
   color: var(--ink);
 }
 
+/* The pages of a part of the app, in groups at the page's left, each with a
+   count where it has one. In a narrow window they are one picker above it. */
+.side-pages {
+  position: sticky;
+  top: 28px;
+}
+
+.side-pages ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-pages a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.side-pages a:hover {
+  background: var(--bg-sunk);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.side-pages a[aria-current="page"] {
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+
+.side-pages .n {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.side-group {
+  padding: 14px 10px 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.side-group:first-child {
+  padding-top: 0;
+}
+
+.side-picker {
+  margin-bottom: 16px;
+}
+
+@media (pointer: coarse) {
+  .side-pages a {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  /* What is told by its ground alone takes the system's selection colours. */
+  .side-pages a[aria-current="page"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .side-pages a[aria-current="page"] .n {
+    color: inherit;
+  }
+}
+
 /* The pane: one issue, host or service, beside the list it was chosen in. Its
    head stays in view while its body scrolls. */
 .pane {
@@ -6763,9 +6837,35 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 15px;
 }
 
-/* A tab's body, under the tabs. */
-.tuning {
-  margin-top: 18px;
+/* The list of the page's parts at the left and the part shown beside it. In a
+   narrow window the list is a picker above it. */
+.tuning-split {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: start;
+  gap: 36px;
+}
+
+.tuning-main {
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .tuning-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .tuning-split .side-picker {
+    max-width: 360px;
+    margin-bottom: 24px;
+  }
+}
+
+@media (max-width: 820px) {
+  .tuning-split .side-picker {
+    max-width: none;
+  }
 }
 
 .tuning h2 {
@@ -6777,6 +6877,12 @@ button.iss-chip[aria-disabled="true"] {
 
 .tuning > section:first-of-type > h2,
 .tuning > section:first-of-type > .tu-head > h2 {
+  margin-top: 0;
+}
+
+/* A part's first words stand level with the first of the list beside them,
+   whatever space the same piece needs lower down. */
+.tuning > :is(.tu-bar, .tu-head, .tu-told):first-child {
   margin-top: 0;
 }
 
@@ -7770,47 +7876,6 @@ span.tu-dots {
   gap: 40px;
 }
 
-.set-nav {
-  position: sticky;
-  top: 28px;
-}
-
-.set-nav ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.set-nav a {
-  display: block;
-  padding: 6px 10px;
-  border-radius: 6px;
-  color: var(--ink-2);
-  font-weight: 500;
-}
-
-.set-nav a:hover {
-  background: var(--bg-sunk);
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.set-nav a[aria-current="page"] {
-  background: var(--bg-sunk);
-  color: var(--ink);
-}
-
-.set-group {
-  padding: 14px 10px 4px;
-  color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.set-picker {
-  margin-bottom: 16px;
-}
-
 .set-main {
   min-width: 0;
 }
@@ -8603,11 +8668,6 @@ label.set-check,
     gap: 0;
   }
 
-  .set-nav {
-    position: static;
-    margin-bottom: 16px;
-  }
-
   /* The name and the page share a line, and the words take the next. */
   .set-doctor > li {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -8641,12 +8701,6 @@ label.set-check,
 
 /* On a touch screen every control of these pages is a 44 px target. */
 @media (pointer: coarse) {
-  .set-nav a {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
   label.set-check,
   .set .field label.set-check {
     min-height: 44px;
@@ -8665,13 +8719,6 @@ label.set-check,
 }
 
 @media (forced-colors: active) {
-  /* What is told by its ground alone takes the system's selection colours. */
-  .set-nav a[aria-current="page"] {
-    forced-color-adjust: none;
-    background: Highlight;
-    color: HighlightText;
-  }
-
   .set-bar,
   .set-meter div {
     outline: 1px solid GrayText;

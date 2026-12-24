@@ -210,8 +210,11 @@ async def test_failures_map_to_kinds_without_the_key(
     caplog.set_level(logging.DEBUG)
     async with provider_and_fake(adapter) as (provider, fake):
         fake.script(reply)
+        # Short only for the reply that is to be too late: a busy machine may take half a second
+        # over any other.
+        timeout_s = 0.5 if isinstance(reply, Delay) else 10.0
         with pytest.raises(ProviderError) as caught:
-            await provider.complete(model_request(timeout_s=0.5))
+            await provider.complete(model_request(timeout_s=timeout_s))
     error = caught.value
     assert error.kind == kind
     # Nothing of the SDK's own exception travels with it: its message can quote the body, and

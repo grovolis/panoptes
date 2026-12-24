@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Tuning's nine tabs are now a list beside the page, as in Settings, in three groups: **Review** (Suggestions, Learning), **How loud** (Watches, Severity, Ignore rules, Quiet hours) and **What it knows** (Facts, Routines, Dependencies). On a phone or in a narrow window the list is one picker, so that none of them is out of sight. Every address is unchanged ([#274](https://github.com/grovolis/panoptes/issues/274)).
+
 ## [0.9.0] - 2026-12-24
 
 Before you ignore something or make it quieter, Panoptes now shows you whether there may be more to it, and can ask the model.
