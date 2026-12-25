@@ -850,7 +850,7 @@ class TimelineList(Result):
         forgotten = (
             ""
             if self.kept_from_at is None
-            else f" The hub keeps nothing from before {self.kept_from_at}; more may have happened."
+            else f" The hub keeps nothing from before {self.kept_from_at}: there may be more."
         )
         if not self.events:
             return (

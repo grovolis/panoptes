@@ -21,11 +21,11 @@ What is kept, each period a pipeline setting:
 - a resolved issue judged noise (severity `ignore`, the routine ones among them) that nobody had a
   hand in, for `NOISE_QUIET_DAYS` after it was last seen, or `keep_resolved_days` if that is
   shorter: then its row goes too, with everything that hangs from it. Nobody had a hand in it when
-  it has no pin and no mute, no event of the owner's or an assistant's, no conversation that
-  names it, no fingerprint rule made from it, no answered spot check, no alert, no open or
-  accepted suggestion, no note of what fixed it and no place in a story still open. Only one
-  resolved since the cutoff last applied is judged, since an older one's events, the owner's among them,
-  are already gone;
+  it has no pin and no mute, no event of the owner's or an assistant's, no conversation that names
+  it, no fingerprint rule made from it, no answered spot check, no alert, no open or accepted
+  suggestion, no note of what fixed it and no place in a story still open. Only one resolved since
+  the cutoff last applied is judged, since an older one's events, the owner's among them, are
+  already gone;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
