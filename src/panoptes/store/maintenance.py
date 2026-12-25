@@ -93,18 +93,21 @@ def unsettled_windows(now_ms: int) -> Select[tuple[int]]:
     )
 
 
-def _reaches(source_column: Any, window_column: Any) -> ColumnElement[bool]:
+def _event_reaches(source_column: Any) -> ColumnElement[bool]:
     # A host-wide event reaches every source; one container's reaches only its own, so that a
     # routine updater cannot hold back alerts on other hosts.
-    return exists().where(
-        maintenance_events.c.window_id == window_column,
-        or_(
-            maintenance_events.c.kind.in_(HOST_WIDE),
-            and_(
-                maintenance_events.c.kind.in_(ONE_CONTAINER),
-                maintenance_events.c.source_id == source_column,
-            ),
+    return or_(
+        maintenance_events.c.kind.in_(HOST_WIDE),
+        and_(
+            maintenance_events.c.kind.in_(ONE_CONTAINER),
+            maintenance_events.c.source_id == source_column,
         ),
+    )
+
+
+def _reaches(source_column: Any, window_column: Any) -> ColumnElement[bool]:
+    return exists().where(
+        maintenance_events.c.window_id == window_column, _event_reaches(source_column)
     )
 
 
@@ -209,10 +212,13 @@ def explains_first() -> ColumnElement[bool]:
     i, w = issues.c, maintenance_windows.c
     return and_(
         i.hard_rule == false(),
+        # One subquery and not `_reaches` inside another, which would read every issue of the
+        # table and not the one in hand: a subquery is tied only to the query right around it.
         exists().where(
             w.start_ms <= i.first_seen_ms,
             w.end_ms >= i.first_seen_ms,
-            _reaches(i.source_id, w.id),
+            maintenance_events.c.window_id == w.id,
+            _event_reaches(i.source_id),
         ),
     )
 
