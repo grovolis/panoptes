@@ -527,44 +527,44 @@ An assistant pays for Panoptes twice: for the bytes that cross the network, and 
 
 ### Measured on the wire
 
-Measured on 25 December 2026, on Panoptes as it stood that day, after release 0.9.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
+Measured on 25 December 2026, on release 0.10.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
 
 Opening the conversation, and the tool list for each set of scopes:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
-| `server/discover`, as clients on revision 2026-07-28 of the protocol open | 245 | 711 |
-| `initialize`, as clients on earlier revisions open | 152 | 616 |
+| `server/discover`, as clients on revision 2026-07-28 of the protocol open | 245 | 712 |
+| `initialize`, as clients on earlier revisions open | 152 | 617 |
 | `notifications/initialized`, which follows it | 54 | 0 |
-| `tools/list` for `read` | 240 | 3,026 |
-| `tools/list` for `read` and `logs` | 240 | 3,587 |
-| `tools/list` for `read` and `act` | 240 | 5,208 |
-| `tools/list` for every scope | 240 | 6,169 |
+| `tools/list` for `read` | 240 | 3,027 |
+| `tools/list` for `read` and `logs` | 240 | 3,588 |
+| `tools/list` for `read` and `act` | 240 | 5,209 |
+| `tools/list` for every scope | 240 | 6,170 |
 
 A session as an assistant might hold it, asking what is wrong, then for the detail, then reading the resources and the prompt as a client that offers them would:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
-| `server/discover` | 245 | 711 |
-| `tools/list` | 240 | 6,169 |
-| `overview` | 273 | 1,274 |
-| `list_issues` | 276 | 3,383 |
-| `get` an issue, the first `overview` names | 289 | 1,495 |
-| `get` a story | 289 | 1,317 |
-| `get` the latest digest | 297 | 8,287 |
-| `read_logs` of that issue's stream | 284 | 1,639 |
-| `list` the streams | 285 | 2,559 |
-| `stats` of the last seven days | 271 | 4,764 |
-| `resources/list` | 245 | 683 |
-| `resources/templates/list` | 255 | 380 |
-| `resources/read` of `panoptes://digest/latest` | 278 | 9,250 |
-| `resources/read` of `panoptes://facts` | 270 | 1,955 |
-| `resources/read` of `panoptes://rules` | 270 | 1,273 |
-| `prompts/list` | 243 | 306 |
-| `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,582** | **46,087** |
+| `server/discover` | 245 | 712 |
+| `tools/list` | 240 | 6,170 |
+| `overview` | 273 | 1,275 |
+| `list_issues` | 276 | 3,384 |
+| `get` an issue, the first `overview` names | 289 | 1,496 |
+| `get` a story | 289 | 1,318 |
+| `get` the latest digest | 297 | 8,288 |
+| `read_logs` of that issue's stream | 284 | 1,640 |
+| `list` the streams | 285 | 2,560 |
+| `stats` of the last seven days | 271 | 4,765 |
+| `resources/list` | 245 | 684 |
+| `resources/templates/list` | 255 | 381 |
+| `resources/read` of `panoptes://digest/latest` | 278 | 9,251 |
+| `resources/read` of `panoptes://facts` | 270 | 1,956 |
+| `resources/read` of `panoptes://rules` | 270 | 1,274 |
+| `prompts/list` | 243 | 307 |
+| `prompts/get` of `what-needs-attention` | 272 | 643 |
+| **The session** | **4,582** | **46,104** |
 
-A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,562 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
+A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,608 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
