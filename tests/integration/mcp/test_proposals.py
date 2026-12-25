@@ -25,7 +25,7 @@ from panoptes.db import schema
 from panoptes.learning.calls import open_additions
 from panoptes.mcp import proposals
 from panoptes.mcp.aliases import Aliases
-from panoptes.store import actions, facts, suggestions
+from panoptes.store import actions, facts, suggestions, watches
 from panoptes.store.grants import (
     EPOCH_FILE,
     Grant,
@@ -169,6 +169,7 @@ def changes(hub: Hub, issue: int) -> list[dict[str, Any]]:
             "start": "02:00",
             "minutes": 30,
         },
+        {"kind": "watch", "issue_id": issue, "scope": "stream", "loud": "digest"},
     ]
 
 
@@ -1009,3 +1010,168 @@ async def test_only_a_proposed_fact_is_read_as_a_fact_a_suggestion_would_add(
     async with engine.connect() as conn:
         found = await open_additions(conn)
     assert found == {(hub.source, "db is a replica.", hub.db)}
+
+
+async def kept_watches(engine: AsyncEngine) -> list[watches.Watch]:
+    async with engine.connect() as conn:
+        return await watches.listing(conn)
+
+
+async def test_a_watch_is_proposed_accepted_and_taken_back(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue(
+        status="open", severity="digest", topic="Zq disk", verdict={"base": "digest"}
+    )
+    token = await acting(engine, clock)
+    kept = {
+        scope: (
+            await propose(mcp_app, token, kind="watch", issue_id=issue, scope=scope, loud=loud)
+        )["suggestion_id"]
+        for scope, loud in (
+            ("issue", "alert"),
+            ("topic_host", "digest"),
+            ("topic", "alert"),
+            ("stream", "digest"),
+        )
+    }
+    assert await kept_watches(engine) == []
+    titles = {scope: (await row(engine, id_)).title for scope, id_ in kept.items()}
+    # Never the topic, which is a model's words: the card shows it as text.
+    assert titles == {
+        "issue": f"Watch issue {issue} on app on nas",
+        "topic_host": f"Watch the topic of issue {issue} on its host",
+        "topic": f"Watch the topic of issue {issue} on every host",
+        "stream": "Watch everything from app on nas",
+    }
+    card = await row(engine, kept["topic"])
+    assert card.proposal["title"] == "Zq disk"
+    assert (card.evidence["matched"], card.evidence["alerted_anyway"]) == (1, 0)
+    assert "alerts you each time" in card.why and "Quiet hours still hold" in card.why
+    for id_ in kept.values():
+        assert (await accept(engine, clock, id_)).outcome is Outcome.DONE
+    made = {watch.scope: watch for watch in await kept_watches(engine)}
+    assert {scope: watch.loud for scope, watch in made.items()} == {
+        "issue": "alert",
+        "topic_host": "digest",
+        "topic": "alert",
+        "stream": "digest",
+    }
+    for watch in made.values():
+        assert (watch.cadence, watch.through_quiet, watch.reason, watch.origin) == (
+            "once",
+            False,
+            None,
+            watches.SUGGESTION,
+        )
+    assert (await issue_row(engine, issue)).severity == "alert"
+    clock.advance(MIN)
+    # One the owner has changed since is theirs, and stays.
+    async with engine.begin() as conn:
+        await watches.change(conn, made["topic"].id, watches.Choice("digest", "back"), clock.now_ms)
+    for id_ in kept.values():
+        assert (await undo(engine, clock, id_)).outcome is Outcome.DONE
+    assert [watch.id for watch in await kept_watches(engine)] == [made["topic"].id]
+
+
+async def test_a_watch_is_refused_where_the_owner_could_not_make_it(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain = await hub.issue()
+    topical = await hub.issue("ERROR other", topic="Disk")
+    token = await acting(engine, clock)
+    asked: dict[str, Any] = {"kind": "watch", "issue_id": plain, "scope": "issue", "loud": "alert"}
+    assert await refused(mcp_app, token, **asked | {"issue_id": 999}) == (
+        "not_found",
+        "There is no issue 999.",
+    )
+    for scope in ("topic", "topic_host"):
+        assert await refused(mcp_app, token, **asked | {"scope": scope}) == (
+            "invalid",
+            proposals.NOT_WATCHED_SO.format(id=plain),
+        )
+    # How often, and through quiet hours, are the owner's to choose.
+    for extra in ({"cadence": "back"}, {"through_quiet": True}, {"loud": "ignore"}):
+        assert (await refused(mcp_app, token, **asked | extra))[0] == "invalid"
+    async with engine.begin() as conn:
+        for scope, loud in (("topic", "digest"), ("stream", "alert")):
+            await watches.make(
+                conn, topical, scope, watches.Choice(loud, "once"), now_ms=clock.now_ms
+            )
+    about: dict[str, Any] = {"kind": "watch", "issue_id": topical}
+    already = ("stale", proposals.WATCH_ALREADY)
+    assert await refused(mcp_app, token, **about, scope="topic", loud="digest") == already
+    assert await refused(mcp_app, token, **about, scope="stream", loud="digest") == already
+    # Louder than the one kept, or of another width, it would change something.
+    await propose(mcp_app, token, **about, scope="topic", loud="alert")
+    await propose(mcp_app, token, **about, scope="topic_host", loud="digest")
+    monkeypatch.setattr(watches, "MAX_WATCHES", 2)
+    assert await refused(mcp_app, token, **asked) == ("over_cap", watches.FULL)
+
+
+async def test_accepting_a_watch_checks_that_it_is_still_what_was_read(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue(topic="Disk")
+    token = await acting(engine, clock)
+    about: dict[str, Any] = {"kind": "watch", "issue_id": issue, "loud": "alert"}
+    topic = await propose(mcp_app, token, **about, scope="topic")
+    stream = await propose(mcp_app, token, **about, scope="stream")
+    one = await propose(mcp_app, token, **about, scope="issue")
+    await hub.seed.update(schema.issues, issue, topic="Network")
+    await hub.seed.update(schema.streams, hub.app, gone=True)
+    async with engine.begin() as conn:
+        await watches.make(
+            conn, issue, "issue", watches.Choice("alert", "back"), now_ms=clock.now_ms
+        )
+    for kept, sentence in (
+        (topic, proposals.TOPIC_CHANGED),
+        (stream, proposals.STREAM_GONE),
+        (one, proposals.ALREADY_WATCHED),
+    ):
+        decided = await accept(engine, clock, kept["suggestion_id"])
+        assert (decided.outcome, decided.sentence) == (Outcome.NOT_APPLICABLE, sentence)
+    assert len(await kept_watches(engine)) == 1
+
+
+async def test_a_watch_that_waits_is_no_louder_than_the_digest(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue()
+    token = await acting(engine, clock)
+    # What the hub's own suggestion makes: in the digest, and an alert only if still open later.
+    async with engine.begin() as conn:
+        await watches.make(
+            conn, issue, "stream", watches.Choice("alert", "escalate", 120), now_ms=clock.now_ms
+        )
+    about: dict[str, Any] = {"kind": "watch", "issue_id": issue, "scope": "stream"}
+    assert await refused(mcp_app, token, **about, loud="digest") == (
+        "stale",
+        proposals.WATCH_ALREADY,
+    )
+    kept = await propose(mcp_app, token, **about, loud="alert")
+    assert (await accept(engine, clock, kept["suggestion_id"])).outcome is Outcome.DONE
+
+
+async def test_a_watch_on_a_stream_that_is_gone_is_refused_when_proposed(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue()
+    await hub.seed.update(schema.streams, hub.app, gone=True)
+    token = await acting(engine, clock)
+    about: dict[str, Any] = {"kind": "watch", "issue_id": issue, "loud": "alert"}
+    assert await refused(mcp_app, token, **about, scope="stream") == (
+        "not_found",
+        proposals.NO_STREAM.format(id=hub.app),
+    )
+    await propose(mcp_app, token, **about, scope="issue")
+
+
+async def test_a_topic_written_in_another_case_is_still_what_was_read(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue(topic="Disk errors")
+    token = await acting(engine, clock)
+    kept = await propose(mcp_app, token, kind="watch", issue_id=issue, scope="topic", loud="alert")
+    await hub.seed.update(schema.issues, issue, topic="disk Errors")
+    assert (await accept(engine, clock, kept["suggestion_id"])).outcome is Outcome.DONE

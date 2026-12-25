@@ -1,11 +1,12 @@
 """What an assistant may propose through `propose`, and how each kind is checked when proposed.
 
 Settling an issue, ignoring what a rule matches, a fact for the model, a mute and quiet hours could
-each keep an alert from being sent, so an assistant never makes one: it proposes one, stored as a
-suggestion of a kind of its own (`mcp_settle`, `mcp_ignore_rule`, `mcp_fact`, `mcp_snooze`,
-`mcp_quiet_hours`) for the owner to accept on the Tuning page, as they accept the hub's own. Each
-is checked by the rules the owner's own way of making it is checked by, when proposed and again at
-Accept, which also checks that its target is still as it was proposed for.
+each keep an alert from being sent, and a watch could send more of them, so an assistant never makes
+one: it proposes one, stored as a suggestion of a kind of its own (`mcp_settle`, `mcp_ignore_rule`,
+`mcp_fact`, `mcp_snooze`, `mcp_quiet_hours`, `mcp_watch`) for the owner to accept on the Tuning
+page, as they accept the hub's own. Each is checked by the rules the owner's own way of making it is
+checked by, when proposed and again at Accept, which also checks that its target is still as it was
+proposed for.
 
 A proposal is frozen (`store/suggestions.py`'s `offer_frozen`): the owner accepts exactly what they
 read. Its Undo takes back what accepting it did that is still in place, leaves alone whatever the
@@ -18,6 +19,7 @@ owner or the hub has changed since, and closes it for good:
 - `mcp_fact` removes the fact while it is as accepted; one the owner has edited is theirs and stays.
 - `mcp_snooze` puts the mute back as it was while the mute is still the one it set.
 - `mcp_quiet_hours` removes the hours while they are kept.
+- `mcp_watch` removes the watch while it is as accepted; one the owner has changed stays.
 
 The appliers are in `mcp/appliers.py`. Under Strict, nothing answered may depend on a name an alias
 stands for: what is judged for the answer (length, the checks, whether it is the same proposal
@@ -41,6 +43,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.store import actions
 from panoptes.store import facts as facts_store
 from panoptes.store import quiet_hours as hours_store
+from panoptes.store import watches as watches_store
 from panoptes.store.grants import Grant
 from panoptes.store.suggestions import ASSISTANT_PREFIX, Proposed
 
@@ -49,14 +52,16 @@ IGNORE_RULE = f"{ASSISTANT_PREFIX}ignore_rule"
 FACT = f"{ASSISTANT_PREFIX}fact"
 SNOOZE = f"{ASSISTANT_PREFIX}snooze"
 QUIET_HOURS = f"{ASSISTANT_PREFIX}quiet_hours"
+WATCH = f"{ASSISTANT_PREFIX}watch"
 
-ChangeKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours"]
+ChangeKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours", "watch"]
 KINDS: dict[str, str] = {
     "settle": SETTLE,
     "ignore_rule": IGNORE_RULE,
     "fact": FACT,
     "snooze": SNOOZE,
     "quiet_hours": QUIET_HOURS,
+    "watch": WATCH,
 }
 
 _MAX_ID = 2**53
@@ -80,6 +85,8 @@ RESOLVED_ALREADY = "Issue {id} is resolved already."
 MUTED_LONGER = "Issue {id} is muted for at least as long already."
 FACT_ALREADY = "There is a fact that reads the same already."
 HOURS_ALREADY = "There are quiet hours just like these already."
+WATCH_ALREADY = "The owner has a watch just as wide and at least as loud already."
+NOT_WATCHED_SO = "Issue {id} cannot be watched that way: it has no topic, or no stream."
 ENDED = "This grant has ended, so it can propose nothing."
 FACT_ORDERS = (
     "A fact says how the setup is; one that reads as an order, such as to ignore, mute or never "
@@ -108,6 +115,11 @@ REFUSED = "This no longer passes the checks it was proposed under."
 ALREADY_FACT = "There is a fact that reads the same already."
 FACTS_FULL = facts_store.FULL
 ALREADY_HOURS = "There are quiet hours just like these already."
+ALREADY_WATCHED = "You have a watch just as wide and at least as loud already."
+TOPIC_CHANGED = (
+    "What this would watch has changed since it was proposed, such as the issue's topic, so it no "
+    "longer stands."
+)
 
 
 class SettleChange(BaseModel):
@@ -154,8 +166,17 @@ class QuietHoursChange(BaseModel):
     minutes: StrictInt
 
 
+class WatchChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    kind: Literal["watch"]
+    issue_id: _Id
+    scope: Literal["issue", "topic_host", "topic", "stream"]
+    loud: Literal["alert", "digest"]
+
+
 Change = Annotated[
-    SettleChange | SnoozeChange | FactChange | IgnoreRuleChange | QuietHoursChange,
+    SettleChange | SnoozeChange | FactChange | IgnoreRuleChange | QuietHoursChange | WatchChange,
     Field(discriminator="kind"),
 ]
 
@@ -291,7 +312,12 @@ async def _scope(
 
 async def build(
     conn: AsyncConnection,
-    change: SettleChange | SnoozeChange | FactChange | IgnoreRuleChange | QuietHoursChange,
+    change: SettleChange
+    | SnoozeChange
+    | FactChange
+    | IgnoreRuleChange
+    | QuietHoursChange
+    | WatchChange,
     *,
     author: Author,
     now_ms: int,
@@ -309,6 +335,8 @@ async def build(
         return await _fact(conn, change, author)
     if isinstance(change, IgnoreRuleChange):
         return await _rule(conn, change, author)
+    if isinstance(change, WatchChange):
+        return await _watch(conn, change, author, now_ms)
     return await _hours(conn, change, author)
 
 
@@ -476,6 +504,62 @@ async def _hours(
             evidence=author.evidence(),
             source_id=scope.source_id,
             stream_id=scope.stream_id,
+        ),
+    )
+
+
+def watch_choice(loud: str) -> watches_store.Choice:
+    """How a proposed watch speaks: each time what it matches begins or comes back, as the
+    owner's own form starts. Never through quiet hours, which only the owner may choose."""
+    return watches_store.Choice(loud=loud, cadence="once")
+
+
+async def _watch(
+    conn: AsyncConnection, change: WatchChange, author: Author, now_ms: int
+) -> Built | Refused:
+    found = await find_issue(conn, change.issue_id)
+    if found is None:
+        return Refused("not_found", NO_ISSUE.format(id=change.issue_id))
+    way = await watches_store.way(conn, change.issue_id, change.scope)
+    if way is None:
+        return Refused("invalid", NOT_WATCHED_SO.format(id=change.issue_id))
+    if change.scope == watches_store.STREAM:
+        scope = await _scope(conn, None, way.matches["stream_id"], hub=False)
+        if isinstance(scope, Refused):
+            return scope
+    if await watches_store.kept_as_loud(conn, change.scope, way, change.loud):
+        return Refused("stale", WATCH_ALREADY)
+    if await watches_store.full(conn):
+        return Refused("over_cap", watches_store.FULL)
+    matched, anyway = (await watches_store.would_match(conn, change.issue_id, now_ms))[change.scope]
+    # The topic is a model's words, so the title names the issue it is the topic of, and the card
+    # shows the topic itself as text.
+    what = {
+        watches_store.ISSUE: f"issue {found.id} on {found.where}",
+        watches_store.TOPIC_HOST: f"the topic of issue {found.id} on its host",
+        watches_store.TOPIC: f"the topic of issue {found.id} on every host",
+        watches_store.STREAM: f"everything from {found.where}",
+    }[change.scope]
+    sent = "alerts you" if change.loud == "alert" else "puts it in the digest"
+    return Built(
+        WATCH,
+        Proposed(
+            dedupe_key=author.key,
+            title=f"Watch {what}",
+            why=(
+                f"Accepting adds a watch that {sent} each time this begins or comes back, "
+                "whatever the model makes of it. Quiet hours still hold. You can change or remove "
+                "it under Watches."
+            ),
+            proposal={
+                "issue_id": found.id,
+                "scope": change.scope,
+                "loud": change.loud,
+                "title": way.title,
+                "matches": way.matches,
+            },
+            evidence=author.evidence() | {"matched": matched, "alerted_anyway": anyway},
+            issue_id=found.id,
         ),
     )
 

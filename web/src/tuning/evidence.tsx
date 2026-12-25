@@ -301,7 +301,47 @@ function Proposal(props: { view: Suggestion }) {
       </>
     );
   }
+  if (view.kind === "mcp_watch") return Watched({ view });
   return null;
+}
+
+const WATCHED: Record<string, string> = {
+  issue: "This issue, every time it appears",
+  topic_host: "Any issue under this topic, on this issue’s host",
+  topic: "Any issue under this topic, on any host",
+  stream: "Every issue from this service",
+};
+
+// What an assistant's watch would take, named by the model's topic or the
+// issue's own title, and what one as wide took of late.
+function Watched(props: { view: Suggestion }) {
+  const p = props.view.proposal ?? {};
+  const e = props.view.evidence ?? {};
+  const id = num(p.issue_id);
+  const title = text(p.title);
+  const wide = text(p.scope);
+  const matched = num(e.matched);
+  const anyway = num(e.alerted_anyway) ?? 0;
+  if (title === null || wide === null) return null;
+  return (
+    <>
+      <h3>What it would watch</h3>
+      <p class="tu-said">{title}</p>
+      <p>{`${WATCHED[wide] ?? ""}.`}</p>
+      {matched !== null && (
+        <p>
+          {matched === 0
+            ? "It would have matched nothing in the last 30 days."
+            : `It would have matched ${plural(matched, "issue")} in the last 30 days, ${anyway === 0 ? "none" : String(anyway)} of which alerted anyway.`}
+        </p>
+      )}
+      {id !== null && (
+        <p>
+          <Link href={`/issues/${String(id)}`}>The issue it came from</Link>
+        </p>
+      )}
+    </>
+  );
 }
 
 // Called rather than rendered, so that a kind with nothing to add is known

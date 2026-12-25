@@ -8,8 +8,10 @@ import sqlalchemy as sa
 
 from pan.commands import TABLE
 from panoptes.auth.grants import Scope
+from panoptes.db import schema
 from panoptes.db.schema import mcp_audit
 from panoptes.mcp import registry
+from panoptes.store import watches
 
 from .conftest import Hub, Pan
 
@@ -73,6 +75,9 @@ def test_each_command_has_its_own_name() -> None:
         (["issues", "--story", "7", "--topic", "Disk"], "list_issues", "story:7"),
         (["list", "streams", "--host", "{host}"], "list", "streams+host:{host}"),
         (["list", "stories", "--limit", "5"], "list", "stories"),
+        (["list", "events", "--issue", "{issue}"], "list", "events+issue:{issue}"),
+        (["list", "events", "--at", "2h", "--host", "{host}"], "list", "events+host:{host}"),
+        (["list", "watches"], "list", "watches"),
         (["stats", "--days", "3"], "stats", None),
         (["show", "issue", "{issue}"], "get", "issue:{issue}"),
         (["logs", "{stream}", "--since", "30m", "--grep", "boom"], "read_logs", "stream:{stream}"),
@@ -254,6 +259,21 @@ async def test_propose_a_fact_and_quiet_hours(hub: Hub, pan: Pan) -> None:
         "propose", "ignore-rule", "--rule", "regex", "--pattern", "^noise", "--reason", "r"
     )
     assert rule.code == 0, rule.err
+    web = await hub.seed.stream(nas, "web")
+    issue = await hub.seed.issue(nas, web, "disk full", topic="Disk")
+    watch = await pan(
+        "propose",
+        "watch",
+        "--issue",
+        str(issue),
+        "--scope",
+        "topic-host",
+        "--loud",
+        "alert",
+        "--reason",
+        "r",
+    )
+    assert watch.code == 0, watch.err
     # Missing what its kind needs, the hub refuses it as invalid.
     assert (await pan("propose", "snooze", "--issue", "1", "--reason", "r")).code == 2
 
@@ -268,11 +288,31 @@ async def test_doctor_prints_each_check(hub: Hub, pan: Pan) -> None:
 async def test_list_and_stats_print_a_row_for_each(hub: Hub, pan: Pan) -> None:
     nas = await hub.seed.source("nas")
     web = await hub.seed.stream(nas, "web")
-    await hub.seed.issue(nas, web, "disk full", status="open")
+    issue = await hub.seed.issue(nas, web, "disk full", status="open")
     await pan.signed_in(await hub.token(Scope.READ))
     streams = await pan("list", "streams")
     assert streams.code == 0, streams.err
     assert "web" in streams.out and str(web) in streams.out and "nas" in streams.out
+    async with hub.engine.begin() as conn:
+        for scope in ("stream", "issue"):
+            await watches.make(
+                conn, issue, scope, watches.Choice("alert", "escalate", 120), hub.seed.now_ms
+            )
+    watching = await pan("list", "watches")
+    assert watching.code == 0, watching.err
+    assert "escalate 120 min" in watching.out and "web" in watching.out
+    assert "disk full" in watching.out
+    # Its first hour, in which it began.
+    await hub.seed.insert(
+        schema.issue_events,
+        issue_id=issue,
+        at_ms=hub.seed.now_ms - 65 * 60_000,
+        type="created",
+        detail={},
+    )
+    events = await pan("list", "events", "--issue", str(issue), "--limit", "1")
+    assert events.code == 0, events.err
+    assert "issue new" in events.out and "disk full" in events.out
     stats = await pan("stats", "--days", "2")
     assert stats.code == 0, stats.err
     assert "web" in stats.out

@@ -86,6 +86,7 @@ async def event(seed: Seed, issue_id: int, kind: str, at_ms: int) -> None:
         ("mcp_fact", {}, ASK),
         ("mcp_quiet_hours", {}, ASK),
         ("mcp_ignore_rule", {}, ASK),
+        ("mcp_watch", {}, ASK),
         ("a_kind_of_a_later_version", {}, ASK),
     ],
 )

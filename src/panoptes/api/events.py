@@ -7,23 +7,22 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api.answers import remembered
 from panoptes.api.params import MAX_ID, choice, whole_number
 from panoptes.store.events import (
+    DAY_MS,
     GROUPS,
     MAX_PAGE,
     PAGE,
     Cursor,
     Event,
+    kept_since,
     kinds_of,
     read_events,
     read_window,
 )
-from panoptes.store.settings import get_pipeline_settings
 
-DAY_MS = 86_400_000
 SINCE_PROBLEM = "since_ms must be a time no later than now."
 CURSOR_PROBLEM = "cursor must be one the hub gave."
 SOURCE_PROBLEM = "source_id must be a host's id."
@@ -46,12 +45,6 @@ def _body(event: Event) -> dict[str, Any]:
     if body["service"] is not None:
         body["service"]["from"] = body["service"].pop("from_")
     return body
-
-
-async def _kept_since(conn: AsyncConnection, now_ms: int) -> int:
-    """How far back the hub keeps everything a row needs: the shorter of its two keep periods."""
-    settings = await get_pipeline_settings(conn)
-    return now_ms - min(settings.keep_runs_days, settings.keep_resolved_days) * DAY_MS
 
 
 def _cursor(request: Request) -> Cursor | None:
@@ -79,7 +72,7 @@ async def events(request: Request) -> JSONResponse:
     group = choice(request, "kind", tuple(GROUPS), KIND_PROBLEM)
     limit = whole_number(request, "limit", 1, MAX_PAGE, LIMIT_PROBLEM) or PAGE
     async with request.app.state.engine.connect() as conn:
-        kept_since_ms = await _kept_since(conn, now_ms)
+        kept_since_ms = await kept_since(conn, now_ms)
         since_ms = max(since_ms if since_ms is not None else kept_since_ms, kept_since_ms)
         page = await read_events(
             conn,
@@ -120,7 +113,7 @@ async def window(request: Request) -> JSONResponse:
     stream_id = whole_number(request, "stream_id", 1, MAX_ID, STREAM_PROBLEM)
     group = choice(request, "kind", tuple(GROUPS), KIND_PROBLEM)
     async with request.app.state.engine.connect() as conn:
-        kept_since_ms = await _kept_since(conn, now_ms)
+        kept_since_ms = await kept_since(conn, now_ms)
         from_ms = max(from_ms, kept_since_ms)
         found = await read_window(
             conn,

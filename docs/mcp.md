@@ -6,7 +6,7 @@ The tools are the one interface Panoptes offers programs, and they are versioned
 
 ## What an assistant can and cannot do
 
-An assistant reads what Panoptes already knows: what needs attention, the issues, stories and digests, the doctor's checks and, if you allow it, recent log lines. It reads them through a token you made, with the scopes you chose, and every result is labelled, redacted and kept small. With the `act` scope it can also leave a note on an issue, or record that it has seen one, in the issue's history, named by its token, and ask for a pass now rather than at the next one the schedule holds. With `act` and `logs` together it can ask your model for its verdict on an issue and read it as a preview, which is never saved. With `act` it can also propose settling or muting an issue, an ignore rule, a fact or quiet hours: a proposal waits on the Tuning page and changes nothing until you accept it there (see [Proposals](#proposals)).
+An assistant reads what Panoptes already knows: what needs attention, the issues, stories and digests, what happened and when, what you asked to be told about, the doctor's checks and, if you allow it, recent log lines. It reads them through a token you made, with the scopes you chose, and every result is labelled, redacted and kept small. With the `act` scope it can also leave a note on an issue, or record that it has seen one, in the issue's history, named by its token, and ask for a pass now rather than at the next one the schedule holds. With `act` and `logs` together it can ask your model for its verdict on an issue and read it as a preview, which is never saved. With `act` it can also propose settling or muting an issue, an ignore rule, a fact, quiet hours or a watch: a proposal waits on the Tuning page and changes nothing until you accept it there (see [Proposals](#proposals)).
 
 It cannot settle an issue, mute, ignore or pin anything, accept a suggestion or its own proposal, change a setting, a source, a channel or a credential, or keep an alert from being sent. Nothing it does reaches a watched system beyond what a scheduled pass already reads: Panoptes only reads, and a token changes nothing about that.
 
@@ -319,7 +319,8 @@ What a profile holds is kept with the address it was issued by, and `pan` sends 
 | `pan status` | `overview`: what needs attention | `read` |
 | `pan issues` | `list_issues`, with `--status`, `--severity`, `--min-severity`, `--host`, `--stream`, `--topic`, `--story`, `--grep`, `--since 2h`, `--sort` and pages by `--cursor` | `read` |
 | `pan show issue 42` | `get`: an issue, a story (`story`) or a digest (`digest latest`, or its day), with `--cursor` for a story's or digest's next page | `read` |
-| `pan list streams` | `list`: the streams (`--host`), the stories or the digests, with their ids, paged by `--cursor` | `read` |
+| `pan list streams` | `list`: the streams, your `watches` or the timeline's `events` (each with `--host`), the stories or the digests, paged by `--cursor` | `read` |
+| `pan list events --issue 42` | `list`: what happened on every host within an hour of when that issue last began; `--at 2h` for around a time, and neither for the newest | `read` |
 | `pan stats` | `stats`: the figures for each of the last days, with `--days` and `--host` | `read` |
 | `pan logs 7` | `read_logs` for stream 7, with `--since`, `--grep` and `--limit` | `logs` |
 | `pan doctor` | `doctor`: the hub's checks | `read` |
@@ -327,7 +328,7 @@ What a profile holds is kept with the address it was issued by, and `pan` sends 
 | `pan ack 42` | `acknowledge_issue` | `act` |
 | `pan run` | `run_pass` | `act` |
 | `pan assess 42` | `assess_issue`: the model's verdict as a preview | `act` and `logs` |
-| `pan propose settle --issue 42 --reason "..."` | `propose`: `settle`, `snooze`, `fact`, `ignore-rule` or `quiet-hours` | `act` |
+| `pan propose settle --issue 42 --reason "..."` | `propose`: `settle`, `snooze`, `fact`, `ignore-rule`, `quiet-hours` or `watch` (`--scope topic --loud alert`) | `act` |
 | `pan digest`, `pan facts`, `pan rules` | the resources | `read` |
 | `pan tools`, `pan call NAME '{...}'` | the tools this token may call, and any of them by name | `read` |
 
@@ -385,7 +386,7 @@ Every tool answers with a structured result and a short summary in words, with c
 | `overview(host?)` | `read` | Open issues by severity, how many need you, maintenance under way, the first three things to look at with their ids, the last and next pass, and each host's state; for the hub or one host. When nothing needs you but 10 or more issues are open, the three streams holding most of them (`noisy`), with how many the model judged harmless and the issue seen most on each | 6 KiB |
 | `list_issues(host?, stream?, status?, severity?, min_severity?, kind?, topic?, story?, q?, since?, limit?, sort?, cursor?)` | `read` | Issues as rows, each with its topic and story when it has them (see below) | 8 KiB |
 | `get(kind, id, cursor?)` | `read` | One issue with its history and verdict, one story with its issues and the one Panoptes says to look at first, with why, or one digest; a digest also by `latest` or the day it is dated, `YYYY-MM-DD`, in the digest's time zone; an issue's stored sample lines, at most two, and the lines kept as it last began, the line it began with and at most five either side, only with `logs`; an issue's changes in the two hours before it last began, on its stream, its host or a host it names, at most three; the spike its stream was in when it last began, as counts; an observation's `count` is of its episodes, never of the passes that found it, with `episodes`, a sentence, when it began more than once in the last 24 hours. A story says whether anything shows that one of its issues caused the others (`link`, `caused` or `related`) and, when it does, what (`evidence`); one that is only `related` began together and states no cause. A story gives 25 members and a digest 200 items a page, with a `cursor` to pass back for the rest | 8 KiB |
-| `list(kind, host?, limit?, cursor?)` | `read` | The streams, the stories or the digests as rows with their ids (see below); 20 a page by default and 50 at most | 8 KiB |
+| `list(kind, host?, issue?, at?, limit?, cursor?)` | `read` | The streams, the stories, the digests, your watches or the timeline's events as rows (see below); 20 a page by default and 50 at most | 8 KiB |
 | `stats(days?, host?)` | `read` | The hub's figures for each of the last days (see below), 7 by default and 30 at most; for the hub or one host | 8 KiB |
 | `doctor()` | `read` | The doctor's checks and how to fix what fails, failures first. Sources and model providers are probed at most once in five minutes across the hub, however many assistants ask; otherwise the last checks are given, with when they were made | 4 KiB |
 | `read_logs(stream, since?, grep?, limit?)` | `logs` | A stream's recent lines, read from its source as you call it (see below) | 16 KiB |
@@ -401,8 +402,8 @@ A result over its budget is cut at whole items and says how many were left out (
 | --- | --- |
 | `invalid` | An argument the tool cannot take; the sentence names it, so the assistant can correct the call |
 | `not_found` | No such issue, story, digest, host or stream, a stream whose logs are not read, a pass asked of a hub that is not watching, or an assessment this hub cannot make as things stand: no model or key set up, a price needed for the cap, a key that will not open, dry run on, a request too large, Strict's numbering (below), or a provider that refused the key or the request, which only a change to the settings can fix |
-| `over_cap` | The token has already left as many notes on the issue as it may since the issue began, has 10 proposals waiting for you, or 20 proposals have been made in the last day across every token |
-| `stale` | The proposal would change nothing as things stand: the issue is resolved already or muted for at least as long, or a fact or quiet hours just like it are kept already |
+| `over_cap` | The token has already left as many notes on the issue as it may since the issue began, has 10 proposals waiting for you, 20 proposals have been made in the last day across every token, or you have as many watches as there may be |
+| `stale` | The proposal would change nothing as things stand: the issue is resolved already or muted for at least as long, or a fact, quiet hours or a watch just like it are kept already |
 | `budget_spent` | The month's spending on the model has reached 80 % of either cap, or this request would take it past that: the rest is kept for the passes |
 | `scope` | The token's scopes do not allow it |
 | `busy` | Try again shortly: the logs are being read by others, the source did not answer in time, a pass is running, ended less than a minute ago or has been asked for ten times in the last hour, or ten assessments have been previewed in the last hour, the issue is being assessed already, the provider did not answer, was busy or failed, or its answer could not be used |
@@ -416,6 +417,14 @@ A result over its budget is cut at whole items and says how many were left out (
 - **What a row holds.** Its ids, kind, status, severity, story, when it was first and last seen, and `count`, every sighting since it was first seen rather than the lines stored, with its title, topic, host and stream inside `untrusted`. A log issue's title is its template: its first line, with the parts that vary (numbers, ids, addresses, times) masked as `<n>`, `<hex>`, `<ts>` and the like, and the time it opens with left out. Every line of the issue has that template; the issue's samples, with `logs`, are lines it stood for.
 
 `list` lists the `streams`, by host and then by id, each with its host's id, its open issues, whether its container is gone, its logs cannot be read or you ignore it, and when its last line was read; the ids are the ones `read_logs` and the filters take. `host` narrows it to one host's streams. It lists the `stories`, newest first, each with when it began, whether it is over, how many issues it holds and the issue Panoptes says to look at first, and the `digests`, newest first, each with its period, kind, how far it was delivered and how many items it holds; `get` gives one in full.
+
+With `kind` `events`, `list` reads the timeline: issues that began, got worse, came back, stopped or were resolved, services and hosts that came, went or changed, alerts sent, maintenance and spikes, newest first.
+
+- **Around what.** `issue` gives what happened on every host from an hour before that issue last began to an hour after; `at`, a time in milliseconds since the epoch, the same around that time; neither, the newest of the last 7 days. `host` keeps to one host. Nothing is given from before what your hub keeps, and an answer whose window reaches further back says so and from when (`kept_from_at`), so that forgotten is not taken for quiet.
+- **What a row holds.** What happened and when, when it ended if it lasted, the ids of its host, stream and issue, and inside `untrusted` their names, the issue's title, and the image a service moved to or what the maintenance was. An alert says how many more issues it told of, never which channels it went by.
+- **Pages.** The answer says which window it is of (`from_at`, `to_at`), and its `cursor` keeps that window, so an issue that comes back between two pages does not move it, and an event that goes meanwhile hides no other. `omitted` is at least how many are left, since the rest of a window is not counted.
+
+With `kind` `watches`, it lists what you asked to be told about, newest first: how wide each watch is, how loud, how often it speaks, whether it goes through quiet hours, how many issues it matched in the last 30 days and how many of those alerted anyway. The reason you gave for one is never given. `host` keeps to the watches of one host, with those on a topic, which cover every host. How often is one of `once` (each time the issue begins or comes back), `back` (the same, even while it keeps coming and going), `again` (every `every_minutes` while it goes on), `lasts` (once it has gone on that long) and `escalate` (in the digest, then an alert if still open after that long).
 
 `stats` gives, for each of the last `days` days in the hub's time zone, today the last: the new issues across the hub; for the 15 streams with the most new issues, their new issues and the lines read from them each day; the verdicts given in those days by severity after your pins; the 10 issues seen most often in those days, each with its template; and the requests made to a model, with how many failed, their tokens and their cost in millionths of a dollar, as far as it is known. Under `host`, only that host's issues, lines, verdicts and the requests made for its streams are counted.
 
@@ -498,14 +507,15 @@ Every call is recorded, and when the record is full it is among the last calls t
 | `ignore_rule` | `rule` (`stream` or `regex`), `stream_id`, `pattern` for `regex` | Adds the ignore rule, as the rules list does, and resolves the open issues it matches |
 | `fact` | `text`, and `host_id` or `stream_id` for a host's or a stream's fact | Adds the fact to those the model is given, as the facts list does |
 | `quiet_hours` | `host_id` or `stream_id`, `days` (`mon` to `sun`), `start` (`HH:MM`), `minutes` (15 to 1,440) | Adds quiet hours, which hold back that host's or stream's alerts while they last |
+| `watch` | `issue_id`, `scope` (`issue`, `topic_host`, `topic` or `stream`), `loud` (`alert` or `digest`) | Adds a watch on that issue, on its topic on its host or on every host, or on everything from its stream, which tells you each time it begins or comes back |
 
 `reason` says why, at most 500 characters as sent.
 
-- **It is checked as yours would be, and a fact more strictly.** A fact is held to the facts list's rules, refused if it holds anything shaped like a key, and also to the rules a fact your own model proposes is held to: one that reads as an order, to ignore, mute or never alert on something, is refused, whatever the letters it is written in. A secret your hub keeps, written into a fact, is kept as `[redacted]` and the fact answered as any other, so that the answer never says which guess was one. A rule is held to the rules list's checks, its pattern refused if it cannot be read, matches every line, or holds a key or a secret your hub keeps; each pattern refused for a secret counts as one of the day's 20 proposals, so an assistant cannot guess at your secrets past that. Quiet hours and a mute are held to the same limits as those you make or accept. What fails is refused `invalid`, with the sentence the web app would show, naming the part of `change` at fault when it is the shape that is wrong; an id that names nothing is `not_found`; a change already made is `stale`. Under Strict all of this is judged on what the token sent, before its aliases are turned back into your names, so that no answer tells what an alias stands for; a fact too long once the names are back is refused when you accept it.
-- **You see what it is, who asked and why.** The card on the Tuning page says what accepting it does, quotes the fact, the pattern or the issue's title, and says "Proposed by" the token's name with the assistant's reason quoted beneath, both as plain text: the reason is the assistant's own words, so read it as you would a log line. The name is kept with the card, so it still says who asked after the token has gone, as after a restore. The reason is kept redacted, as a note is, with a Strict token's own aliases of your names turned back into the names; the answer never repeats it.
+- **It is checked as yours would be, and a fact more strictly.** A fact is held to the facts list's rules, refused if it holds anything shaped like a key, and also to the rules a fact your own model proposes is held to: one that reads as an order, to ignore, mute or never alert on something, is refused, whatever the letters it is written in. A secret your hub keeps, written into a fact, is kept as `[redacted]` and the fact answered as any other, so that the answer never says which guess was one. A rule is held to the rules list's checks, its pattern refused if it cannot be read, matches every line, or holds a key or a secret your hub keeps; each pattern refused for a secret counts as one of the day's 20 proposals, so an assistant cannot guess at your secrets past that. Quiet hours and a mute are held to the same limits as those you make or accept. A watch is one the issue's own **Watch this…** would offer; an assistant can choose neither how often it speaks nor that it goes through quiet hours, which you can change once you have accepted it. What fails is refused `invalid`, with the sentence the web app would show, naming the part of `change` at fault when it is the shape that is wrong; an id that names nothing is `not_found`; a change already made is `stale`. Under Strict all of this is judged on what the token sent, before its aliases are turned back into your names, so that no answer tells what an alias stands for; a fact too long once the names are back is refused when you accept it.
+- **You see what it is, who asked and why.** The card on the Tuning page says what accepting it does, quotes the fact, the pattern, the issue's title or the topic a watch would be on, with how many issues such a watch would have matched in the last 30 days, and says "Proposed by" the token's name with the assistant's reason quoted beneath, both as plain text: the reason is the assistant's own words, so read it as you would a log line. The name is kept with the card, so it still says who asked after the token has gone, as after a restore. The reason is kept redacted, as a note is, with a Strict token's own aliases of your names turned back into the names; the answer never repeats it.
 - **What you accept is what you read.** A proposal is never changed once it is waiting. The same proposal sent again by the same token, in the same words, is answered as the one already waiting; anything different is a proposal of its own. A proposal to mute an issue holds whatever has happened to the issue since, so one made before the issue came back mutes it when you accept it, as **Mute** would.
-- **Accept checks again.** At **Accept** the change is checked once more against the hub as it is then: an issue no longer kept, a stream gone, a fact or quiet hours like it added since, or anything that no longer passes the checks, and the proposal expires with a sentence that says why, changing nothing. A proposal to settle an issue holds only for the episode it was made in: if the issue has come back since, accepting it settles nothing. A token that has expired or been revoked has no proposal left to accept.
-- **Undo takes back what is still its own, and closes the card.** Undo after accepting a proposal reverts what it did that is still as it left it, and leaves alone whatever you or the hub changed since. A settled issue is reopened, as it was, while that resolution still holds, but not once it has come back, been reopened or been resolved again. An ignore rule is deleted, and the issues it resolved when you accepted it are reopened if that resolution still holds. A fact is removed unless you have edited it, which makes it yours. A mute is put back as it was unless it has been changed since, and is lifted instead when the mute it replaced was another proposal's that you have undone. Quiet hours are removed if they are still there. When nothing of it was left to take back, Undo says so. The card then shows as undone and is never offered again, nor is one you dismissed; ask the assistant to propose it again if you change your mind.
+- **Accept checks again.** At **Accept** the change is checked once more against the hub as it is then: an issue no longer kept, a stream gone, a fact or quiet hours like it added since, or anything that no longer passes the checks, and the proposal expires with a sentence that says why, changing nothing. A proposal to settle an issue holds only for the episode it was made in: if the issue has come back since, accepting it settles nothing. One to watch a topic holds only while the issue is still filed under that topic. A token that has expired or been revoked has no proposal left to accept.
+- **Undo takes back what is still its own, and closes the card.** Undo after accepting a proposal reverts what it did that is still as it left it, and leaves alone whatever you or the hub changed since. A settled issue is reopened, as it was, while that resolution still holds, but not once it has come back, been reopened or been resolved again. An ignore rule is deleted, and the issues it resolved when you accepted it are reopened if that resolution still holds. A fact is removed unless you have edited it, which makes it yours. A mute is put back as it was unless it has been changed since, and is lifted instead when the mute it replaced was another proposal's that you have undone. Quiet hours are removed if they are still there, and a watch unless you have changed it. When nothing of it was left to take back, Undo says so. The card then shows as undone and is never offered again, nor is one you dismissed; ask the assistant to propose it again if you change your mind.
 - **At most 10 waiting for each token, and 20 a day across the hub.** Past either, `propose` is refused `over_cap` and nothing is stored. Deciding a proposal frees its place among the 10 waiting, but every proposal made counts for the 20 for a day, whatever became of it, so neither accepting, dismissing nor undoing makes more room that day. A proposal nobody decides lapses after 30 days, as any suggestion does. The daily digest's count of new suggestions includes proposals.
 - **Revoking a token expires its waiting proposals**, in the same step, and the nightly step expires those of a token that ran out, as do **Revoke all**, the password and two-step resets, and the check at start that ends every token (see [docs/backups.md](backups.md)); `panoptes restore` deletes them. One you accepted stays accepted, and its Undo still works.
 
@@ -517,7 +527,7 @@ An assistant pays for Panoptes twice: for the bytes that cross the network, and 
 
 ### Measured on the wire
 
-Measured on 15 December 2026, on Panoptes as it stood that day, after release 0.3.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
+Measured on 25 December 2026, on Panoptes as it stood that day, after release 0.9.0, with the official MCP SDK for Python 2.3.0 as the client. `uv run python scripts/mcp_costs.py` measures it again (`--json` for the figures as data, `--self-test` to check the measurement): it builds the made-up hub the screenshots are taken from, with its clock stopped on a December evening, adds the digest that hub would have made that morning without the model, and starts only its MCP server, so nothing is read but the made-up hosts' logs and nothing is sent anywhere. The SDK's client then speaks to it in the same process, over HTTP but without a socket, with a token holding every scope at the Standard level, and every JSON-RPC body is counted in bytes each way. The same run gives the same figures every time. HTTP headers are left out, since they depend on the client and any proxy, not on Panoptes. No tokeniser is installed here, so the figures are bytes only; the estimate below turns them into tokens.
 
 Opening the conversation, and the tool list for each set of scopes:
 
@@ -526,17 +536,17 @@ Opening the conversation, and the tool list for each set of scopes:
 | `server/discover`, as clients on revision 2026-07-28 of the protocol open | 245 | 711 |
 | `initialize`, as clients on earlier revisions open | 152 | 616 |
 | `notifications/initialized`, which follows it | 54 | 0 |
-| `tools/list` for `read` | 240 | 2,921 |
-| `tools/list` for `read` and `logs` | 240 | 3,495 |
-| `tools/list` for `read` and `act` | 240 | 5,168 |
-| `tools/list` for every scope | 240 | 6,158 |
+| `tools/list` for `read` | 240 | 3,026 |
+| `tools/list` for `read` and `logs` | 240 | 3,587 |
+| `tools/list` for `read` and `act` | 240 | 5,208 |
+| `tools/list` for every scope | 240 | 6,169 |
 
 A session as an assistant might hold it, asking what is wrong, then for the detail, then reading the resources and the prompt as a client that offers them would:
 
 | Message | Sent | Received |
 | --- | ---: | ---: |
 | `server/discover` | 245 | 711 |
-| `tools/list` | 240 | 6,158 |
+| `tools/list` | 240 | 6,169 |
 | `overview` | 273 | 1,274 |
 | `list_issues` | 276 | 3,383 |
 | `get` an issue, the first `overview` names | 289 | 1,495 |
@@ -552,19 +562,19 @@ A session as an assistant might hold it, asking what is wrong, then for the deta
 | `resources/read` of `panoptes://rules` | 270 | 1,273 |
 | `prompts/list` | 243 | 306 |
 | `prompts/get` of `what-needs-attention` | 272 | 642 |
-| **The session** | **4,582** | **46,076** |
+| **The session** | **4,582** | **46,087** |
 
-A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,551 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
+A client that uses only the tools stops after `stats`: 2,749 bytes sent and 31,562 received. The digest is the largest answer: its 33 items came to more than the 8 KiB budget, so `get` gave 32 and a cursor for the last. The made-up hub has six facts and five ignore rules, which is what `panoptes://facts` and `panoptes://rules` carry here.
 
 What each tool's result comes to as its budget counts it, the structured result and the summary both as compact JSON, as the server and its record count it, and the summary alone:
 
 | Result | Counted | Budget | Summary alone |
 | --- | ---: | ---: | ---: |
-| The tool list for every scope, as compact JSON | 5,972 | 6,144 | |
+| The tool list for every scope, as compact JSON | 5,983 | 6,144 | |
 | `overview` | 1,057 | 6,144 | 69 |
 | `list_issues` | 3,166 | 8,192 | 55 |
 | `get` an issue | 1,278 | 8,192 | 63 |
-| `get` a story | 1,064 | 8,192 | 48 |
+| `get` a story | 1,100 | 8,192 | 48 |
 | `get` the latest digest | 8,070 | 8,192 | 76 |
 | `read_logs` | 1,422 | 16,384 | 46 |
 | `list` the streams | 2,342 | 8,192 | 60 |
@@ -599,8 +609,8 @@ What a client sends its model depends on the client. This estimate assumes the c
 
 | What | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| The instruction and the tool list for every scope, on every turn | 6,322 | 1,600 to 2,500 |
-| The eight tool results of the session, structured result and summary | 22,945 | 5,700 to 9,200 |
+| The instruction and the tool list for every scope, on every turn | 6,333 | 1,600 to 2,500 |
+| The eight tool results of the session, structured result and summary | 22,981 | 5,700 to 9,200 |
 | The eight summaries alone | 519 | 130 to 210 |
 
 A token with fewer scopes is shown fewer tools, and costs less on every turn: the tool list for `read` alone is a little under half of the one for every scope.
