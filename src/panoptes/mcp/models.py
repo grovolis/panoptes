@@ -835,7 +835,10 @@ class TimelineList(Result):
     from_at: Opaque
     to_ms: int
     to_at: Opaque
-    # The newer ones of the window, given on the pages before.
+    # Set when the hub no longer keeps all of the window: what it has begins here.
+    kept_from_ms: int | None = Field(default=None, exclude_if=_unset)
+    kept_from_at: Opaque | None = Field(default=None, exclude_if=_unset)
+    # Of the first event's millisecond, how many the page before gave.
     given: int = Field(default=0, exclude_if=_unset)
     # Newest first.
     events: list[TimelineLine]
@@ -844,20 +847,32 @@ class TimelineList(Result):
     cursor: Opaque | None = Field(default=None, exclude_if=_unset)
 
     def summary(self) -> str:
+        forgotten = (
+            ""
+            if self.kept_from_at is None
+            else f" The hub keeps nothing from before {self.kept_from_at}; more may have happened."
+        )
         if not self.events:
             return (
-                "Nothing else happened in this window."
-                if self.given
-                else ("Nothing happened in this window.")
+                f"No event of this window is kept.{forgotten}"
+                if forgotten
+                else "Nothing happened in this window."
             )
         said = f"{_plural(len(self.events), 'event')} listed, newest first"
         if self.cursor is None:
-            return f"{said}."
+            return f"{said}.{forgotten}"
         return f"{said}, with more before them: call list again with cursor {self.cursor}."
 
     def after_cut(self, kept: list[Any]) -> Self:
-        after = f"{self.from_ms}.{self.to_ms}.{self.given + len(kept)}"
-        return self.model_copy(update={"cursor": after if kept and self.omitted else None})
+        if not kept or not self.omitted:
+            return self.model_copy(update={"cursor": None})
+        # Where the last one kept stands, by its time and its place among those of its
+        # millisecond, so that a row that goes between two pages takes no other's place.
+        last = kept[-1].at_ms
+        same = sum(1 for line in kept if line.at_ms == last)
+        if kept[0].at_ms == last:
+            same += self.given
+        return self.model_copy(update={"cursor": f"{self.from_ms}.{self.to_ms}.{last}.{same}"})
 
 
 class WatchText(Untrusted):

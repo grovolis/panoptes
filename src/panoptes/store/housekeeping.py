@@ -22,9 +22,9 @@ What is kept, each period a pipeline setting:
   hand in, for `NOISE_QUIET_DAYS` after it was last seen, or `keep_resolved_days` if that is
   shorter: then its row goes too, with everything that hangs from it. Nobody had a hand in it when
   it has no pin and no mute, no event of the owner's or an assistant's, no conversation that
-  names it, no fingerprint rule made from it, no answered spot check, no alert, no accepted
-  suggestion, no note of what fixed it and no place in a story still open. Only one resolved
-  since the cutoff last applied is judged, since an older one's events, the owner's among them,
+  names it, no fingerprint rule made from it, no answered spot check, no alert, no open or
+  accepted suggestion, no note of what fixed it and no place in a story still open. Only one
+  resolved since the cutoff last applied is judged, since an older one's events, the owner's among them,
   are already gone;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
@@ -347,7 +347,10 @@ def _untouched_noise(quiet_before: int, judged_from: int | None) -> tuple[Column
     )
     checked = exists().where(spot_checks.c.issue_id == i.id, spot_checks.c.answer.is_not(None))
     alerted = exists().where(notification_issues.c.issue_id == i.id)
-    accepted = exists().where(suggestions.c.issue_id == i.id, suggestions.c.status == "accepted")
+    # An open one is a card the owner has not decided, which would go with the issue.
+    suggested = exists().where(
+        suggestions.c.issue_id == i.id, suggestions.c.status.in_(("open", "accepted"))
+    )
     # A note's own resolution is the owner's doing, whose event may be gone.
     noted = exists().where(fixes.c.issue_id == i.id)
     in_story = exists().where(
@@ -363,7 +366,7 @@ def _untouched_noise(quiet_before: int, judged_from: int | None) -> tuple[Column
         *(() if judged_from is None else (i.resolved_ms >= judged_from,)),
         i.pin.is_(None),
         i.muted_until_ms.is_(None),
-        ~or_(acted, talked, ruled, checked, alerted, accepted, in_story, noted),
+        ~or_(acted, talked, ruled, checked, alerted, suggested, in_story, noted),
     )
 
 

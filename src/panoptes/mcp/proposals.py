@@ -523,6 +523,10 @@ async def _watch(
     way = await watches_store.way(conn, change.issue_id, change.scope)
     if way is None:
         return Refused("invalid", NOT_WATCHED_SO.format(id=change.issue_id))
+    if change.scope == watches_store.STREAM:
+        scope = await _scope(conn, None, way.matches["stream_id"], hub=False)
+        if isinstance(scope, Refused):
+            return scope
     if await watches_store.kept_as_loud(conn, change.scope, way, change.loud):
         return Refused("stale", WATCH_ALREADY)
     if await watches_store.full(conn):

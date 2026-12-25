@@ -328,7 +328,7 @@ class Watch:
         await _issue_for(conn, issue_id)
         way = await watches_store.way(conn, issue_id, scope)
         # A model may have filed the issue under another topic since, which the owner did not read.
-        if way is None or way.matches != proposal.get("matches"):
+        if way is None or not watches_store.same_way(way.matches, proposal.get("matches")):
             raise NotApplicable(TOPIC_CHANGED)
         if scope == watches_store.STREAM and not await _stream_kept(
             conn, _int(way.matches["stream_id"])

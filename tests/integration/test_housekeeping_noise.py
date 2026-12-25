@@ -227,3 +227,19 @@ async def test_the_nights_log_counts_the_noise_forgotten(
         await housekeep(engine, NOW)
     (record,) = [r for r in caplog.records if r.name == "panoptes.store.housekeeping"]
     assert record.getMessage().endswith("1 resolved issues of noise nobody touched.")
+
+
+async def test_noise_a_suggestion_still_waits_on_stays_with_its_card(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    waited_on = await noise(seed, source, stream, "WARN waited on")
+    dismissed = await noise(seed, source, stream, "WARN dismissed")
+    card = await seed.suggestion("mcp_watch", "w1", issue_id=waited_on)
+    await seed.suggestion("mcp_watch", "w2", issue_id=dismissed, status="dismissed")
+    await housekeep(engine, NOW)
+    async with engine.connect() as conn:
+        kept = list(await conn.scalars(sa.select(schema.issues.c.id)))
+        cards = list(await conn.scalars(sa.select(schema.suggestions.c.id)))
+    assert kept == [waited_on]
+    assert card in cards

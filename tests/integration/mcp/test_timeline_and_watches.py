@@ -13,6 +13,7 @@ from accounts import Clock
 from panoptes.auth.grants import Scope
 from panoptes.db import schema
 from panoptes.store import watches
+from panoptes.store.events import kept_since
 from panoptes.store.grants import create_token_grant
 from seed import DAY, MIN, H, Seed
 
@@ -210,7 +211,8 @@ async def test_what_does_not_fit_a_kind_is_refused(
         ({"kind": "events", "issue": night["issue"], "at": clock.now_ms}, "at"),
         ({"kind": "events", "at": -1}, "at"),
         ({"kind": "events", "cursor": "12"}, "cursor"),
-        ({"kind": "events", "cursor": "9.3.1"}, "cursor"),
+        ({"kind": "events", "cursor": "9.3.5.1"}, "cursor"),
+        ({"kind": "events", "cursor": "3.9.12.1"}, "cursor"),
         ({"kind": "streams", "issue": night["issue"]}, "issue"),
         ({"kind": "watches", "at": 5}, "at"),
         ({"kind": "stories", "host": night["nas"]}, "host"),
@@ -226,11 +228,46 @@ async def test_an_issue_long_forgotten_and_a_time_to_come_have_no_events(
     reader: Reader, engine: AsyncEngine, clock: Clock
 ) -> None:
     await a_night(Seed(engine, clock.now_ms))
-    for at in (0, clock.now_ms + 3 * DAY):
-        structured, summary = await answer(reader, "list", kind="events", at=at)
-        assert structured["events"] == []
-        assert "cursor" not in structured
-        assert summary.startswith("Nothing")
+    ahead, summary = await answer(reader, "list", kind="events", at=clock.now_ms + 3 * DAY)
+    assert ahead["events"] == []
+    assert "cursor" not in ahead and "kept_from_ms" not in ahead
+    assert summary == "Nothing happened in this window."
+    # Forgotten is not quiet: what the hub no longer keeps is never told as nothing.
+    past, summary = await answer(reader, "list", kind="events", at=0)
+    assert past["events"] == []
+    assert past["kept_from_ms"] > past["to_ms"]
+    assert "Nothing happened" not in summary
+    assert f"keeps nothing from before {past['kept_from_at']}" in summary
+
+
+async def test_a_window_partly_forgotten_says_from_when_it_is_kept(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    async with engine.connect() as conn:
+        kept = await kept_since(conn, clock.now_ms)
+    issue = await began(seed, nas, None, "ERROR long open", kept + 10 * MIN)
+    structured, summary = await answer(reader, "list", kind="events", issue=issue)
+    assert ids(structured) == [issue]
+    assert structured["kept_from_ms"] == kept
+    assert "keeps nothing from before" in summary
+
+
+async def test_events_that_change_between_two_pages_hide_no_other(
+    reader: Reader, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    nas = await seed.source("nas")
+    at = clock.now_ms - AGO
+    issues = [await began(seed, nas, None, f"E{n}", at - n * MIN) for n in range(9)]
+    first, _ = await answer(reader, "list", kind="events", at=at, limit=4)
+    assert ids(first) == issues[:4]
+    # Two rows already given are gone before the next page is asked for.
+    async with engine.begin() as conn:
+        await conn.execute(schema.issues.delete().where(schema.issues.c.id.in_(issues[:2])))
+    rest, _ = await answer(reader, "list", kind="events", at=at, cursor=first["cursor"])
+    assert ids(rest) == issues[4:]
 
 
 async def watch(

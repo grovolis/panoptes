@@ -1132,3 +1132,46 @@ async def test_accepting_a_watch_checks_that_it_is_still_what_was_read(
         decided = await accept(engine, clock, kept["suggestion_id"])
         assert (decided.outcome, decided.sentence) == (Outcome.NOT_APPLICABLE, sentence)
     assert len(await kept_watches(engine)) == 1
+
+
+async def test_a_watch_that_waits_is_no_louder_than_the_digest(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue()
+    token = await acting(engine, clock)
+    # What the hub's own suggestion makes: in the digest, and an alert only if still open later.
+    async with engine.begin() as conn:
+        await watches.make(
+            conn, issue, "stream", watches.Choice("alert", "escalate", 120), now_ms=clock.now_ms
+        )
+    about: dict[str, Any] = {"kind": "watch", "issue_id": issue, "scope": "stream"}
+    assert await refused(mcp_app, token, **about, loud="digest") == (
+        "stale",
+        proposals.WATCH_ALREADY,
+    )
+    kept = await propose(mcp_app, token, **about, loud="alert")
+    assert (await accept(engine, clock, kept["suggestion_id"])).outcome is Outcome.DONE
+
+
+async def test_a_watch_on_a_stream_that_is_gone_is_refused_when_proposed(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue()
+    await hub.seed.update(schema.streams, hub.app, gone=True)
+    token = await acting(engine, clock)
+    about: dict[str, Any] = {"kind": "watch", "issue_id": issue, "loud": "alert"}
+    assert await refused(mcp_app, token, **about, scope="stream") == (
+        "not_found",
+        proposals.NO_STREAM.format(id=hub.app),
+    )
+    await propose(mcp_app, token, **about, scope="issue")
+
+
+async def test_a_topic_written_in_another_case_is_still_what_was_read(
+    mcp_app: FastAPI, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    issue = await hub.issue(topic="Disk errors")
+    token = await acting(engine, clock)
+    kept = await propose(mcp_app, token, kind="watch", issue_id=issue, scope="topic", loud="alert")
+    await hub.seed.update(schema.issues, issue, topic="disk Errors")
+    assert (await accept(engine, clock, kept["suggestion_id"])).outcome is Outcome.DONE

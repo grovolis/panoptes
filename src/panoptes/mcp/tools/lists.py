@@ -76,17 +76,18 @@ STREAMS = 15
 AROUND_MS = HOUR_MS
 BACK_MS = 7 * DAY_MS
 _MAX_MS = 10**15
-# An event's cursor: its window, and how many of it were given. The window's end is fixed, so
-# what happens between two pages moves neither.
-_WINDOW = re.compile(r"(0|[1-9][0-9]{0,14})\.(0|[1-9][0-9]{0,14})\.([1-9][0-9]{0,5})")
+_MS = r"(0|[1-9][0-9]{0,14})"
+# An event's cursor: its window, then the time of the last one given and how many of that
+# millisecond were. The window is fixed in it, so an issue that comes back does not move it.
+_WINDOW = re.compile(rf"{_MS}\.{_MS}\.{_MS}\.([1-9][0-9]{{0,5}})")
 
 
-def _window_of(cursor: str) -> tuple[int, int, int] | None:
+def _window_of(cursor: str) -> tuple[int, int, Cursor] | None:
     found = _WINDOW.fullmatch(cursor)
     if found is None:
         return None
-    start, end, given = (int(part) for part in found.groups())
-    return (start, end, given) if start <= end else None
+    start, end, last, given = (int(part) for part in found.groups())
+    return (start, end, Cursor(last, given)) if start <= last <= end else None
 
 
 class ListArguments(ReadArguments):
@@ -119,8 +120,8 @@ class ListArguments(ReadArguments):
     @field_validator("cursor")
     @classmethod
     def _cursor_fits_kind(cls, value: str | None, info: ValidationInfo) -> str | None:
-        # A stream's cursor is its host's id and its own; an event's, its window and how many of
-        # it were given; any other's, its id.
+        # A stream's cursor is its host's id and its own; an event's, its window and where in it
+        # the last given stands; any other's, its id.
         if info.data.get("kind") == "events":
             if value is not None and _window_of(value) is None:
                 raise ValueError("cursor")
@@ -171,10 +172,9 @@ def _event_line(event: Event, call: ToolCall) -> TimelineLine | None:
 
 async def _events(conn: AsyncConnection, args: ListArguments, call: ToolCall) -> Result:
     now_ms = call.now_ms
-    given = 0
+    after = None
     if args.cursor is not None and (window := _window_of(args.cursor)) is not None:
-        start, end, given = window
-        end = min(end, now_ms)
+        start, end, after = window
     else:
         around = args.at
         if args.issue is not None:
@@ -187,23 +187,29 @@ async def _events(conn: AsyncConnection, args: ListArguments, call: ToolCall) ->
             start, end = max(0, around - AROUND_MS), min(around + AROUND_MS, now_ms)
     # A time to come has no window yet.
     start = min(start, end)
+    # Before what the hub keeps some kinds would be missing, so nothing is given from there, and
+    # the answer says so.
+    kept = await kept_since(conn, now_ms)
     page = await read_events(
         conn,
-        # Nothing from before what the hub keeps, where some kinds would be missing.
-        since_ms=max(start, await kept_since(conn, now_ms)),
+        since_ms=max(start, kept),
         now_ms=now_ms,
-        cursor=Cursor(end, given),
+        cursor=after or Cursor(end, 0),
         limit=args.limit,
         source_id=args.host,
     )
     zone = await hub_zone(conn)
+    lines = [line for event in page.events if (line := _event_line(event, call)) is not None]
+    resumed = after is not None and bool(lines) and lines[0].at_ms == after.at_ms
     return TimelineList(
         from_ms=start,
         from_at=iso(start, zone),
         to_ms=end,
         to_at=iso(end, zone),
-        given=given,
-        events=[line for event in page.events if (line := _event_line(event, call)) is not None],
+        kept_from_ms=kept if kept > start else None,
+        kept_from_at=iso(kept, zone) if kept > start else None,
+        given=after.given if after is not None and resumed else 0,
+        events=lines,
         omitted=0 if page.next is None else 1,
     )
 
