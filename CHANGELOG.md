@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- An assistant can read the timeline: what happened on every host within an hour of when an issue began, or of any time, with `list` of `events` (`pan list events --issue 42`). It can also read what you asked to be told about, with `list` of `watches`, though never the reason you gave ([#275](https://github.com/grovolis/panoptes/issues/275)).
+- An assistant can propose a watch, on an issue, its topic or its service, which waits in Tuning for you to accept like its other proposals. The card says how many issues such a watch would have matched in the last 30 days. It can choose neither how often the watch speaks nor that it goes through your quiet hours ([#275](https://github.com/grovolis/panoptes/issues/275)).
+
 ### Changed
 
 - Tuning's nine tabs are now a list beside the page, as in Settings, in three groups: **Review** (Suggestions, Learning), **How loud** (Watches, Severity, Ignore rules, Quiet hours) and **What it knows** (Facts, Routines, Dependencies). On a phone or in a narrow window the list is one picker, so that none of them is out of sight. Every address is unchanged ([#274](https://github.com/grovolis/panoptes/issues/274)).

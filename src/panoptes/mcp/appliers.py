@@ -18,6 +18,7 @@ from panoptes.mcp.proposals import (
     ALREADY_HOURS,
     ALREADY_MUTED,
     ALREADY_RESOLVED,
+    ALREADY_WATCHED,
     FACT,
     FACTS_FULL,
     GRANT_ENDED,
@@ -30,13 +31,17 @@ from panoptes.mcp.proposals import (
     SETTLE,
     SNOOZE,
     STREAM_GONE,
+    TOPIC_CHANGED,
+    WATCH,
     Issue,
     find_issue,
     same_hours,
+    watch_choice,
 )
 from panoptes.store import actions
 from panoptes.store import facts as facts_store
 from panoptes.store import quiet_hours as hours_store
+from panoptes.store import watches as watches_store
 from panoptes.store.grants import lock_live
 from panoptes.store.suggestions import APPLIERS, NotApplicable, Status, Suggestion
 
@@ -310,8 +315,46 @@ class QuietHours:
         return await hours_store.remove(conn, _int(applied.get("quiet_hours_id")))
 
 
+class Watch:
+    async def apply(
+        self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
+    ) -> dict[str, Any]:
+        await _standing(conn, suggestion, now_ms)
+        proposal = suggestion.proposal
+        issue_id = _int(proposal.get("issue_id"))
+        scope, loud = proposal.get("scope"), proposal.get("loud")
+        if scope not in watches_store.SCOPES or loud not in watches_store.LOUDNESS:
+            raise NotApplicable(REFUSED)
+        await _issue_for(conn, issue_id)
+        way = await watches_store.way(conn, issue_id, scope)
+        # A model may have filed the issue under another topic since, which the owner did not read.
+        if way is None or way.matches != proposal.get("matches"):
+            raise NotApplicable(TOPIC_CHANGED)
+        if scope == watches_store.STREAM and not await _stream_kept(
+            conn, _int(way.matches["stream_id"])
+        ):
+            raise NotApplicable(STREAM_GONE)
+        if await watches_store.kept_as_loud(conn, scope, way, loud):
+            raise NotApplicable(ALREADY_WATCHED)
+        try:
+            made = await watches_store.make(
+                conn, issue_id, scope, watch_choice(loud), now_ms, origin=watches_store.SUGGESTION
+            )
+        except ValueError as refused:
+            raise NotApplicable(str(refused)) from None
+        if made is None:
+            raise NotApplicable(ISSUE_GONE)
+        return {"watch_id": made.id}
+
+    async def undo(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> bool:
+        return await watches_store.remove_unchanged(conn, _int(applied.get("watch_id")))
+
+
 APPLIERS[SETTLE] = Settle()
 APPLIERS[IGNORE_RULE] = IgnoreRule()
 APPLIERS[FACT] = Fact()
 APPLIERS[SNOOZE] = Snooze()
 APPLIERS[QUIET_HOURS] = QuietHours()
+APPLIERS[WATCH] = Watch()

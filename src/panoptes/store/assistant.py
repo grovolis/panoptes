@@ -116,6 +116,12 @@ def _after(sort: IssueSort, cursor: tuple[int, ...]) -> Any:
     return or_(column < value, and_(column == value, c.id < last_id))
 
 
+async def began_ms(conn: AsyncConnection, issue_id: int) -> int | None:
+    """When an issue last began, or None when there is no such issue."""
+    found = await conn.scalar(select(issues.c.episode_started_ms).where(issues.c.id == issue_id))
+    return None if found is None else int(found)
+
+
 async def issue_page(
     conn: AsyncConnection,
     wanted: IssueFilter,

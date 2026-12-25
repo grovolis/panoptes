@@ -52,7 +52,7 @@ from panoptes.mcp.present import ACT_BYTES, Presentation, strip_controls
 from panoptes.mcp.registry import NoArguments, ToolCall, ToolSpec
 from panoptes.mcp.tools.read import Id, known
 from panoptes.pipeline.scheduler import Admission
-from panoptes.store import actions
+from panoptes.store import actions, watches
 from panoptes.store import suggestions as suggestions_store
 from panoptes.store.suggestions import OPEN_PER_GRANT, SUBMISSIONS_PER_DAY, Submitted
 from panoptes.triage import assess
@@ -275,7 +275,7 @@ class ProposeArguments(BaseModel):
 
 def _proposal_target(args: Any) -> str | None:
     change = args.change
-    if isinstance(change, proposals.SettleChange | proposals.SnoozeChange):
+    if isinstance(change, proposals.SettleChange | proposals.SnoozeChange | proposals.WatchChange):
         return f"issue:{change.issue_id}"
     if getattr(change, "stream_id", None) is not None:
         return f"stream:{change.stream_id}"
@@ -358,8 +358,8 @@ ACT_TOOLS = (
         name="note_issue",
         scope=frozenset({Scope.READ, Scope.ACT}),
         description=(
-            "Add a note to an issue's history, shown to the owner as yours; it changes nothing "
-            "else. At most 2,000 characters; the same `key`, or the same words, is kept once."
+            "Add a note to an issue's history, shown to the owner as yours; the same `key` or "
+            "words are kept once."
         ),
         input_schema={
             "type": "object",
@@ -381,10 +381,7 @@ ACT_TOOLS = (
     ToolSpec(
         name="acknowledge_issue",
         scope=frozenset({Scope.READ, Scope.ACT}),
-        description=(
-            "Record in an issue's history that you have seen it, once for each time it began; "
-            "its status, severity and alerts are unchanged."
-        ),
+        description=("Record in an issue's history that you have seen it; nothing else changes."),
         input_schema={
             "type": "object",
             "properties": {"id": _ID},
@@ -402,8 +399,8 @@ ACT_TOOLS = (
         name="run_pass",
         scope=frozenset({Scope.READ, Scope.ACT}),
         description=(
-            "Ask for a pass now; overview shows what it found. Refused as busy within a minute "
-            "of the last pass and past ten in an hour."
+            "Ask for a pass now; overview shows what it found. Refused as busy when asked too "
+            "often."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_PASS,
@@ -416,8 +413,8 @@ ACT_TOOLS = (
         name="assess_issue",
         scope=frozenset({Scope.READ, Scope.ACT, Scope.LOGS}),
         description=(
-            "Ask the model for its verdict on an issue now and get it as a preview; nothing is "
-            "saved, but the call counts against the hub's spending cap."
+            "Ask the model for its verdict on an issue now, as a preview; nothing is saved, but "
+            "it counts against the hub's spending cap."
         ),
         input_schema={
             "type": "object",
@@ -436,9 +433,8 @@ ACT_TOOLS = (
         name="propose",
         scope=frozenset({Scope.READ, Scope.ACT}),
         description=(
-            "Propose a change for the owner to accept or dismiss on the Tuning page; nothing "
-            "changes until they accept it. Kinds: settle or snooze an issue, an ignore_rule, a "
-            "fact, quiet_hours."
+            "Propose a change; nothing changes unless the owner accepts it. Kinds: settle or "
+            "snooze an issue, an ignore_rule, a fact, quiet_hours, a watch (issue_id, scope, loud)."
         ),
         input_schema={
             "type": "object",
@@ -456,6 +452,8 @@ ACT_TOOLS = (
                         "pattern": {"type": "string"},
                         "days": {"type": "array", "items": {"type": "string"}},
                         "start": {"type": "string"},
+                        "scope": {"enum": list(watches.SCOPES)},
+                        "loud": {"enum": list(watches.LOUDNESS)},
                     },
                     "required": ["kind"],
                 },

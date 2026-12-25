@@ -713,7 +713,7 @@ READ_TOOLS = (
         scope=frozenset({Scope.READ}),
         description=(
             "What needs attention now: open counts by severity, the first three things to look "
-            "at, each host's state, and why a quiet hub has many open. Optionally one host."
+            "at, each host's state, and why a quiet hub has many open."
         ),
         input_schema={
             "type": "object",
@@ -787,10 +787,7 @@ READ_TOOLS = (
     ToolSpec(
         name="doctor",
         scope=frozenset({Scope.READ}),
-        description=(
-            "The hub's checks and how to fix what fails; sources and providers are probed at most "
-            "once in five minutes."
-        ),
+        description="The hub's checks and how to fix what fails.",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
         results=(Doctor,),

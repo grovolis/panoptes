@@ -204,8 +204,8 @@ LOG_TOOLS = (
         scope=frozenset({Scope.READ, Scope.LOGS}),
         description=(
             "A stream's recent lines by id (see list), redacted, newest first, repeats folded: "
-            "20 by default, 100 at most, from `since` (epoch ms; 15 minutes back by default, 7 "
-            "days at most), holding `grep`."
+            "20 by default, from `since` (epoch ms; 15 minutes back by default, 7 days at most), "
+            "holding `grep`."
         ),
         input_schema={
             "type": "object",

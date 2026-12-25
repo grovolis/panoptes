@@ -1,16 +1,20 @@
-"""Two reads under `read` that find what the others take: the streams, stories and digests by id
-(`list`), since `read_logs` and the filters take a stream's id that was otherwise found only
-through an issue, and the hub's figures over a few days (`stats`), which tell where the issues
-come from and what judging them cost.
+"""Two reads under `read`. `list` finds what the others take, the streams, stories and digests by
+id, since `read_logs` and the filters take a stream's id that was otherwise found only through an
+issue; and it reads the timeline's events, around an issue or a time, and the owner's watches,
+which are kinds of it and not tools of their own since every client pays for the tool list on
+every turn. `stats` gives the hub's figures over a few days, which tell where the issues come from
+and what judging them cost.
 
 Each reads through `store/assistant.py` and answers with a model of the contract, bounding what
 it reads before the server presents it.
 """
 
+import re
 from datetime import date, datetime, time, timedelta, tzinfo
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import Field, StrictInt, StrictStr, ValidationInfo, field_validator
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.auth.grants import Scope
 from panoptes.mcp.models import (
@@ -19,6 +23,7 @@ from panoptes.mcp.models import (
     IssueStatus,
     ModelUse,
     Place,
+    Refusal,
     Result,
     Stats,
     StoryLine,
@@ -30,7 +35,13 @@ from panoptes.mcp.models import (
     StreamText,
     TemplateLine,
     TemplateText,
+    TimelineLine,
+    TimelineList,
+    TimelineText,
     VerdictSplit,
+    WatchLine,
+    WatchList,
+    WatchText,
 )
 from panoptes.mcp.present import LIST_BYTES
 from panoptes.mcp.registry import ToolCall, ToolSpec
@@ -48,6 +59,8 @@ from panoptes.mcp.tools.read import (
 )
 from panoptes.store import assistant
 from panoptes.store import digests as store_digests
+from panoptes.store import watches as store_watches
+from panoptes.store.events import DAY_MS, HOUR_MS, Cursor, Event, kept_since, read_events
 from panoptes.store.stories import read_stories
 
 __all__ = ["LIST_TOOLS"]
@@ -58,34 +71,187 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 30
 TEMPLATES = 10
 STREAMS = 15
+# What an event's window holds either side of what it is around, and how far back the newest are
+# read when it is around nothing.
+AROUND_MS = HOUR_MS
+BACK_MS = 7 * DAY_MS
+_MAX_MS = 10**15
+# An event's cursor: its window, and how many of it were given. The window's end is fixed, so
+# what happens between two pages moves neither.
+_WINDOW = re.compile(r"(0|[1-9][0-9]{0,14})\.(0|[1-9][0-9]{0,14})\.([1-9][0-9]{0,5})")
+
+
+def _window_of(cursor: str) -> tuple[int, int, int] | None:
+    found = _WINDOW.fullmatch(cursor)
+    if found is None:
+        return None
+    start, end, given = (int(part) for part in found.groups())
+    return (start, end, given) if start <= end else None
 
 
 class ListArguments(ReadArguments):
-    kind: Literal["streams", "stories", "digests"]
-    # Streams only: those of one host.
+    kind: Literal["streams", "stories", "digests", "watches", "events"]
+    # Streams, watches and events only: those of one host.
     host: Id | None = None
+    # Events only: those around when an issue last began, or around a time.
+    issue: Id | None = None
+    at: Annotated[StrictInt, Field(ge=0, le=_MAX_MS)] | None = None
     limit: Annotated[StrictInt, Field(ge=1, le=MAX_LIST)] = DEFAULT_LIST
     cursor: StrictStr | None = None
 
     @field_validator("host")
     @classmethod
     def _host_of_streams(cls, value: int | None, info: ValidationInfo) -> int | None:
-        if value is not None and info.data.get("kind") != "streams":
+        if value is not None and info.data.get("kind") not in ("streams", "watches", "events"):
             raise ValueError("host")
+        return value
+
+    @field_validator("issue", "at")
+    @classmethod
+    def _around_events(cls, value: int | None, info: ValidationInfo) -> int | None:
+        # One or the other: an issue's own time is what `at` would be.
+        if value is not None and (
+            info.data.get("kind") != "events" or info.data.get("issue") is not None
+        ):
+            raise ValueError(info.field_name)
         return value
 
     @field_validator("cursor")
     @classmethod
     def _cursor_fits_kind(cls, value: str | None, info: ValidationInfo) -> str | None:
-        # A stream's cursor is its host's id and its own; a story's or a digest's, its id.
+        # A stream's cursor is its host's id and its own; an event's, its window and how many of
+        # it were given; any other's, its id.
+        if info.data.get("kind") == "events":
+            if value is not None and _window_of(value) is None:
+                raise ValueError("cursor")
+            return value
         sort = "count" if info.data.get("kind") == "streams" else "newest"
         if value is not None and parse_cursor(sort, value) is None:
             raise ValueError("cursor")
         return value
 
 
+def _event_line(event: Event, call: ToolCall) -> TimelineLine | None:
+    kind = known(event.kind, choice(TimelineLine, "kind"))
+    if kind is None:
+        return None
+    detail = None
+    if event.service is not None:
+        detail = event.service.to or event.service.image
+    elif event.window is not None:
+        detail = event.window.words
+        # Its words may name a host other than the one it is listed by.
+        call.names.extend(told.host.name for told in event.window.events)
+    issue_id = None
+    if event.issue is not None:
+        issue_id = event.issue.id
+    elif event.host is not None:
+        issue_id = event.host.issue_id
+    return TimelineLine(
+        kind=kind,
+        at_ms=event.at_ms,
+        until_ms=event.until_ms,
+        host_id=event.source.id,
+        stream_id=None if event.stream is None else event.stream.id,
+        issue_id=issue_id,
+        more_issues=0 if event.alert is None else event.alert.more,
+        resolved_by=known(
+            None if event.issue is None else event.issue.resolved_by,
+            choice(TimelineLine, "resolved_by"),
+        ),
+        times_usual=None if event.spike is None else event.spike.times_usual,
+        untrusted=TimelineText(
+            host=event.source.name,
+            stream=None if event.stream is None else event.stream.name,
+            title=None if event.issue is None else event.issue.title,
+            detail=detail,
+        ),
+    )
+
+
+async def _events(conn: AsyncConnection, args: ListArguments, call: ToolCall) -> Result:
+    now_ms = call.now_ms
+    given = 0
+    if args.cursor is not None and (window := _window_of(args.cursor)) is not None:
+        start, end, given = window
+        end = min(end, now_ms)
+    else:
+        around = args.at
+        if args.issue is not None:
+            around = await assistant.began_ms(conn, args.issue)
+            if around is None:
+                return Refusal(code="not_found", detail=f"There is no issue {args.issue}.")
+        if around is None:
+            start, end = now_ms - BACK_MS, now_ms
+        else:
+            start, end = max(0, around - AROUND_MS), min(around + AROUND_MS, now_ms)
+    # A time to come has no window yet.
+    start = min(start, end)
+    page = await read_events(
+        conn,
+        # Nothing from before what the hub keeps, where some kinds would be missing.
+        since_ms=max(start, await kept_since(conn, now_ms)),
+        now_ms=now_ms,
+        cursor=Cursor(end, given),
+        limit=args.limit,
+        source_id=args.host,
+    )
+    zone = await hub_zone(conn)
+    return TimelineList(
+        from_ms=start,
+        from_at=iso(start, zone),
+        to_ms=end,
+        to_at=iso(end, zone),
+        given=given,
+        events=[line for event in page.events if (line := _event_line(event, call)) is not None],
+        omitted=0 if page.next is None else 1,
+    )
+
+
+async def _watches(conn: AsyncConnection, args: ListArguments, now_ms: int) -> Result:
+    before = None if args.cursor is None else int(args.cursor)
+    kept = [
+        watch
+        for watch in await store_watches.listing(conn)
+        # A topic's watch covers every host, so it is among those of any.
+        if args.host is None or watch.source_id in (None, args.host)
+    ]
+    kept.sort(key=lambda watch: watch.id, reverse=True)
+    after = [watch for watch in kept if before is None or watch.id < before]
+    seen = await store_watches.adds(conn, now_ms)
+    lines = []
+    for watch in after[: args.limit]:
+        matched, anyway = seen.get(watch.id, (0, 0))
+        lines.append(
+            WatchLine(
+                id=watch.id,
+                scope=cast(Any, watch.scope),
+                host_id=watch.source_id,
+                stream_id=watch.stream_id,
+                loud=cast(Any, watch.loud),
+                cadence=cast(Any, watch.cadence),
+                every_minutes=watch.every_minutes,
+                through_quiet=watch.through_quiet,
+                created_ms=watch.created_ms,
+                matched=matched,
+                alerted_anyway=anyway,
+                untrusted=WatchText(
+                    host=watch.host,
+                    stream=watch.service,
+                    title=None if watch.scope == store_watches.STREAM else watch.title,
+                ),
+            )
+        )
+    return WatchList(watches=lines, omitted=len(after) - len(lines))
+
+
 async def list_(call: ToolCall) -> Result:
     args = cast(ListArguments, call.arguments)
+    if args.kind in ("events", "watches"):
+        async with call.state.engine.connect() as conn:
+            if args.kind == "events":
+                return await _events(conn, args, call)
+            return await _watches(conn, args, call.now_ms)
     cursor = (
         None
         if args.cursor is None
@@ -163,6 +329,9 @@ async def list_(call: ToolCall) -> Result:
 
 
 def _list_target(args: ListArguments) -> str:
+    # The issue it asked around says more than the host it kept to.
+    if args.issue is not None:
+        return f"{args.kind}+issue:{args.issue}"
     return args.kind if args.host is None else f"{args.kind}+host:{args.host}"
 
 
@@ -247,14 +416,17 @@ LIST_TOOLS = (
         name="list",
         scope=frozenset({Scope.READ}),
         description=(
-            "Streams (with the ids read_logs takes), stories or digests as rows; pass back "
-            "`cursor` for more."
+            "Streams (with the ids read_logs takes), stories, digests, the owner's watches, or "
+            "events: what happened on every host within an hour of an `issue`'s start or `at` "
+            "(epoch ms). Pass back `cursor` for more."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "kind": {"enum": ["streams", "stories", "digests"]},
+                "kind": {"enum": ["streams", "stories", "digests", "watches", "events"]},
                 "host": ID_SCHEMA,
+                "issue": ID_SCHEMA,
+                "at": {"type": "integer"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIST},
                 "cursor": {"type": "string"},
             },
@@ -262,7 +434,7 @@ LIST_TOOLS = (
             "additionalProperties": False,
         },
         annotations=READ_ONLY,
-        results=(StreamList, StoryList, DigestList),
+        results=(StreamList, StoryList, DigestList, TimelineList, WatchList),
         budget=LIST_BYTES,
         handler=list_,
         arguments=ListArguments,

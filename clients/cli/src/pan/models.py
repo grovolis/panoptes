@@ -782,6 +782,136 @@ class VerdictSplit(Part):
     ignore: int = Field(default=0, exclude_if=_unset)
 
 
+# What the timeline tells, as the hub's own page of it does.
+TimelineKind = Literal[
+    "issue_new",
+    "issue_worse",
+    "issue_returned",
+    "issue_stopped",
+    "issue_resolved",
+    "service_new",
+    "service_gone",
+    "service_updated",
+    "service_silent",
+    "host_unreachable",
+    "host_back",
+    "alert_sent",
+    "maintenance",
+    "spike",
+]
+
+
+class TimelineText(Untrusted):
+    host: HostName
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    # An issue's title: a log issue's is its template.
+    title: str | None = Field(default=None, exclude_if=_unset)
+    # The image a stream runs or moved to, or what a window of maintenance was.
+    detail: str | None = Field(default=None, exclude_if=_unset)
+
+
+class TimelineLine(Item):
+    kind: TimelineKind
+    at_ms: int
+    # When what began here ended, where it lasted and has.
+    until_ms: int | None = Field(default=None, exclude_if=_unset)
+    host_id: int
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    # The issue it is about; for a host out of reach, its issue for that; for an alert, the
+    # first it was sent for, with how many more it told of.
+    issue_id: int | None = Field(default=None, exclude_if=_unset)
+    more_issues: int = Field(default=0, exclude_if=_unset)
+    resolved_by: Literal["owner", "assistant"] | None = Field(default=None, exclude_if=_unset)
+    # A spike's busiest hour, as so many times the usual one.
+    times_usual: int | None = Field(default=None, exclude_if=_unset)
+    untrusted: TimelineText
+
+
+class TimelineList(Result):
+    cut_at: ClassVar[str | None] = "events"
+
+    kind: Literal["events"] = "events"
+    from_ms: int
+    from_at: Opaque
+    to_ms: int
+    to_at: Opaque
+    # The newer ones of the window, given on the pages before.
+    given: int = Field(default=0, exclude_if=_unset)
+    # Newest first.
+    events: list[TimelineLine]
+    # At least this many more: the rest of a window is not counted.
+    omitted: int = 0
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.events:
+            return (
+                "Nothing else happened in this window."
+                if self.given
+                else ("Nothing happened in this window.")
+            )
+        said = f"{_plural(len(self.events), 'event')} listed, newest first"
+        if self.cursor is None:
+            return f"{said}."
+        return f"{said}, with more before them: call list again with cursor {self.cursor}."
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        after = f"{self.from_ms}.{self.to_ms}.{self.given + len(kept)}"
+        return self.model_copy(update={"cursor": after if kept and self.omitted else None})
+
+
+class WatchText(Untrusted):
+    host: HostName | None = Field(default=None, exclude_if=_unset)
+    stream: StreamName | None = Field(default=None, exclude_if=_unset)
+    # The topic or the issue it is on; one on a whole stream is named by the stream.
+    title: str | None = Field(default=None, exclude_if=_unset)
+
+
+class WatchLine(Item):
+    """What the owner asked to hear about, however little Panoptes makes of it. Why they did is
+    theirs, and never given."""
+
+    id: int
+    # One issue, its topic on one host or on every host, or everything of one stream.
+    scope: Literal["issue", "topic_host", "topic", "stream"]
+    host_id: int | None = Field(default=None, exclude_if=_unset)
+    stream_id: int | None = Field(default=None, exclude_if=_unset)
+    loud: Literal["alert", "digest"]
+    # `once` each time it begins or comes back, `back` even while it keeps coming and going,
+    # `again` every so many minutes while it goes on, `lasts` once it has gone on so long, and
+    # `escalate` in the digest and then as an alert once open so long.
+    cadence: Literal["once", "back", "again", "lasts", "escalate"]
+    every_minutes: int | None = Field(default=None, exclude_if=_unset)
+    through_quiet: bool = Field(default=False, exclude_if=_unset)
+    created_ms: int
+    # The issues it matched in the last 30 days, and how many would have alerted without it.
+    matched: int
+    alerted_anyway: int
+    untrusted: WatchText
+
+
+class WatchList(Result):
+    cut_at: ClassVar[str | None] = "watches"
+
+    kind: Literal["watches"] = "watches"
+    # The newest first.
+    watches: list[WatchLine]
+    omitted: int = 0
+    cursor: Opaque | None = Field(default=None, exclude_if=_unset)
+
+    def summary(self) -> str:
+        if not self.watches:
+            return "The owner watches nothing here."
+        count = len(self.watches)
+        said = f"{count} {'watch' if count == 1 else 'watches'} listed"
+        if self.cursor is None:
+            return f"{said}."
+        return f"{said}, {self.omitted} more: call list again with cursor {self.cursor}."
+
+    def after_cut(self, kept: list[Any]) -> Self:
+        return self.model_copy(update={"cursor": _before(kept, self.omitted)})
+
+
 class TemplateText(Untrusted):
     # For a log issue, its template.
     title: str
@@ -971,7 +1101,7 @@ class AssessmentPreview(Result):
         )
 
 
-ProposalKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours"]
+ProposalKind = Literal["settle", "ignore_rule", "fact", "snooze", "quiet_hours", "watch"]
 
 
 class ProposalKept(Result):

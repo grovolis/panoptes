@@ -324,6 +324,33 @@ test("an assistant's mute links the issue, how long being in its sentence", () =
   expect(container).not.toHaveTextContent("2 hours");
 });
 
+test("an assistant's watch draws what it would take, as text, and what one as wide took", () => {
+  const view = {
+    kind: "mcp_watch",
+    proposal: {
+      issue_id: 4,
+      scope: "topic",
+      loud: "alert",
+      title: "<b>Disk</b> errors",
+    },
+    evidence: { matched: 3, alerted_anyway: 1 },
+  };
+  const container = draw(view);
+  expect(container).toHaveTextContent("<b>Disk</b> errors");
+  expect(container).toHaveTextContent(
+    "Any issue under this topic, on any host.",
+  );
+  expect(container).toHaveTextContent(
+    "It would have matched 3 issues in the last 30 days, 1 of which alerted anyway.",
+  );
+  expect(
+    screen.getByRole("link", { name: "The issue it came from" }),
+  ).toHaveAttribute("href", "/issues/4");
+  expect(
+    draw({ ...view, evidence: { matched: 0, alerted_anyway: 0 } }),
+  ).toHaveTextContent("It would have matched nothing in the last 30 days.");
+});
+
 test("an assistant's fact has nothing to draw: what it is about is the card's tag", () => {
   const container = draw({
     kind: "mcp_fact",

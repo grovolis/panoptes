@@ -238,19 +238,24 @@ _LISTS: dict[str, tuple[type[models.Result], Shown]] = {
     "streams": (models.StreamList, render.stream_list),
     "stories": (models.StoryList, render.story_list),
     "digests": (models.DigestList, render.digest_list),
+    "watches": (models.WatchList, render.watch_list),
+    "events": (models.TimelineList, render.timeline),
 }
 
 
 def _list(parser: ArgumentParser) -> None:
     parser.add_argument("kind", choices=list(_LISTS))
-    parser.add_argument("--host", type=int, help="streams: only this host's, by id")
+    parser.add_argument("--host", type=int, help="streams, watches, events: of this host, by id")
+    parser.add_argument("--issue", type=int, help="events: around when this issue last began")
+    parser.add_argument("--at", type=since, help="events: around 30m, 2h, 1d ago or epoch ms")
     parser.add_argument("--limit", type=int, help="at most this many, 50 at most")
     parser.add_argument("--cursor", help="the page after this cursor")
 
 
 async def _list_run(session: Session, args: Namespace, output: Output) -> int:
     model, shown = _LISTS[args.kind]
-    arguments = {"kind": args.kind, "host": args.host, "limit": args.limit, "cursor": args.cursor}
+    names = ("kind", "host", "issue", "at", "limit", "cursor")
+    arguments = {name: getattr(args, name) for name in names}
     return await answered(
         session,
         output,
@@ -308,13 +313,14 @@ _KINDS = {
     "fact": "fact",
     "ignore-rule": "ignore_rule",
     "quiet-hours": "quiet_hours",
+    "watch": "watch",
 }
 
 
 def _propose(parser: ArgumentParser) -> None:
     parser.add_argument("kind", choices=list(_KINDS))
     parser.add_argument("--reason", required=True, help="why, for the owner to read")
-    parser.add_argument("--issue", type=int, help="settle, snooze: the issue")
+    parser.add_argument("--issue", type=int, help="settle, snooze, watch: the issue")
     parser.add_argument("--minutes", type=int, help="snooze, quiet-hours: how long")
     parser.add_argument("--text", help="fact: what the model should know")
     parser.add_argument("--host", type=int, help="fact, quiet-hours: the host")
@@ -323,6 +329,12 @@ def _propose(parser: ArgumentParser) -> None:
     parser.add_argument("--pattern", help="ignore-rule: the regular expression")
     parser.add_argument("--days", help="quiet-hours: days such as mon,tue")
     parser.add_argument("--start", help="quiet-hours: when they start, HH:MM")
+    parser.add_argument(
+        "--scope",
+        choices=["issue", "topic-host", "topic", "stream"],
+        help="watch: the issue, its topic on its host or on every host, or its whole stream",
+    )
+    parser.add_argument("--loud", choices=["alert", "digest"], help="watch: where it is told")
 
 
 def _propose_arguments(args: Namespace, _output: Output) -> dict[str, Any]:
@@ -338,6 +350,8 @@ def _propose_arguments(args: Namespace, _output: Output) -> dict[str, Any]:
             "pattern": args.pattern,
             "days": None if args.days is None else args.days.split(","),
             "start": args.start,
+            "scope": None if args.scope is None else args.scope.replace("-", "_"),
+            "loud": args.loud,
         }
     )
     # What a kind does not take is left for the hub to refuse, by the same rules as every client.

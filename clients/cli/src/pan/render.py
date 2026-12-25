@@ -332,6 +332,44 @@ def digest_list(result: models.DigestList) -> str:
     return _paged(text, result.cursor, "digests")
 
 
+def watch_list(result: models.WatchList) -> str:
+    rows = [
+        [
+            line.id,
+            line.scope.replace("_", " on "),
+            line.untrusted.host or "every host",
+            line.loud,
+            line.cadence
+            if line.every_minutes is None
+            else f"{line.cadence} {line.every_minutes} min",
+            line.matched,
+            line.alerted_anyway,
+            line.untrusted.title or line.untrusted.stream,
+        ]
+        for line in result.watches
+    ]
+    headers = ["ID", "ON", "HOST", "LOUD", "WHEN", "MATCHED", "ANYWAY", "WHAT"]
+    return _paged(table(headers, rows) if rows else "", result.cursor, "watches")
+
+
+def timeline(result: models.TimelineList) -> str:
+    rows = [
+        [
+            when(line.at_ms),
+            line.kind.replace("_", " "),
+            line.untrusted.host,
+            line.untrusted.stream or "-",
+            line.issue_id or "-",
+            line.untrusted.title
+            or line.untrusted.detail
+            or ("" if line.times_usual is None else f"{line.times_usual} times the usual lines"),
+        ]
+        for line in result.events
+    ]
+    headers = ["AT", "WHAT", "HOST", "STREAM", "ISSUE", "TITLE"]
+    return _paged(table(headers, rows) if rows else "", result.cursor, "events")
+
+
 def _paged(text: str, cursor: str | None, kind: str) -> str:
     if cursor is None:
         return text

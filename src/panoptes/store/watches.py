@@ -51,6 +51,7 @@ TOPIC = "topic"
 STREAM = "stream"
 SCOPES = (ISSUE, TOPIC_HOST, TOPIC, STREAM)
 
+# The loudest first.
 LOUDNESS = ("alert", "digest")
 CADENCES = ("once", "back", "again", "lasts", "escalate")
 # The choices of how long each timed cadence waits, in minutes: a short list, so that the sheet
@@ -94,6 +95,14 @@ class Option:
 
     scope: str
     title: str
+
+
+@dataclass(frozen=True)
+class Way:
+    """One of the ways an issue can be watched, with exactly what a watch made so would match."""
+
+    title: str
+    matches: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -197,6 +206,36 @@ def _matched_by(issue: Any, scope: str) -> dict[str, Any]:
     return {"source_id": issue.source_id, "stream_id": issue.stream_id}
 
 
+async def way(conn: AsyncConnection, issue_id: int, scope: str) -> Way | None:
+    """What a watch of `scope` made from the issue would match, or None when the issue is gone or
+    cannot be watched that way."""
+    issue = await _issue(conn, issue_id)
+    if issue is None:
+        return None
+    title = next((option.title for option in _options(issue) if option.scope == scope), None)
+    return None if title is None else Way(title, _matched_by(issue, scope))
+
+
+async def kept_as_loud(conn: AsyncConnection, scope: str, found: Way, loud: str) -> bool:
+    """Whether a watch of exactly this width is kept that is as loud or louder."""
+    w = watches.c
+    same = [
+        func.lower(w.topic) == func.lower(literal(value))
+        if name == "topic"
+        else w[name].is_not_distinct_from(value)
+        for name, value in found.matches.items()
+    ]
+    louder = LOUDNESS[: LOUDNESS.index(loud) + 1]
+    rows = await conn.execute(
+        select(w.id).where(w.scope == scope, w.loud.in_(louder), *same).limit(1)
+    )
+    return rows.first() is not None
+
+
+async def full(conn: AsyncConnection) -> bool:
+    return (await conn.scalar(select(func.count()).select_from(watches)) or 0) >= MAX_WATCHES
+
+
 def _chosen(choice: Choice) -> dict[str, Any]:
     return {
         "loud": choice.loud,
@@ -238,7 +277,7 @@ async def make(
     offered = {option.scope: option for option in _options(issue)}
     if scope not in offered:
         raise ValueError(NOT_OFFERED)
-    if (await conn.scalar(select(func.count()).select_from(watches)) or 0) >= MAX_WATCHES:
+    if await full(conn):
         raise ValueError(FULL)
     watch_id = (
         await conn.execute(
@@ -280,7 +319,7 @@ async def make_on_stream(
     ).first()
     if stream is None:
         return None
-    if (await conn.scalar(select(func.count()).select_from(watches)) or 0) >= MAX_WATCHES:
+    if await full(conn):
         raise ValueError(FULL)
     watch_id = (
         await conn.execute(
@@ -325,6 +364,15 @@ async def remove(conn: AsyncConnection, watch_id: int) -> bool:
         return False
     await refresh_severity(conn, matched)
     return True
+
+
+async def remove_unchanged(conn: AsyncConnection, watch_id: int) -> bool:
+    """Remove a watch the owner has not changed since it was made; whether it was."""
+    w = watches.c
+    unchanged = await conn.scalar(
+        select(w.id).where(w.id == watch_id, w.changed_ms == w.created_ms)
+    )
+    return unchanged is not None and await remove(conn, watch_id)
 
 
 def _listed() -> Any:

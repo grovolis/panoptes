@@ -42,6 +42,7 @@ from panoptes.store.changes import (
 from panoptes.store.changes import _told as _told_issues
 from panoptes.store.maintenance import window_views
 from panoptes.store.needs import SILENT_KEY
+from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import Ref, _need_reason, _summary_line
 
 EVENT_KINDS = (*KINDS, "alert_sent", "maintenance", "spike")
@@ -57,6 +58,7 @@ MAX_PAGE = 100
 # The most a window's read gives; past it, what still needs the owner is kept first.
 MAX_MARKS = 1500
 HOUR_MS = 3_600_000
+DAY_MS = 24 * HOUR_MS
 # What a window reads by whether it overlaps: a spell, an outage, a window and a spike. The rest
 # happened at a moment, and are read when it is inside the window.
 _SPELL_KINDS = ("issue_new", "issue_returned", "service_silent")
@@ -506,6 +508,12 @@ def _told(
         by = next((who for at, who in theirs if at == event.at_ms), None)
         found = replace(found, resolved_by=by)
     return replace(event, issue=found, until_ms=until)
+
+
+async def kept_since(conn: AsyncConnection, now_ms: int) -> int:
+    """How far back the hub keeps everything a row needs: the shorter of its two keep periods."""
+    settings = await get_pipeline_settings(conn)
+    return now_ms - min(settings.keep_runs_days, settings.keep_resolved_days) * DAY_MS
 
 
 async def read_events(
