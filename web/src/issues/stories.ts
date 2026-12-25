@@ -17,7 +17,7 @@ export type StoryMember = {
   issue_id: number;
   // The model's name for the problem where it gave one, shown only as text.
   title: string;
-  joined_by: "together" | "names" | "depends" | "late";
+  joined_by: "together" | "names" | "depends" | "late" | "drop";
   onset_ms: number;
   bucket: string | null;
   // Open and not set aside, so drawn in the story.
@@ -45,6 +45,9 @@ export type Story = {
   // "related": the issues began together, and nothing more is known.
   link?: "caused" | "related";
   evidence?: Evidence | null;
+  // For several hosts lost at once, what was seen and where to look, in the
+  // hub's own sentences; null for any other story.
+  drop?: string[] | null;
 };
 
 export type Evidence = "restart" | "depends" | "names" | "chain" | "entity";
@@ -175,12 +178,13 @@ export function ruleWords(
 
 // Why a story's issues belong together: the rule's own sentence, then the
 // model's sentence of likely cause where the hub found evidence for one, or
-// else that nothing shows one.
+// else that nothing shows one. Hosts lost together say so in the hub's words.
 export function storyWhy(
-  story: Pick<Story, "rule" | "cause" | "link">,
+  story: Pick<Story, "rule" | "cause" | "link" | "drop">,
   names: Record<number, string>,
   now: number,
 ): string {
+  if (story.drop) return story.drop.join(" ");
   const rule =
     "together" in story.rule ? ruleWords(story.rule as Rule, names, now) : "";
   const after = story.link === "related" ? TOGETHER_ONLY : (story.cause ?? "");

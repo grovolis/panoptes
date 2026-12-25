@@ -48,6 +48,8 @@ TABLES = [
     "notifications",
     "notification_issues",
     "deliveries",
+    "network_drops",
+    "network_drop_hosts",
     "alert_queue",
     "pending_streams",
     "maintenance_windows",
@@ -847,6 +849,8 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         joined_by="names",
         named_source_id=source,
     )
+    drop = await _insert(engine, schema.network_drops, start_ms=1, story_id=story)
+    await _insert(engine, schema.network_drop_hosts, drop_id=drop, source_id=source)
     await _insert(
         engine, schema.bursts, stream_id=stream, fingerprint="", start_ms=1, end_ms=2, lines=3
     )
@@ -1157,6 +1161,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "proposal_submissions",
         "watches",
         "fixes",
+        "network_drops",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name

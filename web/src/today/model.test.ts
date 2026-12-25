@@ -210,6 +210,51 @@ test("problems whose issues began together are one block, with the story's other
   expect(blocks[1]?.others).toEqual([]);
 });
 
+test("hosts lost together are told by the drop, with only what needs the owner under it", () => {
+  const words = [
+    "hub lost sight of nas and attic in the same minute.",
+    "Look.",
+  ];
+  const drop = {
+    ...story(3, [[1], [5], [7]]),
+    title: "Two hosts dropped off the network at 17:25",
+    hosts: ["nas", "attic"],
+    began_ms: 5,
+    drop: words,
+  };
+  const blocks = needBlocks(
+    [need({ issue_id: 1 }), need({ issue_id: 5 })],
+    [
+      problem({ id: 1, topic: "Tunnel resets" }),
+      problem({ id: 5, topic: "Adapter disconnected" }),
+    ],
+    [drop],
+  );
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]).toMatchObject({
+    key: "story:3",
+    where: "nas, attic",
+    sinceMs: 5,
+    name: "Two hosts dropped off the network at 17:25",
+    summary: words.join(" "),
+    ids: [1, 5],
+    lead: null,
+    issueId: null,
+  });
+  expect(blocks[0]?.others.map((o) => o.name)).toEqual([
+    "Tunnel resets",
+    "Adapter disconnected",
+  ]);
+  // One thing left is still wrong with the network back, so it is told as itself.
+  const [left] = needBlocks(
+    [need({ issue_id: 5 })],
+    [problem({ id: 5, topic: "Adapter disconnected" })],
+    [drop],
+  );
+  expect(left).toMatchObject({ name: "Adapter disconnected", ids: [5] });
+  expect(left?.others).toEqual([]);
+});
+
 test("a block says the others may stop with it only where every story ties them to its own problem", () => {
   const tied = (stories: Story[], ids = [1]) =>
     needBlocks(

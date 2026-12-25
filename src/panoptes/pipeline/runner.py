@@ -36,6 +36,7 @@ from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
 from panoptes.pipeline.bursts import WHOLE, Gather
 from panoptes.pipeline.clusters import Templates
+from panoptes.pipeline.drops import EARLY_MS
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
@@ -48,7 +49,14 @@ from panoptes.pipeline.lifecycle import (
     quiet,
     quiet_wait_ms,
 )
-from panoptes.pipeline.maintenance import GRACE_MS, Changed, Started, detect_events
+from panoptes.pipeline.maintenance import (
+    GRACE_MS,
+    RESTARTS,
+    Changed,
+    Started,
+    came_back_restarted,
+    detect_events,
+)
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import (
     Observation,
@@ -75,7 +83,7 @@ from panoptes.sources.base import (
     UsesSettings,
 )
 from panoptes.store import bursts as burst_store
-from panoptes.store import fixes, maintenance, quiet_hours, spells, stories
+from panoptes.store import drops, fixes, maintenance, quiet_hours, spells, stories
 from panoptes.store import pipeline as store
 from panoptes.store import routines as routine_store
 from panoptes.store import spikes as spike_store
@@ -451,6 +459,7 @@ async def _tell_stories(engine: AsyncEngine, tally: _Tally, now_ms: int) -> None
             texts = await stories.read_texts(conn, wanted, now_ms=now_ms)
         named = await asyncio.to_thread(stories.name_hosts, texts)
         async with engine.begin() as conn:
+            await drops.follow(conn, now_ms)
             tally.grew = await stories.first_pass(conn, now_ms=now_ms, named=named)
             tally.grew |= await stories.judge_began(conn, tally.began, now_ms=now_ms, named=named)
             await stories.settle(conn, now_ms=now_ms)
@@ -800,6 +809,18 @@ async def _record_maintenance(
             running=running,
             now_ms=run.now_ms,
         )
+        drop = await drops.reaching(conn, source.id)
+        if drop is not None:
+            since = [s for s in seen.started if drop.start_ms - EARLY_MS <= s.at_ms]
+            if drop.lost and came_back_restarted(before, after, since, running):
+                await drops.note_restart(conn, drop.drop_id, source.id)
+            # A restart with nothing new under it, while the network was away or just after, is
+            # what the drop did and no maintenance.
+            found = [
+                e
+                for e in found
+                if e.kind not in RESTARTS or not drop.start_ms <= e.at_ms <= drop.until_ms
+            ]
         touched = await maintenance.record_events(conn, source.id, found, detected_ms=run.now_ms)
         for window_id in sorted(touched):
             await maintenance.link_window(conn, window_id)

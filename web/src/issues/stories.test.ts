@@ -141,3 +141,18 @@ test("a story from a hub that does not tell evidence is said as before", () => {
     "These three began within 1 minute of each other on Tuesday at 02:10, on web-1. A cause.",
   );
 });
+
+test("hosts lost together are said in the hub's own words alone", () => {
+  expect(
+    storyWhy(
+      {
+        rule: rule({}),
+        cause: null,
+        link: "related",
+        drop: ["hub lost sight of nas and attic.", "Look at the switch."],
+      },
+      {},
+      NOW,
+    ),
+  ).toBe("hub lost sight of nas and attic. Look at the switch.");
+});

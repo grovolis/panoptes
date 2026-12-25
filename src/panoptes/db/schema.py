@@ -931,12 +931,40 @@ story_members = Table(
     Column("story_id", Integer, _fk("stories.id"), primary_key=True),
     Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
     Column("onset_ms", BigInteger, primary_key=True),
-    # `together`, `names` or `late`.
+    # `together`, `names`, `depends`, `late` or, for a drop of the network, `drop`.
     Column("joined_by", Text, nullable=False),
     # The host the members name, for the rule's words; the source going leaves the membership.
     Column("named_source_id", Integer, ForeignKey("sources.id", ondelete="SET NULL")),
     Index("ix_story_members_issue_id", "issue_id"),
     Index("ix_story_members_named_source_id", "named_source_id"),
+)
+
+# Several hosts lost in one pass, told as the story `story_id`: from that pass to the one that had
+# them all back, `end_ms`, null while one is away. Until it settles, alerts of its issues wait.
+network_drops = Table(
+    "network_drops",
+    metadata,
+    _id(),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger),
+    Column("settled_ms", BigInteger),
+    Column("story_id", Integer, _fk("stories.id"), nullable=False),
+    # The message that told the owner of it; it going leaves the drop as it was.
+    Column("notification_id", Integer, ForeignKey("notifications.id", ondelete="SET NULL")),
+    Index("ix_network_drops_story_id", "story_id", unique=True),
+    Index("ix_network_drops_notification_id", "notification_id"),
+    sqlite_autoincrement=True,
+)
+
+network_drop_hosts = Table(
+    "network_drop_hosts",
+    metadata,
+    Column("drop_id", Integer, _fk("network_drops.id"), primary_key=True),
+    Column("source_id", Integer, _fk("sources.id"), primary_key=True),
+    Column("back_ms", BigInteger),
+    # Whether what the host said of itself once back shows that it had started again.
+    Column("restarted", Boolean, nullable=False, server_default=false()),
+    Index("ix_network_drop_hosts_source_id", "source_id"),
 )
 
 # A closed burst of a stream's lines, or of one pattern's (`fingerprint` empty for the stream as a

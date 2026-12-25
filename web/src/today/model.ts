@@ -192,6 +192,11 @@ export type Story = {
   // tying that one to another ("caused") or only that they began together.
   cause_issue_id?: number | null;
   link?: "caused" | "related";
+  began_ms?: number;
+  hosts?: string[];
+  // For several hosts lost at once, what was seen and where to look, in the
+  // hub's own sentences; null for any other story.
+  drop?: string[] | null;
 };
 
 export type StoriesBody = { stories: Story[] };
@@ -595,7 +600,39 @@ export function needBlocks(
       where: whereOf(p.lead.source, p.lead.stream),
     }));
     const held = new Set(ids);
+    // Hosts lost together are the news while several things need the owner for
+    // it; one thing left is told as itself, since the network is back and it is
+    // not. What else began then can be a hundred issues, so only those that
+    // need the owner are listed and acted on.
+    const drop = [...group.stories].find((story) => story.drop) ?? null;
+    if (drop !== null && more.length > 0) {
+      return {
+        key: `story:${String(drop.id)}`,
+        kind: "issue",
+        state: ["needs", "Hosts lost together"],
+        serious: false,
+        source: lead.source,
+        where: (drop.hosts ?? []).join(", "),
+        sinceMs: drop.began_ms ?? need?.since_ms ?? lead.first_seen_ms,
+        alertSentMs: need?.alert_sent_ms ?? lead.alert_sent_ms,
+        name: drop.title,
+        href: `/issues/${String(lead.id)}`,
+        issueId: null,
+        lead: null,
+        summary: drop.drop?.join(" ") ?? null,
+        ids,
+        others: group.problems.map((p) => ({
+          id: p.lead.id,
+          name: issueName(p.lead),
+          where: whereOf(p.lead.source, p.lead.stream),
+        })),
+        tied: false,
+        values: null,
+        usual: null,
+      };
+    }
     for (const story of group.stories) {
+      if (story.drop) continue;
       for (const member of story.members) {
         if (!member.shown || held.has(member.issue_id)) continue;
         held.add(member.issue_id);
