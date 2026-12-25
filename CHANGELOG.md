@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+Several hosts lost at once are now told as one event, with one alert at most, and an assistant can read the timeline and propose a watch.
+
+To upgrade from 0.9, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.9` to `:0.10` and run `docker compose up -d`; `docker compose pull` alone stays within 0.9. The upgrade adds two tables to the database, which Panoptes copies first; to go back to 0.9, restore that copy. An agent of 0.9.0 still speaks this hub's protocol, but update its image to `0.10.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Added
 
 - An assistant can read the timeline: what happened on every host within an hour of when an issue began, or of any time, with `list` of `events` (`pan list events --issue 42`). It can also read what you asked to be told about, with `list` of `watches`, though never the reason you gave ([#275](https://github.com/grovolis/panoptes/issues/275)).
@@ -281,7 +287,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/grovolis/panoptes/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/grovolis/panoptes/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/grovolis/panoptes/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/grovolis/panoptes/compare/v0.6.0...v0.7.0
