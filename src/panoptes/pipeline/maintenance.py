@@ -86,6 +86,23 @@ def _cluster(started: Sequence[Started], running: int) -> list[Started]:
     return []
 
 
+# What restarted with nothing new to say for it.
+RESTARTS = frozenset({"container_restarted", "docker_restarted", "ha_rebooted"})
+
+
+def came_back_restarted(
+    before: Facts | None, after: Facts | None, started: Sequence[Started], running: int
+) -> bool:
+    """Whether a host lost from sight shows that it started again meanwhile, whatever its
+    containers were started by."""
+    anew = (
+        before is not None
+        and after is not None
+        and any(_changed(before, after, key) is not None for key in ("boot", "kernel"))
+    )
+    return anew or bool(_cluster(started, running))
+
+
 def detect_events(
     *,
     before: Facts | None,

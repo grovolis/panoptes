@@ -23,7 +23,8 @@ MIN_NAME_CHARS = 3
 # A story's lanes are drawn for this many members, the rest counted.
 LANES = 8
 
-JoinedBy = Literal["together", "names", "depends", "late"]
+# `drop` is never judged here: `store/drops.py` gathers what a drop of the network set off.
+JoinedBy = Literal["together", "names", "depends", "late", "drop"]
 # Pairs of hosts, (dependent, depended on), as the owner set them or accepted them.
 Depends = Collection[tuple[int, int]]
 CauseBy = Literal["unreachable", "depended_on", "named", "changed", "first"]

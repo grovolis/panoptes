@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import issues, sources, stories, story_members
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
-from panoptes.store import dependencies
+from panoptes.store import dependencies, drops
 from panoptes.store.suggestions import (
     APPLIERS,
     DAY_MS,
@@ -50,7 +50,8 @@ async def proposals(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
         select(m.story_id, i.id.label("issue_id"), i.source_id, i.kind, i.key, m.onset_ms)
         .join(stories, s.id == m.story_id)
         .join(issues, i.id == m.issue_id)
-        .where(s.began_ms >= now_ms - DAYS * DAY_MS)
+        # A drop holds hosts lost together, which says nothing of one depending on another.
+        .where(s.began_ms >= now_ms - DAYS * DAY_MS, s.id.not_in(drops.story_ids()))
     )
     by_story: dict[int, list[Any]] = defaultdict(list)
     for row in rows:

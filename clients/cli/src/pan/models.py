@@ -498,7 +498,7 @@ class StoryMember(Item):
     issue_id: int
     host_id: int
     stream_id: int | None = Field(default=None, exclude_if=_unset)
-    joined_by: Literal["together", "names", "depends", "late"]
+    joined_by: Literal["together", "names", "depends", "late", "drop"]
     onset_ms: int
     last_seen_ms: int
     # The issue's group by its own state; absent once it is resolved.

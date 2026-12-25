@@ -23,7 +23,13 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
-from panoptes.digest.content import DigestInput, DigestUpgrade, DigestWindow, digest_input
+from panoptes.digest.content import (
+    DigestDrop,
+    DigestInput,
+    DigestUpgrade,
+    DigestWindow,
+    digest_input,
+)
 from panoptes.digest.request import (
     MAX_EVENTS,
     MAX_WINDOWS,
@@ -639,8 +645,14 @@ def _window_line(window: DigestWindow) -> str:
     return f"{'; '.join(words)}. {window.began:,} {followed} followed, {window.stopped:,} stopped."
 
 
+def _drop_line(drop: DigestDrop) -> str:
+    began = "issue" if drop.began == 1 else "issues"
+    return f"{drop.title}. {drop.began:,} {began} began with it, {drop.stopped:,} stopped."
+
+
 def _lane_notes(content: DigestInput) -> tuple[str, ...]:
-    notes = [f"◆ {_window_line(w)}" for w in content.maintenance[:MAX_WINDOWS]]
+    notes = [f"◆ {_drop_line(d)}" for d in content.drops[:MAX_WINDOWS]]
+    notes += [f"◆ {_window_line(w)}" for w in content.maintenance[:MAX_WINDOWS]]
     if len(content.maintenance) > MAX_WINDOWS:
         more = len(content.maintenance) - MAX_WINDOWS
         notes.append(f"And {more:,} more maintenance {'window' if more == 1 else 'windows'}.")

@@ -149,7 +149,10 @@ export function NeedCard(props: {
   const said = detail?.assessment ?? null;
   const summary = said?.summary ?? block.summary ?? "";
   const next = said?.next_step ?? "";
-  const things = 1 + block.others.length;
+  // A block that is told by its story lists every one of its things.
+  const things = block.others.some((other) => other.id === block.ids[0])
+    ? block.others.length
+    : 1 + block.others.length;
   const details = detail?.agent_details;
 
   function act(what: keyof typeof ACTIONS) {

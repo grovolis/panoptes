@@ -102,6 +102,17 @@ A window holds nothing more than 70 minutes after Panoptes first saw the event t
 
 The gaps: a restart of Home Assistant Core with no version change is not detected, and a reboot with no new kernel reads as "Docker restarted, or <host> rebooted", since Docker does not report the host's uptime. If a pass fails while recording maintenance, that pass's restarts are lost and the run reports one error.
 
+## When the network drops
+
+When one pass loses two or more hosts at once, Panoptes tells it as one event, "Four hosts dropped off the network at 17:24", in place of an alert for everything that lost its connection. The message says which hosts it lost, when each was back, and to look first at what they share: a switch, a router, the machine they run on, or the hub's own connection, which from the hub looks the same. A host that comes back restarted is named, since that points at the power. No model takes part.
+
+- **What belongs to it:** what begins on the hosts it lost and on the hub's own host, from their last good read before it until five minutes after the last host is back. A crash or another hard rule never does. Containers that restart in that time are not taken for maintenance; an update still is.
+- **One message at most, and only in place of alerts.** It is sent once every host is back, or once they have been away for as long as Settings, Watching lets a host be out of reach (10 minutes by default). A drop that would have alerted nobody sends nothing: it is in the digest, and on the page of each issue that began with it. Today leads with a drop while two or more of its problems need you.
+- **What stays broken still alerts.** Five minutes after the hosts are back, whatever is still going is let out as an ordinary alert, and so is anything the message did not name. If the message could only go out then, it says itself what is still going. Quiet hours still hold what they would have held. No alert waits longer than an hour.
+- **A network that comes and goes** is one event until it settles.
+
+The gaps: a drop that fits between two passes is not seen, a hub that watches a single other host never sees one, and when the owner said under Tuning, Dependencies that the others all depend on one of the hosts, that host's own story is told instead.
+
 ## The digest
 
 Once a day, at the digest time in the notification settings (08:00 by default, in the time zone set there or the server's own), the hub makes the digest and sends it to the channels assigned to it. It covers the time since the last digest: the problems that were new, got worse, are still open or were fixed in it, those that alert first, with how many issues of each there are on each source. Within each of those four, the issues that share a topic are one line, with how many issues it holds, on how many hosts and streams, and their occurrences added up, so a topic is never listed twice under one heading; an issue with no topic is a line of its own. The digest's page and the `get` tool of an assistant list these lines. A problem you muted, or marked to ignore, is counted and not listed. A problem a host's first read found is listed as still open, never as new, since the first look told of it, and the first digest after that read marks it as there when Panoptes started.

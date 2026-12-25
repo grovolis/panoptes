@@ -47,6 +47,7 @@ from panoptes.pipeline.stories import (
     states_cause,
     story_title,
 )
+from panoptes.store import drops
 from panoptes.store.buckets import BUCKETS, bucket_case
 from panoptes.store.dependencies import pairs as dependency_pairs
 from panoptes.store.linked import linked_changes
@@ -136,6 +137,7 @@ async def _late_candidates(conn: AsyncConnection, onset_ms: int) -> list[Story]:
             s.began_ms >= onset_ms - LATE_MS,
             s.began_ms <= onset_ms,
             s.resolved_ms.is_(None),
+            s.id.not_in(drops.story_ids()),
             ~_explained(),
         )
     )
@@ -281,6 +283,10 @@ async def _judge_one(
                 c.onset_ms >= issue.onset_ms - TOGETHER_MS,
                 c.onset_ms <= issue.onset_ms + TOGETHER_MS,
                 c.id != issue.id,
+                # What a drop of the network set off is told by the drop.
+                ~select(story_members.c.story_id)
+                .where(_current(), story_members.c.story_id.in_(drops.story_ids()))
+                .exists(),
             )
         )
     ]
@@ -465,6 +471,9 @@ class StoryView:
     # else "related": its issues began together, and that is all that is known.
     link: Link = "related"
     evidence: EvidenceBy | None = None
+    # For a drop of the network, what was seen and where to look, in Panoptes's own sentences,
+    # which name hosts; None for any other story.
+    drop: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -558,12 +567,19 @@ def _told(members: Sequence[StoryMember]) -> list[StoryMember]:
     return shown if len(shown) >= 2 else ordered
 
 
-def _view(row: Any, members: list[StoryMember], found: _Found | None = None) -> StoryView:
+def _view(
+    row: Any,
+    members: list[StoryMember],
+    found: _Found | None = None,
+    drop: drops.DropView | None = None,
+) -> StoryView:
     members = sorted(members, key=lambda m: (m.onset_ms, m.issue_id))
     shown = [m for m in members if m.shown]
     told = _told(members)
     hosts = _distinct(m.source["name"] for m in told)
     hub_title = story_title(len(told), hosts) if told else ""
+    if drop is not None:
+        hub_title = drop.title
     caused = found is not None and found.evidence is not None
     # Judged as the story is read, so that words written before the evidence went, or before
     # Panoptes asked for evidence at all, never claim more than the members now shown bear out.
@@ -592,6 +608,7 @@ def _view(row: Any, members: list[StoryMember], found: _Found | None = None) -> 
         cause_by=None if found is None else found.cause.by,
         link="caused" if caused else "related",
         evidence=None if found is None else found.evidence,
+        drop=None if drop is None else drop.words,
     )
 
 
@@ -605,8 +622,12 @@ async def _views(conn: AsyncConnection, story_ids: Collection[int], now_ms: int)
         _member_query(now_ms).where(story_members.c.story_id.in_(list(story_ids)))
     ):
         found[row.story_id].append(_member(row))
-    causes = await _causes(conn, {story_id: _told(found[story_id]) for story_id in found})
-    return [_view(row, found[row.id], causes.get(row.id)) for row in rows]
+    dropped = await drops.of_stories(conn, story_ids)
+    # A drop began with the network and none of its issues, so none of them is pointed at.
+    causes = await _causes(
+        conn, {story_id: _told(found[story_id]) for story_id in found if story_id not in dropped}
+    )
+    return [_view(row, found[row.id], causes.get(row.id), dropped.get(row.id)) for row in rows]
 
 
 async def _causes(
@@ -751,6 +772,7 @@ async def to_word(
         s.resolved_ms.is_(None),
         s.tries < MAX_TRIES,
         s.wordings < MAX_WORDINGS,
+        s.id.not_in(drops.story_ids()),
         or_(
             and_(s.written_ms.is_(None), or_(s.created_ms == created_ms, s.id.not_in(grew))),
             and_(s.written_ms.is_not(None), s.id.not_in(grew)),

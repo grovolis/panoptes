@@ -41,6 +41,7 @@ from panoptes.learning.calls import int_or_none
 from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.observations import Episodes
+from panoptes.store import drops
 from panoptes.store.maintenance import EventRef, settle_counts
 from panoptes.store.spells import summaries as spell_summaries
 from panoptes.store.suggestions import PANOPTES
@@ -126,6 +127,16 @@ class DigestWindow:
 
 
 @dataclass(frozen=True)
+class DigestDrop:
+    """A drop of the network that settled in the period, in Panoptes's own title for it, which
+    names no host, with how many issues began with it and how many of them stopped."""
+
+    title: str
+    began: int
+    stopped: int
+
+
+@dataclass(frozen=True)
 class DigestUpgrade:
     """What an upgrade of a stream changed, as its newest open suggestion of the period counted."""
 
@@ -176,6 +187,9 @@ class DigestInput:
     alone_begins: bool = False
     # What it then did without the owner in the period, which the message says in a sentence.
     alone: DigestAlone = DigestAlone()
+    # The drops of the network that settled in the period and set something off. Only the message
+    # mentions them: what they set off is in the items.
+    drops: Sequence[DigestDrop] = ()
 
     @property
     def empty(self) -> bool:
@@ -237,6 +251,15 @@ async def _windows(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[Di
                 counted.hosts,
             )
         )
+    return found
+
+
+async def _drops(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[DigestDrop]:
+    found = []
+    for drop in await drops.settled_in(conn, start_ms, end_ms):
+        began, stopped = await drops.counts(conn, drop.story_id)
+        if began:
+            found.append(DigestDrop(drop.title, began, stopped))
     return found
 
 
@@ -492,4 +515,5 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         await _upgrades(conn, start_ms, end_ms),
         await _alone_begins(conn, start_ms, end_ms),
         await _alone(conn, start_ms, end_ms),
+        await _drops(conn, start_ms, end_ms),
     )

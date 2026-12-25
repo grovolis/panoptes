@@ -23,13 +23,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, tzinfo
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
     alert_queue,
     issues,
+    network_drops,
     notification_issues,
     notifications,
     sources,
@@ -38,9 +39,10 @@ from panoptes.db.schema import (
 )
 from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
+from panoptes.pipeline.drops import LATELY_MS, STOPPED_MS, until
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
-from panoptes.store import spells, watches
+from panoptes.store import drops, spells, watches
 from panoptes.store.buckets import source_wide
 from panoptes.store.first_look import due_first_looks, mark_first_look, read_first_look
 from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
@@ -50,6 +52,8 @@ from panoptes.store.notify import (
     create_notification,
     get_notification_settings,
 )
+from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.stories import in_story
 from panoptes.store.views import source_label
 from panoptes.triage.response import tidy
 from panoptes.triage.severity import Severity
@@ -431,6 +435,9 @@ async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally
     # First, so that what a window's message takes is gone from the queue read below and the
     # message counts against the hour before anything else.
     settled, settle_dropped = await _settle(conn, now_ms, settings, channels)
+    dropped_net, drop_dropped = await _tell_drops(conn, now_ms, quiet_ms, settings, channels)
+    settled += dropped_net
+    settle_dropped += drop_dropped
     # What the owner's timed watches make due joins the queue before it is read, to be planned,
     # held and capped as any alert is.
     await watches.sweep(conn, now_ms)
@@ -554,6 +561,98 @@ async def _settle(
     return made, dropped_count
 
 
+async def _tell_drops(
+    conn: AsyncConnection,
+    now_ms: int,
+    judged_ms: int,
+    settings: NotificationSettings,
+    channels: Sequence[int],
+) -> tuple[int, int]:
+    """One message for each drop of the network, in place of the alerts it holds: once every host
+    is back, or once they have been away as long as a host may be before it is called out of
+    reach. When the drop settles, what is still going is let out as an ordinary alert and the rest
+    joins the message. The messages made and the issues dropped."""
+    # Imported here because the message is built from this module's pieces.
+    from panoptes.notify.drops import drop_message
+
+    made = dropped_count = 0
+    patience_ms = (await get_pipeline_settings(conn)).unreachable_after_minutes * _MINUTE_MS
+    for drop in await drops.unsettled(conn):
+        due = judged_ms >= until(drop.start_ms, drop.end_ms)
+        tell = due or drop.end_ms is not None or judged_ms - drop.start_ms >= patience_ms
+        if not tell:
+            continue
+        # Quiet hours hold what they would have held, drop or no drop.
+        places, dropped = await _read_queue(
+            conn, now_ms, drop_story=drop.story_id, quiet_ms=judged_ms
+        )
+        if dropped:
+            await _dequeue(conn, dropped)
+        dropped_count += len(dropped)
+        ids = [issue_id for place in places for issue_id in place.ids()]
+        after_ms = judged_ms - LATELY_MS if drop.end_ms is None else drop.end_ms + STOPPED_MS
+        going = await drops.going(conn, ids, after_ms) if due else set()
+        if drop.notified:
+            if due:
+                await _let_out(conn, drop, ids, going)
+        elif places and settings.alerts_per_hour - await _sent_in_hour(conn, now_ms) > 0:
+            began, _ = await drops.counts(conn, drop.story_id)
+            message = drop_message(
+                drop,
+                [place.shown() for place in places],
+                began,
+                settings.base_url,
+                going=going if due else None,
+            )
+            notification_id = await create_notification(
+                conn,
+                "alert",
+                message,
+                now_ms=now_ms,
+                channels=channels,
+                source_id=None,
+                stream_id=None,
+                issues=dict.fromkeys(ids, "sent"),
+            )
+            await drops.mark_told(conn, drop.id, notification_id)
+            made += 1
+            if due:
+                # The message says itself what is still going, so nothing follows it.
+                await _dequeue(conn, ids)
+                await _end_quiet(conn, ids)
+        # With no room under the hourly cap by then, its alerts go out as any others do.
+        if due:
+            await drops.settle_due(conn, [drop.id], now_ms)
+    await drops.settle_lapsed(conn, judged_ms)
+    return made, dropped_count
+
+
+async def _let_out(
+    conn: AsyncConnection, drop: drops.DropView, ids: Sequence[int], going: set[int]
+) -> None:
+    """Take from the queue what the drop's message told and has stopped, and leave the rest to
+    alert as usual: what is still going, what the message never named, and what began again since
+    it was made, as a host it may have called back does when it is lost once more."""
+    i, n, ni = issues.c, notifications.c, notification_issues.c
+    told = set(
+        await conn.scalars(
+            select(i.id)
+            .join(notification_issues, ni.issue_id == i.id)
+            .join(notifications, n.id == ni.notification_id)
+            .where(
+                i.id.in_(ids),
+                n.id == await drops.told_by(conn, drop.id),
+                i.onset_ms <= n.created_ms,
+                # That a host is away is what the message said of it, for as long as it is.
+                or_(i.key == drops.UNREACHABLE_KEY, i.id.not_in(going)),
+            )
+        )
+    )
+    if told:
+        await _dequeue(conn, sorted(told))
+        await _end_quiet(conn, sorted(told))
+
+
 async def _first_looks(
     conn: AsyncConnection, now_ms: int, settings: NotificationSettings, channels: Sequence[int]
 ) -> int:
@@ -602,11 +701,13 @@ async def _read_queue(
     now_ms: int,
     *,
     window_id: int | None = None,
+    drop_story: int | None = None,
     quiet_ms: int | None = None,
 ) -> tuple[list[_Place], list[int]]:
     """The waiting issues by place, in the order a message lists them, and those to drop; with
     `window_id`, only those that window links, whether or not it is settled, and quiet hours hold
-    none of them, since a window's link clears an issue's quiet hours."""
+    none of them, since a window's link clears an issue's quiet hours. With `drop_story`, only
+    those of that drop of the network, which every other read leaves waiting."""
     q, i = alert_queue.c, issues.c
     unsettled: set[int] = set()
     if window_id is None:
@@ -648,6 +749,10 @@ async def _read_queue(
     )
     if window_id is not None:
         query = query.where(i.maintenance_id == window_id)
+    if drop_story is None:
+        query = query.where(i.id.not_in(drops.holding(now_ms)))
+    else:
+        query = query.where(in_story(drop_story))
     rows = await conn.execute(query)
     found_rows = list(rows)
     observed = {row.issue_id: row.key for row in found_rows if row.kind == "observation"}
@@ -722,6 +827,15 @@ def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) 
     )
 
 
+def _of_no_drop() -> ColumnElement[bool]:
+    # A drop's message names places that were only cut off, so what is still wrong at one of them
+    # once the network is back has not been told, and must not be taken for a repeat.
+    d = network_drops.c
+    return notifications.c.id.not_in(
+        select(d.notification_id).where(d.notification_id.is_not(None))
+    )
+
+
 async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int | None:
     """The latest alert message made after `since_ms` that already names this place.
 
@@ -734,7 +848,7 @@ async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int |
         select(n.id)
         .join(notification_issues, ni.notification_id == n.id)
         .join(issues, issues.c.id == ni.issue_id)
-        .where(n.kind == "alert", n.created_ms > since_ms, place.where)
+        .where(n.kind == "alert", n.created_ms > since_ms, place.where, _of_no_drop())
         .order_by(n.created_ms.desc(), n.id.desc())
         .limit(1)
     )
@@ -753,7 +867,12 @@ async def _story_cooling(
         select(n.id)
         .join(notification_issues, ni.notification_id == n.id)
         .join(story_members, sm.issue_id == ni.issue_id)
-        .where(n.kind == "alert", n.created_ms > since_ms, sm.story_id.in_(story_ids))
+        .where(
+            n.kind == "alert",
+            n.created_ms > since_ms,
+            sm.story_id.in_(story_ids),
+            _of_no_drop(),
+        )
         .order_by(n.created_ms.desc(), n.id.desc())
         .limit(1)
     )

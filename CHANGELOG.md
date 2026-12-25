@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An assistant can read the timeline: what happened on every host within an hour of when an issue began, or of any time, with `list` of `events` (`pan list events --issue 42`). It can also read what you asked to be told about, with `list` of `watches`, though never the reason you gave ([#275](https://github.com/grovolis/panoptes/issues/275)).
 - An assistant can propose a watch, on an issue, its topic or its service, which waits in Tuning for you to accept like its other proposals. The card says how many issues such a watch would have matched in the last 30 days. It can choose neither how often the watch speaks nor that it goes through your quiet hours ([#275](https://github.com/grovolis/panoptes/issues/275)).
+- When several hosts drop off the network at once, Panoptes tells it as one event that names them, says when each was back and where to look first, with one alert at most in place of one for each service. Whatever is still broken five minutes after they are back alerts as usual ([#288](https://github.com/grovolis/panoptes/issues/288)).
 
 ### Changed
 
