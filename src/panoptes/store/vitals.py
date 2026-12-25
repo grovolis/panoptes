@@ -6,11 +6,12 @@ import statistics
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, case, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issue_events, issues, model_calls, runs, sources, streams
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
+from panoptes.store.maintenance import explains_first
 from panoptes.store.model import call_tokens
 
 DAY_MS = 86_400_000
@@ -30,6 +31,13 @@ class Daily:
 
     last: int
     median: float
+
+
+@dataclass(frozen=True)
+class Begun:
+    daily: Daily
+    # What began in the last 24 hours besides, with maintenance.
+    with_maintenance: int
 
 
 @dataclass(frozen=True)
@@ -75,11 +83,20 @@ async def _daily(
     return Daily(counts.get(0, 0), statistics.median(before))
 
 
-async def issues_begun(conn: AsyncConnection, now_ms: int) -> Daily:
-    """Issues first seen each day. What a source's first read found was there before Panoptes
-    watched, and a new host is no rise in what goes wrong, so it is left out."""
+async def issues_begun(conn: AsyncConnection, now_ms: int) -> Begun:
+    """Issues first seen each day that no maintenance explains. What a source's first read found
+    was there before Panoptes watched, and a new host is no rise in what goes wrong, so it is left
+    out; and a day of updates is none either, so what began with them is counted apart."""
     i = issues.c
-    return await _daily(conn, i.first_seen_ms, now_ms, i.baseline.is_(False))
+    seen = i.baseline.is_(False)
+    explained = explains_first()
+    daily = await _daily(conn, i.first_seen_ms, now_ms, seen, not_(explained))
+    with_maintenance = await conn.scalar(
+        select(func.count()).where(
+            i.first_seen_ms > now_ms - DAY_MS, i.first_seen_ms <= now_ms, seen, explained
+        )
+    )
+    return Begun(daily, int(with_maintenance or 0))
 
 
 async def verdicts(conn: AsyncConnection, now_ms: int, days: int) -> tuple[int, int]:

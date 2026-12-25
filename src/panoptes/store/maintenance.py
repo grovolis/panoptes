@@ -203,6 +203,20 @@ def _queued() -> ColumnElement[bool]:
     return issues.c.id.in_(select(alert_queue.c.issue_id))
 
 
+def explains_first() -> ColumnElement[bool]:
+    """Whether a window explains when the issue in hand first began, by the rule `link_window`
+    links by. An issue's own link tells only of its latest beginning."""
+    i, w = issues.c, maintenance_windows.c
+    return and_(
+        i.hard_rule == false(),
+        exists().where(
+            w.start_ms <= i.first_seen_ms,
+            w.end_ms >= i.first_seen_ms,
+            _reaches(i.source_id, w.id),
+        ),
+    )
+
+
 async def link_window(conn: AsyncConnection, window_id: int) -> int:
     window = (
         await conn.execute(
