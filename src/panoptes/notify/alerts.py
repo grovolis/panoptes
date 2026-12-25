@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, tzinfo
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -627,15 +627,24 @@ async def _let_out(
     i = issues.c
     ids = [issue_id for place in places for issue_id in place.ids()]
     since = judged_ms - SETTLE_MS if drop.end_ms is None else drop.end_ms + STOPPED_MS
+    notification_id = await drops.told_by(conn, drop.id)
+    told_ms = (
+        select(notifications.c.created_ms)
+        .where(notifications.c.id == notification_id)
+        .scalar_subquery()
+    )
     going = set(
         await conn.scalars(
             select(i.id).where(
-                i.id.in_(ids), i.last_seen_ms > since, i.key != drops.UNREACHABLE_KEY
+                i.id.in_(ids),
+                i.last_seen_ms > since,
+                # The message said which hosts were away when it was made. One found out of reach
+                # since, which it may have called back, has not been told.
+                or_(i.key != drops.UNREACHABLE_KEY, i.onset_ms > told_ms),
             )
         )
     )
     over = [issue_id for issue_id in ids if issue_id not in going]
-    notification_id = await drops.told_by(conn, drop.id)
     if over and notification_id is not None:
         await _attach(conn, notification_id, over)
 

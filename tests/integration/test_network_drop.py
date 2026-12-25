@@ -363,3 +363,19 @@ async def test_nothing_is_held_for_good(network: Network) -> None:
     async with n.engine.connect() as conn:
         assert len(list(await conn.scalars(drops.holding(n.t + 6 * MIN)))) == 1
         assert list(await conn.scalars(drops.holding(n.t + 5 * MIN + H + 10 * MIN))) == []
+
+
+async def test_a_host_lost_again_after_the_message_said_it_was_back_alerts(
+    network: Network,
+) -> None:
+    n = network
+    await the_evening(n)
+    [told] = await n.alerts()
+    assert "still away" not in told.message["sections"][0]["text"]
+    n.lose("nas")
+    for minute in (11, 22, 40, 66, 67):
+        await n.at(minute)
+    _, again = await n.alerts()
+    [away] = [i.id for i in await n.rows(schema.issues) if i.key == drops.UNREACHABLE_KEY]
+    ni = await n.rows(schema.notification_issues)
+    assert [r.issue_id for r in ni if r.notification_id == again.id] == [away]
