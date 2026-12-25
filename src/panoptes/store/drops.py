@@ -7,11 +7,12 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, and_, delete, exists, func, insert, or_, select, update
+from sqlalchemy import Select, and_, case, delete, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
+    issue_samples,
     issues,
     network_drop_hosts,
     network_drops,
@@ -21,13 +22,14 @@ from panoptes.db.schema import (
     story_members,
 )
 from panoptes.pipeline.drops import (
-    EARLY_MS,
     HOLD_MS,
     LOOKBACK_MS,
+    MIN_HOSTS,
     DropHost,
     drop_title,
     drop_words,
     shared,
+    since,
     until,
 )
 from panoptes.store.dependencies import pairs as dependency_pairs
@@ -48,7 +50,9 @@ async def follow(conn: AsyncConnection, now_ms: int) -> None:
     d = network_drops.c
     for row in list(
         await conn.execute(
-            select(d.id, d.story_id, d.start_ms).where(d.settled_ms.is_(None)).order_by(d.id)
+            select(d.id, d.story_id, d.since_ms, d.start_ms)
+            .where(d.settled_ms.is_(None))
+            .order_by(d.id)
         )
     ):
         end_ms = await _note_back(conn, row.id, now_ms)
@@ -58,15 +62,24 @@ async def follow(conn: AsyncConnection, now_ms: int) -> None:
 async def _find(conn: AsyncConnection, now_ms: int) -> None:
     o, s, d = outages.c, sources.c, network_drops.c
     rows = await conn.execute(
-        select(o.source_id, o.start_ms)
+        select(o.source_id, o.start_ms, s.last_ok_ms)
         .join(sources, s.id == o.source_id)
-        # A host never read was not lost: its address may never have been right.
-        .where(o.start_ms >= now_ms - LOOKBACK_MS, s.enabled, s.last_ok_ms.is_not(None))
+        # A host never read was not lost: its address may never have been right. The hub's own
+        # is read over a socket, which no network takes away.
+        .where(
+            o.start_ms >= now_ms - LOOKBACK_MS,
+            s.enabled,
+            s.last_ok_ms.is_not(None),
+            s.kind != _LOCAL,
+        )
         .order_by(o.start_ms, o.source_id)
     )
     lost: dict[int, set[int]] = defaultdict(set)
+    read_ms: dict[int, int] = {}
     for row in rows:
         lost[row.start_ms].add(row.source_id)
+        early = since(row.start_ms, row.last_ok_ms)
+        read_ms[row.start_ms] = min(early, read_ms.get(row.start_ms, early))
     if all(len(hosts) < 2 for hosts in lost.values()):
         return
     depends = await dependency_pairs(conn)
@@ -92,20 +105,20 @@ async def _find(conn: AsyncConnection, now_ms: int) -> None:
         ):
             drop_id = latest.id
         else:
-            drop_id = await _open(conn, start_ms, now_ms)
+            drop_id = await _open(conn, read_ms[start_ms], start_ms, now_ms)
         await conn.execute(
             sqlite_insert(network_drop_hosts).on_conflict_do_nothing(),
             [{"drop_id": drop_id, "source_id": source_id} for source_id in sorted(hosts)],
         )
 
 
-async def _open(conn: AsyncConnection, start_ms: int, now_ms: int) -> int:
+async def _open(conn: AsyncConnection, since_ms: int, start_ms: int, now_ms: int) -> int:
     story_id = await conn.scalar(
         insert(stories).values(began_ms=start_ms, created_ms=now_ms).returning(stories.c.id)
     )
     drop_id = await conn.scalar(
         insert(network_drops)
-        .values(start_ms=start_ms, story_id=story_id)
+        .values(since_ms=since_ms, start_ms=start_ms, story_id=story_id)
         .returning(network_drops.c.id)
     )
     return int(drop_id or 0)
@@ -155,7 +168,7 @@ async def _gather(conn: AsyncConnection, drop: Any, until_ms: int) -> None:
     found = (
         await conn.execute(
             select(i.id, i.onset_ms).where(
-                i.onset_ms >= drop.start_ms - EARLY_MS,
+                i.onset_ms >= drop.since_ms,
                 i.onset_ms <= until_ms,
                 i.baseline.is_(False),
                 or_(i.source_id.in_(lost), i.source_id.in_(local)),
@@ -199,7 +212,7 @@ async def _gather(conn: AsyncConnection, drop: Any, until_ms: int) -> None:
 @dataclass(frozen=True)
 class Reach:
     drop_id: int
-    start_ms: int
+    since_ms: int
     until_ms: int
     # One of the hosts lost, and not only the hub's own.
     lost: bool
@@ -212,7 +225,7 @@ async def reaching(conn: AsyncConnection, source_id: int) -> Reach | None:
     local = exists().where(s.id == source_id, s.kind == _LOCAL)
     row = (
         await conn.execute(
-            select(d.id, d.start_ms, d.end_ms, lost.label("lost"))
+            select(d.id, d.since_ms, d.start_ms, d.end_ms, lost.label("lost"))
             .where(d.settled_ms.is_(None), or_(lost, local))
             .order_by(d.id.desc())
             .limit(1)
@@ -220,7 +233,7 @@ async def reaching(conn: AsyncConnection, source_id: int) -> Reach | None:
     ).one_or_none()
     if row is None:
         return None
-    return Reach(row.id, row.start_ms, until(row.start_ms, row.end_ms), bool(row.lost))
+    return Reach(row.id, row.since_ms, until(row.start_ms, row.end_ms), bool(row.lost))
 
 
 async def note_restart(conn: AsyncConnection, drop_id: int, source_id: int) -> None:
@@ -328,11 +341,24 @@ async def told_by(conn: AsyncConnection, drop_id: int) -> int | None:
     return None if found is None else int(found)
 
 
+async def going(conn: AsyncConnection, issue_ids: Collection[int], after_ms: int) -> set[int]:
+    """Those of the issues still going after `after_ms`: a log by the time of its newest line,
+    since a pass that reads late stamps what it read with its own time, and a finding by the
+    latest check that had it."""
+    i, s = issues.c, issue_samples.c
+    line = select(func.max(s.at_ms)).where(s.issue_id == i.id).scalar_subquery()
+    seen = case((i.kind == "log", func.coalesce(line, i.last_seen_ms)), else_=i.last_seen_ms)
+    return set(await conn.scalars(select(i.id).where(i.id.in_(list(issue_ids)), seen > after_ms)))
+
+
 async def settle_lapsed(conn: AsyncConnection, now_ms: int) -> None:
-    d = network_drops.c
+    """Settle what nothing else will: a drop past its hold, and one whose hosts were removed until
+    fewer than two are left, which is told no more."""
+    d, h = network_drops.c, network_drop_hosts.c
+    left = select(func.count()).where(h.drop_id == d.id).scalar_subquery()
     await conn.execute(
         update(network_drops)
-        .where(d.settled_ms.is_(None), d.start_ms + HOLD_MS <= now_ms)
+        .where(d.settled_ms.is_(None), or_(d.start_ms + HOLD_MS <= now_ms, left < MIN_HOSTS))
         .values(settled_ms=now_ms)
     )
 

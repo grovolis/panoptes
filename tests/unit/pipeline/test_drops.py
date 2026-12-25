@@ -8,6 +8,7 @@ from panoptes.pipeline.drops import (
     drop_title,
     drop_words,
     shared,
+    since,
     until,
 )
 
@@ -34,6 +35,13 @@ def test_it_settles_after_the_last_host_is_back_and_never_past_the_hold() -> Non
     assert until(START, START + 58 * MIN) == START + HOLD_MS
 
 
+def test_it_reaches_back_to_the_last_good_read() -> None:
+    assert since(START, START - 5 * MIN) == START - 5 * MIN
+    # A hub that was down for a day does not take in the day.
+    assert since(START, START - 24 * 60 * MIN) == START - 30 * MIN
+    assert since(START, START + MIN) == START - MIN
+
+
 def test_the_title_counts_the_hosts_and_gives_the_owners_time() -> None:
     assert drop_title(4, START, UTC) == "Four hosts dropped off the network at 09:05"
     assert drop_title(12, START, ZoneInfo("Europe/Athens")) == (
@@ -49,7 +57,7 @@ def test_the_words_say_who_was_back_when_and_where_to_look() -> None:
         DropHost(4, "barn", None, False),
     ]
     assert drop_words("hub", hosts, START) == [
-        "hub lost sight of nas, attic, shed and barn in the same minute.",
+        "hub lost sight of nas, attic, shed and barn at once.",
         "attic and nas were back within 2 minutes and shed was back within 4 minutes.",
         "barn is still away.",
         "attic came back restarted, which points at the power.",

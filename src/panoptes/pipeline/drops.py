@@ -7,12 +7,18 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
 _MINUTE_MS = 60_000
-# A line can be logged just before the pass that found the hosts gone.
+# Hosts are lost some time after they were last read well, and what that sets off is logged from
+# then on, well before the pass that finds them gone. After a gap in the passes it reaches no
+# further.
+MAX_EARLY_MS = 30 * _MINUTE_MS
+# How far it reaches when that last read is not known any more, since the hosts were read again.
 EARLY_MS = _MINUTE_MS
 # How long after the last host is back what the drop set off may still begin or stop.
 SETTLE_MS = 5 * _MINUTE_MS
-# Things take a moment to connect again, so only what is seen later than this is still going.
+# Things take a moment to connect again, so only what is logged later than this is still going.
 STOPPED_MS = 2 * _MINUTE_MS
+# With hosts that never came back, what was logged this lately is still going.
+LATELY_MS = 15 * _MINUTE_MS
 # A drop holds alerts back, and takes issues in, no longer than this, whatever happens.
 HOLD_MS = 60 * _MINUTE_MS
 # A drop is looked for this far back, so that a pass cut short leaves it to the next.
@@ -30,6 +36,13 @@ def shared(lost: Collection[int], depends: Collection[tuple[int, int]]) -> bool:
     if len(hosts) < MIN_HOSTS:
         return False
     return not any(all((other, host) in depends for other in hosts - {host}) for host in hosts)
+
+
+def since(start_ms: int, last_ok_ms: int) -> int:
+    """From when what the drop set off can begin: the last good read of the hosts it lost."""
+    if last_ok_ms >= start_ms:
+        return start_ms - EARLY_MS
+    return max(last_ok_ms, start_ms - MAX_EARLY_MS)
 
 
 def until(start_ms: int, end_ms: int | None) -> int:
@@ -66,7 +79,7 @@ def drop_words(hub: str | None, hosts: Sequence[DropHost], start_ms: int) -> lis
     """What was seen and where to look, a sentence each. The cause is never claimed: from the hub
     its own connection failing looks the same as the hosts'."""
     who = hub or "Panoptes"
-    said = [f"{who} lost sight of {_listed([h.name for h in hosts])} in the same minute."]
+    said = [f"{who} lost sight of {_listed([h.name for h in hosts])} at once."]
     back: dict[str, list[str]] = {}
     for host in sorted((h for h in hosts if h.back_ms is not None), key=lambda h: h.back_ms or 0):
         back.setdefault(_minutes((host.back_ms or 0) - start_ms), []).append(host.name)

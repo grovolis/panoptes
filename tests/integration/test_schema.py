@@ -849,7 +849,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         joined_by="names",
         named_source_id=source,
     )
-    drop = await _insert(engine, schema.network_drops, start_ms=1, story_id=story)
+    drop = await _insert(engine, schema.network_drops, since_ms=1, start_ms=1, story_id=story)
     await _insert(engine, schema.network_drop_hosts, drop_id=drop, source_id=source)
     await _insert(
         engine, schema.bursts, stream_id=stream, fingerprint="", start_ms=1, end_ms=2, lines=3

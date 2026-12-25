@@ -253,6 +253,20 @@ test("hosts lost together are told by the drop, with only what needs the owner u
   );
   expect(left).toMatchObject({ name: "Adapter disconnected", ids: [5] });
   expect(left?.others).toEqual([]);
+  // A crash sharing a problem with one of its issues keeps a block of its own.
+  const apart = needBlocks(
+    [],
+    [
+      problem({ id: 1, topic: "Tunnel resets" }, { ids: [1] }),
+      problem({ id: 5, topic: "Adapter disconnected" }),
+      problem({ id: 9, topic: "Crashing", hard_rule: true }, { ids: [9, 7] }),
+    ],
+    [drop],
+  );
+  expect(apart.map((b) => [b.key, b.serious])).toEqual([
+    ["issue:9", true],
+    ["story:3", false],
+  ]);
 });
 
 test("a block says the others may stop with it only where every story ties them to its own problem", () => {

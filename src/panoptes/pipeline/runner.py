@@ -36,7 +36,6 @@ from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
 from panoptes.pipeline.bursts import WHOLE, Gather
 from panoptes.pipeline.clusters import Templates
-from panoptes.pipeline.drops import EARLY_MS
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.ignore import RuleUse, ignored_by
 from panoptes.pipeline.lifecycle import (
@@ -811,7 +810,7 @@ async def _record_maintenance(
         )
         drop = await drops.reaching(conn, source.id)
         if drop is not None:
-            since = [s for s in seen.started if drop.start_ms - EARLY_MS <= s.at_ms]
+            since = [s for s in seen.started if drop.since_ms <= s.at_ms]
             if drop.lost and came_back_restarted(before, after, since, running):
                 await drops.note_restart(conn, drop.drop_id, source.id)
             # A restart with nothing new under it, while the network was away or just after, is
@@ -819,7 +818,7 @@ async def _record_maintenance(
             found = [
                 e
                 for e in found
-                if e.kind not in RESTARTS or not drop.start_ms <= e.at_ms <= drop.until_ms
+                if e.kind not in RESTARTS or not drop.since_ms <= e.at_ms <= drop.until_ms
             ]
         touched = await maintenance.record_events(conn, source.id, found, detected_ms=run.now_ms)
         for window_id in sorted(touched):

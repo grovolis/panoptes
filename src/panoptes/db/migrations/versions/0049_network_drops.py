@@ -20,6 +20,7 @@ def upgrade() -> None:
     op.create_table(
         "network_drops",
         sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("since_ms", sa.BigInteger(), nullable=False),
         sa.Column("start_ms", sa.BigInteger(), nullable=False),
         sa.Column("end_ms", sa.BigInteger()),
         sa.Column("settled_ms", sa.BigInteger()),

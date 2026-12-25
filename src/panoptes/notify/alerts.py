@@ -39,7 +39,7 @@ from panoptes.db.schema import (
 )
 from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
-from panoptes.pipeline.drops import SETTLE_MS, STOPPED_MS, until
+from panoptes.pipeline.drops import LATELY_MS, STOPPED_MS, until
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store import drops, spells, watches
@@ -582,17 +582,27 @@ async def _tell_drops(
         tell = due or drop.end_ms is not None or judged_ms - drop.start_ms >= patience_ms
         if not tell:
             continue
-        places, dropped = await _read_queue(conn, now_ms, drop_story=drop.story_id)
+        # Quiet hours hold what they would have held, drop or no drop.
+        places, dropped = await _read_queue(
+            conn, now_ms, drop_story=drop.story_id, quiet_ms=judged_ms
+        )
         if dropped:
             await _dequeue(conn, dropped)
         dropped_count += len(dropped)
+        ids = [issue_id for place in places for issue_id in place.ids()]
+        after_ms = judged_ms - LATELY_MS if drop.end_ms is None else drop.end_ms + STOPPED_MS
+        going = await drops.going(conn, ids, after_ms) if due else set()
         if drop.notified:
             if due:
-                await _let_out(conn, drop, places, judged_ms)
+                await _let_out(conn, drop, ids, going)
         elif places and settings.alerts_per_hour - await _sent_in_hour(conn, now_ms) > 0:
             began, _ = await drops.counts(conn, drop.story_id)
             message = drop_message(
-                drop, [place.shown() for place in places], began, settings.base_url
+                drop,
+                [place.shown() for place in places],
+                began,
+                settings.base_url,
+                going=going if due else None,
             )
             notification_id = await create_notification(
                 conn,
@@ -602,51 +612,45 @@ async def _tell_drops(
                 channels=channels,
                 source_id=None,
                 stream_id=None,
-                issues=dict.fromkeys([i for place in places for i in place.ids()], "sent"),
+                issues=dict.fromkeys(ids, "sent"),
             )
             await drops.mark_told(conn, drop.id, notification_id)
             made += 1
             if due:
-                # Told only now, so what is still going has just been named.
-                ids = [i for place in places for i in place.ids()]
+                # The message says itself what is still going, so nothing follows it.
                 await _dequeue(conn, ids)
                 await _end_quiet(conn, ids)
         # With no room under the hourly cap by then, its alerts go out as any others do.
         if due:
             await drops.settle_due(conn, [drop.id], now_ms)
-    # A drop whose hosts are gone but for one tells nothing, and holds nothing either.
     await drops.settle_lapsed(conn, judged_ms)
     return made, dropped_count
 
 
 async def _let_out(
-    conn: AsyncConnection, drop: drops.DropView, places: Sequence[_Place], judged_ms: int
+    conn: AsyncConnection, drop: drops.DropView, ids: Sequence[int], going: set[int]
 ) -> None:
-    """Keep in the queue what was still going after the hosts were back, and let the rest join
-    the message that told of the drop."""
-    i = issues.c
-    ids = [issue_id for place in places for issue_id in place.ids()]
-    since = judged_ms - SETTLE_MS if drop.end_ms is None else drop.end_ms + STOPPED_MS
-    notification_id = await drops.told_by(conn, drop.id)
-    told_ms = (
-        select(notifications.c.created_ms)
-        .where(notifications.c.id == notification_id)
-        .scalar_subquery()
-    )
-    going = set(
+    """Take from the queue what the drop's message told and has stopped, and leave the rest to
+    alert as usual: what is still going, what the message never named, and what began again since
+    it was made, as a host it may have called back does when it is lost once more."""
+    i, n, ni = issues.c, notifications.c, notification_issues.c
+    told = set(
         await conn.scalars(
-            select(i.id).where(
+            select(i.id)
+            .join(notification_issues, ni.issue_id == i.id)
+            .join(notifications, n.id == ni.notification_id)
+            .where(
                 i.id.in_(ids),
-                i.last_seen_ms > since,
-                # The message said which hosts were away when it was made. One found out of reach
-                # since, which it may have called back, has not been told.
-                or_(i.key != drops.UNREACHABLE_KEY, i.onset_ms > told_ms),
+                n.id == await drops.told_by(conn, drop.id),
+                i.onset_ms <= n.created_ms,
+                # That a host is away is what the message said of it, for as long as it is.
+                or_(i.key == drops.UNREACHABLE_KEY, i.id.not_in(going)),
             )
         )
     )
-    over = [issue_id for issue_id in ids if issue_id not in going]
-    if over and notification_id is not None:
-        await _attach(conn, notification_id, over)
+    if told:
+        await _dequeue(conn, sorted(told))
+        await _end_quiet(conn, sorted(told))
 
 
 async def _first_looks(

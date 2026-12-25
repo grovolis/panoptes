@@ -2022,7 +2022,7 @@ def test_migration_0049_adds_drops_and_takes_them_away_with_their_stories(tmp_pa
     assert {"network_drops", "network_drop_hosts"} <= tables()
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO stories (id, began_ms, created_ms) VALUES (1, 1, 1), (2, 2, 2)")
-        conn.execute("INSERT INTO network_drops (start_ms, story_id) VALUES (1, 1)")
+        conn.execute("INSERT INTO network_drops (since_ms, start_ms, story_id) VALUES (1, 1, 1)")
     command.downgrade(_config(db, KEY), "0048")
     assert not {"network_drops", "network_drop_hosts"} & tables()
     with closing(sqlite3.connect(db)) as conn:

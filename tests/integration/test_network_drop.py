@@ -16,6 +16,8 @@ from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for, docker_ts
 from panoptes.db import schema
 from panoptes.digest.content import digest_input
+from panoptes.notify.alerts import plan_alerts
+from panoptes.pipeline import runner
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
@@ -40,6 +42,7 @@ class Network:
     ids: dict[str, int] = field(default_factory=dict)
     sources: dict[int, Source] = field(default_factory=dict)
     boxes: dict[str, FakeContainer] = field(default_factory=dict)
+    alerting: bool = True
 
     async def start(self) -> None:
         seed = Seed(self.engine, self.t)
@@ -70,13 +73,10 @@ class Network:
             self.hosts[name].fail_status = None
 
     async def at(self, minute: float, *, alert: bool = True) -> None:
-        """A pass, then what triage would have made of it, then the pass a moment later that
-        plans its alerts."""
+        """A pass, in which triage makes an alert of whatever is new when `alert` is set."""
+        self.alerting = alert
         now = int(self.t + minute * MIN)
         await run_once(self.engine, self.sources, now_ms=now, box=BOX)
-        if alert:
-            await self.judge(now)
-            await run_once(self.engine, self.sources, now_ms=now + 1_000, box=BOX)
 
     async def judge(self, now: int) -> None:
         i = schema.issues.c
@@ -121,10 +121,17 @@ class Network:
 
 
 @pytest.fixture
-async def network(engine: AsyncEngine) -> AsyncIterator[Network]:
+async def network(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Network]:
     # The Docker source holds back lines stamped ahead of the wall clock.
     now = time.time_ns() // 1_000_000 - 3 * H
     found = Network(engine, now - now % H)
+
+    async def judged(engine: AsyncEngine, now_ms: int, **quiet: Any) -> Any:
+        if found.alerting:
+            await found.judge(now_ms)
+        return await plan_alerts(engine, now_ms, **quiet)
+
+    monkeypatch.setattr(runner, "plan_alerts", judged)
     await found.start()
     yield found
     await close_sources(found.sources)
@@ -155,7 +162,7 @@ async def test_the_evening_is_one_story_and_one_alert(network: Network) -> None:
     assert alert.title == title
     said = alert.message["sections"][0]
     assert said["untrusted"] is True
-    assert said["text"].startswith("hub lost sight of nas, attic and shed in the same minute. ")
+    assert said["text"].startswith("hub lost sight of nas, attic and shed at once. ")
     assert (
         "nas and attic were back within 2 minutes and shed was back within 4 minutes."
         in (said["text"])
@@ -379,3 +386,133 @@ async def test_a_host_lost_again_after_the_message_said_it_was_back_alerts(
     [away] = [i.id for i in await n.rows(schema.issues) if i.key == drops.UNREACHABLE_KEY]
     ni = await n.rows(schema.notification_issues)
     assert [r.issue_id for r in ni if r.notification_id == again.id] == [away]
+
+
+# --- read every five minutes, as a hub is by default ---------------------------------------------
+
+
+async def test_what_was_logged_before_the_pass_that_lost_them_is_of_the_drop(
+    network: Network,
+) -> None:
+    n = network
+    n.log("hub/tunnel", 0.5, "ERROR connection to the edge timed out")
+    n.lose("nas", "attic")
+    await n.at(5)
+    assert await n.alerts() == []
+    n.find("nas", "attic")
+    await n.at(10)
+    [alert] = await n.alerts()
+    assert "dropped off the network" in alert.title
+
+
+async def test_a_last_error_as_the_network_returns_is_not_still_going(network: Network) -> None:
+    n = network
+    n.lose("nas", "attic")
+    n.log("hub/radio", 4, "ERROR adapter disconnected")
+    await n.at(5)
+    n.find("nas", "attic")
+    await n.at(10)
+    n.log("hub/radio", 10.4, "ERROR adapter disconnected")
+    await n.at(15)
+    await n.at(20)
+    assert len(await n.alerts()) == 1
+    assert await n.rows(schema.alert_queue) == []
+
+
+async def test_what_the_message_never_named_alerts_when_the_drop_settles(network: Network) -> None:
+    n = network
+    n.lose("nas", "attic")
+    for minute in (5, 10, 15):
+        await n.at(minute)
+    [told] = await n.alerts()
+    n.log("nas/web", 8, "ERROR filesystem remounted read-only")
+    n.find("nas", "attic")
+    await n.at(20)
+    assert len(await n.alerts()) == 1
+    await n.at(25)
+    _, untold = await n.alerts()
+    [disk] = [i.id for i in await n.rows(schema.issues) if "filesystem" in i.title]
+    ni = await n.rows(schema.notification_issues)
+    assert [r.issue_id for r in ni if r.notification_id == untold.id] == [disk]
+    assert disk not in [r.issue_id for r in ni if r.notification_id == told.id]
+
+
+async def test_containers_started_before_the_pass_that_lost_the_host_are_the_drops(
+    network: Network,
+) -> None:
+    n = network
+    n.lose("nas", "attic")
+    await n.at(5)
+    for app in ("tunnel", "radio", "web"):
+        n.boxes[f"nas/{app}"].started_at = docker_ts(int(n.t + 3 * MIN) * 1_000_000)
+    n.find("nas", "attic")
+    await n.at(10)
+    assert await n.rows(schema.maintenance_windows) == []
+    hosts = {h.source_id: h.restarted for h in await n.rows(schema.network_drop_hosts)}
+    assert hosts[n.ids["nas"]] is True
+
+
+async def test_told_only_as_it_settles_it_says_what_is_still_going(network: Network) -> None:
+    n = network
+    async with n.engine.begin() as conn:
+        await set_notification_settings(conn, {"alerts_per_hour": 1})
+    spent = await Seed(n.engine, n.t).notification("alert", int(n.t - 48 * MIN))
+    n.log("hub/tunnel", 4, "ERROR connection to the edge timed out")
+    n.log("hub/radio", 4, "ERROR adapter disconnected")
+    n.lose("nas", "attic")
+    await n.at(5)
+    n.find("nas", "attic")
+    await n.at(10)
+    assert [a.id for a in await n.alerts()] == [spent]
+    n.log("hub/tunnel", 14, "ERROR connection to the edge timed out")
+    await n.at(15)
+    _, alert = await n.alerts()
+    groups = {label: len(items) for label, items in alert.message["items"]}
+    assert groups == {"Still going:": 1, "What it set off that would have alerted:": 1}
+    assert "alerts as usual" not in alert.message["sections"][1]["text"]
+    assert await n.rows(schema.alert_queue) == []
+
+
+async def test_quiet_hours_hold_what_a_drop_set_off(network: Network) -> None:
+    n = network
+    n.log("hub/tunnel", 4, "ERROR connection to the edge timed out")
+    n.lose("nas", "attic")
+    await n.at(5)
+    seed = Seed(n.engine, n.t)
+    quiet = await seed.insert(
+        schema.quiet_hours,
+        source_id=n.ids["hub"],
+        start_minute=0,
+        minutes=600,
+        weekdays=127,
+        origin="owner",
+        created_ms=n.t,
+    )
+    [tunnel] = await n.rows(schema.issues)
+    await seed.update(schema.issues, tunnel.id, quiet_hours_id=quiet, quiet_until_ms=n.t + 2 * H)
+    n.find("nas", "attic")
+    for minute in (10, 15, 20):
+        await n.at(minute)
+    assert await n.alerts() == []
+
+
+async def test_a_host_removed_leaves_no_drop_holding(network: Network) -> None:
+    n = network
+    n.log("hub/tunnel", 4, "ERROR connection to the edge timed out")
+    n.lose("nas", "attic")
+    await n.at(5)
+    n.sources.pop(n.ids["attic"])
+    async with n.engine.begin() as conn:
+        await conn.execute(sa.delete(schema.sources).where(schema.sources.c.id == n.ids["attic"]))
+    n.find("nas")
+    await n.at(10)
+    await n.at(15)
+    [alert] = await n.alerts()
+    assert "dropped off" not in alert.title
+
+
+async def test_the_hubs_own_docker_is_never_off_the_network(network: Network) -> None:
+    n = network
+    n.lose("hub", "nas")
+    await n.at(5)
+    assert await n.rows(schema.network_drops) == []

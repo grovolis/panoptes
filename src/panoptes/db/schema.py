@@ -940,11 +940,13 @@ story_members = Table(
 )
 
 # Several hosts lost in one pass, told as the story `story_id`: from that pass to the one that had
-# them all back, `end_ms`, null while one is away. Until it settles, alerts of its issues wait.
+# them all back, `end_ms`, null while one is away. `since_ms` is when they were last read well, from
+# which what it set off can begin. Until it settles, alerts of its issues wait.
 network_drops = Table(
     "network_drops",
     metadata,
     _id(),
+    Column("since_ms", BigInteger, nullable=False),
     Column("start_ms", BigInteger, nullable=False),
     Column("end_ms", BigInteger),
     Column("settled_ms", BigInteger),

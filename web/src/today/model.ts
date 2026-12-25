@@ -567,9 +567,13 @@ export function needBlocks(
   const groups: { problems: Problem[]; stories: Set<Story> }[] = [];
   for (const problem of own) {
     const mine = new Set<Story>();
+    const reason = reasons.get(problem.lead.id)?.reason;
+    // A crash is news of its own, whatever else a drop of the network set off.
+    const [kind] = reasonState(reason ?? rowReason(problem.lead));
     for (const id of problem.ids) {
       const story = storyOf.get(id);
-      if (story !== undefined) mine.add(story);
+      if (story === undefined || (story.drop && kind === "serious")) continue;
+      mine.add(story);
     }
     const joined = groups.filter((group) =>
       [...mine].some((story) => group.stories.has(story)),
