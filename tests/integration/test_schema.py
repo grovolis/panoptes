@@ -930,6 +930,8 @@ SEEDED = [
         "maintenance_windows",
         # So is a story, whose members go with their issues and which housekeeping deletes.
         "stories",
+        # A drop goes with its story, and each host it lost with that host.
+        "network_drops",
         *SIGN_IN_TABLES,
         # A program's grant is the owner's, as a session is.
         "grants",
