@@ -483,14 +483,16 @@ def _plural(count: int, one: str, many: str | None = None) -> str:
 
 async def _issue_rate(conn: AsyncConnection, now_ms: int, *, young: bool) -> Check:
     name = "issue rate"
-    daily = await figures.issues_begun(conn, now_ms)
+    begun = await figures.issues_begun(conn, now_ms)
+    daily, apart = begun.daily, begun.with_maintenance
+    said = f"{_plural(daily.last, 'issue')} began in the last 24 hours"
+    if apart:
+        said += f", and {apart} more with maintenance"
     if young:
-        return Check(
-            name, "ok", f"{_TOO_YOUNG}; {_plural(daily.last, 'issue')} began in the last 24 hours."
-        )
+        return Check(name, "ok", f"{_TOO_YOUNG}; {said}.")
     summary = (
-        f"{_plural(daily.last, 'issue')} began in the last 24 hours; on the median day of the "
-        f"week before, {_median(daily.median)} did."
+        f"{said}; on the median day of the week before, {_median(daily.median)} did"
+        f"{' without it' if apart else ''}."
     )
     if daily.last >= RATE_FLOOR and daily.last > RATE_MULTIPLE * daily.median:
         return Check(

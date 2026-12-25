@@ -77,6 +77,88 @@ async def test_issues_far_above_the_weeks_median_warn(engine: AsyncEngine) -> No
     fixes_name_a_settings_page(rate)
 
 
+async def maintenance(
+    seed: Seed, source: int, start_ms: int, end_ms: int, kind: str = "host_rebooted"
+) -> int:
+    window = await seed.insert(
+        schema.maintenance_windows,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        limit_ms=end_ms,
+        settled_ms=end_ms,
+    )
+    await seed.insert(
+        schema.maintenance_events,
+        window_id=window,
+        source_id=source,
+        kind=kind,
+        at_ms=start_ms,
+        detected_ms=start_ms,
+        detail={},
+    )
+    return window
+
+
+async def test_what_maintenance_explains_is_no_rise_and_is_counted_apart(
+    engine: AsyncEngine,
+) -> None:
+    seed, source, stream = await a_hub_of(engine, 30)
+    for day in range(1, 8):
+        await issues_on(seed, source, stream, NOW - day * DAY - H, 2)
+    await maintenance(seed, source, NOW - 3 * H, NOW - 2 * H)
+    await issues_on(seed, source, stream, NOW - 3 * H + 1, 180)
+    await issues_on(seed, source, stream, NOW - H, 5)
+    rate = (await checks(engine))["issue rate"]
+    assert (rate.status, rate.summary) == (
+        "ok",
+        "5 issues began in the last 24 hours, and 180 more with maintenance; on the median day "
+        "of the week before, 2 did without it.",
+    )
+    # What began beside it is still a rise, by the unexplained ones alone.
+    await issues_on(seed, source, stream, NOW - H + 1, 55)
+    rate = (await checks(engine))["issue rate"]
+    assert rate.status == "warn"
+    assert rate.summary.startswith("60 issues began in the last 24 hours, and 180 more")
+
+
+async def test_days_of_maintenance_do_not_hide_a_rise_behind_a_high_median(
+    engine: AsyncEngine,
+) -> None:
+    seed, source, stream = await a_hub_of(engine, 30)
+    for day in range(1, 8):
+        at = NOW - day * DAY - H
+        await maintenance(seed, source, at, at + H // 2)
+        await issues_on(seed, source, stream, at, 40)
+    await issues_on(seed, source, stream, NOW - H, 60)
+    rate = (await checks(engine))["issue rate"]
+    assert (rate.status, rate.summary) == (
+        "warn",
+        "60 issues began in the last 24 hours; on the median day of the week before, 0 did.",
+    )
+
+
+async def test_maintenance_explains_only_what_first_began_in_it_on_its_host(
+    engine: AsyncEngine,
+) -> None:
+    seed, source, stream = await a_hub_of(engine, 30)
+    other = await seed.source("pi", first_read_ms=NOW - 30 * DAY)
+    away = await seed.stream(other, "dns", first_seen_ms=NOW - 30 * DAY)
+    # A container's restart explains its own host alone; a host's reboot would explain any.
+    window = await maintenance(seed, source, NOW - 3 * H, NOW - 2 * H, "container_restarted")
+    inside = NOW - 3 * H + 1
+    # Another host's, and a crash, which stays news whatever is under way.
+    await issues_on(seed, other, away, inside, 1)
+    await issues_on(seed, source, stream, inside + 1, 1, hard_rule=True)
+    # Began by itself and came back in the window, which is all its link tells.
+    await issues_on(seed, source, stream, NOW - 5 * H, 1, maintenance_id=window)
+    # Began in the window and came back since, which took its link away.
+    await issues_on(seed, source, stream, inside + 2, 1, episode_started_ms=NOW - H)
+    rate = (await checks(engine))["issue rate"]
+    assert rate.summary.startswith(
+        "3 issues began in the last 24 hours, and 1 more with maintenance;"
+    )
+
+
 async def test_a_rise_under_the_floor_is_ok(engine: AsyncEngine) -> None:
     seed, source, stream = await a_hub_of(engine, 30)
     await issues_on(seed, source, stream, NOW - H, doctor.RATE_FLOOR - 1)
@@ -89,6 +171,12 @@ async def test_a_hub_too_young_for_a_baseline_is_ok(engine: AsyncEngine) -> None
     rate = (await checks(engine))["issue rate"]
     assert rate.status == "ok"
     assert "too young" in rate.summary
+    await maintenance(seed, source, NOW - 3 * H, NOW - 2 * H)
+    await issues_on(seed, source, stream, NOW - 3 * H, 4)
+    rate = (await checks(engine))["issue rate"]
+    assert rate.summary.endswith(
+        "200 issues began in the last 24 hours, and 4 more with maintenance."
+    )
 
 
 async def verdicts(seed: Seed, issue_id: int, severities: list[str]) -> None:
