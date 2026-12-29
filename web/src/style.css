@@ -2783,19 +2783,26 @@ svg.bars .mk-text {
   max-width: 100%;
 }
 
-/* A name too long for the line goes on to the next rather than be cut, with
-   where it is beside it. One line is still a full pill. */
+/* The name and where it is are one run of text, so a short one keeps to its
+   line and a long one goes on to the next rather than be cut. One line is
+   still a full pill. */
 .today .need .with .chip {
   border-radius: 14px;
 }
 
 .today .need .with .chip > :not(.state) {
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.today .need .with .chip > :is(.state, :last-child) {
+.today .need .with .state {
   flex: none;
-  max-width: 45%;
+}
+
+.today .need .with b {
+  margin-right: 2px;
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .today .need .seen {
@@ -3341,18 +3348,8 @@ svg.bars .mk-text {
   }
 
   /* Too narrow for the name and where it is on one line. */
-  .today .need .with .chip {
-    flex-wrap: wrap;
-    gap: 0 6px;
-  }
-
-  .today .need .with .chip > :not(.state) {
-    flex: 1 0 calc(100% - 15px);
-    max-width: calc(100% - 15px);
-  }
-
-  .today .need .with .chip > :last-child {
-    margin-left: 15px;
+  .today .need .with b + span {
+    display: block;
   }
 
   .today .need .acts {

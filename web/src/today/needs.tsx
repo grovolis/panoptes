@@ -248,8 +248,9 @@ export function NeedCard(props: {
                   <li key={other.id}>
                     <Chip href={`/issues/${String(other.id)}`}>
                       <State kind="ongoing" />
-                      <b>{other.name}</b>
-                      {other.where}
+                      <span>
+                        <b>{other.name}</b> <span>{other.where}</span>
+                      </span>
                     </Chip>
                   </li>
                 ))}

@@ -1399,8 +1399,8 @@ test("the issues that began with it are listed under a block, and Resolve and Mu
       .getAllByRole("link")
       .map((link) => [link.textContent, link.getAttribute("href")]),
   ).toEqual([
-    ["issue 2db on nas", "/issues/2"],
-    ["issue 3db on nas", "/issues/3"],
+    ["issue 2 db on nas", "/issues/2"],
+    ["issue 3 db on nas", "/issues/3"],
   ]);
   for (const link of within(list).getAllByRole("link")) {
     expect(link).toHaveClass("chip");
@@ -2467,10 +2467,42 @@ test("how a known problem goes is read out always, and shown where nothing can p
   );
 });
 
-test("what began with it is named whole at every width", () => {
-  expect(ruleFor(".today .need .with .chip > :not(.state)")).toMatch(
-    /white-space: normal;/,
+test("what began with it is one run of text, broken only where its card ends", async () => {
+  const members = [
+    { issue_id: 1, title: "Disk nearly full" },
+    { issue_id: 2, title: "Backup running far longer than usual" },
+  ].map((member) => ({
+    source: { id: 1, name: "db-1" },
+    stream: { id: 12, name: "backup" },
+    bucket: "live",
+    shown: true,
+    ...member,
+  }));
+  open(attention([need({ issue_id: 1 })]), {
+    [NEEDS]: problems([problem({ id: 1, topic: "Disk nearly full" })]),
+    "GET /api/stories": {
+      body: { stories: [{ id: 4, title: "Began together", members }] },
+    },
+    "GET /api/issues/1": detail(),
+  });
+  const list = await screen.findByRole("list", { name: "Began with it" });
+  const name = within(list).getByText("Backup running far longer than usual");
+  const words = name.parentElement;
+  // The name and where it is share a line while there is room for both: as
+  // boxes of their own, one was squeezed on to two lines beside the other.
+  expect(words).toHaveTextContent(
+    /^Backup running far longer than usual backup on db-1$/,
   );
+  expect(words?.parentElement).toHaveClass("chip");
+  // However long the name, its mark keeps its size.
+  expect(ruleFor(".today .need .with .state")).toMatch(/flex: none;/);
+  // A name from a log may be one long word, which is broken anywhere.
+  const text = ruleFor(".today .need .with .chip > :not(.state)");
+  expect(text).toMatch(/white-space: normal;/);
+  expect(text).toMatch(/overflow-wrap: anywhere;/);
+  for (const { body } of rulesMatching(/^\.today \.need \.with \.chip/)) {
+    expect(body).not.toMatch(/(min|max)-width:|flex:/);
+  }
 });
 
 test("what a chip opens stands after all three, so that the keyboard goes as the page is drawn", async () => {
