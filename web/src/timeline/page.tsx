@@ -4,10 +4,10 @@ import { ChevronRightIcon } from "../icons";
 import { matches, useMedia } from "../media";
 import { navigate, useQuery } from "../router";
 import { Button, ErrorAlert, Held, RoundButton, useTitle } from "../ui";
+import { useChosen } from "./chosen";
 import { Columns, KeyList, LanesCanvas, useWindow } from "./lanes";
 import {
   boundsOf,
-  firstChosen,
   type Lanes,
   lanesFrom,
   lanesOf,
@@ -18,7 +18,7 @@ import {
   windowPath,
   windowWords,
 } from "./lanes-model";
-import { eventFor, keyOf, lanesForRange, markFor, windowHolding } from "./link";
+import { lanesForRange, windowHolding } from "./link";
 import {
   EventList,
   listedOf,
@@ -32,7 +32,6 @@ import {
   choiceOf,
   eventRow,
   eventsPath,
-  type TimelineEvent,
 } from "./model";
 import { PhoneSheet, Sheet } from "./sheet";
 import { HostChoice, HOSTS_READ, Kinds, Move, useHosts } from "./tools";
@@ -52,12 +51,6 @@ export function timelineFirstReads(query: URLSearchParams): string[] {
     windowPath(choice, shownLanes(lanesOf(query), matches(PHONE)), now),
     HOSTS_READ,
   ];
-}
-
-// jsdom has no layout, and so nothing to scroll.
-function intoView(element: Element | null | undefined) {
-  if (typeof element?.scrollIntoView === "function")
-    element.scrollIntoView({ block: "nearest" });
 }
 
 function toggled(open: ReadonlySet<number>, host: number): Set<number> {
@@ -82,10 +75,6 @@ export function TimelinePage() {
   const lanesRead = useWindow(windowPath(choice, lanes, now));
   useTitle("Timeline");
 
-  // What was chosen: an event rather than a mark, since the marks are other
-  // ones once the window moves. Undefined until the owner chooses or closes
-  // something, while the page opens on what needs them.
-  const [picked, setPicked] = useState<TimelineEvent | null | undefined>();
   // Null while the window's width decides.
   const [listOpen, setListOpen] = useState<boolean | null>(null);
   const [folded, setFolded] = useState(false);
@@ -122,19 +111,27 @@ export function TimelinePage() {
   const events = list.read?.events ?? [];
   const rows = listedOf(events);
 
-  // With nothing in the list the page opens on nothing.
-  const event =
-    picked === undefined
-      ? rows.length === 0
-        ? null
-        : (firstChosen(marks)?.event ?? null)
-      : picked;
+  const chosenNow = useChosen({
+    choice,
+    events,
+    listed: rows.length > 0,
+    marks,
+    listFresh: list.fresh,
+    lanesFresh: lanesRead.fresh,
+    drawn: lanesRead.drawn,
+    page,
+    // A silence is drawn on its service's lane alone, and on a phone a host's
+    // services stand in place of the hosts.
+    onPlace: ({ host, tone, stream }) => {
+      if (tone === "silent") {
+        setOpen((was) => new Set([...was, host]));
+        setPhoneOpen(host);
+      } else if (stream === null) setPhoneOpen(null);
+      else setPhoneOpen((was) => (was === host ? was : null));
+    },
+  });
+  const { event, key: eventKey, mark, row: chosenRow } = chosenNow;
   const row = event === null ? null : eventRow(event, 0);
-  const mark = event === null ? null : markFor(event, marks);
-  const eventKey = event === null ? null : keyOf(event);
-  const own = events.findIndex((e) => keyOf(e) === eventKey);
-  const chosenRow =
-    own !== -1 ? own : mark === null ? null : eventFor(mark, events);
 
   const listShown = !phone && (listOpen ?? !over);
   const withList = listShown && !over;
@@ -156,7 +153,7 @@ export function TimelinePage() {
   const chooseRow = (index: number) => {
     const event = events[index];
     if (event === undefined) return;
-    setPicked(event);
+    chosenNow.choose(event, "list");
     setFolded(false);
     if (phone || over) {
       setListOpen(null);
@@ -169,48 +166,32 @@ export function TimelinePage() {
     // One of those in the sheet goes with the sheet it was in.
     if (sheet.current?.contains(document.activeElement) === true)
       next.current = "sheet";
-    setPicked(mark.event);
+    chosenNow.choose(mark.event, "lanes");
     setFolded(false);
   };
+  const closeKey = () => {
+    setKey(false);
+    next.current = "list";
+  };
+  // The focus goes back to what was chosen where it was chosen, and never to
+  // another row, nor nowhere.
   const close = () => {
-    const pressed = canvas.current?.querySelector<HTMLElement>(
+    const bar = canvas.current?.querySelector<HTMLElement>(
       '.tl-mark[aria-pressed="true"]',
     );
     if (phone) next.current = chosenRow === null ? "list" : { row: chosenRow };
-    else if (sheet.current?.contains(document.activeElement) === true)
-      (
-        pressed ?? page.current?.querySelector<HTMLElement>("[data-row]")
-      )?.focus();
+    else if (sheet.current?.contains(document.activeElement) === true) {
+      if (chosenNow.from === "lanes" && bar) bar.focus();
+      else if (!listShown) next.current = "show";
+      else next.current = chosenRow === null ? "list" : { row: chosenRow };
+    }
     setKey(false);
-    setPicked(null);
+    chosenNow.drop();
   };
   const showList = (shown: boolean) => {
     next.current = shown ? "list" : "show";
     setListOpen(shown);
   };
-
-  // A silence is drawn on its service's lane alone, and on a phone a host's
-  // services stand in place of the hosts: what is chosen is brought to where
-  // it is drawn.
-  const pickedKey =
-    picked === undefined || picked === null ? null : keyOf(picked);
-  useEffect(() => {
-    if (pickedKey === null || mark === null) return;
-    const { host } = mark;
-    if (mark.tone === "silent") {
-      setOpen((was) => new Set([...was, host]));
-      setPhoneOpen(host);
-    } else if (mark.stream === null) setPhoneOpen(null);
-    else setPhoneOpen((was) => (was === host ? was : null));
-  }, [pickedKey, mark?.key]);
-
-  useEffect(() => {
-    if (pickedKey === null) return;
-    intoView(
-      canvas.current?.querySelector('.tl-mark[aria-pressed="true"]') ?? null,
-    );
-    intoView(page.current?.querySelector('.tl-event[aria-current="true"]'));
-  }, [pickedKey, mark?.key, chosenRow, open, phoneOpen]);
 
   useLayoutEffect(() => {
     const to = next.current;
@@ -239,7 +220,9 @@ export function TimelinePage() {
         }
       : event !== null
         ? close
-        : null;
+        : phone && key
+          ? closeKey
+          : null;
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -269,7 +252,7 @@ export function TimelinePage() {
     serviceName,
     serviceless: address({ ...choice, service: null }, asked),
     onRange: (range) => {
-      navigate(address({ ...choice, range }, lanesForRange(range, asked)), {
+      navigate(address({ ...choice, range }, lanesForRange(range)), {
         replace: true,
       });
     },
@@ -382,14 +365,7 @@ export function TimelinePage() {
               <KeyList marks={marks} />
             </div>
             <div class="tl-foot">
-              <Button
-                onClick={() => {
-                  setKey(false);
-                  next.current = "list";
-                }}
-              >
-                Back to the list
-              </Button>
+              <Button onClick={closeKey}>Back to the list</Button>
             </div>
           </section>
         ) : (

@@ -331,7 +331,7 @@ test("on a phone a range with nothing in it can still be changed", async () => {
   const list = await sheetOf("What happened");
   await within(list).findByText("Nothing happened in this time.");
   fireEvent.click(within(list).getByRole("button", { name: "30 days" }));
-  expect(window.location.search).toBe("?range=30d&span=24");
+  expect(window.location.search).toBe("?range=30d");
 });
 
 test("on a phone a row of another host brings back the hosts' columns", async () => {
@@ -353,5 +353,55 @@ test("on a phone a row of another host brings back the hosts' columns", async ()
     within(
       await screen.findByRole("group", { name: "Home Assistant" }),
     ).getByRole("button", { pressed: true }),
+  ).toBeInTheDocument();
+});
+
+test("on a phone Escape closes the key", async () => {
+  stubWidth(390);
+  openTimeline();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to the list" }),
+  );
+  fireEvent.click(
+    within(await sheetOf("What happened")).getByRole("button", { name: "Key" }),
+  );
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Key" })).toBeNull();
+  expect(screen.getByRole("region", { name: "What happened" })).toHaveFocus();
+});
+
+test("on a phone a chosen mark that comes back leaves the services that were opened", async () => {
+  stubWidth(390);
+  const files = event({
+    kind: "service_updated",
+    at_ms: NOW - H,
+    source: { id: 5, name: "files-1" },
+    stream: { id: 11, name: "sync" },
+    service: { image: null, from: "1", to: "2" },
+  });
+  openTimeline({
+    [`GET ${WINDOW}`]: (call: { path: string }) => {
+      const to = Number(new URLSearchParams(call.path).get("to_ms"));
+      // It is the last hour's, so it is gone from an earlier window.
+      return windowOf(to < NOW ? EVENING : [...EVENING, files])(call);
+    },
+  });
+  const lane = await screen.findByRole("group", { name: "files-1" });
+  fireEvent.click(within(lane).getByRole("button"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "db-1: show its services" }),
+  );
+  await screen.findByRole("group", { name: "backup on db-1" });
+  const later = screen.getByRole("button", { name: "Later" });
+  fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
+  await vi.waitFor(() => {
+    expect(later).not.toHaveAttribute("aria-disabled");
+  });
+  await screen.findByText(/to today 10:47$/);
+  fireEvent.click(later);
+  await screen.findByText(/to today 22:47$/);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(
+    screen.getByRole("group", { name: "backup on db-1" }),
   ).toBeInTheDocument();
 });

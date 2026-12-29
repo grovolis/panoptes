@@ -211,23 +211,10 @@ test("the window moves to hold an old row and keeps its span", () => {
   });
 });
 
-test("today and seven days set the lanes; the longer ranges leave them", () => {
-  expect(lanesForRange("today", { span: 72, to: 5 })).toEqual({
-    span: 24,
-    to: null,
-  });
-  expect(lanesForRange("7d", { span: 24, to: null })).toEqual({
-    span: 168,
-    to: null,
-  });
-  expect(lanesForRange("30d", { span: 72, to: 5 })).toEqual({
-    span: 72,
-    to: 5,
-  });
-  expect(lanesForRange("all", { span: 72, to: 5 })).toEqual({
-    span: 72,
-    to: 5,
-  });
+test("a range sets the lanes to its latest time, a week at the most", () => {
+  expect(lanesForRange("today")).toEqual({ span: 24, to: null });
+  for (const range of ["7d", "30d", "all"] as const)
+    expect(lanesForRange(range), range).toEqual({ span: 168, to: null });
 });
 
 test("an event is the same one in a later read, and no other", () => {

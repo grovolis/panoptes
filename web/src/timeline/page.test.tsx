@@ -4,12 +4,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { deletedClassesIn, ruleFor } from "../test-helpers";
 import {
   ALERT,
+  BACKUP,
   DISK,
   event,
   EVENING,
   H,
   issue,
   listBody,
+  MIN,
   NOW,
   openTimeline,
   SPELL,
@@ -238,21 +240,203 @@ test("choosing a mark brings its row into view and marks it", async () => {
   }
 });
 
-test("the range sets the lanes' window, and the longer ones leave it", async () => {
-  const fetched = openTimeline();
+test("the range sets the lanes' window, to the latest week beside the longer ones", async () => {
+  const fetched = openTimeline({}, `/timeline?to=${String(NOW - 50 * H)}`);
   await rowOf(/Backup running/);
-  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-  expect(window.location.search).toBe("?range=7d");
-  await vi.waitFor(() => {
-    expect(fetched.to(`GET ${WINDOW}`).at(-1)?.path).toContain(
-      `from_ms=${String(NOW - 168 * H)}`,
-    );
+  const week = /^Thu 26 22:47 to today 22:47$/;
+  for (const [name, address, window] of [
+    ["7 days", "?range=7d", week],
+    ["Today", "", /^Yesterday 22:47 to today 22:47$/],
+    ["30 days", "?range=30d", week],
+    ["Everything kept", "?range=all", week],
+  ] as const) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(location.search).toBe(address);
+    expect(await screen.findByText(window)).toBeVisible();
+  }
+  expect(fetched.to(`GET ${WINDOW}`)[1]?.path).toContain(
+    `from_ms=${String(NOW - 168 * H)}&to_ms=${String(NOW)}`,
+  );
+});
+
+test("choosing does not read the list again, however long it has been open", async () => {
+  const range = `/api/events?since_ms=${String(NOW - 7 * 24 * H)}`;
+  const fetched = openTimeline(
+    {
+      [`GET ${range}`]: listBody([ALERT, DISK], "1799.1"),
+      [`GET ${range}&cursor=1799.1`]: listBody([UPDATE]),
+    },
+    "/timeline?range=7d",
+  );
+  await rowOf(/Alert sent/);
+  fireEvent.click(
+    within(await list()).getByRole("button", { name: "Earlier" }),
+  );
+  await rowOf(/Home Assistant Core updated/);
+  vi.setSystemTime(NOW + 3 * MIN);
+  fireEvent.click(await rowOf(/Alert sent/));
+  fireEvent.click(await screen.findByRole("button", { name: /^db-1/ }));
+  expect(await rowOf(/Home Assistant Core updated/)).toBeVisible();
+  expect(fetched.to("GET /api/events")).toHaveLength(2);
+});
+
+test("a choice goes with the kind that removes it, and stays where it is still drawn", async () => {
+  openTimeline({
+    "GET /api/events": ({ path }) =>
+      listBody(
+        path.includes("kind=alerts")
+          ? []
+          : path.includes("kind=issues")
+            ? [DISK, BACKUP]
+            : EVENING,
+      ),
+    [`GET ${WINDOW}`]: (call) =>
+      windowOf(
+        call.path.includes("kind=alerts")
+          ? []
+          : call.path.includes("kind=issues")
+            ? [DISK, BACKUP]
+            : EVENING,
+      )(call),
   });
+  fireEvent.click(await rowOf(/Backup running/));
+  const kinds = within(screen.getByRole("group", { name: "Kind of event" }));
+  fireEvent.click(kinds.getByRole("button", { name: "Issues" }));
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("button", { name: /Core updated/ })).toBeNull();
+  });
+  expect(await rowOf(/Backup running/)).toHaveAttribute("aria-current", "true");
+  expect(document.querySelector(".tl-sheet")).not.toBeNull();
+  fireEvent.click(kinds.getByRole("button", { name: "Alerts" }));
+  await screen.findByText(/^Nothing of that kind happened/);
+  await vi.waitFor(() => {
+    expect(document.querySelector(".tl-sheet")).toBeNull();
+  });
+  // It is let go, and does not come back with the list it was in.
+  fireEvent.click(kinds.getByRole("button", { name: "Everything" }));
+  expect(await rowOf(/Backup running/)).not.toHaveAttribute("aria-current");
+  expect(document.querySelector(".tl-sheet")).toBeNull();
+});
+
+test("a choice goes with the range that leaves it behind", async () => {
+  const old = event({
+    at_ms: NOW - 20 * 24 * H,
+    issue: issue(6, "Bluetooth proxy"),
+    spell: { ...SPELL, end_ms: NOW - 19 * 24 * H, latest: false },
+  });
+  openTimeline(
+    {
+      "GET /api/events": listBody([...EVENING, old]),
+      [`GET ${TODAY}`]: listBody(EVENING),
+      [`GET ${WINDOW}`]: (call: { path: string }) => {
+        const to = Number(new URLSearchParams(call.path).get("to_ms"));
+        return windowOf(to < NOW ? [old] : EVENING)(call);
+      },
+    },
+    "/timeline?range=30d",
+  );
+  fireEvent.click(await rowOf(/Bluetooth proxy/));
+  await screen.findByRole("button", { name: /^Bluetooth/, pressed: true });
   fireEvent.click(screen.getByRole("button", { name: "Today" }));
-  expect(window.location.search).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Everything kept" }));
-  // The day the lanes showed is kept, and said.
-  expect(window.location.search).toBe("?range=all&span=24");
+  await vi.waitFor(() => {
+    expect(document.querySelector(".tl-sheet")).toBeNull();
+  });
+});
+
+test("only a new choice is scrolled to, never a host opened or closed", async () => {
+  const seen: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    seen.push(this);
+  };
+  try {
+    openTimeline();
+    fireEvent.click(await rowOf(/Backup running/));
+    await vi.waitFor(() => {
+      expect(seen.some((e) => e.matches(".tl-mark"))).toBe(true);
+    });
+    expect(seen.some((e) => e.matches(".tl-event"))).toBe(true);
+    seen.length = 0;
+    const host = screen.getByRole("button", { name: /^db-1/ });
+    for (const expanded of ["true", "false"]) {
+      fireEvent.click(host);
+      await vi.waitFor(() => {
+        expect(host).toHaveAttribute("aria-expanded", expanded);
+      });
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    expect(seen).toEqual([]);
+  } finally {
+    // jsdom has none of its own.
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
+});
+
+test("a mark the window moves to is scrolled to once it is drawn", async () => {
+  const seen: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    seen.push(this);
+  };
+  try {
+    // The issue came twice: the window drawn first holds its other time.
+    const at = NOW - 20 * 24 * H;
+    const before = event({
+      at_ms: at,
+      issue: issue(5, "Backup slow"),
+      spell: { ...SPELL, end_ms: at + H, latest: false },
+    });
+    const since = event({
+      kind: "issue_returned",
+      issue: issue(5, "Backup slow"),
+      spell: SPELL,
+    });
+    openTimeline(
+      {
+        "GET /api/events": listBody([since, before]),
+        [`GET ${WINDOW}`]: (call: { path: string }) => {
+          const to = Number(new URLSearchParams(call.path).get("to_ms"));
+          return windowOf(to < NOW ? [before] : [since])(call);
+        },
+      },
+      "/timeline?range=30d",
+    );
+    const drawn = await screen.findByRole("button", {
+      name: /^Backup slow, .*19:10/,
+    });
+    fireEvent.click(await rowOf(/New: Backup slow/));
+    const mark = await screen.findByRole("button", {
+      name: /^Backup slow, .*22:47/,
+      pressed: true,
+    });
+    await vi.waitFor(() => {
+      expect(seen).toContain(mark);
+    });
+    expect(seen.filter((e) => e.matches(".tl-mark"))).toEqual([mark]);
+    expect(drawn).not.toBe(mark);
+  } finally {
+    // jsdom has none of its own.
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
+});
+
+test("closing gives the focus back to the row that was chosen", async () => {
+  openTimeline();
+  const row = await rowOf(/Backup running/);
+  fireEvent.click(row);
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  fireEvent.click(close);
+  expect(row).toHaveFocus();
+});
+
+test("closing with the list folded gives the focus to the button that shows it", async () => {
+  // The lanes draw none of it, so there is no mark to go back to either.
+  openTimeline({ [`GET ${WINDOW}`]: windowOf([UPDATE]) });
+  fireEvent.click(await rowOf(/Backup running/));
+  fireEvent.click(screen.getByRole("button", { name: "Fold the list" }));
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  fireEvent.click(close);
+  expect(screen.getByRole("button", { name: "Show the list" })).toHaveFocus();
 });
 
 test("the kind and the host narrow both reads, and stay in the address", async () => {
@@ -419,6 +603,8 @@ test("the lanes can be scrolled clear of what floats over them", () => {
   );
   // The room is the sheet's own height at its most.
   expect(ruleFor(".tl-sheet")).toMatch(/max-height:\s*min\(340px, 50vh\)/);
+  // And the key's, over the lanes' right end.
+  expect(ruleFor(".tl-key.glass")).toMatch(/max-height:\s*min\(340px, 50vh\)/);
   expect(ruleFor(".tl")).toMatch(/overflow:\s*hidden/);
   // Nor is a card stretched, its buttons with it, out of the sheet's view.
   expect(ruleFor(".tl-sheet-body")).toMatch(/align-items:\s*flex-start/);

@@ -53,6 +53,9 @@ export function useWindow(path: string) {
     kept<WindowBody>(path),
   );
   const [error, setError] = useState<string | null>(null);
+  // The path the body is of, and the one the hub itself last answered.
+  const [of, setOf] = useState(path);
+  const [answered, setAnswered] = useState<string | null>(null);
   const live = useRef(0);
 
   async function read() {
@@ -61,6 +64,8 @@ export function useWindow(path: string) {
       const found = await readKept<WindowBody>(path);
       if (mine !== live.current) return;
       setBody(found);
+      setOf(path);
+      setAnswered(path);
       setError(null);
     } catch (failed) {
       if (mine === live.current) setError(messageOf(failed));
@@ -69,14 +74,23 @@ export function useWindow(path: string) {
 
   useEffect(() => {
     const had = kept<WindowBody>(path);
-    if (had !== undefined) setBody(had);
+    if (had !== undefined) {
+      setBody(had);
+      setOf(path);
+    }
     void read();
     return () => {
       live.current += 1;
     };
   }, [path]);
 
-  return { body, error, read };
+  return {
+    body,
+    error,
+    read,
+    drawn: body !== undefined && of === path,
+    fresh: answered === path,
+  };
 }
 
 function labelOf(mark: Mark): string {

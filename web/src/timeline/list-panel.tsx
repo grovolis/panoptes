@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { longDate } from "../format";
@@ -45,13 +45,21 @@ function readOf(body: EventsBody): Read {
 
 // The list's own read, a page at a time.
 export function useEvents(choice: Choice) {
-  const path = eventsPath(choice, Date.now());
+  const { range, kind, host, service } = choice;
+  // The time it reads back to stays while the choice does: taken anew at every
+  // redraw it would be another read each minute, without the earlier pages.
+  const path = useMemo(
+    () => eventsPath(choice, Date.now()),
+    [range, kind, host, service],
+  );
   const [read, setRead] = useState<Read | null>(() => {
     const had = kept<EventsBody>(path);
     return had === undefined ? null : readOf(had);
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The path that was last answered by the hub, not from what was kept.
+  const [answered, setAnswered] = useState<string | null>(null);
   const live = useRef(0);
 
   async function take(
@@ -64,6 +72,7 @@ export function useEvents(choice: Choice) {
       const found = readOf(await asked);
       if (mine !== live.current) return;
       setRead({ ...found, events: [...before, ...found.events] });
+      setAnswered(path);
       setError(null);
     } catch (failed) {
       if (mine === live.current) setError(messageOf(failed));
@@ -96,7 +105,7 @@ export function useEvents(choice: Choice) {
     };
   }, [path]);
 
-  return { read, error, busy, first, earlier };
+  return { read, error, busy, first, earlier, fresh: answered === path };
 }
 
 // A row and which of the list's events it tells.

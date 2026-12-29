@@ -110,9 +110,7 @@ export function windowHolding(atMs: number, lanes: Lanes, now: number): Lanes {
   return { span: lanes.span, to: end >= now ? null : end };
 }
 
-// The window a range of the list sets, or the lanes as they are.
-export function lanesForRange(range: Range, lanes: Lanes): Lanes {
-  if (range === "today") return { span: 24, to: null };
-  if (range === "7d") return { span: 168, to: null };
-  return lanes;
+// The window a range of the list sets: its latest time, a week at the most.
+export function lanesForRange(range: Range): Lanes {
+  return { span: range === "today" ? 24 : 168, to: null };
 }

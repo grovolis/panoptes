@@ -10688,7 +10688,7 @@ button.tl-host {
   right: 16px;
   bottom: 16px;
   width: 200px;
-  max-height: calc(100% - 94px);
+  max-height: min(340px, 50vh);
   padding: 12px 16px 10px;
   overflow-y: auto;
 }
