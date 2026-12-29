@@ -1,15 +1,9 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
+import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { keep } from "../kept";
-import { press, signedInRoutes, stubApi } from "../test-helpers";
+import { signedInRoutes, stubApi } from "../test-helpers";
 
 const ON = {
   state: "on",
@@ -29,11 +23,7 @@ const NO_PROVIDER = {
   model: null,
 };
 
-async function openDryRun(
-  dryRun: boolean,
-  model: object = ON,
-  extra: Parameters<typeof stubApi>[0] = {},
-) {
+async function openDryRun(dryRun: boolean, model: object = ON) {
   const fetched = stubApi(
     signedInRoutes({
       "GET /api/settings/spend": { body: { model } },
@@ -41,7 +31,6 @@ async function openDryRun(
       "PATCH /api/settings/model": (call) => ({
         body: { dry_run: (call.body as { dry_run: boolean }).dry_run },
       }),
-      ...extra,
     }),
   );
   window.history.replaceState(null, "", "/settings/dry-run");
@@ -151,43 +140,4 @@ test("draws the setting this session last read while it reads again", async () =
   window.history.replaceState(null, "", "/settings/dry-run");
   render(<App />);
   expect(await screen.findByLabelText("Dry run")).toBeChecked();
-});
-
-function pass(ms: number) {
-  return act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
-test("a dry run the hub is found to have turned on is not told as perhaps not saved", async () => {
-  await openDryRun(false, ON, {
-    "GET /api/settings/model": [
-      { body: { dry_run: false } },
-      { body: { dry_run: true } },
-    ],
-    "PATCH /api/settings/model": { hang: true },
-  });
-  vi.useFakeTimers();
-  fireEvent.click(screen.getByLabelText("Dry run"));
-  await pass(30_001);
-  expect(screen.getByLabelText("Dry run")).toBeChecked();
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-test("while it is not known whether dry run is on, it can be set either way", async () => {
-  const fetched = await openDryRun(false, ON, {
-    "GET /api/settings/model": [{ body: { dry_run: false } }, { hang: true }],
-    "PATCH /api/settings/model": [{ hang: true }, { body: { dry_run: false } }],
-  });
-  vi.useFakeTimers();
-  fireEvent.click(screen.getByLabelText("Dry run"));
-  await pass(60_001);
-  expect(screen.queryByLabelText("Dry run")).toBeNull();
-  expect(screen.getByRole("button", { name: "Turn on" })).toBeInTheDocument();
-  press("Turn off");
-  await pass(1);
-  expect(
-    fetched.to("PATCH /api/settings/model").map((call) => call.body),
-  ).toEqual([{ dry_run: true }, { dry_run: false }]);
-  expect(screen.getByLabelText("Dry run")).not.toBeChecked();
 });

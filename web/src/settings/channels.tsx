@@ -9,7 +9,7 @@ import {
 
 import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
-import { NO_ANSWER, readWithin } from "../limit";
+import { readWithin } from "../limit";
 import { SelectField, TextField } from "../fields";
 import { Button, ErrorAlert, State, messageOf, useAction } from "../ui";
 import { useReadAfterChanges } from "../unsaved";
@@ -182,8 +182,9 @@ export function useChannels() {
       show(found);
       setError(null);
     } catch (failed) {
-      if (live.current) {
-        setError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
+      // Of one given up, the stop says it.
+      if (live.current && signal?.aborted !== true) {
+        setError(messageOf(failed));
       }
       // For what is waiting on this read to know that it failed.
       if (signal !== undefined) throw failed;

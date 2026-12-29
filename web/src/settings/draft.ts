@@ -6,11 +6,10 @@ function same(a: unknown, b: unknown): boolean {
 
 // What the owner has typed into a form and not saved, held apart from what
 // the hub last said, so that every other field follows the hub and is never
-// taken for a change. What the hub has of a `doubted` field is not known, or is
-// being changed, so whatever is typed there stays an edit, the value it had
-// before included.
+// taken for a change. An `unsettled` field is being changed, so whatever is
+// typed there stays an edit, the value it had before included.
 export function useDraft<T extends object>(
-  doubted: (name: keyof T) => boolean = () => false,
+  unsettled: (name: keyof T) => boolean = () => false,
 ) {
   const [edits, setEdits] = useState<Partial<T>>({});
 
@@ -25,17 +24,14 @@ export function useDraft<T extends object>(
 
   return {
     edits,
-    // The fields the owner touched that may differ from the hub's however
-    // they read.
-    unsure: (Object.keys(edits) as (keyof T)[]).filter(doubted),
     // The form as it is shown.
     over: (stored: T): T => ({ ...stored, ...edits }),
     // A field typed back to what the hub has is no longer an edit.
     edit: (change: Partial<T>, stored: Partial<T>) => {
-      const sure = Object.fromEntries(
-        Object.entries(stored).filter(([name]) => !doubted(name as keyof T)),
+      const settled = Object.fromEntries(
+        Object.entries(stored).filter(([name]) => !unsettled(name as keyof T)),
       ) as Partial<T>;
-      setEdits((was) => without({ ...was, ...change }, sure));
+      setEdits((was) => without({ ...was, ...change }, settled));
     },
     // The hub has taken `sent`; what was typed since is still an edit.
     settle: (sent: Partial<T>) => {

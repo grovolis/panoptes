@@ -329,7 +329,10 @@ test("an address waiting its turn is sent though its page is left", async () => 
   });
 });
 
-test("a page the hub does not answer again behind an earlier change says that it may be old", async () => {
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+test("a page the hub does not answer again behind an earlier change stops the saves", async () => {
   const before = held({});
   void inTurn(() => before.reply.after as Promise<unknown>);
   const fetched = await openPage({
@@ -345,43 +348,6 @@ test("a page the hub does not answer again behind an earlier change says that it
   vi.useFakeTimers();
   before.release();
   await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
-  expect(words()).toContain(
-    "The hub did not answer, so this page may be out of date.",
-  );
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
   expect(fetched.to("GET /api/settings/heartbeat")).toHaveLength(2);
-  press("Try again");
-  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
-  expect(fetched.to("GET /api/settings/heartbeat")).toHaveLength(3);
-  expect(words()).toBe("");
 });
-
-const TYPE_AGAIN =
-  "The hub did not answer, so the address may not be saved. Type it again.";
-
-test.each([
-  ["had not taken", false],
-  ["had taken", true],
-])(
-  "an address with no answer has to be typed again if the hub %s it",
-  async (_, taken) => {
-    await openPage({
-      "GET /api/settings/heartbeat": [
-        { body: stored({ url_set: false }) },
-        { body: stored({ url_set: taken }) },
-      ],
-      "PUT /api/settings/heartbeat": { hang: true },
-    });
-    const input = await screen.findByLabelText("Heartbeat address");
-    vi.useFakeTimers();
-    fireEvent.input(input, { target: { value: ADDRESS } });
-    press("Save");
-    await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
-    if (taken) {
-      expect(screen.getByText("Address set")).toBeInTheDocument();
-      expect(screen.queryByText(TYPE_AGAIN)).toBeNull();
-    } else {
-      expect(screen.getByRole("alert")).toHaveTextContent(TYPE_AGAIN);
-      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    }
-  },
-);

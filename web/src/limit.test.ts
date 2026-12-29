@@ -5,8 +5,6 @@ import { readKept } from "./kept";
 import { inTime, NoAnswer, readWithin } from "./limit";
 import { stubApi } from "./test-helpers";
 
-const SAID = "The hub did not answer.";
-
 beforeEach(() => {
   vi.useFakeTimers();
 });
@@ -24,21 +22,20 @@ function settled(promise: Promise<unknown>) {
   return seen;
 }
 
-test("a request that never answers is aborted after 30 seconds, and says so", async () => {
+test("a request that never answers is aborted after 30 seconds", async () => {
   stubApi({ "PUT /api/x": { hang: true } });
   const signals: AbortSignal[] = [];
   const seen = settled(
     inTime((signal) => {
       signals.push(signal);
       return api("PUT", "/api/x", {}, signal);
-    }, SAID),
+    }),
   );
   await vi.advanceTimersByTimeAsync(29_999);
   expect(seen).toEqual({});
   expect(signals[0]?.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(seen.error).toBeInstanceOf(NoAnswer);
-  expect((seen.error as NoAnswer).detail).toBe(SAID);
   expect(signals[0]?.aborted).toBe(true);
 });
 
@@ -52,7 +49,7 @@ test("an answer at 29 seconds stands, and its request is not aborted after", asy
           resolve("taken");
         }, 29_000);
       });
-    }, SAID),
+    }),
   );
   await vi.advanceTimersByTimeAsync(60_000);
   expect(seen).toEqual({ value: "taken" });
@@ -75,9 +72,7 @@ test("an answer that stops halfway is no answer", async () => {
       ),
     ),
   );
-  const seen = settled(
-    inTime((signal) => api("PUT", "/api/x", {}, signal), SAID),
-  );
+  const seen = settled(inTime((signal) => api("PUT", "/api/x", {}, signal)));
   await vi.advanceTimersByTimeAsync(30_000);
   expect(seen.error).toBeInstanceOf(NoAnswer);
 });
@@ -85,7 +80,7 @@ test("an answer that stops halfway is no answer", async () => {
 test("a read with an end does not wait on one that has none", async () => {
   const fetched = stubApi({ "GET /api/x": [{ hang: true }, { body: 2 }] });
   void readKept("/api/x");
-  const seen = settled(inTime((signal) => readWithin("/api/x", signal), SAID));
+  const seen = settled(inTime((signal) => readWithin("/api/x", signal)));
   await vi.advanceTimersByTimeAsync(0);
   expect(seen).toEqual({ value: 2 });
   expect(fetched.to("GET /api/x")).toHaveLength(2);

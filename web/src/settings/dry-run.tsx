@@ -3,9 +3,9 @@ import { useEffect, useState } from "preact/hooks";
 import { kept, readKept } from "../kept";
 import { readWithin } from "../limit";
 import { ModelLine, type ModelStatus } from "../model-status";
-import { Button, ErrorAlert, useAction } from "../ui";
-import { useTurn } from "../unsaved";
-import { changeInTime, doubtsOf, unlessSaved } from "./change";
+import { ErrorAlert, useAction } from "../ui";
+import { inTurn } from "../unsaved";
+import { changeInTime } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { MODEL, SPEND } from "./paths";
 
@@ -17,9 +17,7 @@ export function DryRun() {
     () => kept<{ model: ModelStatus }>(SPEND)?.model ?? null,
   );
   const [saved, setSaved] = useState<string | null>(null);
-  const [asked, setAsked] = useState<boolean | null>(null);
   const { busy, error, run } = useAction();
-  const inTurn = useTurn();
   const first = useRead(
     (signal) => readWithin<Answer>(MODEL, signal),
     (body) => {
@@ -42,7 +40,6 @@ export function DryRun() {
   function turn(wanted: boolean) {
     if (busy) return;
     setSaved(null);
-    setAsked(wanted);
     void run(async () => {
       const answer = await inTurn(() =>
         changeInTime<Answer>("PATCH", MODEL, { dry_run: wanted }),
@@ -64,46 +61,25 @@ export function DryRun() {
     );
   }
 
-  const unsure = doubtsOf(MODEL).has("dry_run");
   return (
     <>
       <Section title="Setting">
         <div class="set-stack">
-          {unsure ? (
-            // A box would have to say one or the other, and give only one.
-            <>
-              <p>Whether dry run is on is not known. Set it again.</p>
-              <div class="set-acts">
-                {[true, false].map((wanted) => (
-                  <Button
-                    key={wanted}
-                    disabled={busy}
-                    onClick={() => {
-                      turn(wanted);
-                    }}
-                  >
-                    {wanted ? "Turn on" : "Turn off"}
-                  </Button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <label class="set-check">
-              <input
-                type="checkbox"
-                checked={on}
-                onChange={(event) => {
-                  // Held until the hub has answered, so that a refusal leaves
-                  // the box as the setting is.
-                  event.currentTarget.checked = on;
-                  turn(!on);
-                }}
-              />
-              Dry run
-            </label>
-          )}
+          <label class="set-check">
+            <input
+              type="checkbox"
+              checked={on}
+              onChange={(event) => {
+                // Held until the hub has answered, so that a refusal leaves
+                // the box as the setting is.
+                event.currentTarget.checked = on;
+                turn(!on);
+              }}
+            />
+            Dry run
+          </label>
           {status?.reason === "no_provider" && <ModelLine status={status} />}
-          <ErrorAlert message={unlessSaved(error, unsure || on !== asked)} />
+          <ErrorAlert message={error} />
           <p role="status" aria-live="polite" class="set-said">
             {saved}
           </p>

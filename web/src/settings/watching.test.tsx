@@ -1,12 +1,11 @@
 import {
-  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { keep, kept } from "../kept";
@@ -385,24 +384,4 @@ test("a setting the hub is found to have by its turn is not sent again", async (
     expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")).toHaveLength(1);
-});
-
-test("a setting the hub never answered can be put back while what it has is not known", async () => {
-  const fetched = await openWatching({
-    "GET /api/settings/pipeline": [{ body: pipeline }, { hang: true }],
-    "PATCH /api/settings/pipeline": [{ hang: true }, { body: pipeline }],
-  });
-  const label =
-    "Longest wait, in hours without an event, before an issue is resolved";
-  vi.useFakeTimers();
-  fill(label, "48");
-  press("Save");
-  await act(() => vi.advanceTimersByTimeAsync(60_001).then(() => undefined));
-  fill(label, "24");
-  press("Save");
-  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
-  expect(
-    fetched.to("PATCH /api/settings/pipeline").map((call) => call.body),
-  ).toEqual([{ resolve_after_hours: 48 }, { resolve_after_hours: 24 }]);
-  expect(saveSentence()).toBe("Saved.");
 });

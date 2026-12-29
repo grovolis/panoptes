@@ -10,7 +10,6 @@ import { HomeAssistantForm, type Source } from "../hosts/sources";
 import {
   type JobValue,
   JobFields,
-  KEY_UNSURE,
   KeyField,
   type ModelSettings,
   NO_DEFAULT_MODEL,
@@ -36,7 +35,8 @@ import {
   StillNeedsSecret,
 } from "./restore";
 import { StepHead } from "./step-head";
-import { useTurn } from "../unsaved";
+import { Stopped, useStopped } from "../unsaved";
+import { changeInTime } from "../settings/change";
 import { TextField } from "../fields";
 import {
   Button,
@@ -586,11 +586,10 @@ function ModelProvider(props: { onContinue: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
   const id = useId();
-  const inTurn = useTurn();
+  const stopped = useStopped();
   const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
   // A key typed and not yet saved lets the step go on: Continue saves it
-  // first. One refused, its field empty again, does not, and nor does one the
-  // hub never answered until it is typed again or given up.
+  // first. One refused, its field empty again, does not.
   const [keyStatus, setKeyStatus] = useState<KeyStatus>("none");
 
   useEffect(() => {
@@ -637,11 +636,6 @@ function ModelProvider(props: { onContinue: () => void }) {
   function submit(event: Event) {
     event.preventDefault();
     if (blocked) return;
-    // Its field is empty, so the step would go on without it.
-    if (keyStatus === "unanswered") {
-      setError(KEY_UNSURE);
-      return;
-    }
     setErrors({});
     // One choice serves both jobs, so the digest needs no step of its own.
     const job: Partial<JobValue> = { preset: value.preset };
@@ -649,9 +643,9 @@ function ModelProvider(props: { onContinue: () => void }) {
     const triage = modelShown ? { ...job, model: value.model } : job;
     const digest = modelShown && preset.digest_model === null ? triage : job;
     void run(async () => {
-      if (!(await inTurn(() => savePendingKeys([pendingKey])))) return;
+      if (!(await savePendingKeys([pendingKey]))) return;
       try {
-        await api("PATCH", "/api/settings/model", { triage, digest });
+        await changeInTime("PATCH", "/api/settings/model", { triage, digest });
         props.onContinue();
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -754,12 +748,13 @@ function ModelProvider(props: { onContinue: () => void }) {
         )}
         <ErrorAlert message={loadError} />
         <ErrorAlert message={error} />
+        <Stopped />
       </div>
       <footer>
         <span class="wiz-aside">
           Without a model, hard rules still alert and every issue is listed.
         </span>
-        <Button disabled={busy} onClick={props.onContinue}>
+        <Button disabled={busy || stopped} onClick={props.onContinue}>
           Skip, run without a model
         </Button>
         <Button type="submit" primary disabled={busy || blocked}>
@@ -808,7 +803,7 @@ function Privacy(props: { onContinue: () => void }) {
             {v.cap !== undefined && (
               <p class="gate-note">{firstReadSpend(v.cap)}</p>
             )}
-            <PrivacyChoice value={v.privacyShown} onChoose={v.protect} />
+            <PrivacyChoice value={privacy} onChoose={v.protect} />
             <ErrorAlert message={v.protecting.error} />
             <p role="status" aria-live="polite" class="gate-result">
               {v.privacySaved}
@@ -817,6 +812,7 @@ function Privacy(props: { onContinue: () => void }) {
           </>
         )}
         <ErrorAlert message={v.loadError} />
+        <Stopped />
       </div>
       <footer>
         <Button primary disabled={v.protecting.busy} onClick={props.onContinue}>
@@ -854,7 +850,7 @@ function Volume(props: { onContinue: () => void }) {
                 </p>
               )}
               <VolumeChoice
-                value={v.volumeShown}
+                value={volume}
                 onChoose={v.choose}
                 preview={preview}
                 allowCustom={false}
@@ -872,6 +868,7 @@ function Volume(props: { onContinue: () => void }) {
           </>
         )}
         <ErrorAlert message={v.loadError} />
+        <Stopped />
       </div>
       <footer>
         <Button primary disabled={v.choosing.busy} onClick={props.onContinue}>

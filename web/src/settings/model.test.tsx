@@ -12,6 +12,7 @@ import { App } from "../app";
 import { keep, kept } from "../kept";
 import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
 import {
+  barReleased,
   fill,
   held,
   press,
@@ -1119,147 +1120,75 @@ test("what nobody touched follows the hub's fresh answer, within a job too, and 
   expect(kept("/api/settings/model")).toBeUndefined();
 });
 
-const KEY_AGAIN =
-  "The hub did not answer, so the key may not be saved. Type it again.";
-
-function pass(ms: number) {
-  return act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
-test("a key the hub never answers must be typed again before Save says that anything is saved", async () => {
-  const fetched = await openModel(
-    {
-      "PUT /api/settings/model/keys/anthropic": [
-        { hang: true },
-        { body: { key_set: true } },
-      ],
-      "PATCH /api/settings/model": {
-        body: settings({
-          triage: job({ preset: "anthropic", key_set: true }),
-          about_setup: "Two hosts.",
-        }),
-      },
-    },
-    settings({ triage: job({ preset: "anthropic" }) }),
-  );
-  const puts = () => fetched.to("PUT /api/settings/model/keys/anthropic");
-  vi.useFakeTimers();
-  fill("Key", "not-a-real-key");
-  fill("About my setup", "Two hosts.");
-  press("Save");
-  await pass(30_001);
-  for (let presses = 0; presses < 2; presses += 1) {
-    expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(KEY_AGAIN);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The key may not be saved, so nothing else was.",
-    );
-    expect(saveSentence()).toBe("Changes are not saved yet");
-    expect(puts()).toHaveLength(1);
-    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
-    press("Save");
-    await pass(1);
-  }
-  fill("Key", "not-a-real-key");
-  press("Save");
-  await pass(1);
-  expect(puts()).toHaveLength(2);
-  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
-  expect(saveSentence()).toBe("Saved.");
-  expect(screen.queryByText(KEY_AGAIN)).toBeNull();
-});
-
-test("Save key does not go on without the key the hub never answered", async () => {
+test("a key the hub never answers is not told as refused or saved, and nothing goes after it", async () => {
   const fetched = await openModel(
     { "PUT /api/settings/model/keys/anthropic": { hang: true } },
     settings({ triage: job({ preset: "anthropic" }) }),
   );
   vi.useFakeTimers();
   fill("Key", "not-a-real-key");
-  press("Save key");
-  await pass(30_001);
-  press("Save key");
-  await pass(1);
-  expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
-  expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(KEY_AGAIN);
-});
-
-test("a key the hub is found to have taken is told as stored", async () => {
-  await openModel(
-    {
-      "GET /api/settings/model": [
-        { body: settings({ triage: job({ preset: "anthropic" }) }) },
-        {
-          body: settings({
-            triage: job({ preset: "anthropic", key_set: true }),
-          }),
-        },
-      ],
-      "PUT /api/settings/model/keys/anthropic": { hang: true },
-    },
-    settings(),
-  );
-  vi.useFakeTimers();
-  fill("Key", "not-a-real-key");
-  press("Save key");
-  await pass(30_001);
-  expect(screen.getByText("A key is stored.")).toBeInTheDocument();
-  expect(screen.queryByText(KEY_AGAIN)).toBeNull();
+  fill("About my setup", "Two hosts.");
+  press("Save");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_001);
+  });
+  expect(screen.getAllByRole("alert").map((said) => said.textContent)).toEqual([
+    "The hub did not answer, so a change may not be saved. Reload to see what the hub has.",
+  ]);
+  expect(saveSentence()).toBe("");
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
-test("a key that goes after its new address and is not answered is not told as nothing saved", async () => {
-  const at = (base_url: string) =>
-    settings({ triage: job({ preset: "azure", model: "m", base_url }) });
+test("a model typed back while its save is on its way is still to be saved", async () => {
+  const at = (model: string) =>
+    settings({ triage: job({ preset: "anthropic", model, key_set: true }) });
+  const late = held({ body: at("new-model") });
   const fetched = await openModel(
-    {
-      "PATCH /api/settings/model": { body: at("https://b.example.org") },
-      "PUT /api/settings/model/keys/azure": { hang: true },
-    },
-    at("https://a.example.org"),
+    { "PATCH /api/settings/model": [late.reply, { body: at("old-model") }] },
+    at("old-model"),
   );
-  vi.useFakeTimers();
-  fill("Address", "https://b.example.org");
-  fill("Key", "not-a-real-key");
+  const field = panel("Triage").getByLabelText("Model");
+  fireEvent.input(field, { target: { value: "new-model" } });
   press("Save");
-  await pass(30_001);
-  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "The settings are saved, but the key may not be.",
-  );
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  });
+  fireEvent.input(field, { target: { value: "old-model" } });
+  late.release();
+  await barReleased();
+  expect(field).toHaveValue("old-model");
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
+      triage: { model: "old-model" },
+    });
+  });
 });
 
-test("a provider and a note with no answer can be put back while what the hub has is not known", async () => {
+test("a provider put back while its change is on its way is still to be saved", async () => {
   const was = settings({
     triage: job({ preset: "anthropic", model: "small-model", key_set: true }),
   });
+  const late = held({ body: settings({ triage: job({ preset: "groq" }) }) });
   const fetched = await openModel(
-    {
-      "GET /api/settings/model": [{ body: was }, { hang: true }],
-      "PATCH /api/settings/model": [{ hang: true }, { body: was }],
-    },
+    { "PATCH /api/settings/model": [late.reply, { body: was }] },
     was,
   );
   const provider = panel("Triage").getByLabelText("Provider");
-  vi.useFakeTimers();
   fireEvent.change(provider, { target: { value: "groq" } });
-  fill("About my setup", "Two hosts.");
   press("Save");
-  await pass(60_001);
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  });
   fireEvent.change(provider, { target: { value: "anthropic" } });
-  fill("About my setup", was.about_setup);
+  late.release();
+  await barReleased();
+  expect(provider).toHaveValue("anthropic");
   press("Save");
-  await pass(1);
-  expect(
-    fetched.to("PATCH /api/settings/model").map((call) => call.body),
-  ).toEqual([
-    { triage: { preset: "groq" }, about_setup: "Two hosts." },
-    // Whole, as the hub starts a job again with its provider.
-    {
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
       triage: { preset: "anthropic", model: "small-model" },
-      about_setup: was.about_setup,
-    },
-  ]);
-  expect(saveSentence()).toBe("Saved.");
+    });
+  });
 });

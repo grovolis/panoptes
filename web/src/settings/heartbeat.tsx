@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { kept, readKept } from "../kept";
@@ -7,7 +7,7 @@ import { clock } from "../format";
 import { SaveBar } from "../save-bar";
 import { Button, ErrorAlert, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
-import { useTurn } from "../unsaved";
+import { inTurn } from "../unsaved";
 import { changeInTime } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { HEARTBEAT } from "./paths";
@@ -73,7 +73,6 @@ function Stored(props: {
   const [confirming, setConfirming] = useState(false);
   const [tested, setTested] = useState<TestAnswer | null>(null);
   const { busy, error, setError, run } = useAction();
-  const inTurn = useTurn();
 
   function remove() {
     void run(async () => {
@@ -169,10 +168,6 @@ function Stored(props: {
   );
 }
 
-// The field is emptied as it is sent, so there is nothing left to try again.
-const TYPE_AGAIN =
-  "The hub did not answer, so the address may not be saved. Type it again.";
-
 function AddressForm(props: {
   replacing: boolean;
   onTyped: () => void;
@@ -186,23 +181,13 @@ function AddressForm(props: {
   const [typed, setTyped] = useState(false);
   const { busy, error, setError, run } = useAction();
 
-  // An address stored where there was none is the one that had no answer.
-  useEffect(() => {
-    if (props.replacing && error === TYPE_AGAIN && !typed) props.onCancel();
-  }, [props.replacing]);
-
   async function save() {
     if (busy) return;
     // Out of the field before the request goes, whatever comes back.
     const url = take(held);
     setTyped(false);
     await run(async () => {
-      const body = await changeInTime<HeartbeatBody>(
-        "PUT",
-        HEARTBEAT,
-        { url },
-        TYPE_AGAIN,
-      );
+      const body = await changeInTime<HeartbeatBody>("PUT", HEARTBEAT, { url });
       props.onSaved(body);
     });
   }

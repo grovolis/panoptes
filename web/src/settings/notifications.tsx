@@ -15,7 +15,7 @@ import {
   useChannels,
   whole,
 } from "./channels";
-import { changeInTime, unlessSaved, unsettledIn } from "./change";
+import { changeInTime, unsettledIn } from "./change";
 import { Deliveries, useDeliveries } from "./deliveries";
 import { ThisDevice } from "./device";
 import { useDraft } from "./draft";
@@ -32,23 +32,18 @@ function timezones(): string[] | null {
 function changedOnly(
   form: Record<string, unknown>,
   stored: NotificationSettings,
-  unsure: string[],
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(form).filter(
-      ([name, value]) =>
-        stored[name as keyof NotificationSettings] !== value ||
-        unsure.includes(name),
+      ([name, value]) => stored[name as keyof NotificationSettings] !== value,
     ),
   );
 }
 
 // One panel's save: it sends only the fields that differ from what the hub
-// last said, or of which it is not known what the hub has, and shows the hub's
-// sentence under each field it refused.
+// last said, and shows the hub's sentence under each field it refused.
 function useSettingsSave(
   stored: NotificationSettings,
-  unsure: string[],
   onSaved: (settings: NotificationSettings) => void,
 ) {
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -56,13 +51,13 @@ function useSettingsSave(
   const action = useAction();
 
   function changed(form: Record<string, unknown>): boolean {
-    return Object.keys(changedOnly(form, stored, unsure)).length > 0;
+    return Object.keys(changedOnly(form, stored)).length > 0;
   }
 
   async function save(form: Record<string, unknown>) {
     if (action.busy) return;
     setErrors({});
-    const changes = changedOnly(form, stored, unsure);
+    const changes = changedOnly(form, stored);
     if (Object.keys(changes).length === 0) {
       action.setError(null);
       return;
@@ -137,15 +132,11 @@ function AlertSettings(props: {
   };
   const shown = draft.over(was);
   const { perHour, coolDown, baseUrl } = shown;
-  const saving = useSettingsSave(
-    stored,
-    draft.unsure.map((name) => ALERTS[name]),
-    (settings) => {
-      const { alerts_per_hour, cool_down_minutes, base_url } = settings;
-      draft.settle(shown);
-      props.onSaved({ alerts_per_hour, cool_down_minutes, base_url });
-    },
-  );
+  const saving = useSettingsSave(stored, (settings) => {
+    const { alerts_per_hour, cool_down_minutes, base_url } = settings;
+    draft.settle(shown);
+    props.onSaved({ alerts_per_hour, cool_down_minutes, base_url });
+  });
   const { errors } = saving;
 
   function form() {
@@ -193,7 +184,7 @@ function AlertSettings(props: {
           />
         </div>
         <SaveStatus
-          error={unlessSaved(saving.error, saving.changed(form()))}
+          error={saving.error}
           errors={errors}
           shown={["alerts_per_hour", "cool_down_minutes", "base_url"]}
         />
@@ -229,15 +220,11 @@ function DigestSettings(props: {
   const { time, zone, allClear } = shown;
   const zones = timezones();
 
-  const saving = useSettingsSave(
-    stored,
-    draft.unsure.map((name) => DIGEST[name]),
-    (settings) => {
-      const { digest_time, digest_timezone, all_clear } = settings;
-      draft.settle(shown);
-      props.onSaved({ digest_time, digest_timezone, all_clear });
-    },
-  );
+  const saving = useSettingsSave(stored, (settings) => {
+    const { digest_time, digest_timezone, all_clear } = settings;
+    draft.settle(shown);
+    props.onSaved({ digest_time, digest_timezone, all_clear });
+  });
   const { errors } = saving;
 
   function form() {
@@ -309,7 +296,7 @@ function DigestSettings(props: {
           <p class="field-error">{errors.all_clear}</p>
         )}
         <SaveStatus
-          error={unlessSaved(saving.error, saving.changed(form()))}
+          error={saving.error}
           errors={errors}
           shown={["digest_time", "digest_timezone", "all_clear"]}
         />

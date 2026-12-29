@@ -13,8 +13,8 @@ import { forgetKept } from "./kept";
 import { SaveBar } from "./save-bar";
 import { barReleased, fill, press, ruleFor } from "./test-helpers";
 import {
+  inTimeOrStop,
   inTurn,
-  unanswered,
   UnsavedProvider,
   useReadAfterChanges,
 } from "./unsaved";
@@ -419,7 +419,8 @@ test("what is still waiting when the session ends is never sent, and holds up no
 });
 
 const SAVING = "Saving an earlier change…";
-const STALE = "The hub did not answer, so this page may be out of date.";
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
 
 // A page's form over a read of its own, as each settings page has.
 function Reading(props: {
@@ -495,51 +496,21 @@ test("a page's own change is not told as an earlier one", async () => {
   await mine.take();
 });
 
-test("a page that cannot be read again in time says so, lets the next save go, and can be asked again", async () => {
-  vi.useFakeTimers();
-  const alerts = slow();
-  const save = vi.fn(done);
-  const signals: AbortSignal[] = [];
-  const read = vi.fn((signal: AbortSignal): Promise<unknown> => {
-    signals.push(signal);
-    return signals.length === 1 ? new Promise(nothing) : done();
-  });
-  leaveSaving(alerts);
-  openReading({ read, onSave: save });
-  await alerts.take();
-  fill("Digest field", "cd");
-  press("Save");
-  await pass(29_999);
-  expect(save).not.toHaveBeenCalled();
-  await pass(2);
-  expect(signals[0]?.aborted).toBe(true);
-  expect(save.mock.calls).toEqual([["cd"]]);
-  press("Discard");
-  expect(place()).toHaveTextContent(STALE);
-  press("Try again");
-  await pass(1);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(place()).toBeEmptyDOMElement();
-});
-
-test("a page with nothing drawn yet says for itself that it could not be read", async () => {
-  vi.useFakeTimers();
-  const alerts = slow();
-  leaveSaving(alerts);
-  openReading({ read: () => new Promise(nothing), drawn: false });
-  await alerts.take();
-  await pass(30_001);
-  expect(place()).toBeEmptyDOMElement();
-});
-
 const AGAIN = "Reading the settings again…";
 
-test("a page says that it is being read again for as long as a save waits for it", async () => {
+test("a page says that it is being read again, and with no answer in 30 seconds the saves stop", async () => {
   vi.useFakeTimers();
   const alerts = slow();
   const save = vi.fn(done);
+  let signal: AbortSignal | undefined;
   leaveSaving(alerts);
-  openReading({ read: () => new Promise(nothing), onSave: save });
+  openReading({
+    read: (own) => {
+      signal = own;
+      return new Promise(nothing);
+    },
+    onSave: save,
+  });
   await alerts.take();
   await pass(1);
   expect(place()).toHaveTextContent(AGAIN);
@@ -547,10 +518,11 @@ test("a page says that it is being read again for as long as a save waits for it
   press("Save");
   await pass(29_000);
   expect(bar()).toHaveTextContent(AGAIN);
-  expect(save).not.toHaveBeenCalled();
   await pass(1_000);
-  expect(place()).not.toHaveTextContent(AGAIN);
-  expect(save).toHaveBeenCalledOnce();
+  expect(signal?.aborted).toBe(true);
+  expectStopped();
+  await pass(60_000);
+  expect(save).not.toHaveBeenCalled();
 });
 
 test("a page that is refused its read again says so, and not that the hub was silent", async () => {
@@ -573,89 +545,129 @@ test("a page that is refused its read again says so, and not that the hub was si
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-test("Discard on a page that may be old reads it again", async () => {
+test("a page with nothing drawn yet says for itself that it could not be read", async () => {
   const alerts = slow();
-  const read = vi
-    .fn<() => Promise<unknown>>(done)
-    .mockRejectedValueOnce(new Error("refused"));
+  const read = vi.fn(() => Promise.reject(new Error("refused")));
   leaveSaving(alerts);
-  openReading({ read });
+  openReading({ read, drawn: false });
   await alerts.take();
-  await screen.findByRole("button", { name: "Try again" });
-  fill("Digest field", "cd");
-  expect(bar()).toHaveTextContent("it may be out of date.");
-  press("Discard");
   await waitFor(() => {
     expect(place()).toBeEmptyDOMElement();
   });
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
 });
 
-const MISSED = "The hub did not answer, so an earlier change may not be saved.";
+// A save the hub never answers.
+const silent = () => inTimeOrStop(() => new Promise<void>(nothing));
 
-// A form whose save is given up, as `changeInTime` tells the queue.
-function leaveUnanswered() {
-  const alerts = slow();
-  const view = oneForm("Alerts", async (value) => {
-    await alerts.save(value);
-    unanswered();
-  });
+function expectStopped() {
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(bar()).toBeNull();
+  expect(place()).toBeEmptyDOMElement();
+}
+
+test("a save with no answer in 30 seconds stops the saves, those waiting and those asked for since", async () => {
+  vi.useFakeTimers();
+  const [digest, other] = [vi.fn(done), vi.fn(done)];
+  render(
+    <UnsavedProvider>
+      <Form name="Alerts" onSave={silent} />
+      <Form name="Digest" onSave={digest} />
+      <Form name="Volume" onSave={other} />
+    </UnsavedProvider>,
+  );
+  fill("Alerts field", "ab");
+  fill("Digest field", "cd");
+  press("Save");
+  await pass(29_999);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await pass(1);
+  expectStopped();
+  fill("Volume field", "ef");
+  expectStopped();
+  enter("Volume");
+  void inTurn(other);
+  await pass(60_000);
+  expect(digest).not.toHaveBeenCalled();
+  expect(other).not.toHaveBeenCalled();
+  // What was typed is left as it is.
+  expect(screen.getByLabelText("Digest field")).toHaveValue("cd");
+});
+
+test("a save answered at 29 seconds stops nothing", async () => {
+  vi.useFakeTimers();
+  const digest = vi.fn(done);
+  render(
+    <UnsavedProvider>
+      <Form
+        name="Alerts"
+        onSave={() =>
+          inTimeOrStop(
+            () =>
+              new Promise<void>((resolve) => {
+                setTimeout(resolve, 29_000);
+              }),
+          )
+        }
+      />
+      <Form name="Digest" onSave={digest} />
+    </UnsavedProvider>,
+  );
+  fill("Alerts field", "ab");
+  fill("Digest field", "cd");
+  press("Save");
+  await pass(29_001);
+  expect(digest).toHaveBeenCalledOnce();
+  await pass(60_000);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("the stop is told on the page opened before the time is up, and on any opened after", async () => {
+  vi.useFakeTimers();
+  const view = oneForm("Alerts", silent);
   fill("Alerts field", "ab");
   press("Save");
   view.unmount();
-  return alerts;
-}
-
-test("a change given up after its page was left is told on whichever page is open, until it is dismissed", async () => {
-  const alerts = leaveUnanswered();
-  // No page is open as it is given up.
-  await alerts.take();
-  await act(nothing);
-  const first = oneForm("Digest", done);
-  expect(place()).toHaveTextContent(MISSED);
-  fill("Digest field", "cd");
-  expect(bar()).toHaveTextContent(MISSED);
-  press("Discard");
-  first.unmount();
-  const second = oneForm("Digest", done);
-  expect(place()).toHaveTextContent(MISSED);
-  press("Dismiss");
-  expect(place()).toBeEmptyDOMElement();
+  const read = vi.fn(done);
+  const second = openReading({ read });
+  await pass(30_000);
+  expectStopped();
   second.unmount();
-  oneForm("Digest", done);
-  expect(place()).toBeEmptyDOMElement();
+  const save = vi.fn(done);
+  oneForm("Volume", save);
+  expectStopped();
+  fill("Volume field", "ef");
+  enter("Volume");
+  await pass(60_000);
+  expect(save).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });
 
-test("a change given up is not told to the next session", async () => {
-  const alerts = leaveUnanswered();
-  await alerts.take();
+test("Reload loads the page again", async () => {
+  vi.useFakeTimers();
+  oneForm("Alerts", silent);
+  fill("Alerts field", "ab");
+  press("Save");
+  await pass(30_000);
+  const reload = vi.fn();
+  vi.stubGlobal("location", { reload });
+  press("Reload");
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+test("a save of a session that has ended stops nothing of the next", async () => {
+  vi.useFakeTimers();
+  const view = oneForm("Alerts", silent);
+  fill("Alerts field", "ab");
+  press("Save");
+  view.unmount();
   forgetKept();
-  oneForm("Digest", done);
-  expect(place()).toBeEmptyDOMElement();
-});
-
-test("after a change given up its page is read again before the next change goes", async () => {
-  const order: string[] = [];
-  openReading({
-    read: () => {
-      order.push("read");
-      return done();
-    },
-    onSave: () => {
-      order.push("first");
-      unanswered();
-      return done();
-    },
-  });
+  const save = vi.fn(done);
+  oneForm("Digest", save);
+  await pass(30_000);
+  expect(screen.queryByRole("alert")).toBeNull();
   fill("Digest field", "cd");
   press("Save");
-  void inTurn(() => {
-    order.push("second");
-    return done();
-  });
-  await waitFor(() => {
-    expect(order).toEqual(["first", "read", "second"]);
-  });
-  // The form is there to say it.
-  expect(place()).not.toHaveTextContent(MISSED);
+  expect(save).toHaveBeenCalledOnce();
 });

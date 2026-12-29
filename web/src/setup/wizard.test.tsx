@@ -1807,27 +1807,55 @@ test("a key the provider refuses is said and does not hold the step", async () =
   ).toBeInTheDocument();
 });
 
-test("an optional key the hub never answered is not passed over in silence", async () => {
-  const fetched = await reachModel({
-    "PUT /api/settings/model/keys/custom": { hang: true },
-    "PATCH /api/settings/model": { body: model() },
-  });
-  chooseProvider("custom");
-  fill("Address", "https://llm.example.org");
-  fill("Model", "custom-model");
-  fill("Key", KEY);
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+test.each([
+  ["key", "PUT /api/settings/model/keys/custom", 0],
+  ["settings", "PATCH /api/settings/model", 1],
+])(
+  "the model step stops when the hub does not answer for its %s",
+  async (_, silent, patches) => {
+    const fetched = await reachModel({
+      "PUT /api/settings/model/keys/custom": { body: { key_set: true } },
+      "POST /api/settings/model/keys/custom/test": { hang: true },
+      "PATCH /api/settings/model": { body: model() },
+      [silent]: { hang: true },
+    });
+    chooseProvider("custom");
+    fill("Address", "https://llm.example.org");
+    fill("Model", "custom-model");
+    fill("Key", KEY);
+    vi.useFakeTimers();
+    press("Continue");
+    await act(() => vi.advanceTimersByTimeAsync(29_999).then(() => undefined));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2).then(() => undefined));
+    expect(
+      screen.getAllByRole("alert").map((said) => said.textContent),
+    ).toEqual([STOPPED]);
+    press("Continue");
+    press("Skip, run without a model");
+    await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+    expect(
+      screen.getByRole("heading", { name: "Choose a model provider" }),
+    ).toBeInTheDocument();
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(patches);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    press("Reload");
+    expect(reload).toHaveBeenCalledOnce();
+  },
+);
+
+test("the privacy step stops too when the hub does not answer", async () => {
+  await reachPrivacy({ "PATCH /api/settings/model": { hang: true } });
   vi.useFakeTimers();
-  press("Continue");
+  fireEvent.click(screen.getByRole("radio", { name: "Strict" }));
   await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
   press("Continue");
-  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
-  expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(
-    "The hub did not answer, so the key may not be saved. Type it again.",
-  );
-  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
-  // The owner may still say that it goes on without one.
-  press("Go on without the key");
-  press("Continue");
-  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
-  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  expect(
+    screen.getByRole("heading", { name: "Choose privacy" }),
+  ).toBeInTheDocument();
 });

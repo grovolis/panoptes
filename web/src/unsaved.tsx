@@ -2,9 +2,9 @@ import { type ComponentChildren, createContext } from "preact";
 import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { keptMark } from "./kept";
-import { inTime, NoAnswer, UNREAD, UNREADABLE } from "./limit";
+import { inTime, NoAnswer, UNREADABLE } from "./limit";
 import { useMedia } from "./media";
-import { Button } from "./ui";
+import { Button, ErrorAlert } from "./ui";
 
 // The width under which the frame is a phone's.
 const PHONE = "(max-width: 820px)";
@@ -20,7 +20,7 @@ type Entry = {
 // What a page has to say of its read behind a change: that it waits for the
 // change, that it is on its way, or that it could not be made and how to ask
 // again.
-type Unread = { words: string; again: () => void; busy: boolean };
+type Unread = { again: () => void; busy: boolean };
 type Reading = "waiting" | "reading" | Unread;
 
 type Page = {
@@ -67,8 +67,8 @@ export function useUnsaved(entry: Entry): () => void {
 // Of a change asked for on a page the owner has left since.
 const SAVING = "Saving an earlier change…";
 const READING = "Reading the settings again…";
-// Of a change given up after its page was left, which had nowhere to say so.
-const MISSED = "The hub did not answer, so an earlier change may not be saved.";
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
 
 function sentence(changed: number): string {
   return changed === 1
@@ -153,49 +153,87 @@ type Turn = {
   // A page's read behind the changes, and not a change.
   reads?: true;
   work: () => Promise<unknown>;
-  // Whether what asked for it is still on the page, to say how it ended.
-  here: () => boolean;
-  // The hub did not answer, so whether the change was made is not known.
-  unanswered?: true;
   // Told as the turn ends, or as the session does before it came.
   over: () => void;
 };
 type Queue = {
   session: number;
   turns: Turn[];
-  // A change was given up with nothing on the page to say so, and the owner
-  // has not seen it told since.
-  missed: boolean;
+  // The hub left something unanswered, so nobody can say what it holds, nor
+  // what another change would do to it. Nothing more is sent, and the page has
+  // to be loaded again, which reads what the hub has.
+  stopped: boolean;
 };
-let queue: Queue = { session: -1, turns: [], missed: false };
-// The page that is open, told as a change is missed.
+let queue: Queue = { session: -1, turns: [], stopped: false };
+// What is on the screen that says so.
 const watching = new Set<() => void>();
-// What reads the open page again, ahead of the changes still waiting.
-const rereads = new Set<(asker: Turn) => void>();
+
+function queueNow(): Queue {
+  if (queue.session !== keptMark()) {
+    queue = { session: keptMark(), turns: [], stopped: false };
+  }
+  return queue;
+}
 
 // First here is the one under way.
 function turnsNow(): Turn[] {
-  if (queue.session !== keptMark()) {
-    queue = { session: keptMark(), turns: [], missed: false };
+  return queueNow().turns;
+}
+
+// Asks the hub for a change, or for a read behind one, and stops the queue if
+// it does not answer in time. What asked is then told nothing, neither a yes
+// nor a no, since whatever it said or sent next would rest on a guess.
+export async function inTimeOrStop<T>(
+  ask: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  // A session that ends meanwhile leaves its silence behind it.
+  const asked = queueNow();
+  try {
+    return await inTime(ask);
+  } catch (failed) {
+    if (!(failed instanceof NoAnswer)) throw failed;
+    asked.stopped = true;
+    for (const look of watching) look();
+    return new Promise(() => undefined);
   }
-  return queue.turns;
 }
 
-function missedNow(): boolean {
-  turnsNow();
-  return queue.missed;
+export function useStopped(): boolean {
+  const [stopped, setStopped] = useState(false);
+  useLayoutEffect(() => {
+    const look = () => {
+      setStopped(queueNow().stopped);
+    };
+    look();
+    watching.add(look);
+    return () => {
+      watching.delete(look);
+    };
+  }, []);
+  return stopped;
 }
 
-function setMissed(missed: boolean) {
-  queue.missed = missed;
-  for (const look of watching) look();
+function Reload() {
+  return (
+    <Button
+      onClick={() => {
+        location.reload();
+      }}
+    >
+      Reload
+    </Button>
+  );
 }
 
-// The change whose turn it is had no answer. Its form catches that to say so,
-// and the queue would otherwise take the turn for one that ended well.
-export function unanswered() {
-  const [turn] = turnsNow();
-  if (turn !== undefined) turn.unanswered = true;
+// The same words where there is no bar, as in the setup wizard.
+export function Stopped() {
+  if (!useStopped()) return null;
+  return (
+    <div class="set-failed">
+      <ErrorAlert message={STOPPED} />
+      <Reload />
+    </div>
+  );
 }
 
 function next(turns: Turn[]) {
@@ -204,14 +242,9 @@ function next(turns: Turn[]) {
     return;
   }
   const [turn] = turns;
-  if (turn === undefined) return;
+  if (turn === undefined || queue.stopped) return;
   const ended = () => {
     turns.shift();
-    if (turn.unanswered === true && turns === turnsNow()) {
-      if (!turn.here()) setMissed(true);
-      // Before the next change, which is told from what the page then shows.
-      for (const reread of rereads) reread(turn);
-    }
     turn.over();
     next(turns);
   };
@@ -219,17 +252,14 @@ function next(turns: Turn[]) {
 }
 
 function join(turn: Turn) {
-  const turns = turnsNow();
+  const { turns, stopped } = queueNow();
+  if (stopped) return;
   turns.push(turn);
   if (turns.length === 1) next(turns);
 }
 
 // Makes a change that no form of the page holds, after those still waiting.
-// A component asks through `useTurn`, which knows whether it is still drawn.
-export function inTurn<T>(
-  work: () => Promise<T>,
-  here: () => boolean = () => false,
-): Promise<T> {
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     join({
       form: null,
@@ -238,7 +268,6 @@ export function inTurn<T>(
         done.then(resolve, reject);
         return done;
       },
-      here,
       // Settled already, unless the session ended before its turn.
       over: () => {
         reject(new DOMException("The session has ended.", "AbortError"));
@@ -247,24 +276,11 @@ export function inTurn<T>(
   });
 }
 
-export function useTurn(): <T>(work: () => Promise<T>) => Promise<T> {
-  const here = useRef(false);
-  useLayoutEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
-  return (work) => inTurn(work, () => here.current);
-}
-
 // For a page opened while changes are still waiting, which it was read too
 // early to show: `read` reads it again once they are made, and before any
-// change asked for on it since. It does so too after a change of the page's
-// own that had no answer, before the next goes. Until then the page says that
-// it waits, and if the read fails, that what is `drawn` may be old; a page
-// with nothing drawn says itself that it could not be read. `read` rejects
-// when it fails.
+// change asked for on it since. Until then the page says that it waits, and if
+// the read is refused, that what is `drawn` may be old; a page with nothing
+// drawn says itself that it could not be read. `read` rejects when it fails.
 export function useReadAfterChanges(
   read: (signal: AbortSignal) => Promise<unknown>,
   drawn: () => boolean,
@@ -273,6 +289,8 @@ export function useReadAfterChanges(
   const latest = useRef({ read, drawn });
   latest.current = { read, drawn };
   useLayoutEffect(() => {
+    const before = turnsNow();
+    if (before.length === 0) return undefined;
     const reader = {};
     let here = true;
     const say = (reading: Reading | null) => {
@@ -281,17 +299,15 @@ export function useReadAfterChanges(
     const readBehind = (asked: boolean): Turn => ({
       form: null,
       reads: true,
-      here: () => here,
       work: async () => {
         if (!here) return;
         try {
           // A try again keeps its own words until it is answered.
           if (!asked) say("reading");
-          await inTime((signal) => latest.current.read(signal), UNREAD);
+          await inTimeOrStop((signal) => latest.current.read(signal));
           say(null);
-        } catch (failed) {
-          const words = failed instanceof NoAnswer ? UNREAD : UNREADABLE;
-          say(latest.current.drawn() ? unread(words, false) : null);
+        } catch {
+          say(latest.current.drawn() ? unread(false) : null);
         }
         // The next change is told from what the page then shows, which is
         // drawn after this.
@@ -299,27 +315,18 @@ export function useReadAfterChanges(
       },
       over: () => undefined,
     });
-    const unread = (words: string, busy: boolean): Unread => ({
-      words,
+    const unread = (busy: boolean): Unread => ({
       busy,
       again: () => {
-        say(unread(words, true));
+        say(unread(true));
         join(readBehind(true));
       },
     });
-    const reread = (asker: Turn) => {
-      // A page opened since the change was asked for has its own read waiting
-      // behind all of those before it.
-      if (asker.here()) turnsNow().unshift(readBehind(false));
-    };
-    rereads.add(reread);
-    const before = turnsNow();
     if (before.some((turn) => turn.reads !== true)) say("waiting");
-    if (before.length > 0) join(readBehind(false));
+    join(readBehind(false));
     return () => {
       page?.say(reader, null);
       here = false;
-      rereads.delete(reread);
     };
   }, []);
 }
@@ -329,7 +336,6 @@ type Now = {
   busy: boolean;
   waiting: boolean;
   reading: boolean;
-  missed: boolean;
   unread: Unread | null;
 };
 
@@ -342,10 +348,8 @@ function pageOf(show: (now: Now) => void) {
     const unread = [...readers.values()].filter(
       (one) => one !== "waiting" && one !== "reading",
     );
-    const [first] = unread;
-    if (first === undefined) return null;
+    if (unread.length === 0) return null;
     return {
-      words: first.words,
       busy: unread.some((one) => one.busy),
       again: () => {
         for (const one of unread) one.again();
@@ -359,7 +363,6 @@ function pageOf(show: (now: Now) => void) {
     show({
       waiting: said.includes("waiting"),
       reading: said.includes("reading"),
-      missed: missedNow(),
       unread: unreadNow(),
       changed: all.filter((form) => form.changed).length,
       busy:
@@ -377,7 +380,6 @@ function pageOf(show: (now: Now) => void) {
     join({
       form,
       work: () => entry.save(),
-      here: () => forms.has(form),
       over: count,
     });
     count();
@@ -407,16 +409,6 @@ function pageOf(show: (now: Now) => void) {
     },
     discardAll: () => {
       for (const [, entry] of changed()) entry.discard();
-      // What the fields go back to may be old, so it is asked for again.
-      const unread = unreadNow();
-      if (unread?.busy === false) unread.again();
-    },
-    watch: () => {
-      watching.add(count);
-      count();
-      return () => {
-        watching.delete(count);
-      };
     },
   };
 }
@@ -428,25 +420,24 @@ export function UnsavedProvider(props: { children: ComponentChildren }) {
     busy: false,
     waiting: false,
     reading: false,
-    missed: false,
     unread: null,
   });
   const [page] = useState(() => pageOf(setNow));
-  useLayoutEffect(page.watch, [page]);
+  const stopped = useStopped();
   // The one thing to say before anything of the page's own changes.
   const words = now.waiting
     ? SAVING
     : now.reading
       ? READING
-      : now.missed
-        ? MISSED
-        : (now.unread?.words ?? null);
+      : now.unread !== null
+        ? UNREADABLE
+        : null;
   return (
     <PageContext.Provider value={page}>
       {props.children}
       {/* There before the bar, so that a screen reader hears it come. */}
       <div class="unsaved-place" aria-live="polite">
-        {now.changed > 0 ? (
+        {stopped ? null : now.changed > 0 ? (
           <Bar
             words={words ?? sentence(now.changed)}
             busy={now.busy}
@@ -456,25 +447,22 @@ export function UnsavedProvider(props: { children: ComponentChildren }) {
         ) : (
           words !== null && (
             <Note words={words}>
-              {words === MISSED ? (
-                <Button
-                  onClick={() => {
-                    setMissed(false);
-                  }}
-                >
-                  Dismiss
+              {words === UNREADABLE && now.unread !== null && (
+                <Button disabled={now.unread.busy} onClick={now.unread.again}>
+                  Try again
                 </Button>
-              ) : (
-                words === now.unread?.words && (
-                  <Button disabled={now.unread.busy} onClick={now.unread.again}>
-                    Try again
-                  </Button>
-                )
               )}
             </Note>
           )
         )}
       </div>
+      {/* An alert of its own, which is heard on a page opened later too. */}
+      {stopped && (
+        <Floating note>
+          <span role="alert">{STOPPED}</span>
+          <Reload />
+        </Floating>
+      )}
     </PageContext.Provider>
   );
 }

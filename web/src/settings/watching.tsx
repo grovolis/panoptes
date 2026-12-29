@@ -7,7 +7,7 @@ import { Link } from "../router";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { ErrorAlert, messageOf, useAction } from "../ui";
-import { changeInTime, unlessSaved, unsettledIn } from "./change";
+import { changeInTime, unsettledIn } from "./change";
 import { useDraft } from "./draft";
 import {
   DECIMAL,
@@ -64,8 +64,9 @@ function shownNames(pipeline: Pipeline): string[] {
 
 export function Watching() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const unsettled = unsettledIn(PIPELINE);
-  const draft = useDraft<Record<string, string>>((name) => unsettled.has(name));
+  const draft = useDraft<Record<string, string>>((name) =>
+    unsettledIn(PIPELINE).has(name),
+  );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
@@ -93,7 +94,7 @@ export function Watching() {
   // Only these are sent, so that a setting nobody touched here is not put back
   // to what this page last read of it.
   const changed = Object.keys(form).filter(
-    (name) => form[name] !== loaded[name] || draft.unsure.includes(name),
+    (name) => form[name] !== loaded[name],
   );
 
   async function save() {
@@ -190,7 +191,7 @@ export function Watching() {
             );
           })}
         </div>
-        <ErrorAlert message={unlessSaved(error, changed.length > 0)} />
+        <ErrorAlert message={error} />
         <SaveBar
           changed={changed.length > 0}
           busy={busy}

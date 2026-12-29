@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep, kept } from "../kept";
+import { keep } from "../kept";
 import {
   barReleased,
   fill,
@@ -1208,8 +1208,8 @@ test("a save after coming back is the last the hub is sent, over what was still 
   expect(saveSentence("Alerts")).toBe("");
 });
 
-const UNANSWERED =
-  "The hub did not answer, so the change may not be saved. Try again.";
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
 
 function pass(ms: number) {
   return act(async () => {
@@ -1217,51 +1217,48 @@ function pass(ms: number) {
   });
 }
 
-test("a save the hub never answers gives way after 30 seconds, says so, and can be tried again", async () => {
-  const saved = (own: Record<string, unknown>) => ({
-    body: body({ settings: settings(own) }),
-  });
+function sentTo(fetched: Awaited<ReturnType<typeof openPage>>) {
+  return fetched
+    .to("PATCH /api/settings/notifications")
+    .map((call) => call.body);
+}
+
+test("a save the hub never answers stops the saves after 30 seconds, and offers only a reload", async () => {
   const fetched = await openPage(body(), {
-    "PATCH /api/settings/notifications": [
-      { hang: true },
-      saved({ digest_time: "09:00" }),
-      saved({ digest_time: "09:00", alerts_per_hour: 8 }),
-    ],
+    "PATCH /api/settings/notifications": { hang: true },
   });
-  const sent = () =>
-    fetched.to("PATCH /api/settings/notifications").map((call) => call.body);
   vi.useFakeTimers();
   fill("Alerts an hour", "8");
   fill("Digest time", "09:00");
   press("Save");
   await pass(29_999);
-  expect(sent()).toEqual([{ alerts_per_hour: 8 }]);
-  expect(screen.queryByText(UNANSWERED)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
   await pass(1);
-  const alerts = within(screen.getByRole("region", { name: "Alerts" }));
-  expect(alerts.getByRole("alert")).toHaveTextContent(UNANSWERED);
-  // The settings are read again before the next change goes.
-  await pass(1);
-  expect(sent()).toEqual([{ alerts_per_hour: 8 }, { digest_time: "09:00" }]);
-  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
-  expect(saveSentence()).toBe("Changes are not saved yet");
-  press("Save");
-  await pass(1);
-  expect(sent()).toHaveLength(3);
-  expect(sent()[2]).toEqual({ alerts_per_hour: 8 });
-  expect(saveSentence("Alerts")).toBe("Saved.");
-  expect(alerts.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  // The form's own words would say it twice.
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+  await pass(60_000);
+  expect(sentTo(fetched)).toEqual([{ alerts_per_hour: 8 }]);
 });
 
-test("a save the hub may have taken lets go of what was kept of it", async () => {
-  await openPage([{ body: body() }, { hang: true }], {
+test("a save given up after its page was left stops the page that is open", async () => {
+  const fetched = await openPage(body(), {
     "PATCH /api/settings/notifications": { hang: true },
   });
   vi.useFakeTimers();
   fill("Alerts an hour", "8");
   press("Save");
-  await pass(30_000);
-  expect(kept("/api/settings/notifications")).toBeUndefined();
+  cleanup();
+  render(<App />);
+  await pass(1);
+  fill("Digest time", "09:00");
+  press("Save");
+  await pass(30_001);
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  expect(sentTo(fetched)).toEqual([{ alerts_per_hour: 8 }]);
 });
 
 test("a save answered at 29 seconds is saved", async () => {
@@ -1278,11 +1275,11 @@ test("a save answered at 29 seconds is saved", async () => {
   late.release();
   await pass(60_000);
   expect(saveSentence("Alerts")).toBe("Saved.");
-  expect(screen.queryByText(UNANSWERED)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
 });
 
-test("a page the hub does not answer again behind an earlier change says that it may be old", async () => {
+test("a page the hub does not answer again behind an earlier change stops the saves", async () => {
   const before = held({});
   void inTurn(() => before.reply.after as Promise<unknown>);
   const fetched = await openPage([
@@ -1295,163 +1292,30 @@ test("a page the hub does not answer again behind an earlier change says that it
   vi.useFakeTimers();
   before.release();
   await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
-  expect(words()).toContain(
-    "The hub did not answer, so this page may be out of date.",
-  );
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
   expect(fetched.to("GET /api/settings/notifications")).toHaveLength(2);
-  press("Try again");
-  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
-  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(3);
-  expect(words()).toBe("");
 });
 
-const PLACE = () => document.querySelector(".unsaved-place")?.textContent;
-const MISSED = "The hub did not answer, so an earlier change may not be saved.";
-
-function sentTo(fetched: Awaited<ReturnType<typeof openPage>>) {
-  return fetched
-    .to("PATCH /api/settings/notifications")
-    .map((call) => call.body);
-}
-
-test("a save given up after its page was left is told on the page that is open", async () => {
-  const fetched = await openPage(body(), {
-    "PATCH /api/settings/notifications": [
-      { hang: true },
-      { body: body({ settings: settings({ digest_time: "09:00" }) }) },
-    ],
+test("a value typed back while its save is on its way is still to be saved", async () => {
+  const late = held({
+    body: body({ settings: settings({ alerts_per_hour: 8 }) }),
+  });
+  const was = body({ settings: settings({ alerts_per_hour: 5 }) });
+  const fetched = await openPage(was, {
+    "PATCH /api/settings/notifications": [late.reply, { body: was }],
   });
   vi.useFakeTimers();
   fill("Alerts an hour", "8");
   press("Save");
-  cleanup();
-  render(<App />);
   await pass(1);
-  fill("Digest time", "09:00");
-  press("Save");
-  await pass(30_001);
-  await pass(1);
-  expect(sentTo(fetched)).toEqual([
-    { alerts_per_hour: 8 },
-    { digest_time: "09:00" },
-  ]);
-  expect(PLACE()).toContain(MISSED);
-  press("Dismiss");
-  expect(PLACE()).toBe("");
-});
-
-test.each([
-  ["had taken", 8, [{ alerts_per_hour: 8 }, { alerts_per_hour: 5 }]],
-  ["had not taken", 5, [{ alerts_per_hour: 8 }]],
-])(
-  "typed back after no answer, a setting is compared with what the hub %s",
-  async (_, has, sent) => {
-    const fetched = await openPage(
-      [
-        { body: body({ settings: settings({ alerts_per_hour: 5 }) }) },
-        { body: body({ settings: settings({ alerts_per_hour: has }) }) },
-      ],
-      {
-        "PATCH /api/settings/notifications": [
-          { hang: true },
-          { body: body({ settings: settings({ alerts_per_hour: 5 }) }) },
-        ],
-      },
-    );
-    vi.useFakeTimers();
-    fill("Alerts an hour", "8");
-    press("Save");
-    await pass(30_001);
-    fill("Alerts an hour", "5");
-    const save = screen.queryByRole("button", { name: "Save" });
-    expect(save === null).toBe(has === 5);
-    if (save !== null) press("Save");
-    await pass(1);
-    expect(sentTo(fetched)).toEqual(sent);
-    expect(PLACE()).toBe("");
-    expect(screen.queryByText(UNANSWERED)).toBeNull();
-  },
-);
-
-test("a change found to have been taken is no longer told as perhaps not saved", async () => {
-  await openPage(
-    [
-      { body: body() },
-      { body: body({ settings: settings({ alerts_per_hour: 8 }) }) },
-    ],
-    { "PATCH /api/settings/notifications": { hang: true } },
-  );
-  vi.useFakeTimers();
-  fill("Alerts an hour", "8");
-  press("Save");
-  await pass(30_001);
-  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
-  expect(screen.queryByText(UNANSWERED)).toBeNull();
-  expect(PLACE()).toBe("");
-});
-
-test("while what the hub has is not known, the old value can be saved and Discard says that it may be old", async () => {
-  const was = body({ settings: settings({ alerts_per_hour: 5 }) });
-  const fetched = await openPage(
-    [{ body: was }, { hang: true }, { hang: true }, { body: was }],
-    {
-      "PATCH /api/settings/notifications": [{ hang: true }, { body: was }],
-    },
-  );
-  vi.useFakeTimers();
-  fill("Alerts an hour", "8");
-  press("Save");
-  await pass(60_001);
-  expect(screen.getByText(UNANSWERED)).toBeInTheDocument();
-  press("Discard");
-  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("5");
-  await pass(30_001);
-  expect(PLACE()).toContain(
-    "The hub did not answer, so this page may be out of date.",
-  );
-  fill("Alerts an hour", "6");
   fill("Alerts an hour", "5");
+  late.release();
+  await pass(1);
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("5");
   press("Save");
   await pass(1);
   expect(sentTo(fetched)).toEqual([
     { alerts_per_hour: 8 },
     { alerts_per_hour: 5 },
   ]);
-  expect(saveSentence("Alerts")).toBe("Saved.");
 });
-
-test.each([
-  ["never answered", { hang: true }],
-  ["answered", { body: body({ settings: settings({ alerts_per_hour: 8 }) }) }],
-])(
-  "a value typed back while its save is on its way, then %s, is still to be saved",
-  async (_, reply) => {
-    const late = held(reply);
-    const fetched = await openPage(
-      [
-        { body: body({ settings: settings({ alerts_per_hour: 5 }) }) },
-        { body: body({ settings: settings({ alerts_per_hour: 8 }) }) },
-      ],
-      {
-        "PATCH /api/settings/notifications": [
-          "hang" in reply ? reply : late.reply,
-          { body: body({ settings: settings({ alerts_per_hour: 5 }) }) },
-        ],
-      },
-    );
-    vi.useFakeTimers();
-    fill("Alerts an hour", "8");
-    press("Save");
-    await pass(1);
-    fill("Alerts an hour", "5");
-    late.release();
-    await pass(30_001);
-    expect(screen.getByLabelText("Alerts an hour")).toHaveValue("5");
-    press("Save");
-    await pass(1);
-    expect(sentTo(fetched)).toEqual([
-      { alerts_per_hour: 8 },
-      { alerts_per_hour: 5 },
-    ]);
-  },
-);

@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 
 import { ApiError } from "../api";
 import { kept } from "../kept";
-import { inTime, readWithin, UNREAD } from "../limit";
+import { readWithin } from "../limit";
 import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
 import { useMedia } from "../media";
@@ -12,7 +12,8 @@ import { SaveBar } from "../save-bar";
 import { TextField } from "../fields";
 import { CheckIcon } from "../icons";
 import { Chip, ErrorAlert, messageOf, useAction } from "../ui";
-import { changeInTime, unlessSaved, unsettledIn } from "./change";
+import { inTimeOrStop } from "../unsaved";
+import { changeInTime, unsettledIn } from "./change";
 import { useDraft } from "./draft";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
@@ -240,9 +241,8 @@ const CAPS = { dollars: "monthly_cap_usd", tokens: "monthly_token_cap" };
 
 export function Spending() {
   const [spend, setSpend] = useState<Spend | null>(null);
-  const unsettled = unsettledIn(SPEND);
   const draft = useDraft<{ dollars: string; tokens: string }>((name) =>
-    unsettled.has(CAPS[name]),
+    unsettledIn(SPEND).has(CAPS[name]),
   );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // The caps as the hub last took them, which the fields are compared with.
@@ -280,10 +280,6 @@ export function Spending() {
     );
   }
 
-  const differs = (name: "dollars" | "tokens") =>
-    draft.over(stored)[name] !== stored[name] || draft.unsure.includes(name);
-  const changed = differs("dollars") || differs("tokens");
-
   async function save() {
     setSaved(false);
     setFieldErrors({});
@@ -292,10 +288,12 @@ export function Spending() {
     // Only what the owner changed, so that the other cap is not put back to
     // what this page last read of it.
     const body = {
-      ...(differs("dollars")
-        ? { monthly_cap_usd: typed === "" ? null : typed }
-        : {}),
-      ...(differs("tokens") ? { monthly_token_cap: tokenBody(tokens) } : {}),
+      ...(dollars === stored.dollars
+        ? {}
+        : { monthly_cap_usd: typed === "" ? null : typed }),
+      ...(tokens === stored.tokens
+        ? {}
+        : { monthly_token_cap: tokenBody(tokens) }),
     };
     await run(async () => {
       try {
@@ -314,9 +312,7 @@ export function Spending() {
       setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
-        show(
-          await inTime((signal) => readWithin<Spend>(SPEND, signal), UNREAD),
-        );
+        show(await inTimeOrStop((signal) => readWithin<Spend>(SPEND, signal)));
       } catch (failed) {
         setError(messageOf(failed));
       }
@@ -402,9 +398,9 @@ export function Spending() {
             system notices, in{" "}
             <Link href="/settings/notifications">Notifications</Link>.
           </p>
-          <ErrorAlert message={unlessSaved(error, changed)} />
+          <ErrorAlert message={error} />
           <SaveBar
-            changed={changed}
+            changed={dollars !== stored.dollars || tokens !== stored.tokens}
             busy={busy}
             saved={saved}
             onSave={save}
