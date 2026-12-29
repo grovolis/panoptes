@@ -2152,12 +2152,9 @@ test("the page keeps to the window: a phone's row keeps a strip of 120 px, and t
   );
   // The columns are of fixed widths, so a long name ends in an ellipsis.
   expect(plain).toMatch(/\.hs-matrix \{[^}]*table-layout: fixed;/);
-  // With nothing chosen the list is a plain page's column, centred.
+  // With nothing chosen the list has the page's whole width.
   expect(plain).toMatch(
     /\.page\.split\.hs\.alone \{ grid-template-columns: minmax\(0, 1fr\); \}/,
-  );
-  expect(plain).toMatch(
-    /\.page\.split\.hs\.alone > \.list \{[^}]*max-width: 1320px;[^}]*margin: 0 auto;/,
   );
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(

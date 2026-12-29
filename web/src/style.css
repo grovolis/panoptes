@@ -131,14 +131,13 @@
 :root {
   color-scheme: light dark;
   /* The page behind the panels, then what stands on it: a panel, a card in a
-     panel, a control, a sunk block, the sidebar, an icon tile, the ground of a
-     set of choices and the timeline's background. */
+     panel, a control, a sunk block, an icon tile, the ground of a set of
+     choices and the timeline's background. */
   --ground: light-dark(#f1f2f4, #0c0c0e);
   --bg: light-dark(#ffffff, #161618);
   --bg-card: light-dark(#ffffff, #1d1d20);
   --bg-raise: light-dark(#ffffff, #25252a);
   --bg-sunk: light-dark(#f4f5f7, #202024);
-  --bg-side: light-dark(#f5f5f6, #0a0a0b);
   --tile: light-dark(#f1f2f4, #2a2a2f);
   --track: light-dark(#e8e9ed, #0c0c0e);
   --canvas: light-dark(#e6e8ec, #09090b);
@@ -1219,120 +1218,129 @@ a.btn.quiet:hover {
   }
 }
 
-/* The frame: the sidebar, and beside it the page. On a phone the sidebar
-   gives way to a bar along the bottom. */
+/* The frame: a bar along the top and the page under it, and on a phone the
+   pages in a bar that floats at the bottom. */
 .frame {
   display: grid;
-  grid-template-columns: 228px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
 }
 
-.sidebar {
+/* What takes the focus is scrolled clear of the bar held over the page. */
+html {
+  scroll-padding-top: calc(80px + env(safe-area-inset-top, 0px));
+}
+
+/* Held at the top, under the pane laid over the page, the box that jumps and
+   a toast. An app on the Home Screen draws the status bar over it. */
+.masthead {
   position: sticky;
   top: 0;
+  z-index: 8;
   display: flex;
-  flex-direction: column;
-  height: 100vh;
-  /* Below the status bar, which an app on the Home Screen draws over the page. */
-  padding: calc(16px + env(safe-area-inset-top, 0px)) 12px 12px;
-  overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--bg-side);
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 16px;
+  height: calc(64px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 24px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
 }
 
-.sidebar .brand {
+/* The brand and what is at the right take equal shares, so that the pages
+   stand in the middle. */
+.masthead .brand,
+.masthead-end {
+  flex: 1 1 180px;
+}
+
+.masthead .brand {
   gap: 10px;
-  padding: 4px 8px 18px;
-  font-family: var(--display);
+  font-size: 19px;
   font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
-.sidebar .brand:hover {
+.masthead .brand:hover {
   text-decoration: none;
 }
 
-.sidebar .brand-mark {
-  width: 26px;
+.masthead .brand-mark {
+  flex: none;
+  width: 30px;
   height: auto;
 }
 
 /* The eye's disc turns amber while something needs the owner. */
-.sidebar .brand .disc {
+.brand .disc {
   fill: currentColor;
 }
 
-.sidebar .brand.needs .disc {
+.brand.needs .disc {
   fill: var(--amber);
 }
 
-.jump {
+.masthead-end {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  width: 100%;
-  margin-bottom: 14px;
-  padding: 7px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--ink-3);
-  font-family: inherit;
-  font-size: 13px;
-  /* A button does not inherit the page's line height by itself. */
-  line-height: 1.45;
-  text-align: left;
-  cursor: pointer;
 }
 
-.jump:hover {
-  border-color: var(--ink-3);
+.masthead a.round:hover {
+  text-decoration: none;
 }
 
-.jump .icon {
-  width: 14px;
-  height: 14px;
+.masthead .round[aria-current="page"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
-.jump kbd {
-  margin-left: auto;
-  padding: 0 5px;
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.nav a {
+.pillnav {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 7px;
-  color: var(--ink-2);
-  font-weight: 500;
+  flex: none;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--tile);
 }
 
-.nav a:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+.pillnav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pillnav a:hover {
   color: var(--ink);
   text-decoration: none;
 }
 
-.nav a[aria-current="page"] {
-  background: var(--bg);
-  color: var(--ink);
-  box-shadow:
-    0 0 0 1px var(--line),
-    var(--shadow-low);
+.pillnav a[aria-current="page"] {
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
-.nav .n {
-  color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 600;
+.pillnav .n {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--line);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 
 .tabs .n {
@@ -1340,11 +1348,7 @@ a.btn.quiet:hover {
   font-weight: 500;
 }
 
-.nav .n {
-  margin-left: auto;
-}
-
-.nav .n.hot,
+.pillnav .n.hot,
 .tabs .n.hot {
   min-width: 18px;
   padding: 0 5px;
@@ -1357,40 +1361,26 @@ a.btn.quiet:hover {
   text-align: center;
 }
 
-.nav hr {
-  margin: 10px 8px;
-  border: 0;
-  border-top: 1px solid var(--line);
-}
-
-/* When the hub reads next, said in words beside a ring that fills as the
-   interval goes. */
+/* When the hub reads next, beside a ring that fills as the interval goes. */
 .next-read {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  align-items: center;
-  gap: 2px 10px;
-  margin-top: auto;
-  padding: 12px 10px 4px;
-  border-top: 1px solid var(--line);
-  color: var(--ink-2);
-  font-size: 13px;
+  position: relative;
+  min-width: 0;
 }
 
-.next-read.idle {
-  grid-template-columns: minmax(0, 1fr);
+.next-read .chip {
+  min-height: 38px;
+  padding: 0 14px;
 }
 
 .next-read svg {
-  grid-row: span 2;
-  width: 28px;
-  height: 28px;
+  width: 16px;
+  height: 16px;
   transform: rotate(-90deg);
 }
 
 .next-read circle {
   fill: none;
-  stroke-width: 3;
+  stroke-width: 2.5;
 }
 
 .next-read .track {
@@ -1413,74 +1403,97 @@ a.btn.quiet:hover {
   }
 }
 
+/* A slot of one width, since the typeface's figures are not, so that nothing
+   beside the time moves as it ticks. */
 .next-read b {
-  color: var(--ink);
-  font-weight: 600;
+  flex: none;
+  min-width: 4ch;
+  text-align: right;
 }
 
-/* The hub's version, and its database when that cannot be read: in the
-   sidebar's foot, and under the page where there is no sidebar. */
-.hub-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  padding: 8px 10px 0;
-  color: var(--ink-3);
-  font-size: 12px;
+/* With no ring to stand for them its words are cut where there is no room. */
+.masthead-end:has(.next-read.idle) {
+  min-width: 0;
+}
+
+/* As the window narrows, words give way before the bar would wrap, and stay
+   for a screen reader. */
+@media (max-width: 1180px) {
+  .masthead {
+    gap: 12px;
+  }
+
+  .pillnav a {
+    padding: 0 10px;
+  }
+
+  .next-read-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 1000px) {
+  .pillnav a:not([aria-current]) .words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* Under the page, when the hub cannot read its database. */
+.hub-foot {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 28px 24px;
 }
 
 .main {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 16px;
+  gap: 20px;
   width: 100%;
   max-width: 1320px;
-  /* Centred in the room beside the sidebar in a window wider than this. */
   margin: 0 auto;
-  padding: 28px 36px 64px;
+  padding: 24px 28px 48px;
 }
 
-@media (min-width: 720px) {
-  .page {
-    gap: 24px;
-  }
+/* A page of a list beside what it lists, or of a table. */
+.page.wide,
+.page.split {
+  max-width: 1440px;
 }
 
 /* The split view: a list, and beside it the pane of what was chosen in it. */
 .page.split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 500px;
-  /* One row the height of the window, in which each side scrolls. */
+  /* One row as tall as the window under the bar, in which each side scrolls. */
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
-  max-width: none;
-  height: 100vh;
+  height: calc(100vh - 64px - env(safe-area-inset-top, 0px));
   padding: 0;
 }
 
 .page.split > .list {
-  padding: 28px 28px 48px 36px;
+  padding: 24px 28px 48px;
   overflow: auto;
 }
 
 .page.split > .pane {
   margin: 20px 20px 20px 0;
-}
-
-.tabbar {
-  display: none;
-}
-
-.masthead {
-  display: none;
 }
 
 /* A state: always a mark and a word. The word says it and the mark's shape
@@ -1861,9 +1874,10 @@ svg.bars .mk-text {
    count where it has one. In a narrow window they are one picker above it. */
 .side-pages {
   position: sticky;
-  top: 28px;
+  /* Clear of the bar held over the page. */
+  top: calc(84px + env(safe-area-inset-top, 0px));
   /* Taller than a low window, it scrolls within itself. */
-  max-height: calc(100vh - 56px);
+  max-height: calc(100vh - 104px - env(safe-area-inset-top, 0px));
   padding: 10px;
   overflow-y: auto;
 }
@@ -2144,7 +2158,8 @@ svg.bars .mk-text {
 
   .page.split > .pane {
     position: fixed;
-    inset: 0 0 0 auto;
+    /* Under the bar, so that the pages stay in reach. */
+    inset: calc(64px + env(safe-area-inset-top, 0px)) 0 0 auto;
     z-index: 10;
     width: min(520px, 100vw);
     margin: 0;
@@ -2153,160 +2168,121 @@ svg.bars .mk-text {
   }
 }
 
-/* A phone: no sidebar, the five pages in a bar along the bottom, and the pane
-   over the whole screen. */
+/* A phone: five pages in a bar that floats at the bottom, and the pane over
+   the whole screen. */
 @media (max-width: 820px) {
-  /* The top bar's row is its own height and the page takes the rest. */
-  .frame {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+  html {
+    scroll-padding-top: calc(70px + env(safe-area-inset-top, 0px));
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
 
-  .sidebar {
-    display: none;
-  }
-
-  /* The mark, when the hub reads next, and Jump, held at the top. Under the
-     pane laid over the screen, the box that jumps and a toast. */
   .masthead {
-    position: sticky;
-    top: 0;
-    z-index: 8;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: calc(48px + env(safe-area-inset-top));
-    padding-top: env(safe-area-inset-top);
-    padding-right: 4px;
+    gap: 9px;
+    height: calc(54px + env(safe-area-inset-top, 0px));
+    padding-right: 12px;
     padding-left: 16px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg-side);
   }
 
   .masthead .brand {
-    flex: none;
+    flex-basis: auto;
     gap: 9px;
-    font-family: var(--display);
-    font-weight: 700;
-    line-height: 1;
-    letter-spacing: -0.01em;
+    font-size: 18px;
   }
 
-  .masthead .brand:hover {
-    text-decoration: none;
+  .masthead-end {
+    flex: 0 1 auto;
+    gap: 9px;
   }
 
-  .masthead .brand-mark {
-    width: 24px;
-    height: auto;
+  .masthead .next-read .chip {
+    min-height: 34px;
+    padding: 3px 11px;
   }
 
-  .masthead .brand .disc {
-    fill: currentColor;
-  }
-
-  .masthead .brand.needs .disc {
-    fill: var(--amber);
-  }
-
-  /* The words, then the ring, on one line at the bar's right. */
-  .masthead .next-read {
-    display: flex;
-    flex-direction: row-reverse;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    margin: 0 0 0 auto;
-    padding: 0;
+  .masthead .round {
+    width: 44px;
+    height: 44px;
     border: 0;
-    font-size: 12px;
-    white-space: nowrap;
+    background: none;
   }
 
-  .masthead .next-read svg {
-    flex: none;
+  .masthead .round .icon {
     width: 20px;
     height: 20px;
   }
 
-  .masthead .next-read b {
-    color: var(--ink-2);
-    font-weight: 500;
-  }
-
-  .masthead-jump {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 7px;
-    background: none;
-    color: var(--ink-2);
-    cursor: pointer;
-  }
-
-  .masthead-jump:hover {
-    color: var(--ink);
-  }
-
-  .masthead-jump .icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  /* Room for the bar under whatever the page ends with. The bar at the top
-     keeps the status bar's room itself. */
+  /* Room for the bar under whatever the page ends with. */
   .main {
-    padding-top: 0;
-    padding-bottom: calc(60px + env(safe-area-inset-bottom));
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
 
   .page,
   .page.split > .list {
-    padding: 20px 16px 32px;
+    padding: 18px 14px 24px;
   }
 
   .hub-foot {
-    padding: 0 16px 20px;
+    padding: 0 14px 20px;
   }
 
   .tabbar {
     position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
+    right: 14px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    left: 14px;
     z-index: 9;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    padding-bottom: env(safe-area-inset-bottom);
-    border-top: 1px solid var(--line);
-    background: var(--bg-side);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 60px;
+    padding: 0 6px;
+    border-radius: 999px;
   }
 
   .tabbar a {
-    display: grid;
-    justify-items: center;
-    gap: 2px;
-    min-height: 52px;
-    padding: 8px 0 7px;
-    color: var(--ink-3);
-    font-size: 11.5px;
-    font-weight: 600;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 48px;
+    height: 48px;
+    border-radius: 999px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-weight: 700;
   }
 
   .tabbar a:hover {
+    color: var(--ink);
     text-decoration: none;
   }
 
   .tabbar a[aria-current="page"] {
-    color: var(--ink);
+    padding: 0 18px;
+    background: var(--ink);
+    color: var(--on-ink);
   }
 
   .tabbar .icon {
-    width: 20px;
-    height: 20px;
+    width: 21px;
+    height: 21px;
+  }
+
+  .tabbar a[aria-current="page"] .icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .tabbar .dot {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 0 2px var(--bg);
   }
 
   .tabs a {
@@ -2318,6 +2294,7 @@ svg.bars .mk-text {
      reached its end passed to the page behind, which then kept the swipes
      after it, and the pane seemed stuck. */
   .page.split > .pane {
+    inset: 0;
     width: 100vw;
     border-radius: 0;
     overscroll-behavior: contain;
@@ -2354,23 +2331,21 @@ svg.bars .mk-text {
   }
 }
 
-/* The narrowest phones: the countdown's words give way and the ring says it,
-   the words kept for a screen reader. How often the hub reads, which has no
-   ring, is short enough to stay. */
+/* The narrowest phones: the current page's word keeps clear of its pill's
+   ends, and the other four are still as wide as a finger needs. */
 @media (max-width: 359px) {
-  .masthead .next-read:not(.idle) b {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .tabbar a {
+    min-width: 44px;
+  }
+
+  .tabbar a[aria-current="page"] {
+    padding: 0 10px;
   }
 }
 
 /* On a touch screen each of the frame's controls is a 44 px target. */
 @media (pointer: coarse) {
-  .nav a,
-  .jump,
+  .pillnav a,
   .tabs a,
   .palette li a {
     min-height: 44px;
@@ -2379,7 +2354,8 @@ svg.bars .mk-text {
 
 @media (forced-colors: active) {
   /* What is told by its ground alone takes the system's selection colours. */
-  .nav a[aria-current="page"],
+  .pillnav a[aria-current="page"],
+  .masthead .round[aria-current="page"],
   .tabbar a[aria-current="page"],
   .tabs a[aria-current="page"],
   .palette li[aria-selected="true"] a {
@@ -2397,8 +2373,13 @@ svg.bars .mk-text {
     stroke: CanvasText;
   }
 
-  .sidebar .brand.needs .disc,
-  .masthead .brand.needs .disc {
+  /* Its amber is only ground, which a forced palette clears. */
+  .tabbar .dot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .brand.needs .disc {
     fill: currentColor;
   }
 
@@ -4087,25 +4068,18 @@ button.iss-chip[aria-disabled="true"] {
   font-size: 12px;
 }
 
-/* Beside a pane the list is the window less the sidebar, the pane and its
-   own padding. The lines at its foot wrap in that width whether a pane is
+/* Beside a pane the list is the page less the pane and its own padding. The lines at its foot wrap in that width whether a pane is
    open or not, so that opening one moves none of their words. */
 @media (min-width: 1181px) {
   .iss-foot > :is(.iss-keys, .iss-review-way) {
-    max-width: calc(100vw - 792px);
+    max-width: calc(min(100vw, 1440px) - 556px);
   }
 }
 
-/* With nothing chosen the list is a plain page's column, centred in the
-   room as a plain page is, and the pane takes its share once a row opens. */
+/* With nothing chosen the list has the page's whole width, and the pane takes
+   its share once a row opens. */
 .page.split.issues.alone {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.page.split.issues.alone > .list {
-  width: 100%;
-  max-width: 1320px;
-  margin: 0 auto;
 }
 
 /* The pane of one issue. */
@@ -6132,16 +6106,10 @@ button.iss-chip[aria-disabled="true"] {
   background: var(--bg);
 }
 
-/* With nothing chosen the list is a plain page's column, centred in the
-   room as a plain page is, and the pane takes its share once a row opens. */
+/* With nothing chosen the list has the page's whole width, and the pane takes
+   its share once a row opens. */
 .page.split.hs.alone {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.page.split.hs.alone > .list {
-  width: 100%;
-  max-width: 1320px;
-  margin: 0 auto;
 }
 
 /* The list says how wide it is, so that the matrix can give up a column as it
@@ -6163,35 +6131,19 @@ button.iss-chip[aria-disabled="true"] {
   }
 }
 
-/* Beside a pane the list is the window less the sidebar (228 px), the pane
-   (500 px) and its own padding (64 px). What stands over the matrix is laid
-   out in that width whether a pane is open or not, so that opening one moves
-   nothing down: the heading and its sentence beside the period, what the
-   cells show and Add a host, or over them where there is no room beside. */
+/* Beside a pane the list is the page, at most 1440 px, less the pane (500 px)
+   and its own padding (56 px). What stands over the matrix is laid out in
+   that width whether a pane is open or not, so that opening one moves nothing
+   down: the heading and its sentence beside the period, what the cells show
+   and Add a host. */
 @media (min-width: 1181px) {
   .hs-head > div:first-child {
-    flex: 0 1 calc(100vw - 792px - 262px - 24px);
+    flex: 0 1 calc(min(100vw, 1440px) - 556px - 262px - 24px);
     min-width: 0;
   }
 
   .hs > .list > :is(.hs-watch, .hs-bar, .hs-key) {
-    max-width: calc(100vw - 792px);
-  }
-}
-
-@media (min-width: 1181px) and (max-width: 1379px) {
-  .hs-head {
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .hs-head > div:first-child {
-    flex: none;
-    width: calc(100vw - 792px);
-  }
-
-  .hs-tools {
-    justify-content: flex-start;
+    max-width: calc(min(100vw, 1440px) - 556px);
   }
 }
 
@@ -6346,8 +6298,19 @@ button.iss-chip[aria-disabled="true"] {
    on its own, so that the list stays where it is while lines are read. */
 .logs {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: 250px minmax(0, 1fr);
-  height: 100vh;
+  width: 100%;
+  max-width: 1440px;
+  height: calc(100vh - 64px - env(safe-area-inset-top, 0px));
+  margin: 0 auto;
+}
+
+/* What is placed out of the flow in either, as words for a screen reader are,
+   scrolls with it rather than lengthen the window. */
+.logs-tree,
+.logs-reader {
+  position: relative;
 }
 
 .logs-tree {
@@ -9358,7 +9321,7 @@ label.set-check,
   min-width: 0;
 }
 
-/* The screens that stand without the sidebar: sign-in, the consent page, a
+/* The screens that stand outside the frame: sign-in, the consent page, a
    hub that cannot answer, and setup. The first three are one centred column,
    the mark over the name and what the hub does, then one panel. */
 .gate-centre {
@@ -10609,7 +10572,7 @@ a.gate-link {
   padding: 20px 20px 16px;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: var(--bg-side);
+  background: var(--bg);
 }
 
 .wiz-side .gate-brand {

@@ -31,7 +31,6 @@ const TOKENS = {
   "bg-card": ["#ffffff", "#1d1d20"],
   "bg-raise": ["#ffffff", "#25252a"],
   "bg-sunk": ["#f4f5f7", "#202024"],
-  "bg-side": ["#f5f5f6", "#0a0a0b"],
   tile: ["#f1f2f4", "#2a2a2f"],
   track: ["#e8e9ed", "#0c0c0e"],
   canvas: ["#e6e8ec", "#09090b"],
@@ -96,6 +95,8 @@ const OTHER = {
 // The names and scales of the design of 4 December, which stood on these
 // tokens as aliases while the pages were rebuilt. None is defined or used.
 const GONE = [
+  // The sidebar's ground.
+  "bg-side",
   "page",
   "surface",
   "raised",
@@ -193,7 +194,7 @@ function contrast(a: string, b: string): number {
   return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
 }
 
-const GROUNDS = ["bg", "bg-side", "bg-sunk", "bg-raise"];
+const GROUNDS = ["bg", "bg-sunk", "bg-raise"];
 
 const FLOORS: [string, string, number][] = [
   // The three inks are all text, on every ground the pages have.
@@ -213,6 +214,8 @@ const FLOORS: [string, string, number][] = [
   ["ink-3", "track", 4.5],
   ["focus", "track", 3],
   ["on-ink", "ink", 4.5],
+  // The count of suggestions in the bar.
+  ["ink-2", "line", 4.5],
   // The card of what needs the owner, its head and its words.
   ["amber-ink", "amber-wash-2", 4.5],
   ["amber-sub", "amber-wash-2", 4.5],
@@ -434,13 +437,13 @@ test("every font size is on the scale", () => {
 });
 
 test("text is never smaller than the design allows", () => {
-  // Small text is 12 px, and only a chart's ticks, a key's name and the
-  // labels of the phone's bar go down to 11.5, and the count on the amber.
+  // Small text is 12 px, and only a chart's ticks, a key's name and a count
+  // in the bar or on the amber go down to 11.5.
   const small = [
     "svg.bars text",
     ".key",
-    ".tabbar a",
-    ".nav .n.hot",
+    ".pillnav .n",
+    ".pillnav .n.hot",
     ".tabs .n.hot",
   ];
   for (const rule of rules(sheet)) {
@@ -735,7 +738,8 @@ test("the page preloads the regular and semibold faces and names each theme's pa
   );
   const app = JSON.parse(manifest) as Record<string, string>;
   expect(app.theme_color).toBe(TOKENS.bg[1]);
-  expect(app.background_color).toBe(TOKENS.bg[1]);
+  // The page behind the panels, shown while an installed app opens.
+  expect(app.background_color).toBe(TOKENS.ground[1]);
 });
 
 test.each(FACES)("%s is a WOFF2 of at most 40 KB (%s, %s)", (...face) => {
@@ -951,10 +955,10 @@ describe("nothing moves down as a pane opens beside a list", () => {
     }
     const plain = css.replace(/\s+/g, " ");
     expect(plain).toMatch(
-      /@media \(min-width: 1181px\) \{ \.hs-head > div:first-child \{ flex: 0 1 calc\(100vw - 792px - 262px - 24px\);/,
+      /@media \(min-width: 1181px\) \{ \.hs-head > div:first-child \{ flex: 0 1 calc\(min\(100vw, 1440px\) - 556px - 262px - 24px\);/,
     );
     expect(plain).toMatch(
-      /\.hs > \.list > :is\(\.hs-watch, \.hs-bar, \.hs-key\) \{ max-width: calc\(100vw - 792px\); \}/,
+      /\.hs > \.list > :is\(\.hs-watch, \.hs-bar, \.hs-key\) \{ max-width: calc\(min\(100vw, 1440px\) - 556px\); \}/,
     );
   });
 });

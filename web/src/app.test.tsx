@@ -510,14 +510,14 @@ test("opened on a page that reads no needs, the icon, title and Issues count fol
     expect(svgIcon()).toBe("/favicon-attention.svg");
   });
   expect(document.title.startsWith("(2) ")).toBe(true);
-  expect(document.querySelector(".nav .n.hot")).toHaveTextContent("2");
+  expect(document.querySelector(".pillnav .n.hot")).toHaveTextContent("2");
   // Coming back to the tab reads it again.
   fireEvent.focus(window);
   await waitFor(() => {
     expect(svgIcon()).toBe("/favicon.svg");
   });
   expect(document.title.startsWith("(")).toBe(false);
-  expect(document.querySelector(".nav .n.hot")).toBeNull();
+  expect(document.querySelector(".pillnav .n.hot")).toBeNull();
 });
 
 test("the Issues count is of things, as the verdict counts them, not of issues", async () => {
@@ -526,7 +526,7 @@ test("the Issues count is of things, as the verdict counts them, not of issues",
   stubApi(signedInRoutes({ "GET /api/attention": attention(1, 0, 3) }));
   render(<App />);
   await waitFor(() => {
-    expect(document.querySelector(".nav .n.hot")).toHaveTextContent("1");
+    expect(document.querySelector(".pillnav .n.hot")).toHaveTextContent("1");
   });
   expect(document.title.startsWith("(1) ")).toBe(true);
 });
@@ -538,7 +538,7 @@ test("the attention read's suggestions show beside Tuning and leave the Issues c
   expect(
     await screen.findByRole("link", { name: "Tuning 3 suggestions" }),
   ).toBeInTheDocument();
-  expect(document.querySelector(".nav .n.hot")).toBeNull();
+  expect(document.querySelector(".pillnav .n.hot")).toBeNull();
   expect(svgIcon()).toBe("/favicon.svg");
 });
 
@@ -558,7 +558,7 @@ test("a failed attention read keeps what was shown", async () => {
   expect(svgIcon()).toBe("/favicon-attention.svg");
 });
 
-test("the sidebar reads again just after the hub's next read, and backs off while it is late", () => {
+test("the bar reads again just after the hub's next read, and backs off while it is late", () => {
   const body = { last_run_ms: 0, next_run_ms: 100_000, interval_seconds: 300 };
   expect(attentionWait(body, 40_000, 0)).toBe(65_000);
   // Late: 5 s, then doubling, never past the interval.

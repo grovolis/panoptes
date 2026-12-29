@@ -410,7 +410,7 @@ test("the tabs scroll within themselves and are touch-sized on a touch screen", 
   expect(css).toMatch(/\.tabs \{[^}]*overflow-x: auto;/);
   expect(css).toMatch(/\.tabs a \{[^}]*white-space: nowrap;/);
   expect(css).toMatch(
-    /@media \(pointer: coarse\) \{ \.nav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
+    /@media \(pointer: coarse\) \{ \.pillnav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\],[^{]*\{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
@@ -682,6 +682,9 @@ test("a round button is named by its label, since it holds only an icon", () => 
       <RoundButton label="Later" glass>
         <svg aria-hidden="true" />
       </RoundButton>
+      <RoundButton label="Jump" dialogOpen={false}>
+        <svg aria-hidden="true" />
+      </RoundButton>
     </>,
   );
   const close = screen.getByRole("button", { name: "Close" });
@@ -694,6 +697,11 @@ test("a round button is named by its label, since it holds only an icon", () => 
     "round",
     "glass",
   );
+  // One that opens a dialog says so, and whether it is open.
+  expect(close).not.toHaveAttribute("aria-haspopup");
+  const jump = screen.getByRole("button", { name: "Jump" });
+  expect(jump).toHaveAttribute("aria-haspopup", "dialog");
+  expect(jump).toHaveAttribute("aria-expanded", "false");
 });
 
 test("an emblem is plain, amber for what needs the owner, and small in a row", () => {

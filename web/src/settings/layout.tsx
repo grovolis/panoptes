@@ -5,8 +5,8 @@ import { type Places, SidePages } from "../side";
 import { useTitle } from "../ui";
 import { GROUPS, PAGES, STATUS, pagesOf } from "./index";
 
-// The width under which the frame gives up its sidebar, and this page its
-// list with it.
+// The width under which the frame is a phone's, and this page's list a
+// picker.
 const PHONE = "(max-width: 820px)";
 
 const PLACES: Places[] = [

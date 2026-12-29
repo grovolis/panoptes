@@ -35,7 +35,7 @@ test("the mark is hidden from assistive technology and keeps the kit's proportio
   expect(bodiesOf(".gate-mark")).toMatch(/height:\s*auto;/);
 });
 
-test("it is the kit's whole log-eye, as the sidebar draws it: the eye and its disc", () => {
+test("it is the kit's whole log-eye, as the bar draws it: the eye and its disc", () => {
   const svg = mark();
   const paths = svg.querySelectorAll("path");
   expect(paths).toHaveLength(1);

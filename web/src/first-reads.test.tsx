@@ -88,7 +88,7 @@ test("a page opened while its read ahead is out sends no second read", async () 
   expect(fetched.to("GET /api/settings/spend")).toHaveLength(1);
 });
 
-test("a sidebar link reached by the keyboard reads its page ahead", async () => {
+test("a link of the bar reached by the keyboard reads its page ahead", async () => {
   const fetched = stubApi(
     signedInRoutes({
       "GET /api/sources/streams": { body: { sources: [] } },
@@ -100,7 +100,7 @@ test("a sidebar link reached by the keyboard reads its page ahead", async () => 
   window.history.replaceState(null, "", "/settings");
   render(<App />);
   const [nav] = await screen.findAllByRole("navigation", { name: "Pages" });
-  if (nav === undefined) throw new Error("no sidebar");
+  if (nav === undefined) throw new Error("no bar of pages");
   fireEvent.focus(within(nav).getByRole("link", { name: /Logs/ }));
   await vi.waitFor(() => {
     expect(kept("/api/sources/streams?rates=1")).toEqual({ sources: [] });

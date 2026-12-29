@@ -314,6 +314,8 @@ export function RoundButton(props: {
   glass?: boolean;
   // The keys that do the same, for assistive technology.
   keys?: string;
+  // Whether the dialog it opens is open, for one that opens a dialog.
+  dialogOpen?: boolean;
   children: ComponentChildren;
 }) {
   return (
@@ -322,6 +324,8 @@ export function RoundButton(props: {
       class={props.glass === true ? "round glass" : "round"}
       aria-label={props.label}
       aria-keyshortcuts={props.keys}
+      aria-haspopup={props.dialogOpen === undefined ? undefined : "dialog"}
+      aria-expanded={props.dialogOpen}
       onClick={props.onClick}
     >
       {props.children}

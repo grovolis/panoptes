@@ -75,13 +75,13 @@ import type { Story } from "./stories";
 import { undoOf } from "./undo";
 import { issueName, tabOf } from "./words";
 
-// Under this width the frame has no sidebar and the pane covers the screen.
+// Under this width the frame is a phone's and the pane covers the screen.
 const PHONE = "(max-width: 820px)";
 // Under this width the stylesheet lays the pane over the list.
 const OVER = "(max-width: 1180px)";
 // Under these widths the search and every filter do not fit on one line in
-// the list alone, and in the list narrowed for a pane beside it: the frame's
-// sidebar, the list's padding and, beside, the pane take the rest.
+// the list alone, and in the list narrowed for a pane beside it: the list's
+// padding and, beside, the pane take the rest.
 const CRAMPED = "(max-width: 1111px)";
 const CRAMPED_BESIDE = "(max-width: 1611px)";
 // Under this width the bar of a selection does not fit on one line in the

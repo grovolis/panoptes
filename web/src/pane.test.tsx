@@ -198,7 +198,7 @@ test("the pane's head stays in view while its body scrolls within the pane", () 
     /\.pane > header\.top \{[^}]*position: sticky;[^}]*top: 0;[^}]*background: var\(--bg\);/,
   );
   expect(css).toMatch(
-    /\.page\.split \{[^}]*grid-template-columns: minmax\(0, 1fr\) 500px;[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: 100vh;/,
+    /\.page\.split \{[^}]*grid-template-columns: minmax\(0, 1fr\) 500px;[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: calc\(100vh - 64px/,
   );
   expect(css).toMatch(/\.page\.split > \.list \{[^}]*overflow: auto;/);
 });
@@ -225,16 +225,18 @@ test("the pane has no line down its side, floating or over the screen", () => {
   for (const rule of own) expect(rule.body).not.toMatch(/border-left/);
 });
 
-test("under 1180 px the pane lies over the list, and on a phone over the whole screen", () => {
+test("under 1180 px the pane lies over the list and under the bar, and on a phone over the whole screen", () => {
   const narrow = withinMedia("(max-width: 1180px)");
   expect(narrow).toMatch(
     /\.page\.split \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto; height: auto; \}/,
   );
   expect(narrow).toMatch(
-    /\.page\.split > \.pane \{[^}]*position: fixed;[^}]*inset: 0 0 0 auto;[^}]*width: min\(520px, 100vw\);/,
+    /\.page\.split > \.pane \{[^}]*position: fixed;[^}]*inset: calc\(64px \+ env\(safe-area-inset-top, 0px\)\) 0 0 auto;[^}]*width: min\(520px, 100vw\);/,
   );
   const phone = withinMedia("(max-width: 820px)");
-  expect(phone).toMatch(/\.page\.split > \.pane \{[^}]*width: 100vw;/);
+  expect(phone).toMatch(
+    /\.page\.split > \.pane \{[^}]*inset: 0;[^}]*width: 100vw;/,
+  );
   // Above the phone's bar, which it covers.
   const z = (text: string, selector: string) =>
     Number(

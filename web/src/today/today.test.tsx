@@ -694,10 +694,10 @@ test("the funnel is a slim band, whose aside explains the widths only where they
   vi.unstubAllGlobals();
 });
 
-test("the sidebar counts down to the next read the dashboard gave", async () => {
+test("the bar counts down to the next read the dashboard gave", async () => {
   open(dashboard());
-  const count = await screen.findByText(/^Next read in 4:\d\d$/);
-  expect(document.querySelector(".sidebar")).toContainElement(count);
+  await screen.findByText(/^4:\d\d$/);
+  expect(topBar()).toHaveTextContent(/Next read in 4:\d\d/);
 });
 
 test("refreshes every interval and on focus, with what is read beside it, and the stale note still shows", async () => {
@@ -828,14 +828,14 @@ async function signInAgain() {
   press("Sign in");
 }
 
-function sidebar(): HTMLElement {
-  const found = document.querySelector<HTMLElement>("header.sidebar");
-  if (found === null) throw new Error("the page has no sidebar");
+function topBar(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("header.masthead");
+  if (found === null) throw new Error("the page has no top bar");
   return found;
 }
 
 function expectBarForgotten() {
-  const bar = sidebar();
+  const bar = topBar();
   expect(bar.querySelector(".n.hot")).toBeNull();
   expect(bar).not.toHaveTextContent(/Next read|Reading/);
   expect(document.querySelector(".next-read")).toBeNull();
@@ -861,7 +861,7 @@ test("signing out forgets the count and the run, so the next session starts with
     },
   });
   await screen.findByText("Three things need you.");
-  const bar = sidebar();
+  const bar = topBar();
   // The frame counts what the hub counts as needing attention.
   expect(bar.querySelector(".n.hot")).toHaveTextContent("3");
   expect(

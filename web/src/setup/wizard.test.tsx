@@ -1552,7 +1552,7 @@ test("the steps stand in a column of their own beside the step, as the app's pag
     "About five minutes. Panoptes only reads what it watches, and sends something only to the model and the channels you choose.",
   );
   expect(side).toContainElement(screen.getByRole("list", { name: "Steps" }));
-  // The mark and the name, as the sidebar has them, with the disc in ink.
+  // The mark and the name, as the bar has them, with the disc in ink.
   expect(side.querySelector("svg.gate-mark")).not.toHaveClass("needs");
   expect(side.querySelector(".gate-name")).toHaveTextContent("Panoptes");
   // Nothing to navigate to until setup is finished.

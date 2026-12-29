@@ -192,6 +192,16 @@ function Redirect(props: { to: string }) {
   return null;
 }
 
+// The sections whose pages hold a list beside what it lists, or a table, and
+// take more of a wide window than a column to read.
+const WIDE: ReadonlySet<Section> = new Set<Section>([
+  "issues",
+  "hosts",
+  "logs",
+  "tuning",
+  "settings",
+]);
+
 type Page = {
   current: Section | null;
   body: ComponentChildren;
@@ -496,7 +506,7 @@ export function attentionWait(
   return Math.min(interval, AFTER_READ_MS * 2 ** late);
 }
 
-// The sidebar's own read of what needs attention and when the hub reads, on
+// The bar's own read of what needs attention and when the hub reads, on
 // every page: again after each of the hub's reads and whenever the tab comes
 // back. A failed read keeps what was shown; a page that reads the dashboard
 // still reports at once.
@@ -764,7 +774,15 @@ function Screens() {
             {page.whole === true ? (
               page.body
             ) : (
-              <div class="page">{page.body}</div>
+              <div
+                class={
+                  page.current !== null && WIDE.has(page.current)
+                    ? "page wide"
+                    : "page"
+                }
+              >
+                {page.body}
+              </div>
             )}
           </RunContext.Provider>
         </Shell>

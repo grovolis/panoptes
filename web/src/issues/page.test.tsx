@@ -420,7 +420,7 @@ test("the frame's count is the hub's count of things, read again when the list's
   });
   await listed();
   await waitFor(() => {
-    expect(document.querySelector(".nav .n.hot")).toHaveTextContent("1");
+    expect(document.querySelector(".pillnav .n.hot")).toHaveTextContent("1");
   });
   expect(fetched.to("GET /api/attention")).toHaveLength(1);
   // The same count read again asks nothing of the frame.
@@ -433,7 +433,7 @@ test("the frame's count is the hub's count of things, read again when the list's
     expect(fetched.to("GET /api/attention")).toHaveLength(2);
   });
   await waitFor(() => {
-    expect(document.querySelector(".nav .n.hot")).toBeNull();
+    expect(document.querySelector(".pillnav .n.hot")).toBeNull();
   });
 });
 
