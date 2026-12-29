@@ -10,14 +10,8 @@ import {
 import { api } from "../api";
 import { kept, readKept } from "../kept";
 import { clock, dateOf } from "../format";
-import {
-  Button,
-  CopyButton,
-  ErrorAlert,
-  SelectField,
-  TextField,
-  useAction,
-} from "../ui";
+import { SelectField, TextField } from "../fields";
+import { Button, CopyButton, ErrorAlert, useAction } from "../ui";
 import type { Via } from "./account";
 import { ConfirmBox, RowButton } from "./channels";
 import { type Connector, ConnectorRow, type Session } from "./clients";

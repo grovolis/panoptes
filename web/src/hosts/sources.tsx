@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { keep, kept, keptMark, readKept } from "../kept";
 import { useToast } from "../toast";
-import { Button, ErrorAlert, TextField, messageOf, useAction } from "../ui";
+import { TextField } from "../fields";
+import { Button, ErrorAlert, messageOf, useAction } from "../ui";
 import {
   Leftover,
   SecretField,

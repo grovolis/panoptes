@@ -9,7 +9,8 @@ import { Pane } from "../pane";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { amendToast, useToast } from "../toast";
-import { ErrorAlert, type Kind, messageOf, SelectField, State } from "../ui";
+import { SelectField } from "../fields";
+import { ErrorAlert, type Kind, messageOf, State } from "../ui";
 import { PartsWaiting, Together, useLanded } from "../together";
 import {
   lastDay,

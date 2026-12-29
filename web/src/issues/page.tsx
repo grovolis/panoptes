@@ -3,6 +3,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { keepFix } from "./fix";
 import { count, plural } from "../format";
+import { ChevronRightIcon, PreviousIcon, SearchIcon } from "../icons";
 import { keep, kept, keptMark, readAheadAs } from "../kept";
 import { useBeside } from "../beside";
 import { useMaintenance } from "../maintenance";
@@ -12,7 +13,8 @@ import { useSources } from "../streams";
 import { RunContext } from "../tab";
 import { amendToast, useToast } from "../toast";
 import { type Tab, Tabs } from "../tabs";
-import { Held, messageOf, Select, useTitle } from "../ui";
+import { Select } from "../fields";
+import { Held, messageOf, useTitle } from "../ui";
 import { Act, Ask, Key, RulesWhere } from "./acts";
 import {
   address,
@@ -80,15 +82,11 @@ import { issueName, tabOf } from "./words";
 const PHONE = "(max-width: 820px)";
 // Under this width the stylesheet lays the pane over the list.
 const OVER = "(max-width: 1180px)";
-// Under these widths the search and every filter do not fit on one line in
-// the list alone, and in the list narrowed for a pane beside it: the list's
-// padding and, beside, the pane take the rest.
-const CRAMPED = "(max-width: 1111px)";
-const CRAMPED_BESIDE = "(max-width: 1611px)";
-// Under this width the bar of a selection does not fit on one line in the
-// list beside the pane, and its rarer actions wait behind More: a second
-// line would push the rows down as the first is ticked.
-const TIGHT_BESIDE = "(max-width: 1359px)";
+// Under this width the bar of a selection, 805 px with four figures in it,
+// does not fit on one line in the list beside the pane, which is the window
+// less 600 px, and its rarer actions wait behind More: a second line would
+// push the rows down as the first is ticked.
+const TIGHT_BESIDE = "(max-width: 1410px)";
 const TYPING_MS = 300;
 
 const TAB_NAMES: Record<TabName, string> = {
@@ -249,28 +247,31 @@ function SearchField(props: {
     };
   }, [text]);
   return (
-    <input
-      ref={props.field}
-      class="input iss-search"
-      type="search"
-      placeholder="Search issues"
-      aria-label="Search issues"
-      aria-keyshortcuts="/"
-      maxLength={MAX_SEARCH}
-      spellcheck={false}
-      autocapitalize="off"
-      value={text}
-      onInput={(event) => {
-        setText(event.currentTarget.value);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        // Leaves the field and goes no further, so that the pane stays open.
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.blur();
-      }}
-    />
+    <label class="iss-find">
+      <SearchIcon />
+      <input
+        ref={props.field}
+        class="input iss-search"
+        type="search"
+        placeholder="Search issues"
+        aria-label="Search issues"
+        aria-keyshortcuts="/"
+        maxLength={MAX_SEARCH}
+        spellcheck={false}
+        autocapitalize="off"
+        value={text}
+        onInput={(event) => {
+          setText(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          // Leaves the field and goes no further, so that the pane stays open.
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }}
+      />
+    </label>
   );
 }
 
@@ -324,7 +325,7 @@ function Keys(props: { on: boolean; resolved: boolean; onToggle: () => void }) {
         [["/"], "search"],
       ];
   return (
-    <p class="iss-keys">
+    <p class="label iss-keys">
       {props.on &&
         keys.map(([names, words]) => (
           <span key={words} aria-hidden="true">
@@ -456,12 +457,7 @@ export function IssuesPage(props: {
   const key = readKey(filters);
   const phone = useMedia(PHONE);
   const over = useMedia(OVER);
-  const cramped = useMedia(CRAMPED);
-  const crampedBeside = useMedia(CRAMPED_BESIDE);
   const tightBeside = useMedia(TIGHT_BESIDE);
-  // Folded from the first frame of a pane, so that the line under the
-  // heading never takes a second one as the list narrows.
-  const folded = props.id !== undefined && !over ? crampedBeside : cramped;
   const tight = props.id !== undefined && !over && tightBeside;
   // On a phone the pane is all there is, and the list waits behind it unread.
   const covered = phone && props.id !== undefined;
@@ -1529,8 +1525,7 @@ export function IssuesPage(props: {
     .filter((part) => typeof part === "string")
     .join("");
 
-  // The filters, in the line or folded into one button, which counts those
-  // that narrow the list.
+  // The filters' button counts those that narrow the list.
   const filtersSet = [filters.source, filters.type, filters.severity].filter(
     (value) => value !== "",
   ).length;
@@ -1578,274 +1573,271 @@ export function IssuesPage(props: {
     </>
   );
 
-  const list = (
-    <div class="list">
-      <p class="sr" aria-live="polite">
-        {told}
-      </p>
-      <header class="iss-head">
-        <h1>Issues</h1>
-        <div class="iss-tools">
-          <SearchField
-            value={filters.q}
-            field={search}
-            onChange={(q) => {
-              choose({ q });
-            }}
-          />
-          {folded ? (
-            <FilterFold set={filtersSet}>{choices}</FilterFold>
-          ) : (
-            choices
-          )}
-        </div>
-      </header>
-      {offer !== null && id === undefined && offerAsk(offer)}
+  // Over the list and the pane beside it, so that a pane that opens narrows
+  // neither the tabs nor the search.
+  const header = (
+    <header class="iss-head">
+      <h1>Issues</h1>
       <Tabs
         label="What to do"
         tabs={tabs}
         current={address({ ...filters, tab, page: 1 })}
       />
-      {picked.size > 0 || allMatching ? (
-        <div class="iss-bar" role="group" aria-label="Selected issues">
-          <b aria-live="polite">
-            {allMatching
-              ? tight
-                ? `All ${count(total)} selected`
-                : `All ${count(total)} that match are selected`
-              : `${count(pickedProblems.length)} selected`}
-          </b>
-          {!allMatching && pageTicked && total > pickedProblems.length && (
-            <Act
-              small
-              // Beside a pane the whole sentence would take the bar onto a
-              // second line; a reader still hears it whole.
-              label={
-                tight ? `Select all ${count(total)} that match` : undefined
-              }
-              onClick={() => {
-                setAllMatching(true);
-              }}
-            >
-              {tight
-                ? `All ${count(total)}`
-                : `Select all ${count(total)} that match`}
-            </Act>
-          )}
-          <span class="iss-grow" />
-          {tab === "resolved" ? (
-            <Act
-              small
-              primary
-              busy={busy}
-              onClick={() => {
-                bulk({ kind: "reopen" });
-              }}
-            >
-              Reopen<Key shown={keys}>E</Key>
-            </Act>
-          ) : (
-            <>
+      <div class="iss-tools">
+        <SearchField
+          value={filters.q}
+          field={search}
+          onChange={(q) => {
+            choose({ q });
+          }}
+        />
+        <FilterFold set={filtersSet}>{choices}</FilterFold>
+      </div>
+    </header>
+  );
+
+  const list = (
+    <div class="list">
+      <p class="sr" aria-live="polite">
+        {told}
+      </p>
+      {offer !== null && id === undefined && offerAsk(offer)}
+      <div class="panel iss-panel">
+        {picked.size > 0 || allMatching ? (
+          <div class="iss-bar" role="group" aria-label="Selected issues">
+            <b aria-live="polite">
+              {allMatching
+                ? tight
+                  ? `All ${count(total)} selected`
+                  : `All ${count(total)} that match are selected`
+                : `${count(pickedProblems.length)} selected`}
+            </b>
+            {!allMatching && pageTicked && total > pickedProblems.length && (
+              <Act
+                small
+                // Beside a pane the whole sentence would take the bar onto a
+                // second line; a reader still hears it whole.
+                label={
+                  tight ? `Select all ${count(total)} that match` : undefined
+                }
+                onClick={() => {
+                  setAllMatching(true);
+                }}
+              >
+                {tight
+                  ? `All ${count(total)}`
+                  : `Select all ${count(total)} that match`}
+              </Act>
+            )}
+            <span class="iss-grow" />
+            {tab === "resolved" ? (
               <Act
                 small
                 primary
                 busy={busy}
                 onClick={() => {
-                  bulk({ kind: "resolve" });
+                  bulk({ kind: "reopen" });
                 }}
               >
-                Resolve<Key shown={keys}>E</Key>
+                Reopen<Key shown={keys}>E</Key>
               </Act>
-              {tight && (
+            ) : (
+              <>
                 <Act
                   small
-                  expanded={moreShown}
+                  primary
+                  busy={busy}
                   onClick={() => {
-                    setMoreShown((was) => !was);
+                    bulk({ kind: "resolve" });
                   }}
                 >
-                  More
+                  Resolve<Key shown={keys}>E</Key>
                 </Act>
-              )}
-              {(!tight || moreShown) && (
-                <>
+                {tight && (
                   <Act
                     small
-                    busy={busy}
+                    expanded={moreShown}
                     onClick={() => {
-                      bulk(MUTE_DAY);
+                      setMoreShown((was) => !was);
                     }}
                   >
-                    Mute for a day<Key shown={keys}>M</Key>
+                    More
                   </Act>
-                  <Act
-                    small
-                    busy={busy}
-                    onClick={() => {
-                      askIgnore(chosenProblems());
-                    }}
-                  >
-                    Add an ignore rule<Key shown={keys}>I</Key>
-                  </Act>
-                </>
-              )}
-            </>
-          )}
-          <Act
-            small
-            quiet
-            onClick={() => {
-              setPicked(new Set());
-              setAllMatching(false);
-            }}
-          >
-            Clear
-          </Act>
-        </div>
-      ) : (
-        <div class="iss-bar">
-          <p class="iss-w iss-cut" title={tabNote(tab, totals)}>
-            {tabNote(tab, totals)}
-          </p>
-          <span class="iss-grow" />
-          {tab === "quiet" && total > 0 && (
+                )}
+                {(!tight || moreShown) && (
+                  <>
+                    <Act
+                      small
+                      busy={busy}
+                      onClick={() => {
+                        bulk(MUTE_DAY);
+                      }}
+                    >
+                      Mute for a day<Key shown={keys}>M</Key>
+                    </Act>
+                    <Act
+                      small
+                      busy={busy}
+                      onClick={() => {
+                        askIgnore(chosenProblems());
+                      }}
+                    >
+                      Add an ignore rule<Key shown={keys}>I</Key>
+                    </Act>
+                  </>
+                )}
+              </>
+            )}
             <Act
               small
-              busy={busy}
+              quiet
               onClick={() => {
-                void askWhole("clear");
+                setPicked(new Set());
+                setAllMatching(false);
               }}
             >
-              {`Resolve all ${count(data?.body.tabs.quiet ?? total)}`}
+              Clear
             </Act>
-          )}
-          {tab === "aside" && ignoreSuggestions > 0 && (
-            // Each topic's noise is a suggestion in Tuning, with what it was
-            // judged from and the patterns to choose among.
-            <Link
-              class="iss-btn sm"
-              href="/tuning"
-              title="Review them in Tuning"
+          </div>
+        ) : (
+          <div class="iss-bar">
+            <p class="iss-w iss-cut" title={tabNote(tab, totals)}>
+              {tabNote(tab, totals)}
+            </p>
+            <span class="iss-grow" />
+            {tab === "quiet" && total > 0 && (
+              <Act
+                small
+                busy={busy}
+                onClick={() => {
+                  void askWhole("clear");
+                }}
+              >
+                {`Resolve all ${count(data?.body.tabs.quiet ?? total)}`}
+              </Act>
+            )}
+            {tab === "aside" && ignoreSuggestions > 0 && (
+              // Each topic's noise is a suggestion in Tuning, with what it was
+              // judged from and the patterns to choose among.
+              <Link class="btn sm" href="/tuning" title="Review them in Tuning">
+                {plural(ignoreSuggestions, "ignore suggestion")}
+              </Link>
+            )}
+          </div>
+        )}
+        {question}
+        {narrowed(filters) && (
+          <p class="iss-narrow">
+            <span class="iss-cut" title={narrowWords}>
+              {narrowWords}
+            </span>{" "}
+            <Link href={everything}>Show every open issue</Link>
+          </p>
+        )}
+        {shown.kind === "failed" && (
+          <div class="iss-empty" role="alert">
+            <b>The issues could not be read.</b>
+            <p>{shown.message}</p>
+            <Act
+              onClick={() => {
+                void load("first");
+              }}
             >
-              {plural(ignoreSuggestions, "ignore suggestion")}
-            </Link>
-          )}
-        </div>
-      )}
-      {question}
-      {narrowed(filters) && (
-        <p class="iss-narrow">
-          <span class="iss-cut" title={narrowWords}>
-            {narrowWords}
-          </span>{" "}
-          <Link href={everything}>Show every open issue</Link>
-        </p>
-      )}
-      {shown.kind === "failed" && (
-        <div class="iss-empty" role="alert">
-          <b>The issues could not be read.</b>
-          <p>{shown.message}</p>
-          <Act
-            onClick={() => {
-              void load("first");
+              Try again
+            </Act>
+          </div>
+        )}
+        {shown.kind === "loading" && (
+          <Held
+            words="Reading the issues."
+            count={8}
+            shape="row"
+            class="iss-held"
+          />
+        )}
+        {data !== null && tab === "needs" && down + unread > 0 && (
+          <p class="iss-narrow">
+            {down > 0 && (
+              <Link href="/hosts">
+                {down === 1
+                  ? "1 host cannot be reached"
+                  : `${count(down)} hosts cannot be reached`}
+              </Link>
+            )}
+            {down > 0 && unread > 0 && ". "}
+            {unread > 0 && (
+              <Link href="/hosts">
+                {unread === 1
+                  ? "1 stream has not been read yet"
+                  : `${count(unread)} streams have not been read yet`}
+              </Link>
+            )}
+            .
+          </p>
+        )}
+        {data !== null && problems.length > 0 && (
+          <ProblemTable
+            problems={problems}
+            tab={tab}
+            now={now}
+            sort={filters.sort}
+            onSort={(sortKey) => {
+              choose({ sort: nextSort(current().sort, sortKey) });
             }}
-          >
-            Try again
-          </Act>
-        </div>
-      )}
-      {shown.kind === "loading" && (
-        <Held
-          words="Reading the issues."
-          count={8}
-          shape="row"
-          class="iss-held"
-        />
-      )}
-      {data !== null && tab === "needs" && down + unread > 0 && (
-        <p class="iss-narrow">
-          {down > 0 && (
-            <Link href="/hosts">
-              {down === 1
-                ? "1 host cannot be reached"
-                : `${count(down)} hosts cannot be reached`}
-            </Link>
-          )}
-          {down > 0 && unread > 0 && ". "}
-          {unread > 0 && (
-            <Link href="/hosts">
-              {unread === 1
-                ? "1 stream has not been read yet"
-                : `${count(unread)} streams have not been read yet`}
-            </Link>
-          )}
-          .
-        </p>
-      )}
-      {data !== null && problems.length > 0 && (
-        <ProblemTable
-          problems={problems}
-          tab={tab}
-          now={now}
-          sort={filters.sort}
-          onSort={(sortKey) => {
-            choose({ sort: nextSort(current().sort, sortKey) });
-          }}
-          stories={data.stories}
-          needsFrom={data.needsFrom}
-          picked={picked}
-          onPick={pick}
-          chosen={id === undefined ? null : Number(id)}
-          hrefOf={rowHref}
-          onOpen={open}
-          onSuggested={takeSuggestion}
-          onCopyGroup={(problem) => {
-            void copyGroupDetails(problem).then((said) => {
-              toast(said);
-            });
-          }}
-          busy={busy}
-          reading={fetching}
-          phone={phone}
-        />
-      )}
-      {data !== null && problems.length === 0 && (
-        <div class="iss-empty">
-          {tab === "needs" && !filtered ? (
-            <>
-              <b>Nothing needs you.</b>
-              <p>
-                New and worsening problems land here, and you are alerted about
-                the serious ones.
-              </p>
-            </>
-          ) : (
-            <>
-              <b>{filtered ? "No issues match." : "Nothing here."}</b>
-              {filtered && (
+            stories={data.stories}
+            needsFrom={data.needsFrom}
+            picked={picked}
+            onPick={pick}
+            chosen={id === undefined ? null : Number(id)}
+            hrefOf={rowHref}
+            onOpen={open}
+            onSuggested={takeSuggestion}
+            onCopyGroup={(problem) => {
+              void copyGroupDetails(problem).then((said) => {
+                toast(said);
+              });
+            }}
+            busy={busy}
+            reading={fetching}
+            phone={phone}
+          />
+        )}
+        {data !== null && problems.length === 0 && (
+          <div class="iss-empty">
+            {tab === "needs" && !filtered ? (
+              <>
+                <b>Nothing needs you.</b>
                 <p>
-                  <Link
-                    href={address({
-                      ...filters,
-                      q: "",
-                      type: "",
-                      source: "",
-                      stream: "",
-                      severity: "",
-                      topic: "",
-                      maintenance: "",
-                      page: 1,
-                    })}
-                  >
-                    Clear the filters
-                  </Link>
+                  New and worsening problems land here, and you are alerted
+                  about the serious ones.
                 </p>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      <footer class="iss-foot">
+              </>
+            ) : (
+              <>
+                <b>{filtered ? "No issues match." : "Nothing here."}</b>
+                {filtered && (
+                  <p>
+                    <Link
+                      href={address({
+                        ...filters,
+                        q: "",
+                        type: "",
+                        source: "",
+                        stream: "",
+                        severity: "",
+                        topic: "",
+                        maintenance: "",
+                        page: 1,
+                      })}
+                    >
+                      Clear the filters
+                    </Link>
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {data !== null && total > 0 && (
           <div class="iss-paging">
             <span class="iss-w">
@@ -1854,27 +1846,31 @@ export function IssuesPage(props: {
             {total > PAGE && (
               <>
                 <Act
-                  small
+                  round
+                  label="Previous rows"
                   busy={filters.page <= 1}
                   onClick={() => {
                     choose({ page: filters.page - 1 });
                   }}
                 >
-                  Previous
+                  <PreviousIcon />
                 </Act>
                 <Act
-                  small
+                  round
+                  label="Next rows"
                   busy={data.body.offset + problems.length >= total}
                   onClick={() => {
                     choose({ page: filters.page + 1 });
                   }}
                 >
-                  Next
+                  <ChevronRightIcon />
                 </Act>
               </>
             )}
           </div>
         )}
+      </div>
+      <footer class="iss-foot">
         {(totals?.suggestions ?? 0) > 0 && filters.maintenance === "" && (
           <p class="iss-review-way">
             <b>
@@ -1902,6 +1898,7 @@ export function IssuesPage(props: {
       aria-busy={busy ? "true" : undefined}
     >
       <OpenIssue.Provider value={open}>
+        {!covered && header}
         {!covered && list}
         {id !== undefined && asGroup && (
           <GroupPane

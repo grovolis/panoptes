@@ -14,7 +14,8 @@ import { Link } from "../router";
 import { statusWord } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import { useToast } from "../toast";
-import { Button, ErrorAlert, messageOf, Select } from "../ui";
+import { Select } from "../fields";
+import { Button, ErrorAlert, messageOf } from "../ui";
 import {
   Act,
   Empty,

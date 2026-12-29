@@ -565,7 +565,7 @@ export function ReviewPage() {
               <h2>Nothing to review.</h2>
               <p>No open issue under these filters has a suggestion waiting.</p>
               <div>
-                <Link href={listHref} class="iss-btn primary">
+                <Link href={listHref} class="btn primary">
                   Back to Issues
                 </Link>
               </div>
@@ -667,7 +667,7 @@ export function ReviewPage() {
               <div class="iss-rv-foot">
                 <button
                   type="button"
-                  class="iss-btn primary"
+                  class="btn primary"
                   aria-keyshortcuts={keysOn ? "Enter" : undefined}
                   onClick={accept}
                 >
@@ -676,7 +676,7 @@ export function ReviewPage() {
                 </button>{" "}
                 <button
                   type="button"
-                  class="iss-btn"
+                  class="btn"
                   aria-keyshortcuts={keysOn ? "S" : undefined}
                   onClick={skip}
                 >
@@ -684,7 +684,7 @@ export function ReviewPage() {
                 </button>{" "}
                 <button
                   type="button"
-                  class="iss-btn quiet"
+                  class="btn quiet"
                   aria-expanded={other ? "true" : "false"}
                   onClick={() => {
                     setOther(!other);
@@ -708,6 +708,7 @@ export function ReviewPage() {
                     issue={current}
                     busy={false}
                     keys={false}
+                    inPlace
                     onAct={(action) => {
                       apply(at, current, action, "other");
                     }}
@@ -725,10 +726,10 @@ export function ReviewPage() {
                 row.
               </p>
               <div>
-                <Link href={listHref} class="iss-btn primary">
+                <Link href={listHref} class="btn primary">
                   Back to Issues
                 </Link>{" "}
-                <button type="button" class="iss-btn" onClick={undoAll}>
+                <button type="button" class="btn" onClick={undoAll}>
                   Undo all
                 </button>
               </div>
@@ -768,7 +769,7 @@ export function ReviewPage() {
             })}
           </section>
           {keysOn && (
-            <p class="iss-keys">
+            <p class="label iss-keys">
               <span>
                 <span class="key">Enter</span> accept
               </span>{" "}

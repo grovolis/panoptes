@@ -3,13 +3,8 @@ import { useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { passkeysWork } from "../auth/webauthn";
 import { RecoveryCodes } from "../recovery-codes";
-import {
-  Button,
-  ErrorAlert,
-  PASSWORDS_DIFFER,
-  TextField,
-  useAction,
-} from "../ui";
+import { TextField } from "../fields";
+import { Button, ErrorAlert, PASSWORDS_DIFFER, useAction } from "../ui";
 import { FactorField, takeFactor } from "./factor";
 import { Section } from "./parts";
 import { PasskeysPanel } from "./passkeys";

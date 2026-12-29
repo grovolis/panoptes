@@ -2,7 +2,8 @@ import type { ComponentChildren, RefObject } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { Leftover, refusedFields } from "../settings/channels";
-import { Button, ErrorAlert, TextField, useAction } from "../ui";
+import { TextField } from "../fields";
+import { Button, ErrorAlert, useAction } from "../ui";
 
 const KIND_LINES: Record<string, string> = {
   docker_local: "Docker, on the hub",

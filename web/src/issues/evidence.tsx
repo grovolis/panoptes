@@ -333,7 +333,7 @@ function AskModel(props: {
     <div class="evi-ask">
       <button
         type="button"
-        class="iss-btn sm"
+        class="btn sm"
         aria-disabled={asking ? "true" : undefined}
         onClick={() => {
           void ask();
@@ -548,7 +548,7 @@ export function PinQuestion(props: {
       <div class="iss-acts">
         <button
           type="button"
-          class="iss-btn primary"
+          class="btn primary"
           onClick={() => {
             end(props.onPin);
           }}
@@ -557,7 +557,7 @@ export function PinQuestion(props: {
         </button>
         <button
           type="button"
-          class="iss-btn quiet"
+          class="btn quiet"
           onClick={() => {
             end(props.onCancel);
           }}

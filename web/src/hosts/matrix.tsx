@@ -10,7 +10,8 @@ import { Strip, type StripCell } from "../charts";
 import { count, plural } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { Link } from "../router";
-import { Select, State } from "../ui";
+import { Select } from "../fields";
+import { State } from "../ui";
 import type { AxisLabel } from "./cells";
 import { kindLine } from "./frame";
 import {

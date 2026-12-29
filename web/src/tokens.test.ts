@@ -442,6 +442,7 @@ test("text is never smaller than the design allows", () => {
   const small = [
     "svg.bars text",
     ".key",
+    ".iss-hours .hour",
     ".pillnav .n",
     ".pillnav .n.hot",
     ".tabs .n.hot",

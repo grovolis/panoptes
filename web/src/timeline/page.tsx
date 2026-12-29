@@ -6,13 +6,13 @@ import { longDate } from "../format";
 import { kept, readKept } from "../kept";
 import { useMedia } from "../media";
 import { Link, navigate, useQuery } from "../router";
+import { Select } from "../fields";
 import {
   Button,
   ErrorAlert,
   Held,
   messageOf,
   Seg,
-  Select,
   State,
   useTitle,
 } from "../ui";

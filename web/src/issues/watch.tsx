@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { useToast } from "../toast";
-import { ErrorAlert, messageOf, Seg, Select } from "../ui";
+import { Select } from "../fields";
+import { ErrorAlert, messageOf, Seg } from "../ui";
 import {
   cadencesFor,
   cadenceWords,
@@ -293,7 +294,7 @@ export function WatchPanel(props: {
             they import this panel. */}
         <button
           type="button"
-          class="iss-btn primary"
+          class="btn primary"
           aria-disabled={busy || picked === undefined ? "true" : undefined}
           onClick={() => {
             void watch();
@@ -301,7 +302,7 @@ export function WatchPanel(props: {
         >
           Watch
         </button>
-        <button type="button" class="iss-btn quiet" onClick={props.onCancel}>
+        <button type="button" class="btn quiet" onClick={props.onCancel}>
           Cancel
         </button>
       </div>

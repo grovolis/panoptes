@@ -35,6 +35,7 @@ import {
   StillNeedsSecret,
 } from "./restore";
 import { StepHead } from "./step-head";
+import { TextField } from "../fields";
 import {
   Button,
   CopyButton,
@@ -42,7 +43,6 @@ import {
   type Kind,
   PASSWORDS_DIFFER,
   State,
-  TextField,
   messageOf,
   useAction,
   useTitle,

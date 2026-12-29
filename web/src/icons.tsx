@@ -141,3 +141,34 @@ export const SearchIcon = () => (
     <path d="m10.2 10.2 3.3 3.3" />
   </Icon>
 );
+
+export const PreviousIcon = () => (
+  <Icon>
+    <path d="M10 3.5L5.5 8 10 12.5" />
+  </Icon>
+);
+
+export const FilterIcon = () => (
+  <Icon>
+    <path d="M2.7 2.7h10.6l-4 5.3v4l-2.6-1.3V8z" />
+  </Icon>
+);
+
+export const MoreIcon = () => (
+  <Icon>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4" />
+  </Icon>
+);
+
+export const AskIcon = () => (
+  <Icon>
+    <path d="M2.7 2.7h10.6V10H6l-3.3 2.7z" />
+  </Icon>
+);
+
+// Which way a column is sorted.
+export const SortIcon = (props: { up: boolean }) => (
+  <Icon>
+    <path d={props.up ? "M8 13V3M4 7l4-4 4 4" : "M8 3v10M4 9l4 4 4-4"} />
+  </Icon>
+);

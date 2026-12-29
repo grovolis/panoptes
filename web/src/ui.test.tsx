@@ -11,18 +11,8 @@ import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import { Tabs } from "./tabs";
 import { SaveBar } from "./save-bar";
-import {
-  Button,
-  Chip,
-  Emblem,
-  Held,
-  RoundButton,
-  Seg,
-  Select,
-  SelectField,
-  State,
-  TextField,
-} from "./ui";
+import { Select, SelectField, TextField } from "./fields";
+import { Button, Chip, Emblem, Held, RoundButton, Seg, State } from "./ui";
 import { ruleFor, rulesMatching, selectsOutOfSystem } from "./test-helpers";
 
 test("a field with an error is described by its message", () => {

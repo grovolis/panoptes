@@ -21,10 +21,17 @@ export function Pane(props: {
   // An icon, or the mark of the state when the pane is of something that needs
   // the owner.
   emblem?: ComponentChildren;
+  emblemTone?: "amber";
   state?: ComponentChildren;
   // Over the title, such as the way back to what the pane was opened from.
   above?: ComponentChildren;
+  // Under the title, such as where the thing is.
+  where?: ComponentChildren;
   head?: ComponentChildren;
+  // First on the body's ground, such as the actions: it scrolls away with the
+  // body, but is never laid out anew with it, so that what is open or holds
+  // the focus there stays.
+  lead?: ComponentChildren;
   // What the body holds, such as the places it waits in or what landed in
   // them: each is laid out anew, so that what replaces the places is not
   // taken for the places moving.
@@ -60,11 +67,14 @@ export function Pane(props: {
     <aside class="panel pane" aria-label={props.label} tabIndex={-1} ref={pane}>
       <header class="top">
         <div class="pane-bar">
-          {props.emblem !== undefined && <Emblem>{props.emblem}</Emblem>}
+          {props.emblem !== undefined && (
+            <Emblem tone={props.emblemTone}>{props.emblem}</Emblem>
+          )}
           <div class="pane-name">
             {props.state}
             {props.above}
             <h2 class="title">{props.title}</h2>
+            {props.where}
           </div>
           {props.onFold !== undefined && (
             <RoundButton label="Fold the pane" onClick={props.onFold}>
@@ -77,6 +87,7 @@ export function Pane(props: {
         </div>
         {props.head}
       </header>
+      {props.lead !== undefined && <div class="pane-lead">{props.lead}</div>}
       <div class="body" key={props.holds}>
         {props.children}
       </div>

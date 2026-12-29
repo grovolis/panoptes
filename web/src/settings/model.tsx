@@ -3,14 +3,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
 import { SaveBar } from "../save-bar";
-import {
-  Button,
-  ErrorAlert,
-  SelectField,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SelectField, TextField } from "../fields";
+import { Button, ErrorAlert, messageOf, useAction } from "../ui";
 import { SecretField, take } from "./channels";
 import { Section, Tag, Waiting, useRead } from "./parts";
 import { MODEL, PRESETS } from "./paths";

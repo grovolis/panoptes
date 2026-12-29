@@ -1,5 +1,5 @@
 import { count } from "../format";
-import { Select } from "../ui";
+import { Select } from "../fields";
 
 export type Cap = "needs" | "error" | "warning";
 export type Hour = {

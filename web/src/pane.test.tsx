@@ -128,6 +128,47 @@ test("the pane's head starts with its emblem where it is given one", () => {
   expect(document.querySelector(".emblem")).toBeNull();
 });
 
+test("the emblem takes the amber of what needs the owner only where it is told to", () => {
+  const pane = (tone?: "amber") => (
+    <Pane
+      label="The chosen issue"
+      title="Disk nearly full"
+      emblem={<State kind="needs" />}
+      emblemTone={tone}
+      onClose={() => undefined}
+    >
+      <p>Body</p>
+    </Pane>
+  );
+  const view = render(pane("amber"));
+  expect(view.container.querySelector(".emblem")).toHaveClass("amber");
+  view.rerender(pane());
+  expect(view.container.querySelector(".emblem")).not.toHaveClass("amber");
+});
+
+test("what leads the body scrolls with it, and stays as it was when the body is laid out anew", () => {
+  const pane = (holds: string) => (
+    <Pane
+      label="The chosen issue"
+      title="Disk"
+      holds={holds}
+      lead={<button type="button">Resolve</button>}
+      onClose={() => undefined}
+    >
+      <p>{holds}</p>
+    </Pane>
+  );
+  const view = render(pane("waiting"));
+  const button = screen.getByRole("button", { name: "Resolve" });
+  expect(button.closest("header")).toBeNull();
+  expect(button.closest(".pane-lead")?.nextElementSibling).toHaveClass("body");
+  view.rerender(pane("drawn"));
+  expect(screen.getByRole("button", { name: "Resolve" })).toBe(button);
+  expect(ruleFor(".pane > .pane-lead")).toMatch(
+    /background: var\(--bg-sunk\);/,
+  );
+});
+
 test("Escape closes the pane, from wherever the focus is", () => {
   const onClose = vi.fn();
   renderPane(onClose);

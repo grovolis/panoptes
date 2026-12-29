@@ -4,7 +4,8 @@ import { api, ApiError } from "../api";
 import { Gate, GateNote } from "../brand";
 import type { Via } from "../settings/account";
 import { useConfirmation } from "../settings/factor";
-import { Button, SelectField, useAction } from "../ui";
+import { SelectField } from "../fields";
+import { Button, useAction } from "../ui";
 
 type Scope = "read" | "logs" | "act";
 type Privacy = "standard" | "strict";

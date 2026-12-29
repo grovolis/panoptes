@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { Link } from "../router";
 import { UNDO_SHOWN_MS, useToast } from "../toast";
-import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
+import { SelectField, TextField } from "../fields";
+import { Button, ErrorAlert, messageOf } from "../ui";
 import { useLanded } from "../together";
 import { reachFrame } from "./model";
 import {

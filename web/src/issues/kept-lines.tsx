@@ -16,7 +16,7 @@ export function KeptWindows(props: {
           open={props.open === true && index === 0}
         >
           <summary>
-            {`Began ${clock(window.onset_ms)} · ${plural(window.lines.length, "line")}`}
+            {`Began ${clock(window.onset_ms)}, ${plural(window.lines.length, "line")}`}
           </summary>
           <div class="iss-lines">
             <pre>

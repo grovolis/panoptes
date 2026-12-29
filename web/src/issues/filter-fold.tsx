@@ -1,12 +1,12 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
+import { FilterIcon } from "../icons";
+
 const PANEL = "iss-filters";
 
-// The filters folded into one button, where the search and every choice
-// would not fit on one line: a line that wrapped pushed the tabs and the
-// rows down as a pane opened beside the list. The choices open under the
-// button, over the rows, so that opening them moves nothing either.
+// The filters behind one button beside the search. The choices open under it,
+// over the rows, so that opening them moves nothing.
 export function FilterFold(props: {
   // How many of the choices narrow the list.
   set: number;
@@ -43,7 +43,7 @@ export function FilterFold(props: {
       <button
         ref={button}
         type="button"
-        class="btn"
+        class="btn iss-fold-button"
         aria-expanded={open ? "true" : "false"}
         aria-controls={open ? PANEL : undefined}
         aria-label={
@@ -53,7 +53,7 @@ export function FilterFold(props: {
           setOpen(!open);
         }}
       >
-        Filters
+        <FilterIcon />
         {props.set > 0 && (
           <span class="n" aria-hidden="true">
             {props.set}

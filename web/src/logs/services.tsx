@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { kept, readKept } from "../kept";
 import { count } from "../format";
 import { Link } from "../router";
-import { ErrorAlert, messageOf, Select } from "../ui";
+import { Select } from "../fields";
+import { ErrorAlert, messageOf } from "../ui";
 import { SERVICES } from "./paths";
 
 export type Service = {

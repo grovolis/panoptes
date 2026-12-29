@@ -15,7 +15,8 @@ import {
 } from "./labels";
 import { LevelField, type Pipeline } from "./watching";
 import { SaveBar } from "../save-bar";
-import { ErrorAlert, TextField, messageOf, useAction } from "../ui";
+import { TextField } from "../fields";
+import { ErrorAlert, messageOf, useAction } from "../ui";
 import { Section, Waiting } from "./parts";
 import { MODEL, PIPELINE, PREVIEW, VOLUME } from "./paths";
 

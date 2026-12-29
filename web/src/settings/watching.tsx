@@ -4,13 +4,8 @@ import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
 import { Link } from "../router";
 import { SaveBar } from "../save-bar";
-import {
-  ErrorAlert,
-  SelectField,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SelectField, TextField } from "../fields";
+import { ErrorAlert, messageOf, useAction } from "../ui";
 import {
   DECIMAL,
   LEVEL_FIELDS,

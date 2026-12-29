@@ -4,7 +4,8 @@ import { useEffect, useRef } from "preact/hooks";
 import { rowAhead } from "../ahead";
 import { Strip } from "../charts";
 import { count } from "../format";
-import { State } from "../ui";
+import { CheckIcon, ClockIcon, SortIcon } from "../icons";
+import { Chip, State } from "../ui";
 import type { Sort, SortKey, TabName } from "./address";
 import type { IssueRow } from "./issue";
 import { IssueLink } from "./issue-link";
@@ -141,11 +142,18 @@ function whyOf(story: Story | null, now: number): string {
   return storyWhy(story, names, now);
 }
 
-// One row for each problem: its name and where, its state, since when and
-// when last, its rate against the usual one, its day as cells and what can
-// be done to it. On a phone a row is its name, where, its state where the
-// tab's rows can differ, and its day. A row's name is the link that opens
-// its pane.
+// "Since 19:10", or "For 9 days" once it is counted in days.
+function sinceChip(ms: number, now: number): string {
+  const since = sinceWords(ms, now);
+  return `${since.endsWith("days") ? "For" : "Since"} ${since}`;
+}
+
+// One row for each problem: its emblem, which holds the state's mark and is
+// the label of the box that ticks the row, its name and where, its state,
+// since when and when last, its rate against the usual one, its day as cells
+// and what can be done to it. On a phone a row is its name, where, its state
+// where the tab's rows can differ, and its day. A row's name is the link that
+// opens its pane.
 export function ProblemTable(props: {
   problems: Problem[];
   tab: TabName;
@@ -226,6 +234,7 @@ export function ProblemTable(props: {
     const strip = (
       <td class="iss-strip">
         <Strip
+          thin
           cells={dayCells(day, now, since(problem))}
           label={dayWords(day)}
         />
@@ -249,14 +258,18 @@ export function ProblemTable(props: {
         }}
       >
         <td class="iss-check">
-          <input
-            type="checkbox"
-            aria-label={`Select ${name}`}
-            checked={props.picked.has(lead.id)}
-            onChange={() => {
-              props.onPick([lead.id], !props.picked.has(lead.id));
-            }}
-          />
+          {/* Named by the box's own label, so the mark says nothing here. */}
+          <label class="emblem small iss-emblem">
+            <input
+              type="checkbox"
+              aria-label={`Select ${name}`}
+              checked={props.picked.has(lead.id)}
+              onChange={() => {
+                props.onPick([lead.id], !props.picked.has(lead.id));
+              }}
+            />
+            {props.picked.has(lead.id) ? <CheckIcon /> : <State kind={kind} />}
+          </label>
         </td>
         <td class="iss-name">
           <IssueLink
@@ -278,13 +291,16 @@ export function ProblemTable(props: {
           strip
         ) : (
           <>
-            <td class="iss-nowrap">{state}</td>
+            <td class="iss-nowrap iss-st">{state}</td>
             <td class="iss-nowrap iss-since">
-              {sinceWords(problem.first_seen_ms, now)}
+              <Chip>
+                <ClockIcon />
+                {sinceChip(problem.first_seen_ms, now)}
+              </Chip>
               <span class="iss-w">{`last ${lastWords(problem.last_seen_ms, now)}`}</span>
             </td>
             <td class="iss-nowrap iss-rate">
-              {rateNow}
+              <b>{rateNow}</b>
               {usually !== "" && <span class="iss-w">{usually}</span>}
             </td>
             {strip}
@@ -294,7 +310,7 @@ export function ProblemTable(props: {
                   {suggested !== null && (
                     <button
                       type="button"
-                      class="iss-chip"
+                      class="chip"
                       title={lead.action_reason ?? undefined}
                       aria-disabled={props.busy ? "true" : undefined}
                       onClick={() => {
@@ -307,7 +323,7 @@ export function ProblemTable(props: {
                   {problem.members > 1 && (
                     <button
                       type="button"
-                      class="iss-chip"
+                      class="chip"
                       aria-label={`${COPY_GROUP}: ${name}, ${count(problem.members)} patterns`}
                       title="Every issue of this row in one report, to paste into your own AI agent"
                       onClick={() => {
@@ -362,9 +378,7 @@ export function ProblemTable(props: {
                       }}
                     >
                       {name}
-                      <span aria-hidden="true">
-                        {on ? (props.sort.dir === "asc" ? " ↑" : " ↓") : ""}
-                      </span>
+                      {on && <SortIcon up={props.sort.dir === "asc"} />}
                     </button>
                   )}
                 </th>

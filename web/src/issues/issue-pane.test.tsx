@@ -15,6 +15,7 @@ import {
   held as holding,
   pickerSources,
   pinClock,
+  ruleFor,
   signedInRoutes,
   stubApi,
   type Call,
@@ -238,6 +239,13 @@ function button(name: string | RegExp): HTMLElement {
   return within(pane()).getByRole("button", { name });
 }
 
+// One of the actions More holds, which is pressed first where they wait.
+function rarer(name: string | RegExp): HTMLElement {
+  const more = button("More actions");
+  if (more.getAttribute("aria-expanded") === "false") fireEvent.click(more);
+  return button(name);
+}
+
 const EVIDENCE = {
   issue_id: 42,
   matters: false,
@@ -262,26 +270,28 @@ test("the pane's head is the state, the name, where it is and since when, and wh
   const here = await shown();
   expect(document.title).toBe("Device not responding · Panoptes");
   const head = here.querySelector("header") as HTMLElement;
-  expect(head.querySelector(".state")).toHaveTextContent("Worse");
-  expect(head.querySelector(".state")).toHaveClass("s-needs");
-  expect(head).toHaveTextContent(
-    "app on nas. Error. First seen 3 Nov 09:12, 41 times since.",
-  );
+  expect(head).toHaveTextContent(/^Device not respondingapp on nas$/);
+  const facts = here.querySelector(".iss-facts") as HTMLElement;
+  expect(facts.querySelector(".state")).toHaveTextContent("Worse");
+  expect(facts.querySelector(".state")).toHaveClass("s-needs");
+  expect([...facts.children].map((li) => li.textContent)).toEqual([
+    "Worse",
+    "Error",
+    "First seen 3 Nov 09:12",
+    "41 times since",
+  ]);
   expect(
     within(head)
       .getAllByRole("button")
-      .map((b) => b.getAttribute("aria-label") ?? b.textContent),
-  ).toEqual([
-    "Close",
-    "Resolve E",
-    "Mute for a day M",
-    "Mute for another length",
-    "Check now",
-    "Ignore this pattern…",
-    "Watch this…",
-  ]);
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["Close"]);
   expect(
-    within(head).getByRole("link", { name: "Surrounding logs" }),
+    within(within(here).getByRole("group", { name: "Actions" }))
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+  ).toEqual(["Resolve E", "Mute for a day M", "More actions"]);
+  expect(
+    within(here).getByRole("link", { name: "Surrounding logs" }),
   ).toHaveAttribute(
     "href",
     `/logs?stream=11&from=${String(NEWEST + 1_000 - 5 * MIN)}&to=${String(NEWEST + 1_000 + 5 * MIN)}`,
@@ -292,8 +302,8 @@ test("the pane's head is the state, the name, where it is and since when, and wh
       .map((r) => r.querySelector("h3")?.textContent),
   ).toEqual([
     "Assessment",
+    "Seen, last 24 hours",
     "Conversation",
-    "Activity, last 24 hours",
     "Lines, redacted on the hub",
     "History",
     "Details",
@@ -315,12 +325,16 @@ test("what else is true of the issue is a row of facts", async () => {
     }),
   );
   const here = await shown("Hallway sensor");
-  expect(here.querySelector(".state")).toHaveTextContent("Serious");
-  expect(here.querySelector(".state")).toHaveClass("s-serious");
+  const state = here.querySelector(".iss-facts .state");
+  expect(state).toHaveTextContent("Serious");
+  expect(state).toHaveClass("s-serious");
   expect(
     [...here.querySelectorAll(".iss-facts li")].map((li) => li.textContent),
   ).toEqual([
     "Serious",
+    "Error",
+    "First seen 3 Nov 09:12",
+    "41 times since",
     "Muted until 18:00",
     "Pinned to Digest only",
     "Keeps coming back",
@@ -337,9 +351,9 @@ test("a backlog says when it was first logged, and an issue of a maintenance win
     }),
   );
   const here = await shown();
-  expect(here).toHaveTextContent(
-    "First logged 2 Nov 22:00, seen 41 times since.",
-  );
+  const facts = here.querySelector(".iss-facts");
+  expect(facts).toHaveTextContent("First logged 2 Nov 22:00");
+  expect(facts).toHaveTextContent("41 times since");
   expect(here).toHaveTextContent("After the Docker upgrade on nas.");
   expect(
     within(here).getByRole("link", { name: "Show its issues" }),
@@ -358,16 +372,20 @@ test("an observation has no pattern to ignore and no bars, and says the hours it
     }),
   );
   const here = await shown();
-  expect(here).toHaveTextContent("nas. Observation. First seen");
+  expect(here.querySelector("header")).toHaveTextContent(/nas$/);
+  expect(here.querySelector(".iss-facts")).toHaveTextContent(
+    /^WorseObservationFirst seen/,
+  );
+  fireEvent.click(button("More actions"));
   expect(
     within(here).queryByRole("button", { name: /Ignore/ }),
   ).not.toBeInTheDocument();
   expect(
     within(here).queryByRole("link", { name: "Surrounding logs" }),
   ).toBeNull();
-  expect(here.querySelector("svg.bars")).toBeNull();
+  expect(here.querySelector(".iss-hours")).toBeNull();
   expect(
-    within(part("Activity, last 24 hours")).getByRole("img", {
+    within(part("Seen, last 24 hours")).getByRole("img", {
       name: "Last 24 hours: it held in 3 of them",
     }),
   ).toBeInTheDocument();
@@ -419,7 +437,7 @@ test("the mute menu offers every length and takes a reason", async () => {
     "POST /api/issues/42/mute": { body: row({ muted: true }) },
   });
   await shown();
-  const more = button("Mute for another length");
+  const more = rarer("Mute for another length…");
   expect(more).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(more);
   expect(more).toHaveAttribute("aria-expanded", "true");
@@ -484,7 +502,7 @@ test("Ignore this pattern asks first, takes a reason, posts and says what it did
     },
   });
   await shown();
-  const ignore = button("Ignore this pattern…");
+  const ignore = rarer("Ignore this pattern…");
   fireEvent.click(ignore);
   expect(ignore).toHaveAttribute("aria-expanded", "true");
   const ask = within(pane()).getByRole("group", {
@@ -1028,7 +1046,7 @@ test("a fix with no details has nothing to copy", async () => {
   expect(within(pane()).queryByRole("textbox", { name: /agent/ })).toBeNull();
 });
 
-test("the day is drawn as bars with the usual rate and what happened marked, and the month as cells", async () => {
+test("the day is told against the usual rate, with what happened in it, and the month as cells", async () => {
   const now = Date.now();
   const hour = now - (now % H);
   const fetched = open(
@@ -1050,17 +1068,17 @@ test("the day is drawn as bars with the usual rate and what happened marked, and
     },
   );
   await shown();
-  const activity = part("Activity, last 24 hours");
-  const bars = within(activity).getByRole("img", {
-    name: /^Seen by the hour over the last 24 hours: 8 in all, 5 in the last hour\./,
+  const activity = part("Seen, last 24 hours");
+  const chart = within(activity).getByRole("img", {
+    name: "Seen over the last 24 hours, by two hours: 8 in all, 5 in the last hour",
   });
-  expect(bars.getAttribute("aria-label")).toBe(
-    "Seen by the hour over the last 24 hours: 8 in all, 5 in the last hour. Muted. Image changed. Alert sent",
-  );
-  expect(bars.querySelectorAll("rect.b.hot")).toHaveLength(2);
-  expect(bars.querySelector(".usual")).not.toBeNull();
+  expect(chart.querySelectorAll("i.hot")).toHaveLength(1);
+  const at = (ago: number) => {
+    const time = new Date(now - ago);
+    return `${String(time.getHours()).padStart(2, "0")}:00`;
+  };
   expect(activity).toHaveTextContent(
-    "5 in the last hour, against a usual about 2 an hour (the dashed line). Changes, alerts and what you did are marked on the hour they happened.",
+    `5 in the last hour, against a usual about 2 an hour. Muted in the hour from ${at(4 * H)}. Image changed in the hour from ${at(2 * H)}. Alert sent in the hour from ${at(50 * MIN)}.`,
   );
   const month = await within(activity).findByRole("img", {
     name: "Last 30 days: seen on 2 of them",
@@ -1072,13 +1090,12 @@ test("the day is drawn as bars with the usual rate and what happened marked, and
   expect(read?.path).toMatch(/^\/api\/issues\/hours\?ids=42&hours=\d+$/);
 });
 
-test("without a usual rate no line is drawn, and what is not a need stays on the ramp", async () => {
+test("without a usual rate it says so, and what is not a need stays on the ramp", async () => {
   open(detail({ baseline_per_hour: null, status: "open", bucket: "live" }));
   await shown();
-  const activity = part("Activity, last 24 hours");
-  expect(activity.querySelector(".usual")).toBeNull();
-  expect(activity.querySelectorAll("rect.b")).toHaveLength(2);
-  expect(activity.querySelector("rect.hot, rect.red")).toBeNull();
+  const activity = part("Seen, last 24 hours");
+  expect(activity.querySelectorAll(".iss-hours .seen")).toHaveLength(1);
+  expect(activity.querySelector(".hot, .red")).toBeNull();
   expect(activity).toHaveTextContent(
     "5 in the last hour. No usual rate is known yet.",
   );
@@ -1195,8 +1212,8 @@ test("the lines kept as it began are shown for each beginning, the line it began
     (s) => s.textContent,
   );
   expect(summaries).toEqual([
-    `Began ${clock(began)} · 3 lines`,
-    `Began ${clock(earlier)} · 1 line`,
+    `Began ${clock(began)}, 3 lines`,
+    `Began ${clock(earlier)}, 1 line`,
   ]);
   const first = kept.querySelector("details");
   expect(first?.open).toBe(true);
@@ -1257,9 +1274,9 @@ test("what changed just before it began is listed, the most likely first, in pla
     (li) => li.textContent,
   );
   expect(items).toEqual([
-    "40 min before · this serviceImage changedexample/<b>app</b>:2",
-    "12 min before · db on this hostStarted as a new container",
-    "3 min before · gateway, which its lines nameBack after 25 min out of reach",
+    "40 min before, this serviceImage changedexample/<b>app</b>:2",
+    "12 min before, db on this hostStarted as a new container",
+    "3 min before, gateway, which its lines nameBack after 25 min out of reach",
   ]);
   expect(linked.querySelector("b")).toBeNull();
 });
@@ -1298,8 +1315,8 @@ test("an issue that began during a spike says how far beyond usual and what grew
     (li) => li.textContent,
   );
   expect(rows).toEqual([
-    "3,500 · 90 times its usualwarn: <b>retry</b>",
-    "400 · newerror: new thing",
+    "3,500, 90 times its usualwarn: <b>retry</b>",
+    "400, newerror: new thing",
   ]);
   expect(spike.querySelector("b")).toBeNull();
 });
@@ -1454,7 +1471,7 @@ test("an observation counts its episodes and says how long they held", async () 
     }),
   );
   const here = await shown();
-  expect(here).toHaveTextContent("9 episodes in all.");
+  expect(here).toHaveTextContent("9 episodes in all");
   expect(part("Lines, redacted on the hub")).toHaveTextContent("1 kept");
   const details = part("Details");
   const said = [...details.querySelectorAll("dt")].map((dt, at) => [
@@ -1529,7 +1546,7 @@ test("the ignore question shows what is known, and what it asks the model is in 
     "POST /api/issues/42/conversation": { body: { ...answered, logs: "sent" } },
   });
   await shown();
-  fireEvent.click(button(/^Ignore this pattern/));
+  fireEvent.click(rarer(/^Ignore this pattern/));
   const question = screen.getByRole("group", { name: "Ignore this pattern?" });
   expect(
     await within(question).findByText("You wrote down what fixed it before."),
@@ -1822,7 +1839,11 @@ test("the assessment comes before the story the issue is part of", async () => {
   const names = within(pane())
     .getAllByRole("heading", { level: 3 })
     .map((heading) => heading.textContent);
-  expect(names.slice(0, 2)).toEqual(["Assessment", "Began together"]);
+  expect(names.slice(0, 3)).toEqual([
+    "Assessment",
+    "Seen, last 24 hours",
+    "Began together",
+  ]);
 });
 
 test("a story whose issues only began together claims no cause", async () => {
@@ -1866,14 +1887,14 @@ test("the issue's parts wait for its story, and are drawn together once it lands
   // not: nothing is drawn that it would push down.
   await waitFor(() => {
     expect(
-      within(pane()).queryByRole("region", { name: "Activity, last 24 hours" }),
+      within(pane()).queryByRole("region", { name: "Seen, last 24 hours" }),
     ).toBeNull();
   });
   expect(pane().querySelector(".iss-wait")).not.toBeNull();
   land(undefined);
   await shown();
   expect(part("Began together")).toBeInTheDocument();
-  expect(part("Activity, last 24 hours")).toBeInTheDocument();
+  expect(part("Seen, last 24 hours")).toBeInTheDocument();
 });
 
 test("the member a story most likely began with comes first, saying why to look there", async () => {
@@ -1958,7 +1979,7 @@ test("the pane carries no class of the pages before it", async () => {
   open(detail({ assessment: VERDICT }));
   const here = await shown();
   const old =
-    /^(il|it|lrow|lopen|review)-|^(btn|menu|confirm|panel|surface|page-head|pill|fact|code|facts|history|changes|related|assess|field|hint|error)$/;
+    /^(il|it|lrow|lopen|review)-|^(menu|confirm|surface|page-head|pill|fact|code|facts|history|changes|related|assess|field|hint|error)$/;
   const carried = [...here.querySelectorAll("[class]")].flatMap((el) =>
     [...el.classList].filter((name) => old.test(name)),
   );
@@ -2053,9 +2074,11 @@ test("the earlier times are listed with what happened each time, after the asses
     .getAllByRole("region")
     .map((region) => region.getAttribute("aria-labelledby"))
     .map((id) => (id === null ? "" : document.getElementById(id)?.textContent));
-  expect(regions.indexOf("Seen before")).toBe(
-    regions.indexOf("Assessment") + 1,
-  );
+  expect(regions.slice(0, 3)).toEqual([
+    "Assessment",
+    "Seen, last 24 hours",
+    "Seen before",
+  ]);
 });
 
 test.each([
@@ -2165,7 +2188,7 @@ function onPhone() {
   vi.stubGlobal(
     "matchMedia",
     vi.fn((asked: string) => ({
-      matches: asked === "(max-width: 600px)",
+      matches: asked === "(max-width: 820px)",
       media: asked,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -2173,50 +2196,21 @@ function onPhone() {
   );
 }
 
-test("on a phone Ignore and Watch wait behind More, which shows them and hands the focus on", async () => {
+test("on a phone too the rarer actions wait behind More, over the bar", async () => {
   onPhone();
   open(detail());
   await shown();
   expect(
     within(pane()).queryByRole("button", { name: /^Ignore this pattern/ }),
   ).not.toBeInTheDocument();
+  const sheet = rarer(/^Ignore this pattern/).closest("[role=group]");
+  expect(sheet).toHaveAccessibleName("More actions");
+  expect(sheet?.previousElementSibling).toHaveClass("actionbar");
+  fireEvent.click(button("More actions"));
   expect(
-    within(pane()).queryByRole("button", { name: /^Watch this/ }),
-  ).not.toBeInTheDocument();
-  fireEvent.click(button("More…"));
-  await waitFor(() => {
-    expect(button(/^Ignore this pattern/)).toHaveFocus();
-  });
-  expect(button(/^Watch this/)).toBeInTheDocument();
-  expect(
-    within(pane()).queryByRole("button", { name: "More…" }),
-  ).not.toBeInTheDocument();
+    within(pane()).queryByRole("group", { name: "More actions" }),
+  ).toBeNull();
 });
-
-test.each([
-  ["on a wide window", false, {}],
-  [
-    "where it would hold one button",
-    true,
-    { kind: "observation", level: null, samples: [], hours: [] },
-  ],
-  [
-    "where Ignore is suggested",
-    true,
-    { assessment: { ...VERDICT, action: "ignore_pattern" } },
-  ],
-] as [string, boolean, Body][])(
-  "there is no More %s",
-  async (_, phone, overrides) => {
-    if (phone) onPhone();
-    open(detail(overrides));
-    await shown();
-    expect(
-      within(pane()).queryByRole("button", { name: "More…" }),
-    ).not.toBeInTheDocument();
-    expect(button(/^Watch this/)).toBeInTheDocument();
-  },
-);
 
 test("Check now asks for a pass and says what it found of the issue, on a phone too", async () => {
   onPhone();
@@ -2239,7 +2233,7 @@ test("Check now asks for a pass and says what it found of the issue, on a phone 
   });
   await shown();
   const before = fetched.to("GET /api/issues/42").length;
-  fireEvent.click(button("Check now"));
+  fireEvent.click(rarer("Check now"));
   expect(button("Checking…")).toHaveAttribute("aria-disabled", "true");
   await waitFor(
     () => {
@@ -2250,7 +2244,7 @@ test("Check now asks for a pass and says what it found of the issue, on a phone 
     { timeout: 4_000 },
   );
   expect(button("Check now")).toBeInTheDocument();
-  expect(button("More…")).toBeInTheDocument();
+  expect(button("More actions")).toBeInTheDocument();
   expect(fetched.to("GET /api/issues/42").length).toBeGreaterThan(before);
   expect(fetched.to("GET /api/issues/42/check?since_ms=1234")).toHaveLength(1);
 });
@@ -2266,7 +2260,7 @@ test("a check the hub refuses says why beside the button", async () => {
     },
   });
   await shown();
-  fireEvent.click(button("Check now"));
+  fireEvent.click(rarer("Check now"));
   await waitFor(() => {
     expect(pane().querySelector(".iss-checked")).toHaveTextContent(
       "Try again in a minute.",
@@ -2280,7 +2274,7 @@ test("a mute takes a why at one tap, which a second tap takes back", async () =>
     "POST /api/issues/42/mute": { body: row({ muted: true }) },
   });
   await shown();
-  fireEvent.click(button("Mute for another length"));
+  fireEvent.click(rarer("Mute for another length…"));
   const why = within(pane()).getByRole("group", { name: "Why" });
   const noise = within(why).getByRole("button", { name: "Noise" });
   const fix = within(why).getByRole("button", { name: "I know, will fix" });
@@ -2310,7 +2304,7 @@ test("a mute with no why sends none, and one with words too sends both", async (
     ],
   });
   await shown();
-  fireEvent.click(button("Mute for another length"));
+  fireEvent.click(rarer("Mute for another length…"));
   fireEvent.click(within(pane()).getByRole("button", { name: "1 hour" }));
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
@@ -2318,11 +2312,11 @@ test("a mute with no why sends none, and one with words too sends both", async (
     });
   });
   await waitFor(() => {
-    expect(button("Mute for another length")).not.toHaveAttribute(
+    expect(rarer("Mute for another length…")).not.toHaveAttribute(
       "aria-disabled",
     );
   });
-  fireEvent.click(button("Mute for another length"));
+  fireEvent.click(rarer("Mute for another length…"));
   fireEvent.click(within(pane()).getByRole("button", { name: "Expected" }));
   fireEvent.input(within(pane()).getByLabelText("Reason (optional)"), {
     target: { value: "Planned work" },
@@ -2344,7 +2338,7 @@ test("an ignore takes a why too", async () => {
     },
   });
   await shown();
-  fireEvent.click(button("Ignore this pattern…"));
+  fireEvent.click(rarer("Ignore this pattern…"));
   fireEvent.click(within(pane()).getByRole("button", { name: "Noise" }));
   fireEvent.click(
     within(pane()).getByRole("button", { name: "Ignore the pattern" }),
@@ -2541,9 +2535,9 @@ test("a row clicked draws its pane from the row at once, and starts every read t
   // The head is the row's, with what can be done to it, before the issue is read.
   expect(heading).toHaveTextContent("Sensor trouble");
   const head = pane().querySelector("header") as HTMLElement;
-  expect(head.querySelector(".state")).toHaveTextContent("Worse");
-  expect(head).toHaveTextContent("app on nas. Error.");
-  expect(within(head).getByRole("button", { name: /^Resolve/ })).toBeEnabled();
+  expect(head).toHaveTextContent("app on nas");
+  expect(pane().querySelector(".iss-facts")).toHaveTextContent(/^WorseError/);
+  expect(button(/^Resolve/)).toBeEnabled();
   // What waits for the issue holds its place.
   expect(waiting().length).toBeGreaterThan(0);
   expect(within(pane()).getByRole("status")).toHaveTextContent(
@@ -2851,7 +2845,7 @@ test("Watch this asks how loud, how wide and how often, says what will happen an
     "POST /api/watches": { status: 201, body: made() },
   });
   await shown();
-  fireEvent.click(button("Watch this…"));
+  fireEvent.click(rarer("Watch this…"));
   const sheet = await screen.findByRole("group", { name: "Watch this" });
   expect(sheet).not.toHaveTextContent("This would have matched");
   await within(sheet).findByRole("radio", { name: /This issue/ });
@@ -2905,7 +2899,7 @@ test("Watch this asks how loud, how wide and how often, says what will happen an
 test("a way to watch says what it would have matched, as it is chosen", async () => {
   open(detail(), { "GET /api/issues/42/watch": { body: WATCH_OPTIONS } });
   await shown();
-  fireEvent.click(button("Watch this…"));
+  fireEvent.click(rarer("Watch this…"));
   const sheet = await screen.findByRole("group", { name: "Watch this" });
   fireEvent.click((await within(sheet).findAllByRole("radio"))[1] as Element);
   expect(sheet).toHaveTextContent(
@@ -2923,7 +2917,7 @@ test("a watch to the digest offers only what needs no alert, and Escape takes th
     },
   });
   await shown();
-  fireEvent.click(button("Watch this…"));
+  fireEvent.click(rarer("Watch this…"));
   const sheet = await screen.findByRole("group", { name: "Watch this" });
   expect(
     await within(sheet).findByText(
@@ -2947,7 +2941,7 @@ test("a watch to the digest offers only what needs no alert, and Escape takes th
   await waitFor(() => {
     expect(screen.queryByRole("group", { name: "Watch this" })).toBeNull();
   });
-  expect(button("Watch this…")).toHaveFocus();
+  expect(rarer("Watch this…")).toHaveFocus();
 });
 
 test("a refusal is said in the sheet, which stays open", async () => {
@@ -2959,11 +2953,164 @@ test("a refusal is said in the sheet, which stays open", async () => {
     },
   });
   await shown();
-  fireEvent.click(button("Watch this…"));
+  fireEvent.click(rarer("Watch this…"));
   const sheet = await screen.findByRole("group", { name: "Watch this" });
   await within(sheet).findByRole("radio", { name: /This issue/ });
   fireEvent.click(within(sheet).getByRole("button", { name: "Watch" }));
   expect(
     await within(sheet).findByText("A reason can be at most 500 characters."),
   ).toBeInTheDocument();
+});
+
+const LONG =
+  `Upstream ${"timeouts to the billing API and everything behind it ".repeat(6)}`.trim();
+
+test("an issue named at great length is cut in its row and whole in its pane", async () => {
+  const long = { topic: LONG };
+  open(detail(long), {
+    "GET /api/issues/problems": {
+      body: {
+        problems: [problemOf(row(long))],
+        total: 1,
+        offset: 0,
+        tab: "needs",
+        tabs: { needs: 1, ongoing: 0, quiet: 0, aside: 0, resolved: 0 },
+        now_ms: Date.now(),
+      },
+    },
+  });
+  await shown(LONG);
+  const link = within(await screen.findByRole("table")).getByRole("link", {
+    name: LONG,
+  });
+  expect(link).toHaveClass("iss-cut");
+  expect(ruleFor(".iss-cut")).toMatch(/text-overflow: ellipsis;/);
+  expect(within(pane()).getByRole("heading", { level: 2 }).textContent).toBe(
+    LONG,
+  );
+});
+
+test("on a phone an issue's actions wait in a bar at the foot of the screen", async () => {
+  onPhone();
+  open(detail());
+  await shown();
+  const bar = within(pane()).getByRole("group", { name: "Actions" });
+  expect(bar).toHaveClass("actionbar", "glass");
+  expect(
+    within(bar).getByRole("button", { name: "Resolve" }),
+  ).toBeInTheDocument();
+  expect(
+    within(bar).getByRole("button", { name: "Mute for a day" }),
+  ).toBeInTheDocument();
+  expect(ruleFor(".actionbar")).toMatch(/position: fixed;/);
+  expect(ruleFor(".actionbar")).toMatch(
+    /bottom: calc\(18px \+ env\(safe-area-inset-bottom, 0px\)\);/,
+  );
+});
+
+test("on a wide window the actions are in the pane, and More holds the rarer ones until it is pressed", async () => {
+  open(detail());
+  await shown();
+  const acts = within(pane()).getByRole("group", { name: "Actions" });
+  expect(acts).not.toHaveClass("actionbar");
+  const more = within(acts).getByRole("button", { name: "More actions" });
+  expect(more).toHaveClass("round");
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(within(pane()).queryByRole("button", { name: /^Ignore/ })).toBeNull();
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  const rarer = within(pane()).getByRole("group", { name: "More actions" });
+  expect(more).toHaveAttribute("aria-controls", rarer.id);
+  expect(
+    within(rarer)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual([
+    "Mute for another length…",
+    "Check now",
+    "Ignore this pattern…",
+    "Watch this…",
+  ]);
+  // Escape puts them away and stays in the pane.
+  fireEvent.keyDown(within(rarer).getByRole("button", { name: "Check now" }), {
+    key: "Escape",
+  });
+  expect(within(pane()).queryByRole("group", { name: "More actions" })).toBe(
+    null,
+  );
+  expect(more).toHaveFocus();
+});
+
+test("the day is twelve columns of two hours, each its hour, its bar and its count", async () => {
+  open(detail());
+  await shown();
+  const seen = part("Seen, last 24 hours");
+  const chart = within(seen).getByRole("img", {
+    name: /^Seen over the last 24 hours, by two hours: 8 in all, 5 in the last hour/,
+  });
+  const columns = [...chart.children];
+  expect(columns).toHaveLength(12);
+  expect(columns.at(-1)).toHaveClass("seen");
+  expect(columns.at(-1)).toHaveTextContent(/^\d\d8$/);
+  expect(columns[0]).not.toHaveClass("seen");
+  expect(columns[0]).toHaveTextContent(/^\d\d0$/);
+});
+
+test("the pane of what needs the owner has an amber emblem", async () => {
+  open(detail());
+  await shown();
+  expect(pane().querySelector(".pane-bar > .emblem")).toHaveClass("amber");
+});
+
+test("the pane of what does not need the owner has a plain emblem", async () => {
+  open(detail({ status: "open", bucket: "live" }));
+  await shown();
+  expect(pane().querySelector(".pane-bar > .emblem")).not.toHaveClass("amber");
+});
+
+test("of the issues that began together, the one that needs the owner stands out and says so", async () => {
+  open(detail({ story: { id: 5, shown: 2, title: "The sensor" } }), {
+    "GET /api/stories/5": {
+      body: {
+        ...story(),
+        members: [
+          { issue_id: 42, shown: true, issue: row() },
+          {
+            issue_id: 43,
+            shown: true,
+            issue: { ...BACKUP, status: "open", bucket: "live" },
+          },
+        ],
+      },
+    },
+  });
+  await shown();
+  const [first, second] = within(part("Began together")).getAllByRole(
+    "listitem",
+  );
+  expect(first).toHaveClass("needs");
+  expect(first?.querySelector(".chip.amber")).toHaveTextContent("Needs you");
+  expect(second).not.toHaveClass("needs");
+  expect(second?.querySelector(".chip")).toHaveTextContent("Ongoing");
+  expect(ruleFor(".iss-members li.needs")).toMatch(
+    /background: var\(--amber-wash-2\);/,
+  );
+});
+
+test("Ask about this runs across the pane and goes to the conversation's box", async () => {
+  open(detail(), {
+    "GET /api/issues/42/conversation": { body: CONVERSATION },
+  });
+  await shown();
+  const ask = button("Ask about this");
+  expect(ask).toHaveClass("iss-dash");
+  expect(ruleFor(".iss-dash")).toMatch(
+    /border: 1\.5px dashed var\(--line-2\);/,
+  );
+  fireEvent.click(ask);
+  await waitFor(() => {
+    expect(
+      screen.getByRole("textbox", { name: "Your question" }),
+    ).toHaveFocus();
+  });
 });

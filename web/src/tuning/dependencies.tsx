@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { clock } from "../format";
 import { useToast } from "../toast";
-import { Button, ErrorAlert, messageOf, SelectField } from "../ui";
+import { SelectField } from "../fields";
+import { Button, ErrorAlert, messageOf } from "../ui";
 import { Act, Empty, Failed, originWords, Reading, Table } from "./parts";
 import { useRead } from "./read";
 

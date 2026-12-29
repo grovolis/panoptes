@@ -495,6 +495,10 @@ export const DELETED_CLASSES = [
   "node",
   "gone",
   "last",
+  // The Issues page's own buttons and chips, before the shared ones.
+  "iss-btn",
+  "iss-chip",
+  "iss-pair",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

@@ -9,15 +9,8 @@ import {
 
 import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
-import {
-  Button,
-  ErrorAlert,
-  SelectField,
-  State,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SelectField, TextField } from "../fields";
+import { Button, ErrorAlert, State, messageOf, useAction } from "../ui";
 import { Tag } from "./parts";
 import { NOTIFICATIONS } from "./paths";
 

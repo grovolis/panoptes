@@ -3,7 +3,7 @@ import { useId } from "preact/hooks";
 import { useMedia } from "./media";
 import { Link, navigate } from "./router";
 import { count } from "./format";
-import { Select } from "./ui";
+import { Select } from "./fields";
 
 export type Place = { href: string; label: string; count?: number };
 
