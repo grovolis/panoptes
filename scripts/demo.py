@@ -39,7 +39,8 @@ from scene_hub import (
 )
 
 HOME = "https://github.com/grovolis/panoptes"
-# Enough for every page the scene holds, few enough that a crawl ends in minutes.
+# Where a walk stops, so that it ends in minutes. It does stop there, with pages left: those are
+# mostly the same issues under other tabs and filters, and the walk says how many.
 MOST_PAGES = 700
 # Pages walked side by side: nearly all of a page's time is waiting for it to fall quiet.
 AT_ONCE = 8
@@ -94,10 +95,17 @@ async def _links(page: Page) -> list[str]:
     return [h.split("#")[0] for h in hrefs if h and not h.startswith(NOT_FOLLOWED)]
 
 
-async def _press(context: BrowserContext, base: str, out: dict[str, dict[str, object]]) -> None:
+async def _press(
+    context: BrowserContext,
+    base: str,
+    out: dict[str, dict[str, object]],
+    failed: set[tuple[str, int]],
+) -> None:
     for key in sorted(k for k in out if _ISSUE.fullmatch(k)):
         for read in _PRESSED:
             answer = await context.request.get(f"{base}{key}/{read}")
+            if answer.status >= 500:
+                failed.add((f"{key}/{read}", answer.status))
             if answer.ok:
                 out[f"{key}/{read}"] = {
                     "status": answer.status,
@@ -116,6 +124,7 @@ def _timelines(hosts: Iterable[int]) -> list[str]:
 
 
 async def _crawl(base: str, hosts: Iterable[int], out: dict[str, dict[str, object]]) -> int:
+    failed: set[tuple[str, int]] = set()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
         session = await sign_in(browser, base)
@@ -133,7 +142,11 @@ async def _crawl(base: str, hosts: Iterable[int], out: dict[str, dict[str, objec
             key = _key(response.url)
             if request.method != "GET" or not key.startswith("/api/"):
                 return
-            if key.startswith(SKIPPED_READS) or response.status >= 500:
+            if key.startswith(SKIPPED_READS):
+                return
+            # Left out, since the demo would answer it with the fault every time.
+            if response.status >= 500:
+                failed.add((key, response.status))
                 return
             try:
                 body = await response.text()
@@ -185,9 +198,11 @@ async def _crawl(base: str, hosts: Iterable[int], out: dict[str, dict[str, objec
         if queue:
             print(f"  stopped at {MOST_PAGES} pages, {len(queue)} not walked")
         await asyncio.gather(*pending)
-        await _press(context, base, out)
+        await _press(context, base, out, failed)
         await context.close()
         await browser.close()
+        for key, status in sorted(failed):
+            print(f"  not kept, the hub failed: {key} answered {status}")
         return walked
 
 

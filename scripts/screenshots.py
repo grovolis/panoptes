@@ -63,7 +63,6 @@ _FAILED_LOAD = "Failed to load resource: the server responded with a status of 4
 
 SHOTS = [
     # The evening the disk on db-1 needs the owner, down to what changed since the last look.
-    Shot("today", lambda s: "/", viewport=(1440, 1540)),
     # A quiet day: nothing needs the owner, and what was handled without them.
     Shot("today-quiet", lambda s: "/", viewport=(1440, 1100), day="quiet"),
     # The disk's pane beside the list it was chosen in.
