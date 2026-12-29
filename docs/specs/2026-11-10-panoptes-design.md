@@ -496,7 +496,7 @@ As built, a new look of 29 December 2026 replaces the look and the frame describ
 - **Panels.** A page is panels on a grey ground, with cards and chips inside them, in place of hairlines on one ground; the corners are rounder and the panels cast a soft shadow. What floats over other content is translucent, and solid where the reader asks for less transparency or the browser cannot blur. What colour means is as before.
 - **Timeline.** Its list and its lanes are one screen, as the last note of [2026-12-04-web-redesign.md](2026-12-04-web-redesign.md) tells.
 - **Hosts.** The one table is a panel for each host with its services inside, which folds. A host that needs the owner, and the host of a chosen service, start open.
-- **One Save bar.** A settings page has one bar for all its forms, shown once something has changed. It sends the changed forms one after another and never two together, since the hub reads and rewrites a stored setting whole and two at once could lose a change. A form that is refused keeps its messages, and the bar stays.
+- **One Save bar to a settings page.** A settings page has one bar for all its forms, shown once something has changed; Tuning's forms save in place. It sends the changed forms one after another and never two together, since the hub reads and rewrites a stored setting whole and two at once could lose a change. A form that is refused keeps its messages, and the bar stays.
 - **Type.** Poppins takes the place of Red Hat Display and Text; Red Hat Mono stays for log text. Poppins' figures are not of one width, so numbers in a column are set flush right and one that ticks has a slot of fixed width.
 - **What keeps its look.** The website, the emails and the brand marks.
 

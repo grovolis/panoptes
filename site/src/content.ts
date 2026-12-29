@@ -138,7 +138,7 @@ export const tour = {
       title: "everything watched, host by host",
       text: "Every host and service with its last 24 hours, 7 days or 30 days, what changed there and the jobs it runs on a schedule.",
       alt: "The Hosts page with one service open beside the hosts, each a panel with its services.",
-      phoneAlt: "The Hosts page on a phone: every host and service with its last 24 hours.",
+      phoneAlt: "The Hosts page on a phone: hosts grouped by network, the first open with its services and their last 24 hours.",
     },
     {
       screen: "tuning",
