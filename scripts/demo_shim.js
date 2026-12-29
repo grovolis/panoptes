@@ -108,8 +108,11 @@
       "font:500 13px/1 'Poppins',system-ui,sans-serif;padding:9px 14px;border-radius:999px;white-space:nowrap;" +
       "background:#f5a524;color:#2b1a00;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.25)}" +
       "[data-demo-badge]:hover{filter:brightness(1.05)}" +
-      "@media (max-width:760px){[data-demo-badge]{right:auto;left:50%;transform:translateX(-50%);" +
-      "bottom:calc(76px + env(safe-area-inset-bottom))}}";
+      // Clear of what floats at the foot of Timeline and, on a phone, of the bar of pages.
+      ":root .tl > .tl-key{bottom:58px}" +
+      "@media (max-width:820px){[data-demo-badge]{right:auto;left:50%;transform:translateX(-50%);" +
+      "bottom:calc(84px + env(safe-area-inset-bottom,0px))}" +
+      ":root .tl > .tl-sheet{bottom:calc(124px + env(safe-area-inset-bottom,0px))}}";
     document.head.appendChild(style);
     document.body.appendChild(link);
   }

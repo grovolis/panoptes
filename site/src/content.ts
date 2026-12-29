@@ -121,7 +121,7 @@ export const tour = {
       name: "Issues",
       title: "one row for each real problem",
       text: "An issue opens beside the list with the model's assessment: what happened, the likely cause and the next step. Before you ignore one, it shows what suggests there is more to it. Once you resolve one, note what fixed it, and see whether the fix has held.",
-      alt: "The Issues page with a disk's issue open beside the list: the assessment, the next step and what began with it.",
+      alt: "The Issues page with a disk's issue open beside the list: the assessment, the next step and what Panoptes suggests.",
       phoneAlt: "An issue on a phone: the disk nearly full, what happened and what to do.",
     },
     {
@@ -135,9 +135,9 @@ export const tour = {
     {
       screen: "hosts",
       name: "Hosts",
-      title: "everything watched, in one table",
+      title: "everything watched, host by host",
       text: "Every host and service with its last 24 hours, 7 days or 30 days, what changed there and the jobs it runs on a schedule.",
-      alt: "The Hosts page with one service open beside the table of hosts and services.",
+      alt: "The Hosts page with one service open beside the hosts, each a panel with its services.",
       phoneAlt: "The Hosts page on a phone: every host and service with its last 24 hours.",
     },
     {

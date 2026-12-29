@@ -490,6 +490,16 @@ As built, a review of those six pages on the hub they were made for changed them
 - **Tuning.** A suggestion says each thing once, and its evidence is drawn beside it only where it adds something. The hub's sentence says why a suggestion was made and no longer what accepting does, and a fact is not proposed for a host or service while one proposed for it still waits.
 - **While a page reads.** The web app keeps each read's last answer in memory, never in the browser's storage, draws from it at once and takes the fresh answer when it comes; it forgets them when the session ends. A block with nothing yet to draw holds its place at about its height.
 
+As built, a new look of 29 December 2026 replaces the look and the frame described above, and keeps what each page is for and what it can do. It was drawn as mock-ups and approved as such, and has no design document in this repository. The hub did not change. What departs:
+
+- **The frame.** A bar along the top takes the sidebar's place: the mark, the six pages, the time to the next read, the box that jumps and Settings. How often the hub reads, its last read and its version are in the tooltip of that time. A phone keeps its bar along the top, and its five pages float in a bar along the bottom.
+- **Panels.** A page is panels on a grey ground, with cards and chips inside them, in place of hairlines on one ground; the corners are rounder and the panels cast a soft shadow. What floats over other content is translucent, and solid where the reader asks for less transparency or the browser cannot blur. What colour means is as before.
+- **Timeline.** Its list and its lanes are one screen, as the last note of [2026-12-04-web-redesign.md](2026-12-04-web-redesign.md) tells.
+- **Hosts.** The one table is a panel for each host with its services inside, which folds. A host that needs the owner, and the host of a chosen service, start open.
+- **One Save bar.** A settings page has one bar for all its forms, shown once something has changed. It sends the changed forms one after another and never two together, since the hub reads and rewrites a stored setting whole and two at once could lose a change. A form that is refused keeps its messages, and the bar stays.
+- **Type.** Poppins takes the place of Red Hat Display and Text; Red Hat Mono stays for log text. Poppins' figures are not of one width, so numbers in a column are set flush right and one that ticks has a slot of fixed width.
+- **What keeps its look.** The website, the emails and the brand marks.
+
 ### Authentication (Decided: strong by default, TOTP and passkeys)
 
 - One administrator account. Passwords hashed with Argon2id; minimum length; checked against a bundled list of common passwords, offline.

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The web app has a new look. Every page is now made of soft white panels on a light grey ground, or dark ones on near black in the dark theme, with rounder shapes and short facts set as chips. Colour still says only what a thing asks of you: amber that it needs you, red that it is serious or out of reach, green that it is settled.
+- A bar along the top takes the place of the sidebar, so a page has more of the window's width. It holds the pages, the time to the next read, the box that jumps (⌘K or Ctrl+K still opens it) and Settings. On a phone the same five pages as before are in a bar that floats along the bottom.
+- Timeline is one screen in place of its List and Lanes views. Every host is on one clock, with the list floating over it: choose something in the list and its bar is marked, or choose a bar and its row is, and what it was opens at the foot with what else was going on. The list folds away when you want the width. Old links to either view still work.
+- Hosts has a panel for each host, which folds. The one that needs you starts open.
+- A settings page has one Save bar, however many forms are on it. It appears once you change something and saves everything you changed, or puts it all back.
+- The type is Poppins, in place of Red Hat Display and Red Hat Text. Log lines stay in Red Hat Mono.
+
 ## [0.10.0] - 2026-12-25
 
 Several hosts lost at once are now told as one event, with one alert at most, and an assistant can read the timeline and propose a watch.

@@ -16,8 +16,10 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Iterable
+from itertools import product
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from playwright.async_api import BrowserContext, Page, Response, async_playwright
 
@@ -38,7 +40,9 @@ from scene_hub import (
 
 HOME = "https://github.com/grovolis/panoptes"
 # Enough for every page the scene holds, few enough that a crawl ends in minutes.
-MOST_PAGES = 600
+MOST_PAGES = 700
+# Pages walked side by side: nearly all of a page's time is waiting for it to fall quiet.
+AT_ONCE = 8
 # Reads that are someone's own and would mean nothing in a shared demo.
 SKIPPED_READS = ("/api/auth/passkeys", "/api/access/")
 # An issue's own read, beside which are recorded the reads the app makes only once a button is
@@ -46,6 +50,9 @@ SKIPPED_READS = ("/api/auth/passkeys", "/api/access/")
 # to it before it is ignored.
 _ISSUE = re.compile(r"/api/issues/\d+")
 _PRESSED = ("watch", "evidence")
+# What Timeline's buttons choose, which no link leads to; each choice is in the page's address.
+_RANGES = ("", "7d", "30d", "all")
+_KINDS = ("", "issues", "changes", "alerts")
 # Pages whose links are followed but which are not worth recording a second time.
 NOT_FOLLOWED = ("/api/", "/sw.js", "/oauth/", "/.well-known/", "/mcp")
 # For a static host that reads a `_headers` file (Cloudflare Pages, Netlify). Scripts come only
@@ -99,7 +106,16 @@ async def _press(context: BrowserContext, base: str, out: dict[str, dict[str, ob
                 }
 
 
-async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
+def _timelines(hosts: Iterable[int]) -> list[str]:
+    paths = []
+    for host, kind, span in product(("", *map(str, hosts)), _KINDS, _RANGES):
+        chosen = {"range": span, "kind": kind, "host": host}
+        query = urlencode({name: value for name, value in chosen.items() if value})
+        paths.append(f"/timeline?{query}" if query else "/timeline")
+    return paths
+
+
+async def _crawl(base: str, hosts: Iterable[int], out: dict[str, dict[str, object]]) -> int:
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
         session = await sign_in(browser, base)
@@ -110,7 +126,6 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
             storage_state=session,
         )
         await context.clock.set_fixed_time(NOW)
-        page = await context.new_page()
         pending: list[asyncio.Task[None]] = []
 
         async def keep(response: Response) -> None:
@@ -130,12 +145,22 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
                 "body": body,
             }
 
-        page.on("response", lambda r: pending.append(asyncio.ensure_future(keep(r))))
-        seen: set[str] = set()
+        context.on("response", lambda r: pending.append(asyncio.ensure_future(keep(r))))
+
+        async def walk(page: Page, path: str) -> list[str]:
+            await page.goto(base + path)
+            try:
+                await asyncio.wait_for(settle(page), timeout=8)
+            except TimeoutError:
+                print(f"  {path}: still busy after 8 s, kept what it read")
+            return await _links(page)
+
+        pages = [await context.new_page() for _ in range(AT_ONCE)]
+        walked = 0
         queue = [
             "/",
             "/issues",
-            "/timeline",
+            *_timelines(hosts),
             "/hosts",
             "/logs",
             "/tuning",
@@ -143,27 +168,27 @@ async def _crawl(base: str, out: dict[str, dict[str, object]]) -> int:
             "/settings",
         ]
         queued = set(queue)
-        while queue and len(seen) < MOST_PAGES:
-            path = queue.pop(0)
-            if path in seen:
-                continue
-            seen.add(path)
-            await page.goto(base + path)
-            try:
-                await asyncio.wait_for(settle(page), timeout=8)
-            except TimeoutError:
-                print(f"  {path}: still busy after 8 s, kept what it read")
-            if len(seen) % 25 == 0:
-                print(f"  {len(seen)} pages, {len(queue)} waiting, {len(out)} reads", flush=True)
-            for link in await _links(page):
+        while queue and walked < MOST_PAGES:
+            batch = queue[: min(AT_ONCE, MOST_PAGES - walked)]
+            del queue[: len(batch)]
+            # In the queue's order whichever page is done first, so that every run walks the same.
+            found = await asyncio.gather(
+                *(walk(p, path) for p, path in zip(pages, batch, strict=False))
+            )
+            walked += len(batch)
+            if walked % (AT_ONCE * 10) == 0:
+                print(f"  {walked} pages, {len(queue)} waiting, {len(out)} reads", flush=True)
+            for link in (link for links in found for link in links):
                 if link not in queued:
                     queued.add(link)
                     queue.append(link)
+        if queue:
+            print(f"  stopped at {MOST_PAGES} pages, {len(queue)} not walked")
         await asyncio.gather(*pending)
         await _press(context, base, out)
         await context.close()
         await browser.close()
-        return len(seen)
+        return walked
 
 
 def _assemble(web: Path, out: Path, answers: dict[str, dict[str, object]]) -> None:
@@ -209,7 +234,7 @@ async def main(out: Path, again: bool) -> None:
                 raise SystemExit("The made-up hub was not built.")
             port = free_port()
             servers.append(await serve(app, port))
-            pages = await _crawl(f"http://localhost:{port}", answers)
+            pages = await _crawl(f"http://localhost:{port}", scene.sources.values(), answers)
         finally:
             await stop(servers)
     _assemble(ROOT / "web" / "dist", out, answers)

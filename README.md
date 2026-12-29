@@ -83,7 +83,7 @@ The Issues page lists one row for each problem, under tabs by what to do, shaded
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
-  <img src="docs/images/issues-light.png" alt="The Issues page with the disk's issue open beside the list: the model's assessment with its next step, and below it the issues that began with it, told as one story.">
+  <img src="docs/images/issues-light.png" alt="The Issues page with the disk's issue open beside the list: the model's assessment with the likely cause and the next step, and below it what Panoptes suggests.">
 </picture>
 
 Both work on a phone, where alerts are opened.
@@ -97,11 +97,11 @@ Both work on a phone, where alerts are opened.
   <img src="docs/images/issue-phone-light.png" alt="An issue on a phone." width="320">
 </picture>
 
-The Hosts page is everything watched in one table, each row with its last 24 hours, 7 days or 30 days. A host or a service opens beside it with what changed there and the routines Panoptes has learned, such as a nightly backup, and says when one is missed or runs far longer than usual.
+The Hosts page is everything watched, a panel for each host with its services, each with its last 24 hours, 7 days or 30 days. A host or a service opens beside it with what changed there and the routines Panoptes has learned, such as a nightly backup, and says when one is missed or runs far longer than usual.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.png">
-  <img src="docs/images/hosts-light.png" alt="The Hosts page with postgres on db-1 open beside the table of hosts and services: its lines and its trouble over 24 hours, its open issues and what Panoptes has been told about it.">
+  <img src="docs/images/hosts-light.png" alt="The Hosts page with postgres on db-1 open beside the hosts and their services: its lines and its trouble over 24 hours, its open issues and what Panoptes has been told about it.">
 </picture>
 
 The Logs page says what became of each line beside it: ignored by one of your rules, seen before, new and judged harmless by the model, or part of an issue.
@@ -115,7 +115,7 @@ Tuning is where you see why Panoptes decides as it does: its suggestions, each w
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tuning-dark.png">
-  <img src="docs/images/tuning-light.png" alt="The Tuning page's suggestions: an ignore rule an assistant proposed, a routine and quiet hours, each with its evidence beside it.">
+  <img src="docs/images/tuning-light.png" alt="The Tuning page's suggestions: an ignore rule an assistant proposed, two patterns the model kept judging harmless and a nightly routine, with the evidence for them beside them.">
 </picture>
 
 Settings opens on the hub's own health, the checks `panoptes doctor` makes, each with the page that mends it.
