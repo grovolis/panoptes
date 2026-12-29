@@ -15,7 +15,7 @@ import { Link } from "../router";
 import { useToast } from "../toast";
 import { Select } from "../fields";
 import { ErrorAlert, messageOf, State } from "../ui";
-import { Empty, Failed, on, Reading, Table } from "./parts";
+import { Empty, Failed, on, Head, Panel, Reading, Table } from "./parts";
 import { useRead } from "./read";
 
 type Host = {
@@ -140,115 +140,120 @@ export function Routines() {
 
   return (
     <section class="tuning" aria-label="Routines">
-      <div class="tu-bar">
-        <p>
-          Jobs that log on a schedule. A run that does not come is told in the
-          digest or at once, as you choose. A routine is renamed or forgotten
-          from its host.
-        </p>
-      </div>
-      {shown.kind === "loading" && <Reading>Reading the routines.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
-      {hosts !== null && kept.length === 0 && offered.length === 0 && (
-        <Empty title="No routines yet.">
-          A job that logs on a schedule is offered under Suggestions once it has
-          run for two weeks.
-        </Empty>
-      )}
-      {kept.length > 0 && (
-        <Table label="Routines">
-          <thead>
-            <tr>
-              <th scope="col">Routine</th>
-              <th scope="col">Schedule</th>
-              <th scope="col">Usually takes</th>
-              <th scope="col">Last 7 days</th>
-              <th scope="col">Latest</th>
-              <th scope="col">If a run is missed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {kept.map(({ host, routine }) => (
-              <tr key={routine.id}>
-                <th scope="row">
-                  {routine.name}
-                  <Link class="tu-under" href={`/hosts/${String(host.id)}`}>
-                    {on(routine.stream.name, host.name)}
-                  </Link>
-                </th>
-                <td>{capital(cadence(routine.schedule))}</td>
-                <td class="tu-nowrap">
-                  {plural(routine.usual_minutes, "minute")}
-                </td>
-                <td>
-                  <Week routine={routine} now={now} />
-                </td>
-                <td>
-                  <Latest routine={routine} now={now} />
-                </td>
-                <td class="tu-pick">
-                  <Select
-                    aria-label={`If a run of ${routine.name} is missed`}
-                    value={routine.on_miss}
-                    onChange={(event) => {
-                      // Left enabled while another change is on its way, so
-                      // that the focus stays; a choice made meanwhile is put
-                      // back.
-                      if (busy) {
-                        event.currentTarget.value = routine.on_miss;
-                        return;
-                      }
-                      void choose(
-                        routine,
-                        event.currentTarget.value as Routine["on_miss"],
-                      );
-                    }}
-                  >
-                    {MISS_CHOICES.map(([value, words]) => (
-                      <option key={value} value={value}>
-                        {words}
-                      </option>
-                    ))}
-                  </Select>
-                </td>
+      <Head
+        title="Routines"
+        note={
+          <>
+            Jobs that log on a schedule. A run that does not come is told in the
+            digest or at once, as you choose. A routine is renamed or forgotten
+            from its host.
+          </>
+        }
+      />
+      <Panel>
+        {shown.kind === "loading" && <Reading>Reading the routines.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+        {hosts !== null && kept.length === 0 && offered.length === 0 && (
+          <Empty title="No routines yet.">
+            A job that logs on a schedule is offered under Suggestions once it
+            has run for two weeks.
+          </Empty>
+        )}
+        {kept.length > 0 && (
+          <Table label="Routines">
+            <thead>
+              <tr>
+                <th scope="col">Routine</th>
+                <th scope="col">Schedule</th>
+                <th scope="col">Usually takes</th>
+                <th scope="col">Last 7 days</th>
+                <th scope="col">Latest</th>
+                <th scope="col">If a run is missed</th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      {offered.length > 0 && (
-        <>
-          <h2>Offered, not yet accepted</h2>
-          <ul class="tu-offered">
-            {offered.map(({ host, offer }) => (
-              <li key={offer.suggestion_id}>
-                <b>{offer.name}</b>
-                <span>{capital(cadence(offer.schedule))}</span>
-                <Link href={`/hosts/${String(host.id)}`}>
-                  {on(offer.stream.name, host.name)}
-                </Link>
-                <Link href="/tuning">Decide it under Suggestions</Link>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <ErrorAlert message={error} />
-      {stale && hosts !== null && (
-        <Failed
-          message={STALE}
-          onRetry={() => {
-            void load("after");
-          }}
-        />
-      )}
+            </thead>
+            <tbody>
+              {kept.map(({ host, routine }) => (
+                <tr key={routine.id}>
+                  <th scope="row">
+                    {routine.name}
+                    <Link class="tu-under" href={`/hosts/${String(host.id)}`}>
+                      {on(routine.stream.name, host.name)}
+                    </Link>
+                  </th>
+                  <td>{capital(cadence(routine.schedule))}</td>
+                  <td class="tu-nowrap">
+                    {plural(routine.usual_minutes, "minute")}
+                  </td>
+                  <td>
+                    <Week routine={routine} now={now} />
+                  </td>
+                  <td>
+                    <Latest routine={routine} now={now} />
+                  </td>
+                  <td class="tu-pick">
+                    <Select
+                      aria-label={`If a run of ${routine.name} is missed`}
+                      value={routine.on_miss}
+                      onChange={(event) => {
+                        // Left enabled while another change is on its way, so
+                        // that the focus stays; a choice made meanwhile is put
+                        // back.
+                        if (busy) {
+                          event.currentTarget.value = routine.on_miss;
+                          return;
+                        }
+                        void choose(
+                          routine,
+                          event.currentTarget.value as Routine["on_miss"],
+                        );
+                      }}
+                    >
+                      {MISS_CHOICES.map(([value, words]) => (
+                        <option key={value} value={value}>
+                          {words}
+                        </option>
+                      ))}
+                    </Select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        {offered.length > 0 && (
+          <>
+            <h3 class="tu-sub">Offered, not yet accepted</h3>
+            <ul class="tu-offered">
+              {offered.map(({ host, offer }) => (
+                <li key={offer.suggestion_id}>
+                  <b>{offer.name}</b>
+                  <span>{capital(cadence(offer.schedule))}</span>
+                  <Link href={`/hosts/${String(host.id)}`}>
+                    {on(offer.stream.name, host.name)}
+                  </Link>
+                  <Link href="/tuning">Decide it under Suggestions</Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <ErrorAlert message={error} />
+        {stale && hosts !== null && (
+          <Failed
+            message={STALE}
+            onRetry={() => {
+              void load("after");
+            }}
+          />
+        )}
+      </Panel>
     </section>
   );
 }

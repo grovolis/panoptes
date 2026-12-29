@@ -3,6 +3,7 @@ import type { ComponentChildren, VNode } from "preact";
 import { clock, count, dateOf, plural } from "../format";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
+import { Chip } from "../ui";
 import { days, type Span, times, weekCells } from "./hours";
 import { type Named, on } from "./parts";
 import { kindWords, Matches, type Rule, ruleWhere } from "./rule";
@@ -210,10 +211,11 @@ function Upgrade(props: { view: Suggestion }) {
   return (
     <>
       <h3>After the upgrade</h3>
-      <dl class="tu-kv">
-        <dt>Upgraded</dt>
-        <dd>{clock(at)}</dd>
-      </dl>
+      <div class="tu-chips">
+        <Chip>
+          Upgraded <b>{clock(at)}</b>
+        </Chip>
+      </div>
     </>
   );
 }
@@ -236,10 +238,13 @@ function StaleRule(props: { view: Suggestion; rules: Rule[] | null }) {
     <>
       <h3>{wanted.length === 1 ? "The rule" : "The rules"}</h3>
       {found.map((rule) => (
-        <p key={rule.id} class="tu-ruled">
-          <span class="tu-tag">{`${kindWords(rule)}, ${ruleWhere(rule)}`}</span>
+        <div key={rule.id} class="tu-ruled">
           <Matches rule={rule} />
-        </p>
+          <div class="tu-chips">
+            <Chip>{kindWords(rule)}</Chip>
+            <Chip>{ruleWhere(rule)}</Chip>
+          </div>
+        </div>
       ))}
       {!gone && matches !== null && (
         <p>{`It has ignored ${plural(matches, "line")}.`}</p>
@@ -387,7 +392,7 @@ export function evidenceOf(
   rules: Rule[] | null,
 ): VNode | null {
   const found = drawn(view, rules);
-  return found === null ? null : <div class="tu-ev">{found}</div>;
+  return found === null ? null : <div class="well tu-ev">{found}</div>;
 }
 
 export function Evidence(props: { view: Suggestion; rules: Rule[] | null }) {

@@ -5,7 +5,7 @@ import { api } from "../api";
 import { count, dateOf, plural } from "../format";
 import { Link } from "../router";
 import { messageOf, Seg } from "../ui";
-import { Failed, on, Reading, Table, type Named } from "./parts";
+import { Failed, on, Head, Panel, Reading, Table, type Named } from "./parts";
 
 export type Week = { from_ms: number; alerts: number; quietened: number };
 
@@ -179,7 +179,7 @@ function Weeks(props: { weeks: Week[] }) {
   const [first] = weeks;
   if (first === undefined || most === 0) return null;
   return (
-    <div class="tu-weeks">
+    <div class="inset tu-weeks">
       <p>
         <b>Alerts a week</b>
         {weeks.length === 1
@@ -238,7 +238,7 @@ function Figures(props: { card: Scorecard }) {
   return (
     <ul class="tu-figs" aria-label="Alerts in the period">
       {figures.map(([n, name, what]) => (
-        <li key={name}>
+        <li key={name} class="well">
           <b>{count(n)}</b>
           <span>{name}</span>
           <small>{what}</small>
@@ -345,44 +345,50 @@ export function Scored() {
   const card = shown.kind === "shown" ? shown.card : null;
   return (
     <>
-      <div class="tu-bar">
-        <p>
-          Every alert it sent in the period, and what became of it. An alert you
-          muted, ignored or pinned down counts against it.
-        </p>
+      <Head
+        title="How well it judged"
+        note={
+          <>
+            Every alert it sent in the period, and what became of it. An alert
+            you muted, ignored or pinned down counts against it.
+          </>
+        }
+      >
         <Seg label="Period" value={days} options={PERIODS} onChange={setDays} />
-      </div>
-      {shown.kind === "loading" && <Reading>Reading the alerts.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            setAsked((n) => n + 1);
-          }}
-        />
-      )}
-      {card !== null && card.kept_days < card.days && (
-        <p class="tu-note">
-          A resolved issue's history is kept for {count(card.kept_days)} days,
-          so older alerts may be missing.
-        </p>
-      )}
-      {card !== null && card.alerts === 0 && (
-        <p class="tu-note">
-          No alert was sent in the last {String(card.days)} days, so there is
-          nothing to score.
-        </p>
-      )}
-      {card !== null && card.alerts > 0 && (
-        <>
-          <Figures card={card} />
-          <Verdict card={card} />
-        </>
-      )}
-      {card !== null && <Weeks weeks={card.weeks} />}
-      {card !== null && card.alerts > 0 && (
-        <Services services={card.services} />
-      )}
+      </Head>
+      <Panel>
+        {shown.kind === "loading" && <Reading>Reading the alerts.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              setAsked((n) => n + 1);
+            }}
+          />
+        )}
+        {card !== null && card.kept_days < card.days && (
+          <p class="tu-note">
+            A resolved issue's history is kept for {count(card.kept_days)} days,
+            so older alerts may be missing.
+          </p>
+        )}
+        {card !== null && card.alerts === 0 && (
+          <p class="tu-note">
+            No alert was sent in the last {String(card.days)} days, so there is
+            nothing to score.
+          </p>
+        )}
+        {card !== null && card.alerts > 0 && (
+          <>
+            <Figures card={card} />
+            <Verdict card={card} />
+          </>
+        )}
+        {card !== null && <Weeks weeks={card.weeks} />}
+        {card !== null && card.alerts > 0 && (
+          <Services services={card.services} />
+        )}
+      </Panel>
     </>
   );
 }

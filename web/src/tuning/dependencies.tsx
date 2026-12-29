@@ -4,8 +4,17 @@ import { api } from "../api";
 import { clock } from "../format";
 import { useToast } from "../toast";
 import { SelectField } from "../fields";
-import { Button, ErrorAlert, messageOf } from "../ui";
-import { Act, Empty, Failed, originWords, Reading, Table } from "./parts";
+import { Button, Chip, ErrorAlert, messageOf } from "../ui";
+import {
+  Act,
+  Empty,
+  Failed,
+  originWords,
+  Head,
+  Panel,
+  Reading,
+  Table,
+} from "./parts";
 import { useRead } from "./read";
 
 type Host = { id: number; name: string };
@@ -71,7 +80,7 @@ function AddForm(props: {
 
   return (
     <form
-      class="tu-form"
+      class="inset tu-form"
       aria-label="Add a dependency"
       onSubmit={(event) => {
         event.preventDefault();
@@ -159,8 +168,7 @@ export function Dependencies(props: { onChanged?: () => void }) {
 
   return (
     <section class="tuning" aria-label="Dependencies">
-      <div class="tu-bar">
-        <p>{INTRO}</p>
+      <Head title="Dependencies" note={<>{INTRO}</>}>
         {data !== null && (
           <Act
             primary
@@ -173,81 +181,88 @@ export function Dependencies(props: { onChanged?: () => void }) {
             Add a dependency
           </Act>
         )}
-      </div>
-      {adding && data !== null && (
-        <AddForm
-          hosts={data.hosts}
-          busy={busy}
-          onAdded={() => {
-            setAdding(false);
-            void load("after");
-            props.onChanged?.();
-          }}
-          onCancel={() => {
-            setAdding(false);
-          }}
-        />
-      )}
-      {shown.kind === "loading" && <Reading>Reading the dependencies.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
-      {rows !== null && rows.length === 0 && (
-        <Empty title="No dependencies yet.">
-          Add one, or accept one that Panoptes suggests when two hosts keep
-          having problems in the same order.
-        </Empty>
-      )}
-      {rows !== null && rows.length > 0 && (
-        <Table label="Dependencies">
-          <thead>
-            <tr>
-              <th scope="col">Host</th>
-              <th scope="col">Depends on</th>
-              <th scope="col">From</th>
-              <th scope="col">Added</th>
-              <th scope="col">
-                <span class="sr">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((found) => (
-              <tr key={found.id}>
-                <th scope="row">{found.host.name}</th>
-                <td class="tu-wide">{found.on.name}</td>
-                <td class="tu-quiet">{originWords(found.origin)}</td>
-                <td class="tu-quiet tu-nowrap">{clock(found.created_ms)}</td>
-                <td class="tu-do">
-                  <Act
-                    label={`Remove that ${found.host.name} depends on ${found.on.name}`}
-                    busy={busy}
-                    onClick={() => {
-                      void remove(found);
-                    }}
-                  >
-                    Remove
-                  </Act>
-                </td>
+      </Head>
+      <Panel>
+        {adding && data !== null && (
+          <AddForm
+            hosts={data.hosts}
+            busy={busy}
+            onAdded={() => {
+              setAdding(false);
+              void load("after");
+              props.onChanged?.();
+            }}
+            onCancel={() => {
+              setAdding(false);
+            }}
+          />
+        )}
+        {shown.kind === "loading" && (
+          <Reading>Reading the dependencies.</Reading>
+        )}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+        {rows !== null && rows.length === 0 && (
+          <Empty title="No dependencies yet.">
+            Add one, or accept one that Panoptes suggests when two hosts keep
+            having problems in the same order.
+          </Empty>
+        )}
+        {rows !== null && rows.length > 0 && (
+          <Table label="Dependencies">
+            <thead>
+              <tr>
+                <th scope="col">Host</th>
+                <th scope="col">Depends on</th>
+                <th scope="col">From</th>
+                <th scope="col">Added</th>
+                <th scope="col">
+                  <span class="sr">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      <ErrorAlert message={error} />
-      {stale && rows !== null && (
-        <Failed
-          message="The dependencies could not be read again, so this list may be out of date."
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
+            </thead>
+            <tbody>
+              {rows.map((found) => (
+                <tr key={found.id}>
+                  <th scope="row">{found.host.name}</th>
+                  <td class="tu-wide">{found.on.name}</td>
+                  <td>
+                    <Chip>{originWords(found.origin)}</Chip>
+                  </td>
+                  <td class="tu-quiet tu-nowrap">{clock(found.created_ms)}</td>
+                  <td class="tu-do">
+                    <Act
+                      small
+                      label={`Remove that ${found.host.name} depends on ${found.on.name}`}
+                      busy={busy}
+                      onClick={() => {
+                        void remove(found);
+                      }}
+                    >
+                      Remove
+                    </Act>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <ErrorAlert message={error} />
+        {stale && rows !== null && (
+          <Failed
+            message="The dependencies could not be read again, so this list may be out of date."
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+      </Panel>
     </section>
   );
 }

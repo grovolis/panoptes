@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { ago, clock, count, dateOf } from "../format";
 import { useToast } from "../toast";
-import { ErrorAlert, messageOf, Seg } from "../ui";
+import { Chip, ErrorAlert, messageOf, Seg } from "../ui";
+import { Card } from "./card";
 import {
   evidenceOf,
   inTitle,
@@ -13,7 +14,7 @@ import {
   type Suggestion,
 } from "./evidence";
 import { IGNORE_TOPIC, IgnoreTopicCard } from "./ignore-topic";
-import { Act, Empty, Failed, Reading } from "./parts";
+import { Act, Empty, Failed, Panel, Reading } from "./parts";
 import { useRead } from "./read";
 import type { Rule } from "./rule";
 
@@ -75,12 +76,9 @@ function path(id: number, what: string): string {
 }
 
 function from(view: Suggestion): string {
-  const kind = view.kind.startsWith("mcp_")
+  return view.kind.startsWith("mcp_")
     ? "From an assistant"
     : (FROM[view.kind] ?? "From Panoptes");
-  const where = scope(view);
-  const said = `suggested ${clock(view.created_ms)}`;
-  return where === null ? `${kind}, ${said}` : `${kind}, ${where}, ${said}`;
 }
 
 function removes(view: Suggestion): boolean {
@@ -141,10 +139,16 @@ function effect(view: Suggestion): string | null {
 
 // The words a suggestion would apply, unless its title already says them
 // whole. The issue an assistant would settle or mute is linked beside the
-// card instead.
-function quoted(view: Suggestion): string | null {
-  const said = applied(view);
-  return said === null || inTitle(view, said) ? null : said;
+// card instead. A pattern is set as it is written, with no quotes that could
+// be taken for a part of it.
+function Quoted(props: { view: Suggestion }) {
+  const said = applied(props.view);
+  if (said === null || inTitle(props.view, said)) return null;
+  return said === props.view.proposal?.pattern ? (
+    <blockquote class="well mono">{said}</blockquote>
+  ) : (
+    <blockquote class="well">“{said}”</blockquote>
+  );
 }
 
 function applied(view: Suggestion): string | null {
@@ -212,9 +216,7 @@ function Done(props: {
             <h3>
               {view.title}
               {onTrial(view) && typeof view.trial_until_ms === "number" && (
-                <span class="tu-chip">
-                  On trial until {dateOf(view.trial_until_ms)}
-                </span>
+                <Chip>On trial until {dateOf(view.trial_until_ms)}</Chip>
               )}
             </h3>
             <p>{view.why}</p>
@@ -223,6 +225,7 @@ function Done(props: {
           <div class="tu-acts">
             {onTrial(view) && (
               <Act
+                small
                 label={`Keep ${view.title} for good`}
                 busy={props.busy}
                 onClick={() => {
@@ -234,6 +237,7 @@ function Done(props: {
             )}
             {view.undoable && view.trial_end !== "changed" && (
               <Act
+                small
                 label={`Undo ${view.title}`}
                 busy={props.busy}
                 onClick={() => {
@@ -262,10 +266,15 @@ function ProposedLine(props: { by: ProposedBy | null; short?: boolean }) {
   const name = by.name ?? "an assistant";
   if (props.short === true) return <span>Proposed by {name}</span>;
   return (
-    <>
-      <p>Proposed by {name}</p>
-      {by.reason !== null && <p>Its reason: “{by.reason}”</p>}
-    </>
+    <p class="tu-quiet">
+      <span>Proposed by {name}</span>.
+      {by.reason !== null && (
+        <>
+          {" "}
+          <span>Its reason: “{by.reason}”</span>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -450,7 +459,7 @@ export function Suggestions(props: {
         acting.on &&
         acting.since_ms !== null &&
         !acting.noticed && (
-          <div class="tu-told" role="note">
+          <div class="panel tu-told" role="note">
             <p>
               <b>Panoptes now makes some changes by itself.</b> Those that are
               safe to make are made each night and listed under Done without
@@ -467,7 +476,7 @@ export function Suggestions(props: {
           </div>
         )}
       {listing !== null && (
-        <div class="tu-head">
+        <div class="tu-head tu-beside">
           <h2>Needs you</h2>
           {acting.on && (
             <span>
@@ -476,20 +485,28 @@ export function Suggestions(props: {
           )}
         </div>
       )}
-      {shown.kind === "loading" && <Reading>Reading the suggestions.</Reading>}
+      {shown.kind === "loading" && (
+        <Panel>
+          <Reading>Reading the suggestions.</Reading>
+        </Panel>
+      )}
       {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
+        <Panel>
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        </Panel>
       )}
       {listing !== null && listing.open.length === 0 && (
-        <Empty title="Nothing to decide." at={empty}>
-          Each night Panoptes looks over what it saw and what you did, and
-          suggests a change when the evidence is there.
-        </Empty>
+        <Panel>
+          <Empty title="Nothing to decide." at={empty}>
+            Each night Panoptes looks over what it saw and what you did, and
+            suggests a change when the evidence is there.
+          </Empty>
+        </Panel>
       )}
       {listing !== null && listing.open.length > 0 && (
         <ul class="tu-suggs">
@@ -499,7 +516,7 @@ export function Suggestions(props: {
                 <IgnoreTopicCard
                   key={view.id}
                   view={view}
-                  tag={from(view)}
+                  from={from(view)}
                   busy={busy}
                   at={(el) => {
                     if (el === null) accepts.current.delete(view.id);
@@ -514,30 +531,17 @@ export function Suggestions(props: {
                 />
               );
             }
-            const evidence = evidenceOf(view, rules);
+            const does = effect(view);
             return (
-              <li
+              <Card
                 key={view.id}
-                class={evidence === null ? "tu-sugg tu-whole" : "tu-sugg"}
-              >
-                <div class="tu-txt">
-                  <span class="tu-tag">{from(view)}</span>
-                  <h2>{view.title}</h2>
-                  {quoted(view) !== null && (
-                    <blockquote>“{quoted(view)}”</blockquote>
-                  )}
-                  <p>{view.why}</p>
-                  {view.kind === "reflection" &&
-                    typeof view.proposal?.reason === "string" && (
-                      <p>The model’s reason: “{view.proposal.reason}”</p>
-                    )}
-                  {effect(view) !== null && (
-                    <p>
-                      <strong>If you accept.</strong> {effect(view)}
-                    </p>
-                  )}
-                  <ProposedLine by={view.proposed_by ?? null} />
-                  <div class="tu-acts">
+                title={view.title}
+                from={from(view)}
+                where={scope(view)}
+                at={view.created_ms}
+                evidence={evidenceOf(view, rules)}
+                acts={
+                  <>
                     <Act
                       primary
                       label={`Accept ${view.title}`}
@@ -561,61 +565,76 @@ export function Suggestions(props: {
                     >
                       Dismiss
                     </Act>
-                  </div>
-                </div>
-                {evidence}
-              </li>
+                  </>
+                }
+              >
+                <Quoted view={view} />
+                <p>{view.why}</p>
+                {view.kind === "reflection" &&
+                  typeof view.proposal?.reason === "string" && (
+                    <p class="tu-quiet">
+                      The model’s reason: “{view.proposal.reason}”
+                    </p>
+                  )}
+                {does !== null && (
+                  <p>
+                    <strong>If you accept.</strong> {does}
+                  </p>
+                )}
+                <ProposedLine by={view.proposed_by ?? null} />
+              </Card>
             );
           })}
           {folded.length > 0 && (
-            <li class="tu-sugg tu-whole">
-              <div class="tu-txt">
-                <span class="tu-tag">From your reasons</span>
-                <h2>Remember {count(folded.length)} facts</h2>
-                <p>
-                  A model wrote these from the reasons you gave, so each waits
-                  for you. Triage is given a fact with every problem it assesses
-                  where the fact applies.
-                </p>
-                <ul class="tu-facts" aria-label="Proposed facts">
-                  {folded.map((view) => {
-                    const said = String(view.proposal?.text);
-                    return (
-                      <li key={view.id}>
-                        <div>
-                          <q>{said}</q>
-                          <span>About {scope(view) ?? "the whole hub"}</span>
-                        </div>
-                        <div class="tu-acts">
-                          <Act
-                            label={`Keep the fact: ${said}`}
-                            busy={busy}
-                            at={(el) => {
-                              if (el === null) accepts.current.delete(view.id);
-                              else accepts.current.set(view.id, el);
-                            }}
-                            onClick={() => {
-                              decide(view, "accept");
-                            }}
-                          >
-                            Keep
-                          </Act>
-                          <Act
-                            label={`Drop the fact: ${said}`}
-                            busy={busy}
-                            onClick={() => {
-                              decide(view, "dismiss");
-                            }}
-                          >
-                            Drop
-                          </Act>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            </li>
+            <Card
+              title={`Remember ${count(folded.length)} facts`}
+              from="From your reasons"
+            >
+              <p>
+                A model wrote these from the reasons you gave, so each waits for
+                you. Triage is given a fact with every problem it assesses where
+                the fact applies.
+              </p>
+              <ul class="tu-facts" aria-label="Proposed facts">
+                {folded.map((view) => {
+                  const said = String(view.proposal?.text);
+                  return (
+                    <li key={view.id}>
+                      <div>
+                        <q>{said}</q>
+                        <span>About {scope(view) ?? "the whole hub"}</span>
+                      </div>
+                      <div class="tu-acts">
+                        <Act
+                          small
+                          label={`Keep the fact: ${said}`}
+                          busy={busy}
+                          at={(el) => {
+                            if (el === null) accepts.current.delete(view.id);
+                            else accepts.current.set(view.id, el);
+                          }}
+                          onClick={() => {
+                            decide(view, "accept");
+                          }}
+                        >
+                          Keep
+                        </Act>
+                        <Act
+                          small
+                          label={`Drop the fact: ${said}`}
+                          busy={busy}
+                          onClick={() => {
+                            decide(view, "dismiss");
+                          }}
+                        >
+                          Drop
+                        </Act>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
           )}
         </ul>
       )}
@@ -639,51 +658,53 @@ export function Suggestions(props: {
       )}
       {listing !== null && (
         <>
-          <div class="tu-head">
+          <div class="tu-head tu-beside">
             <h2>Done without you</h2>
             {alone.length > 0 && (
               <span>The last week, and every trial still going.</span>
             )}
           </div>
-          <div class="tu-bar">
-            <p>
-              {acting.on
-                ? RULE
-                : "Panoptes asks before every change. A trial already going still runs to its end."}
-            </p>
-            <Seg
-              label="Changes without asking"
-              value={acting.on ? "on" : "off"}
-              options={[
-                ["on", "On"],
-                ["off", "Off"],
-              ]}
-              onChange={(value) => {
-                if (!busy) act({ on: value === "on" });
-              }}
-            />
-          </div>
-          {acting.on && acting.since_ms === null && (
-            <p class="tu-note">
-              It begins with its next night, which only says so in the digest;
-              the first changes come the night after.
-            </p>
-          )}
-          {acting.on && acting.since_ms !== null && alone.length === 0 && (
-            <p class="tu-note">It has changed nothing in the last week.</p>
-          )}
-          {alone.length > 0 && (
-            <Done
-              alone={alone}
-              busy={busy}
-              onKeep={(view) => {
-                if (!busy) keep(view);
-              }}
-              onUndo={(view) => {
-                if (!busy) undo(view);
-              }}
-            />
-          )}
+          <Panel>
+            <div class="tu-rule">
+              <p>
+                {acting.on
+                  ? RULE
+                  : "Panoptes asks before every change. A trial already going still runs to its end."}
+              </p>
+              <Seg
+                label="Changes without asking"
+                value={acting.on ? "on" : "off"}
+                options={[
+                  ["on", "On"],
+                  ["off", "Off"],
+                ]}
+                onChange={(value) => {
+                  if (!busy) act({ on: value === "on" });
+                }}
+              />
+            </div>
+            {acting.on && acting.since_ms === null && (
+              <p class="tu-note">
+                It begins with its next night, which only says so in the digest;
+                the first changes come the night after.
+              </p>
+            )}
+            {acting.on && acting.since_ms !== null && alone.length === 0 && (
+              <p class="tu-note">It has changed nothing in the last week.</p>
+            )}
+            {alone.length > 0 && (
+              <Done
+                alone={alone}
+                busy={busy}
+                onKeep={(view) => {
+                  if (!busy) keep(view);
+                }}
+                onUndo={(view) => {
+                  if (!busy) undo(view);
+                }}
+              />
+            )}
+          </Panel>
         </>
       )}
       {listing !== null && listing.recent.length > 0 && (
@@ -706,7 +727,7 @@ function Recent(props: {
 }) {
   const now = Date.now();
   return (
-    <details class="tu-decided">
+    <details class="panel tu-decided">
       <summary>Decided recently</summary>
       <ul>
         {props.recent.map((view) => (
@@ -719,6 +740,7 @@ function Recent(props: {
             <ProposedLine by={view.proposed_by ?? null} short />
             {view.undoable && (
               <Act
+                small
                 label={`Undo ${view.title}`}
                 busy={props.busy}
                 onClick={() => {

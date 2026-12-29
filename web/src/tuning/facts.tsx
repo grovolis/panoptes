@@ -11,8 +11,18 @@ import { clock, count } from "../format";
 import { useSources } from "../streams";
 import { useToast } from "../toast";
 import { SelectField } from "../fields";
-import { Button, ErrorAlert, messageOf } from "../ui";
-import { Act, Empty, Failed, on, originWords, Reading, Table } from "./parts";
+import { Button, Chip, ErrorAlert, messageOf } from "../ui";
+import {
+  Act,
+  Empty,
+  Failed,
+  on,
+  originWords,
+  Head,
+  Panel,
+  Reading,
+  Table,
+} from "./parts";
 import { useRead } from "./read";
 
 type Fact = {
@@ -110,7 +120,7 @@ function AddForm(props: {
 
   return (
     <form
-      class="tu-form"
+      class="inset tu-form"
       aria-label="Add a fact"
       onSubmit={(event) => {
         event.preventDefault();
@@ -170,7 +180,7 @@ function EditForm(props: {
   const id = useId();
   return (
     <form
-      class="tu-edit"
+      class="inset tu-edit"
       onSubmit={(event) => {
         event.preventDefault();
         props.onSave();
@@ -302,12 +312,20 @@ export function Facts(props: { onChanged?: () => void }) {
 
   return (
     <section class="tuning" aria-label="Facts">
-      <div class="tu-bar">
-        <p>
-          {INTRO}
-          {rows !== null && ` ${count(rows.length)} of ${count(MAX_FACTS)}.`}
-          {full && ` ${FULL}`}
-        </p>
+      <Head
+        title="Facts"
+        count={
+          rows === null
+            ? undefined
+            : `${count(rows.length)} of ${count(MAX_FACTS)}`
+        }
+        note={
+          <>
+            {INTRO}
+            {full && ` ${FULL}`}
+          </>
+        }
+      >
         {rows !== null && (
           <Act
             primary
@@ -323,128 +341,134 @@ export function Facts(props: { onChanged?: () => void }) {
             Add a fact
           </Act>
         )}
-      </div>
-      {adding && (
-        <AddForm
-          busy={busy}
-          onAdded={() => {
-            focusAfter.current = "add";
-            setAdding(false);
-            void load("after");
-            props.onChanged?.();
-          }}
-          onCancel={() => {
-            focusAfter.current = "add";
-            setAdding(false);
-          }}
-        />
-      )}
-      {shown.kind === "loading" && <Reading>Reading the facts.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
-      {rows !== null && rows.length === 0 && (
-        <Empty title="No facts yet." at={empty}>
-          Add one, or accept one that Panoptes suggests from the reasons you
-          give.
-        </Empty>
-      )}
-      {rows !== null && rows.length > 0 && (
-        <Table label="Facts">
-          <thead>
-            <tr>
-              <th scope="col">About</th>
-              <th scope="col">Fact</th>
-              <th scope="col">From</th>
-              <th scope="col">Last given to triage</th>
-              <th scope="col">
-                <span class="sr">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((fact) => (
-              <tr key={fact.id}>
-                <th scope="row">{about(fact)}</th>
-                {editing?.id === fact.id ? (
-                  <td colSpan={4}>
-                    <EditForm
-                      fact={fact}
-                      text={editing.text}
-                      busy={busy}
-                      area={editor}
-                      onInput={(text) => {
-                        setEditing({ id: fact.id, text });
-                      }}
-                      onSave={() => {
-                        void save(fact, editing.text);
-                      }}
-                      onCancel={() => {
-                        focusAfter.current = { id: fact.id, on: "edit" };
-                        setEditing(null);
-                        setError(null);
-                      }}
-                    />
-                  </td>
-                ) : (
-                  <>
-                    <td class="tu-wide">{fact.text}</td>
-                    <td class="tu-quiet">{originWords(fact.origin)}</td>
-                    <td class="tu-quiet tu-nowrap">
-                      {fact.last_used_ms === null
-                        ? "Not yet"
-                        : clock(fact.last_used_ms)}
-                    </td>
-                    <td class="tu-do">
-                      <Act
-                        label={`Edit the fact about ${about(fact)}`}
-                        busy={busy}
-                        at={(el) => {
-                          if (el === null) edits.current.delete(fact.id);
-                          else edits.current.set(fact.id, el);
-                        }}
-                        onClick={() => {
-                          setError(null);
-                          setEditing({ id: fact.id, text: fact.text });
-                        }}
-                      >
-                        Edit
-                      </Act>
-                      <Act
-                        label={`Remove the fact about ${about(fact)}`}
-                        busy={busy}
-                        at={(el) => {
-                          if (el === null) removes.current.delete(fact.id);
-                          else removes.current.set(fact.id, el);
-                        }}
-                        onClick={() => {
-                          void remove(fact, rows);
-                        }}
-                      >
-                        Remove
-                      </Act>
-                    </td>
-                  </>
-                )}
+      </Head>
+      <Panel>
+        {adding && (
+          <AddForm
+            busy={busy}
+            onAdded={() => {
+              focusAfter.current = "add";
+              setAdding(false);
+              void load("after");
+              props.onChanged?.();
+            }}
+            onCancel={() => {
+              focusAfter.current = "add";
+              setAdding(false);
+            }}
+          />
+        )}
+        {shown.kind === "loading" && <Reading>Reading the facts.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+        {rows !== null && rows.length === 0 && (
+          <Empty title="No facts yet." at={empty}>
+            Add one, or accept one that Panoptes suggests from the reasons you
+            give.
+          </Empty>
+        )}
+        {rows !== null && rows.length > 0 && (
+          <Table label="Facts">
+            <thead>
+              <tr>
+                <th scope="col">About</th>
+                <th scope="col">Fact</th>
+                <th scope="col">From</th>
+                <th scope="col">Last given to triage</th>
+                <th scope="col">
+                  <span class="sr">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      <ErrorAlert message={error} />
-      {stale && rows !== null && (
-        <Failed
-          message={STALE}
-          onRetry={() => {
-            void load("after");
-          }}
-        />
-      )}
+            </thead>
+            <tbody>
+              {rows.map((fact) => (
+                <tr key={fact.id}>
+                  <th scope="row">{about(fact)}</th>
+                  {editing?.id === fact.id ? (
+                    <td colSpan={4}>
+                      <EditForm
+                        fact={fact}
+                        text={editing.text}
+                        busy={busy}
+                        area={editor}
+                        onInput={(text) => {
+                          setEditing({ id: fact.id, text });
+                        }}
+                        onSave={() => {
+                          void save(fact, editing.text);
+                        }}
+                        onCancel={() => {
+                          focusAfter.current = { id: fact.id, on: "edit" };
+                          setEditing(null);
+                          setError(null);
+                        }}
+                      />
+                    </td>
+                  ) : (
+                    <>
+                      <td class="tu-wide">{fact.text}</td>
+                      <td>
+                        <Chip>{originWords(fact.origin)}</Chip>
+                      </td>
+                      <td class="tu-quiet tu-nowrap">
+                        {fact.last_used_ms === null
+                          ? "Not yet"
+                          : clock(fact.last_used_ms)}
+                      </td>
+                      <td class="tu-do">
+                        <Act
+                          small
+                          label={`Edit the fact about ${about(fact)}`}
+                          busy={busy}
+                          at={(el) => {
+                            if (el === null) edits.current.delete(fact.id);
+                            else edits.current.set(fact.id, el);
+                          }}
+                          onClick={() => {
+                            setError(null);
+                            setEditing({ id: fact.id, text: fact.text });
+                          }}
+                        >
+                          Edit
+                        </Act>
+                        <Act
+                          small
+                          label={`Remove the fact about ${about(fact)}`}
+                          busy={busy}
+                          at={(el) => {
+                            if (el === null) removes.current.delete(fact.id);
+                            else removes.current.set(fact.id, el);
+                          }}
+                          onClick={() => {
+                            void remove(fact, rows);
+                          }}
+                        >
+                          Remove
+                        </Act>
+                      </td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <ErrorAlert message={error} />
+        {stale && rows !== null && (
+          <Failed
+            message={STALE}
+            onRetry={() => {
+              void load("after");
+            }}
+          />
+        )}
+      </Panel>
     </section>
   );
 }

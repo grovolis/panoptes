@@ -1,10 +1,11 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
 import { Link } from "../router";
 import { ErrorAlert, messageOf } from "../ui";
-import { Act, Failed, on, Reading } from "./parts";
+import { Act, Failed, Head, on, Panel, Reading } from "./parts";
 
 export type Check = {
   id: number;
@@ -52,6 +53,18 @@ const SAID: Record<string, string> = {
   missed:
     "You said this should have reached you. It is pinned to the digest from now on.",
 };
+
+function Framed(props: { children: ComponentChildren }) {
+  return (
+    <>
+      <Head
+        title="Kept from you"
+        note="Each week Panoptes shows three things it judged noise and never told you of, so that a wrong silence is found. Saying one should have reached you pins it to the digest."
+      />
+      <Panel>{props.children}</Panel>
+    </>
+  );
+}
 
 // The week's spot check: three things a model judged noise and never told
 // the owner of, each to be called right or wrong. `through`, on a digest's
@@ -104,16 +117,20 @@ export function SpotChecks(props: { through?: number }) {
   if (shown.kind !== "shown") {
     // A digest's page says nothing of a check it could not read.
     if (beside) return null;
-    return shown.kind === "loading" ? (
-      <Reading>Reading the week's check.</Reading>
-    ) : (
-      <Failed
-        message={shown.message}
-        onRetry={() => {
-          setShown({ kind: "loading" });
-          setAsked((was) => was + 1);
-        }}
-      />
+    return (
+      <Framed>
+        {shown.kind === "loading" ? (
+          <Reading>Reading the week's check.</Reading>
+        ) : (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              setShown({ kind: "loading" });
+              setAsked((was) => was + 1);
+            }}
+          />
+        )}
+      </Framed>
     );
   }
   const { body } = shown;
@@ -122,14 +139,7 @@ export function SpotChecks(props: { through?: number }) {
   if (beside && (!ofThisWeek || body.checks.length === 0)) return null;
   const tally = tallyWords(body.checked, body.missed);
   const list = (
-    <>
-      <div class="tu-bar">
-        <p>
-          Each week Panoptes shows three things it judged noise and never told
-          you of, so that a wrong silence is found. Saying one should have
-          reached you pins it to the digest.
-        </p>
-      </div>
+    <Framed>
       {body.checks.length === 0 ? (
         <p class="tu-note">Nothing to check this week.</p>
       ) : (
@@ -155,6 +165,7 @@ export function SpotChecks(props: { through?: number }) {
               {check.answer === null && (
                 <div class="tu-acts">
                   <Act
+                    small
                     label={`That was right: ${check.title}`}
                     busy={busy}
                     onClick={() => {
@@ -164,6 +175,7 @@ export function SpotChecks(props: { through?: number }) {
                     That was right
                   </Act>
                   <Act
+                    small
                     label={`Should have reached me: ${check.title}`}
                     busy={busy}
                     onClick={() => {
@@ -180,12 +192,11 @@ export function SpotChecks(props: { through?: number }) {
       )}
       <ErrorAlert message={error} />
       {tally !== "" && <p class="tu-note">{tally}</p>}
-    </>
+    </Framed>
   );
   if (!beside) return list;
   return (
     <section class="tuning" aria-label="Kept from you">
-      <h2>Kept from you</h2>
       {list}
     </section>
   );

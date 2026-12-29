@@ -75,7 +75,11 @@ async function card(): Promise<HTMLElement> {
 test("a topic's noise shows the model's reason, what is given up and a few of its patterns", async () => {
   openAt("/tuning", { "GET /api/suggestions": listed() });
   const found = await card();
-  expect(found).toHaveTextContent("From noise set aside, lab");
+  expect(
+    [...found.querySelectorAll(".tu-chips .chip")]
+      .slice(0, 2)
+      .map((c) => c.textContent),
+  ).toEqual(["From noise set aside", "lab"]);
   expect(found).toHaveTextContent(
     "The model’s reason: “Routine retries that recover by themselves.”",
   );

@@ -573,6 +573,13 @@ export const DELETED_CLASSES = [
   // The two searches with a glass, before the shared field.
   "logs-field",
   "iss-search",
+  // Tuning before its panels: a chip of its own, the lines over a list, and
+  // a card with nothing beside it.
+  "tu-chip",
+  "tu-bar",
+  "tu-whole",
+  "tu-kv",
+  "tu-tag",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

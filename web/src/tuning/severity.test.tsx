@@ -83,7 +83,7 @@ test("lists the pinned streams with who set each pin, and the issues with a pin 
   });
   await panel();
   expect(
-    screen.getByRole("heading", { level: 2, name: "Streams" }),
+    screen.getByRole("heading", { level: 3, name: "Streams" }),
   ).toBeVisible();
   const [app, mqtt] = within(table("Pinned streams"))
     .getAllByRole("row")
@@ -110,7 +110,7 @@ test("lists the pinned streams with who set each pin, and the issues with a pin 
 
   expect(
     screen.getByRole("heading", {
-      level: 2,
+      level: 3,
       name: "Issues with a pin of their own",
     }),
   ).toBeVisible();

@@ -15,7 +15,7 @@ import { statusWord } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import { useToast } from "../toast";
 import { Select } from "../fields";
-import { Button, ErrorAlert, messageOf } from "../ui";
+import { Button, Chip, ErrorAlert, messageOf } from "../ui";
 import {
   Act,
   Empty,
@@ -23,6 +23,8 @@ import {
   type Named,
   on,
   originWords,
+  Head,
+  Panel,
   Reading,
   Table,
 } from "./parts";
@@ -145,7 +147,7 @@ function PinForm(props: { onPinned: () => void; onCancel: () => void }) {
 
   return (
     <form
-      class="tu-form"
+      class="inset tu-form"
       aria-label="Pin a stream"
       onSubmit={(event) => {
         event.preventDefault();
@@ -354,13 +356,18 @@ export function Severity(props: { onChanged?: () => void }) {
 
   return (
     <section class="tuning" aria-label="Severity">
-      <div class="tu-bar">
-        <p>
-          A pin sets how loud the issues of a stream, or one issue, are,
-          whatever the model makes of them: always alert, digest only, or noise.
-          One you set on a stream covers its container's problems too, such as a
-          crash. One Panoptes suggested or is trying out covers log issues only.
-        </p>
+      <Head
+        title="Severity"
+        note={
+          <>
+            A pin sets how loud the issues of a stream, or one issue, are,
+            whatever the model makes of them: always alert, digest only, or
+            noise. One you set on a stream covers its container's problems too,
+            such as a crash. One Panoptes suggested or is trying out covers log
+            issues only.
+          </>
+        }
+      >
         <Act
           primary
           expanded={adding}
@@ -373,135 +380,141 @@ export function Severity(props: { onChanged?: () => void }) {
         >
           Pin a stream
         </Act>
-      </div>
-      {adding && (
-        <PinForm
-          onPinned={() => {
-            focusAdd.current = true;
-            setAdding(false);
-            void load("after");
-            props.onChanged?.();
-          }}
-          onCancel={() => {
-            focusAdd.current = true;
-            setAdding(false);
-          }}
-        />
-      )}
-      {shown.kind === "loading" && <Reading>Reading the pins.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
-      {none && (
-        <Empty title="Nothing is pinned.">
-          Every issue is as loud as it was assessed to be. Pin a stream here, or
-          one issue from its own page.
-        </Empty>
-      )}
-      {pins !== null && pins.streams.length > 0 && (
-        <>
-          <h2>Streams</h2>
-          <Table label="Pinned streams">
-            <thead>
-              <tr>
-                <th scope="col">Stream</th>
-                <th scope="col">Its issues</th>
-                <th scope="col">Set by</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pins.streams.map((row) => (
-                <tr key={row.id}>
-                  <th scope="row">
-                    <Link href={`/hosts/${String(row.source.id)}`}>
-                      {on(row.name, row.source.name)}
-                    </Link>
-                  </th>
-                  <td class="tu-pick">
-                    <PinSelect
-                      label={`Issues of ${on(row.name, row.source.name)}`}
-                      value={picked({ what: "stream", row })}
-                      busy={busy}
-                      onChange={(pin) => {
-                        choose({ what: "stream", row }, pin);
-                      }}
-                    />
-                  </td>
-                  <td class="tu-quiet">{originWords(row.origin)}</td>
+      </Head>
+      <Panel>
+        {adding && (
+          <PinForm
+            onPinned={() => {
+              focusAdd.current = true;
+              setAdding(false);
+              void load("after");
+              props.onChanged?.();
+            }}
+            onCancel={() => {
+              focusAdd.current = true;
+              setAdding(false);
+            }}
+          />
+        )}
+        {shown.kind === "loading" && <Reading>Reading the pins.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+        {none && (
+          <Empty title="Nothing is pinned.">
+            Every issue is as loud as it was assessed to be. Pin a stream here,
+            or one issue from its own page.
+          </Empty>
+        )}
+        {pins !== null && pins.streams.length > 0 && (
+          <>
+            <h3 class="tu-sub">Streams</h3>
+            <Table label="Pinned streams">
+              <thead>
+                <tr>
+                  <th scope="col">Stream</th>
+                  <th scope="col">Its issues</th>
+                  <th scope="col">Set by</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-          {question("stream")}
-        </>
-      )}
-      {pins !== null && pins.issues.length > 0 && (
-        <>
-          <h2>Issues with a pin of their own</h2>
-          <Table label="Pinned issues">
-            <thead>
-              <tr>
-                <th scope="col">Issue</th>
-                <th scope="col">On</th>
-                <th scope="col">Pinned to</th>
-                <th scope="col">State</th>
-                <th scope="col">Last seen</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pins.issues.map((row) => (
-                <tr key={row.id}>
-                  <th scope="row" class="tu-wide">
-                    <Link class="tu-mono" href={`/issues/${String(row.id)}`}>
-                      <Pattern text={row.title} />
-                    </Link>
-                  </th>
-                  <td>
-                    {row.stream === null
-                      ? row.source.name
-                      : on(row.stream.name, row.source.name)}
-                  </td>
-                  <td class="tu-pick">
-                    <PinSelect
-                      label={`Severity of ${row.title}`}
-                      value={picked({ what: "issue", row })}
-                      busy={busy}
-                      onChange={(pin) => {
-                        choose({ what: "issue", row }, pin);
-                      }}
-                    />
-                  </td>
-                  <td class="tu-quiet">{statusWord(row.status)}</td>
-                  <td class="tu-quiet tu-nowrap">
-                    {ago(row.last_seen_ms, now)}
-                  </td>
+              </thead>
+              <tbody>
+                {pins.streams.map((row) => (
+                  <tr key={row.id}>
+                    <th scope="row">
+                      <Link href={`/hosts/${String(row.source.id)}`}>
+                        {on(row.name, row.source.name)}
+                      </Link>
+                    </th>
+                    <td class="tu-pick">
+                      <PinSelect
+                        label={`Issues of ${on(row.name, row.source.name)}`}
+                        value={picked({ what: "stream", row })}
+                        busy={busy}
+                        onChange={(pin) => {
+                          choose({ what: "stream", row }, pin);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <Chip>{originWords(row.origin)}</Chip>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {question("stream")}
+          </>
+        )}
+        {pins !== null && pins.issues.length > 0 && (
+          <>
+            <h3 class="tu-sub">Issues with a pin of their own</h3>
+            <Table label="Pinned issues">
+              <thead>
+                <tr>
+                  <th scope="col">Issue</th>
+                  <th scope="col">On</th>
+                  <th scope="col">Pinned to</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Last seen</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-          {question("issue")}
-          {more > 0 && (
-            <p class="tu-foot">
-              and {count(more)} more, seen longer ago; each shows its pin on its
-              own page.
-            </p>
-          )}
-        </>
-      )}
-      <ErrorAlert message={error} />
-      {stale && pins !== null && (
-        <Failed
-          message={STALE}
-          onRetry={() => {
-            void load("after");
-          }}
-        />
-      )}
+              </thead>
+              <tbody>
+                {pins.issues.map((row) => (
+                  <tr key={row.id}>
+                    <th scope="row" class="tu-wide">
+                      <Link class="tu-mono" href={`/issues/${String(row.id)}`}>
+                        <Pattern text={row.title} />
+                      </Link>
+                    </th>
+                    <td>
+                      {row.stream === null
+                        ? row.source.name
+                        : on(row.stream.name, row.source.name)}
+                    </td>
+                    <td class="tu-pick">
+                      <PinSelect
+                        label={`Severity of ${row.title}`}
+                        value={picked({ what: "issue", row })}
+                        busy={busy}
+                        onChange={(pin) => {
+                          choose({ what: "issue", row }, pin);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <Chip>{statusWord(row.status)}</Chip>
+                    </td>
+                    <td class="tu-quiet tu-nowrap">
+                      {ago(row.last_seen_ms, now)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {question("issue")}
+            {more > 0 && (
+              <p class="tu-note">
+                and {count(more)} more, seen longer ago; each shows its pin on
+                its own page.
+              </p>
+            )}
+          </>
+        )}
+        <ErrorAlert message={error} />
+        {stale && pins !== null && (
+          <Failed
+            message={STALE}
+            onRetry={() => {
+              void load("after");
+            }}
+          />
+        )}
+      </Panel>
     </section>
   );
 }

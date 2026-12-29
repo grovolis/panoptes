@@ -2,9 +2,38 @@ import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { midnight } from "../format";
-import { Button, ErrorAlert, Held } from "../ui";
+import { Button, Chip, ErrorAlert, Held } from "../ui";
 
 export type Named = { id: number; name: string };
+
+// A part's name and what it is for, on the ground over the part's panel, with
+// what adds to the part or chooses its period at the right.
+export function Head(props: {
+  title: string;
+  note?: ComponentChildren;
+  // A count that belongs beside the name.
+  count?: string | undefined;
+  children?: ComponentChildren;
+}) {
+  return (
+    <div class="tu-head">
+      <div>
+        <div class="tu-name">
+          <h2>{props.title}</h2>
+          {props.count !== undefined && <Chip>{props.count}</Chip>}
+        </div>
+        {props.note !== undefined && <p>{props.note}</p>}
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
+// What a part lists, whether it is being read, could not be, is empty or is
+// there: always in the one panel, so that nothing around it changes.
+export function Panel(props: { children: ComponentChildren }) {
+  return <div class="panel tu-panel">{props.children}</div>;
+}
 
 // A tab's list before its first answer: rows held at about a list's height.
 export function Reading(props: { children: string }) {
@@ -43,6 +72,8 @@ export function Act(props: {
   children: string;
   label?: string;
   primary?: boolean;
+  // One of a row's, which is lower than a form's or a card's.
+  small?: boolean;
   busy?: boolean;
   expanded?: boolean;
   onClick: () => void;
@@ -52,7 +83,7 @@ export function Act(props: {
     <button
       ref={props.at}
       type="button"
-      class={props.primary === true ? "btn primary" : "btn"}
+      class={`btn${props.primary === true ? " primary" : ""}${props.small === true ? " sm" : ""}`}
       aria-label={props.label}
       aria-disabled={props.busy === true ? "true" : undefined}
       aria-expanded={
@@ -89,7 +120,7 @@ export function Confirm(props: {
   }, []);
   return (
     <div
-      class="tu-confirm"
+      class="inset tu-confirm"
       role="group"
       aria-labelledby={id}
       onKeyDown={(event) => {

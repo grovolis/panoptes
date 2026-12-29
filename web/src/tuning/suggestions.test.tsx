@@ -74,7 +74,13 @@ test("lists open suggestions with where each came from, why, and its two buttons
       name: "Ignore WARN cache miss on app",
     }),
   ).toBeVisible();
-  expect(first).toHaveTextContent("From Panoptes, app on nas");
+  expect(
+    [...first.querySelectorAll(".chip")].map((c) => c.textContent),
+  ).toEqual([
+    "From Panoptes",
+    "app on nas",
+    expect.stringMatching(/^Suggested \d\d:\d\d$/),
+  ]);
   expect(first).toHaveTextContent(
     "Seen 400 times in a week and never assessed as worth your attention.",
   );
@@ -88,8 +94,43 @@ test("lists open suggestions with where each came from, why, and its two buttons
       name: "Dismiss Ignore WARN cache miss on app",
     }),
   ).toBeVisible();
-  expect(first).toHaveTextContent(/, suggested \d\d:\d\d/);
   expect(deletedClassesIn()).toEqual([]);
+});
+
+test("a suggestion says where it is from, its scope and when in chips", async () => {
+  pinClock();
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "ignore_topic",
+          title: "Ignore “Integration retries” on Home Assistant",
+          created_ms: new Date(Date.now()).setHours(3, 30, 0, 0),
+          source: { id: 5, name: "Home Assistant" },
+          stream: null,
+          evidence: { patterns: [], per_day: 2, looked: 4 },
+        }),
+      ],
+    }),
+  });
+  const shown = await screen.findByRole("article", {
+    name: /Integration retries/,
+  });
+  expect(shown).toHaveClass("panel");
+  for (const words of [
+    "From noise set aside",
+    "Home Assistant",
+    "Suggested 03:30",
+  ]) {
+    expect(within(shown).getByText(words).closest(".chip")).not.toBeNull();
+  }
+  // What it was drawn from stands in a well, its figures as chips.
+  const figures = [...shown.querySelectorAll(".tu-ev.well .chip")];
+  expect(figures.map((c) => c.textContent)).toEqual([
+    "Lines a day about 2",
+    "Alerts none",
+    "Assessed 4 times",
+  ]);
 });
 
 test("accepting removes the row and offers Undo, which posts /undo", async () => {
@@ -394,17 +435,20 @@ test("a fact from the owner's reasons says each thing once and takes the card's 
     }),
   });
   const shown = await card("Remember a fact about backup");
-  // Where it is from, the scope and when, in the card's tag.
-  expect(shown).toHaveTextContent(
-    `From your reasons, backup on nas, suggested ${clock(created)}`,
-  );
+  // Where it is from, the scope and when, in the card's chips.
+  expect(
+    [...shown.querySelectorAll(".chip")].map((c) => c.textContent),
+  ).toEqual([
+    "From your reasons",
+    "backup on nas",
+    `Suggested ${clock(created)}`,
+  ]);
   const text = shown.textContent;
   for (const once of [
     "resolved, muted or ignored",
     "Triage is given",
     "triage can be told",
     "It would be about",
-    "Suggested",
   ]) {
     expect(text.split(once).length - 1).toBeLessThanOrEqual(1);
   }
@@ -416,7 +460,6 @@ test("a fact from the owner's reasons says each thing once and takes the card's 
   );
   // Nothing is left to stand beside it.
   expect(shown.querySelector(".tu-ev")).toBeNull();
-  expect(shown).toHaveClass("tu-whole");
 });
 
 test("a card keeps its side column for figures the text does not give", async () => {
@@ -434,8 +477,7 @@ test("a card keeps its side column for figures the text does not give", async ()
     }),
   });
   const shown = await card("Send the log issues of app to the digest only");
-  expect(shown.querySelector(".tu-ev figure")).not.toBeNull();
-  expect(shown).not.toHaveClass("tu-whole");
+  expect(shown.querySelector(".tu-ev.well figure")).not.toBeNull();
 });
 
 test("a text its title already quotes whole is not quoted again", async () => {
@@ -507,12 +549,15 @@ test("words that only happen to occur in a title are still quoted", async () => 
     "GET /api/ignore-rules": { body: { rules: [] } },
   });
   for (const [title, said] of [
+    // A pattern is set as it is written, since a quote could be part of it.
     ["Ignore lines matching a pattern on redis on web-1", "on"],
-    ["Remember a fact about redis", "Remember a fact about redis"],
-    ["Remember a fact about app", "app"],
+    ["Remember a fact about redis", "“Remember a fact about redis”"],
+    ["Remember a fact about app", "“app”"],
   ] as const) {
-    const shown = await card(title);
-    expect(shown.querySelector("blockquote")?.textContent).toBe(`“${said}”`);
+    const quote = (await card(title)).querySelector("blockquote");
+    expect(quote?.textContent).toBe(said);
+    expect(quote).toHaveClass("well");
+    expect(quote?.classList.contains("mono")).toBe(said === "on");
   }
 });
 
@@ -750,7 +795,9 @@ test("an assistant's proposal names its grant and quotes its reason, as text", a
     }),
   });
   const shown = await card("Resolve issue 4 on app on nas");
-  expect(shown).toHaveTextContent("From an assistant, app on nas");
+  for (const words of ["From an assistant", "app on nas"]) {
+    expect(within(shown).getByText(words).closest(".chip")).not.toBeNull();
+  }
   expect(
     within(shown).getByText("Proposed by <b>Laptop</b> agent"),
   ).toBeVisible();
