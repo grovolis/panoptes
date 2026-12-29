@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On an issue, **Check now**, **Ignore**, **Watch this…** and the other lengths of mute are behind **More**, and the filters of Issues are behind the **Filters** button. On Today, one of the three lines under the verdict is open at a time.
 - The type is Poppins, in place of Red Hat Display and Red Hat Text. Log lines stay in Red Hat Mono.
 
+### Fixed
+
+- A settings page opened again soon after a change no longer starts from the setting before it, and a field you have not touched follows what the hub has.
+
 ## [0.10.0] - 2026-12-25
 
 Several hosts lost at once are now told as one event, with one alert at most, and an assistant can read the timeline and propose a watch.
