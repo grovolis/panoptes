@@ -671,3 +671,11 @@ test("a save of a session that has ended stops nothing of the next", async () =>
   press("Save");
   expect(save).toHaveBeenCalledOnce();
 });
+
+// A narrow phone wraps a note to more lines than the action bar's fixed height
+// holds.
+test("a bar of words alone grows with them", () => {
+  const note = ruleFor(".unsaved.unsaved-note");
+  expect(note).toMatch(/(^|[^-])height:\s*auto;/);
+  expect(note).toMatch(/min-height:\s*62px;/);
+});

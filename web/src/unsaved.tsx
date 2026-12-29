@@ -160,8 +160,9 @@ type Queue = {
   session: number;
   turns: Turn[];
   // The hub left something unanswered, so nobody can say what it holds, nor
-  // what another change would do to it. Nothing more is sent, and the page has
-  // to be loaded again, which reads what the hub has.
+  // what another change would do to it. No change still waiting is sent, and no
+  // settings page offers Save, until the page is loaded again, which reads what
+  // the hub has.
   stopped: boolean;
 };
 let queue: Queue = { session: -1, turns: [], stopped: false };

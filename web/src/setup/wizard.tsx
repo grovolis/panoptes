@@ -622,8 +622,10 @@ function ModelProvider(props: { onContinue: () => void }) {
   // A preset with no model of its own needs one named, or the hub would run
   // without the model.
   const modelShown = preset !== undefined && preset.triage_model === null;
-  // A key on its way decides whether the step can go on; wait for it.
+  // A key on its way decides whether the step can go on; wait for it. A key's
+  // own save or removal may be what stopped the page, and this step did not ask it.
   const blocked =
+    stopped ||
     presets === null ||
     keyStatus === "sending" ||
     (preset !== undefined &&
@@ -784,6 +786,7 @@ function Privacy(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { privacy } = v;
   const id = useId();
+  const stopped = useStopped();
 
   return (
     <section class="panel wiz-step" aria-labelledby={id}>
@@ -815,7 +818,11 @@ function Privacy(props: { onContinue: () => void }) {
         <Stopped />
       </div>
       <footer>
-        <Button primary disabled={v.protecting.busy} onClick={props.onContinue}>
+        <Button
+          primary
+          disabled={v.protecting.busy || stopped}
+          onClick={props.onContinue}
+        >
           Continue
         </Button>
       </footer>
@@ -827,6 +834,7 @@ function Volume(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { volume, preview } = v;
   const id = useId();
+  const stopped = useStopped();
 
   return (
     <section class="panel wiz-step" aria-labelledby={id}>
@@ -871,7 +879,11 @@ function Volume(props: { onContinue: () => void }) {
         <Stopped />
       </div>
       <footer>
-        <Button primary disabled={v.choosing.busy} onClick={props.onContinue}>
+        <Button
+          primary
+          disabled={v.choosing.busy || stopped}
+          onClick={props.onContinue}
+        >
           Continue
         </Button>
       </footer>

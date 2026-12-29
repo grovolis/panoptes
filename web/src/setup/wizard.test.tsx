@@ -1859,3 +1859,71 @@ test("the privacy step stops too when the hub does not answer", async () => {
     screen.getByRole("heading", { name: "Choose privacy" }),
   ).toBeInTheDocument();
 });
+
+const passes = (ms: number) =>
+  act(() => vi.advanceTimersByTimeAsync(ms).then(() => undefined));
+
+async function staysOnTheModelStep(fetched: { to: (s: string) => unknown[] }) {
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  press("Continue");
+  // Enter in a field submits without the button.
+  fireEvent.submit(next.closest("form") as HTMLFormElement);
+  await passes(1);
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+}
+
+test("a key's removal that is not answered keeps the model step", async () => {
+  const stored = job({ preset: "anthropic", key_set: true });
+  const fetched = await reachModel({
+    "GET /api/settings/model": {
+      body: model({ triage: stored, digest: stored }),
+    },
+    "DELETE /api/settings/model/keys/anthropic": { hang: true },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  vi.useFakeTimers();
+  press("Remove key");
+  press("Remove");
+  await passes(30_001);
+  await staysOnTheModelStep(fetched);
+});
+
+test("another provider does not get past a key's save that was not answered", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("custom");
+  fill("Key", KEY);
+  vi.useFakeTimers();
+  press("Save key");
+  await passes(30_001);
+  chooseProvider("none");
+  await staysOnTheModelStep(fetched);
+});
+
+test("a stop that comes after the model step was skipped keeps the volume step", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+  });
+  chooseProvider("custom");
+  fill("Key", KEY);
+  vi.useFakeTimers();
+  press("Save key");
+  press("Skip, run without a model");
+  await passes(30_001);
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  press("Continue");
+  await passes(1);
+  expect(
+    screen.getByRole("heading", { name: "Choose volume" }),
+  ).toBeInTheDocument();
+  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(0);
+});

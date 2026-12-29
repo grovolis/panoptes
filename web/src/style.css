@@ -9700,9 +9700,10 @@ label.set-check,
   border-radius: 999px;
 }
 
-/* A sentence with no buttons keeps the bar's height. */
+/* A sentence with no buttons keeps the bar's height, or more where it wraps. */
 .unsaved.unsaved-note {
-  min-height: 56px;
+  height: auto;
+  min-height: 62px;
   padding-right: 20px;
 }
 
