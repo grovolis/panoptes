@@ -9,9 +9,10 @@ import { Emblem, RoundButton } from "./ui";
 const OVER = "(max-width: 1180px)";
 
 // The right-hand pane of a split view: one issue, host or service, beside the
-// list it was chosen in. Its head (the emblem, the state and title, Close and
-// whatever the page puts under them) stays in view while the body scrolls. Escape closes
-// it, unless something nearer took the key or a dialog is open over it.
+// list it was chosen in. Its head (the emblem, the state, the title with what
+// stands over and under it, and Close) stays in view while the body scrolls.
+// Escape closes it, unless something nearer took the key or a dialog is open
+// over it.
 export function Pane(props: {
   label: string;
   title: string;
@@ -25,7 +26,6 @@ export function Pane(props: {
   above?: ComponentChildren;
   // Under the title, such as where the thing is.
   where?: ComponentChildren;
-  head?: ComponentChildren;
   // First on the body's ground, such as the actions: it scrolls away with the
   // body, but is never laid out anew with it, so that what is open or holds
   // the focus there stays.
@@ -78,7 +78,6 @@ export function Pane(props: {
             <CloseIcon />
           </RoundButton>
         </div>
-        {props.head}
       </header>
       {props.lead !== undefined && <div class="pane-lead">{props.lead}</div>}
       <div class="body" key={props.holds}>

@@ -2033,13 +2033,6 @@ svg.bars .mk-text {
   overflow-wrap: anywhere;
 }
 
-.pane .acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-
 .pane > .body {
   display: grid;
   flex: 1 0 auto;

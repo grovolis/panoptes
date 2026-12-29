@@ -30,7 +30,7 @@ function renderPane(onClose: () => void = () => undefined) {
       label="The chosen issue"
       title="Disk nearly full"
       state={<State kind="needs">New</State>}
-      head={<p>db-1. First seen at 19:10.</p>}
+      where={<p>db-1. First seen at 19:10.</p>}
       onClose={onClose}
     >
       <section>
@@ -63,7 +63,10 @@ test("the pane is a named region: a head with the state, Close and the title, th
   expect(
     within(head).getByRole("heading", { level: 2, name: "Disk nearly full" }),
   ).toHaveClass("title");
-  expect(within(head).getByText("db-1. First seen at 19:10.")).toBeVisible();
+  // Where it is stands under the title, in the same block.
+  expect(
+    within(head).getByRole("heading", { level: 2 }).nextElementSibling,
+  ).toBe(within(head).getByText("db-1. First seen at 19:10."));
   // The state and the title at the left, Close at the right of the same row.
   const bar = head.querySelector(".pane-bar");
   expect(bar?.firstElementChild).toHaveClass("pane-name");
