@@ -724,6 +724,43 @@ test("what is chosen is told as the reads now have it", async () => {
   expect(sheetNow()).toHaveTextContent("It has room again.");
 });
 
+test("what is chosen never goes back to older facts as its bar leaves the window", async () => {
+  const settled = event({
+    until_ms: NOW,
+    issue: issue(4, "Disk nearly full", {
+      resolved_ms: NOW,
+      summary: "It has room again.",
+    }),
+    spell: SPELL,
+  });
+  let read = 0;
+  openTimeline({
+    [`GET ${WINDOW}`]: (call: { path: string }) => {
+      const to = Number(new URLSearchParams(call.path).get("to_ms"));
+      if (to >= NOW) return windowOf(EVENING)(call);
+      read += 1;
+      const { body } = windowOf(read === 1 ? [settled] : [])(call);
+      return { body: { ...body, now_ms: NOW + read * MIN } };
+    },
+  });
+  fireEvent.click(await rowOf(/New: Disk nearly full/));
+  expect(sheetNow()).toHaveTextContent("Needs you");
+  fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
+  await vi.waitFor(() => {
+    expect(sheetNow()).toHaveTextContent("It has room again.");
+  });
+  // Only the list, read before, still holds it.
+  fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
+  await vi.waitFor(() => {
+    expect(read).toBe(2);
+    expect(
+      document.querySelector('.tl-mark[aria-pressed="true"]'),
+    ).toBeNull();
+  });
+  expect(sheetNow()).toHaveTextContent("It has room again.");
+  expect(sheetNow()).not.toHaveTextContent("Needs you");
+});
+
 test("an ending stays the ending that was chosen as its issue's facts change", async () => {
   const at = NOW - 23 * H;
   const words = (summary: string) => issue(5, "Backup slow", { summary });

@@ -100,27 +100,32 @@ export function eventFor(mark: Mark, events: TimelineEvent[]): number | null {
   return found?.index ?? null;
 }
 
-// What was chosen as the reads now have it, or null while neither holds it.
+// What was chosen as the reads now have it, with when the hub said so, or null
+// while neither holds it as new as what is known of it, told at `since`: the
+// bar leaves the lanes with their window, and the list may be the older read.
 // It stays the thing that was chosen, an ending an ending, though the lanes
 // know its issue only by the bar it ends.
 export function asRead(
   chosen: TimelineEvent,
   list: { events: TimelineEvent[]; now: number },
   lanes: { marks: Mark[]; now: number },
-): TimelineEvent | null {
+  since: number,
+): { event: TimelineEvent; now: number } | null {
   const key = keyOf(chosen);
-  const listed = list.events.find((event) => keyOf(event) === key);
-  const mark = markFor(chosen, lanes.marks);
+  const listed =
+    list.now < since
+      ? undefined
+      : list.events.find((event) => keyOf(event) === key);
+  const mark = lanes.now < since ? null : markFor(chosen, lanes.marks);
   if (mark === null || (listed !== undefined && list.now >= lanes.now))
-    return listed ?? null;
-  if (keyOf(mark.event) === key) return mark.event;
+    return listed === undefined ? null : { event: listed, now: list.now };
+  const { now } = lanes;
+  if (keyOf(mark.event) === key) return { event: mark.event, now };
   const own = listed ?? chosen;
-  return own.issue === null || mark.event.issue === null
-    ? own
-    : {
-        ...own,
-        issue: { ...mark.event.issue, resolved_by: own.issue.resolved_by },
-      };
+  if (own.issue === null || mark.event.issue === null)
+    return { event: own, now };
+  const issue = { ...mark.event.issue, resolved_by: own.issue.resolved_by };
+  return { event: { ...own, issue }, now };
 }
 
 // The lanes' window moved, at the same span, so that it holds a time.

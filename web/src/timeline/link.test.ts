@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Mark } from "./lanes-model";
 import {
+  asRead,
   eventFor,
   keyOf,
   lanesForRange,
@@ -281,4 +282,29 @@ test("what is told of an issue is of the time it came then, and of no other", ()
     expect(markFor(row, [other]), said).toBeNull();
     expect(eventFor(other, [row]), said).toBeNull();
   }
+});
+
+test("what was last seen of a thing gives way only to an answer that is no older", () => {
+  const told = (until_ms: number | null) =>
+    event("issue_new", T0, { issue: { id: 7 }, until_ms });
+  const [older, newer] = [told(null), told(T0 + H)];
+  const none = { marks: [], now: 0 };
+  const list = (now: number) => ({ events: [older], now });
+  const lanes = (now: number) => ({
+    marks: [mark(newer, { start: T0, end: T0 + H })],
+    now,
+  });
+  expect(asRead(older, list(10), lanes(20), 10)).toEqual({
+    event: newer,
+    now: 20,
+  });
+  // The bar is out of the window, and the list was read before it was in it.
+  expect(asRead(newer, list(10), { ...none, now: 30 }, 20)).toBeNull();
+  // A window read before what was last seen, drawn again from what was kept.
+  expect(asRead(older, { events: [], now: 30 }, lanes(15), 20)).toBeNull();
+  // Read again since, the list is the newer.
+  expect(asRead(newer, list(40), { ...none, now: 30 }, 20)).toEqual({
+    event: older,
+    now: 40,
+  });
 });

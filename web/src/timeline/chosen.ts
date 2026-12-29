@@ -44,21 +44,25 @@ export function useChosen(props: {
         ? (firstChosen(marks)?.event ?? null)
         : null
       : picked;
-  // Told as the reads now have it, and once it is out of both their sight, as
+  // Told as the newest read has it, and once it is out of both their sight, as
   // it was last seen.
-  const seen = useRef<TimelineEvent | null>(null);
+  const seen = useRef<{ event: TimelineEvent; now: number } | null>(null);
   if (chosen === null) seen.current = null;
   else {
     const last = seen.current;
-    const known = last !== null && keyOf(last) === keyOf(chosen);
+    const known =
+      last !== null && keyOf(last.event) === keyOf(chosen)
+        ? last
+        : { event: chosen, now: 0 };
     seen.current =
       asRead(
-        known ? last : chosen,
+        known.event,
         { events, now: props.listNow },
         { marks, now: props.lanesNow },
-      ) ?? (known ? last : chosen);
+        known.now,
+      ) ?? known;
   }
-  const event = seen.current;
+  const event = seen.current?.event ?? null;
   const mark = event === null ? null : markFor(event, marks);
   const key = event === null ? null : keyOf(event);
   const own = events.findIndex((e) => keyOf(e) === key);
