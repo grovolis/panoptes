@@ -22,6 +22,7 @@ from panoptes.errors import log_unexpected
 from panoptes.pipeline.runner import RunSummary
 from panoptes.store.heartbeat import SECRET, record_ping
 from panoptes.store.secrets import get_secret
+from panoptes.store.settings import lock_settings
 
 logger = logging.getLogger(__name__)
 
@@ -122,14 +123,18 @@ async def ping_stored(
 ) -> tuple[bool, str | None] | None:
     """Ping the stored address and record how it went (as a test ping, which counts towards no
     notice, when `test`): None when no address is stored, else whether it was answered and the
-    failure's key. The key opening the address is the caller's to handle."""
+    failure's key. Nothing is recorded if the address was changed or removed while it was being
+    pinged. The key opening the address is the caller's to handle."""
     async with engine.connect() as conn:
         url = await get_secret(conn, box, SECRET)
     if url is None:
         return None
     problem = await send(url)
     async with engine.begin() as conn:
-        await record_ping(conn, clock(), problem, test=test)
+        # Locked first, so that an address being saved just now is seen and not the one before.
+        await lock_settings(conn)
+        if await get_secret(conn, box, SECRET) == url:
+            await record_ping(conn, clock(), problem, test=test)
     return problem is None, problem
 
 

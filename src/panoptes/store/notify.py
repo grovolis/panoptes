@@ -412,6 +412,8 @@ async def update_channel(
 ) -> Channel | None:
     """Change a channel's name, assignment or whether it is used, all or none. None when there is
     no such channel. Its kind and address are not changed here."""
+    # The assignment is checked whole, so another change must not turn off a use in between.
+    await lock_settings(conn)
     current = await get_channel(conn, channel_id)
     if current is None:
         return None
