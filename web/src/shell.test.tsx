@@ -16,7 +16,9 @@ import {
   ruleFor,
   stubApi,
   stubUserAgent,
+  winning,
 } from "./test-helpers";
+import { Tips } from "./tip";
 import { useTitle } from "./ui";
 
 // The frame's styles end where the pages' own parts begin, and each of those
@@ -390,8 +392,10 @@ test("while the hub can read its database there is no line under the page, at ei
     });
     await act(() => Promise.resolve());
     expect(document.querySelector("footer")).toBeNull();
-    // The version is in the next read's tip, not in the frame's words.
-    expect(document.body).not.toHaveTextContent(/Hub 0/);
+    // The version is in the next read's tip and description alone.
+    expect(within(document.body).queryAllByText(/Hub 0/)).toEqual(
+      Array.from(document.querySelectorAll(".next-read > .sr")),
+    );
     unmount();
   }
 });
@@ -471,6 +475,10 @@ function nextRead(): HTMLElement {
   return found;
 }
 
+function readLink(): HTMLElement {
+  return within(nextRead()).getByRole("link");
+}
+
 function ring(): SVGCircleElement {
   const found = nextRead().querySelector<SVGCircleElement>("circle.run");
   if (found === null) throw new Error("the bar has no read ring");
@@ -515,8 +523,8 @@ test("the bar counts down to the next read beside a ring that fills with the int
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   renderShell({ run: RUN });
-  expect(nextRead()).toHaveTextContent(/^Next read in 2:48$/);
-  expect(nextRead().querySelector(".chip")).not.toBeNull();
+  expect(readLink()).toHaveTextContent(/^Next read in 2:48$/);
+  expect(readLink()).toHaveClass("chip");
   expect(top().querySelectorAll("circle.run")).toHaveLength(1);
   expect(ring()).toHaveAttribute("pathLength", "100");
   expect(offset()).toBeCloseTo(100 * (1 - 132 / 300), 1);
@@ -534,9 +542,10 @@ test("the time stands apart from its words, in a slot that nothing beside it mov
     /^Next read in$/,
   );
   expect(within(nextRead()).getByText("2:48").tagName).toBe("B");
-  const slot = ruleFor(".next-read b");
-  expect(slot).toMatch(/min-width: 4ch;/);
-  expect(slot).toMatch(/text-align: right;/);
+  // As the page has it: a chip's own rule for what it holds sets a width too.
+  const time = within(nextRead()).getByText("2:48");
+  expect(winning(time, "min-width")).toBe("4ch");
+  expect(winning(time, "text-align")).toBe("right");
 });
 
 test("the next read says the interval, the last read and the hub's version in its tip", async () => {
@@ -564,6 +573,53 @@ test("the next read says the interval, the last read and the hub's version in it
   });
 });
 
+test("the next read leads to the hub's status, and says to the keyboard and a screen reader what its tip says to a pointer", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ run: RUN });
+  render(<Tips />);
+  const link = screen.getByRole("link", { name: "Next read in 2:48" });
+  expect(link).toHaveAttribute("href", "/settings");
+  const said = "Every 5 minutes, last at 16:30. Hub 0.1.0.dev0.";
+  await vi.waitFor(() => {
+    expect(link).toHaveAccessibleDescription(said);
+  });
+  expect(nextRead().querySelector(".sr")).toHaveTextContent(said);
+  await act(() => {
+    link.focus();
+  });
+  expect(document.querySelector(".tip")).toHaveTextContent(said);
+});
+
+test("while the hub reads, the tip and the description say so first, since a narrow bar clips the words", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START + 169_000);
+  renderShell({ run: RUN });
+  const said =
+    "Reading your hosts. Every 5 minutes, last at 16:30. Hub 0.1.0.dev0.";
+  await vi.waitFor(() => {
+    expect(nextRead()).toHaveAttribute("data-tip", said);
+  });
+  expect(
+    screen.getByRole("link", { name: "Reading your hosts" }),
+  ).toHaveAccessibleDescription(said);
+});
+
+test("a page's link has its name as a tip, for when it is its icon alone, but not the current one", () => {
+  renderShell({ current: "hosts", needs: 1 });
+  const links = within(
+    screen.getByRole("navigation", { name: "Pages" }),
+  ).getAllByRole("link");
+  expect(links.map((link) => link.dataset.tip)).toEqual([
+    "Today",
+    "Issues",
+    "Timeline",
+    undefined,
+    "Logs",
+    "Tuning",
+  ]);
+});
+
 test("the count moves on each second and the ring with it", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
@@ -571,7 +627,7 @@ test("the count moves on each second and the ring with it", async () => {
   await act(() => {
     vi.advanceTimersByTime(3000);
   });
-  expect(nextRead()).toHaveTextContent(/^Next read in 2:45$/);
+  expect(readLink()).toHaveTextContent(/^Next read in 2:45$/);
   expect(offset()).toBeCloseTo(100 * (1 - 135 / 300), 1);
 });
 
@@ -610,14 +666,14 @@ test("a timing more than an interval past due leaves only how often the hub read
   expect(top()).not.toHaveTextContent(/Next read|Reading/);
   expect(nextRead().dataset.tip ?? "").not.toMatch(/last at/);
   expect(nextRead()).toHaveClass("idle");
-  expect(nextRead()).toHaveTextContent(/^Every 5 minutes$/);
+  expect(readLink()).toHaveTextContent(/^Every 5 minutes$/);
   expect(nextRead().querySelector("circle")).toBeNull();
 });
 
 test("with no run known there is no countdown and no ring, and with no interval either nothing at all", async () => {
   const known = renderShell();
   await vi.waitFor(() => {
-    expect(nextRead()).toHaveTextContent(/^Every 5 minutes$/);
+    expect(readLink()).toHaveTextContent(/^Every 5 minutes$/);
   });
   expect(nextRead().querySelector("circle")).toBeNull();
   // Whole in the tip too, since a narrow bar cuts them.
@@ -867,6 +923,12 @@ test("a phone's bar floats 18 px above the bottom inset, 60 px tall, and the pag
   );
   expect(ruleOf(".main", narrow)).toMatch(
     /padding-bottom: calc\(96px \+ env\(safe-area-inset-bottom, 0px\)\);/,
+  );
+});
+
+test("the next read, which is a link, is a 44 px target on a touch screen", () => {
+  expect(style.replace(/\s+/g, " ")).toMatch(
+    /@media \(pointer: coarse\) \{ [^}]*\.masthead \.next-read \.chip[^}]*\{ min-height: 44px; \}/,
   );
 });
 

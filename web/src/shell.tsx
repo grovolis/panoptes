@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api, fetchHealth } from "./api";
 import { EYE } from "./brand";
@@ -93,12 +93,17 @@ function Brand(props: { needs: boolean }) {
 
 type Foot = { version?: string; interval?: number; degraded?: boolean };
 
+const READING = "Reading your hosts";
+
 // When the hub reads next, beside a ring that fills as the interval goes. The
 // ring carries the same thing for the eye and is hidden from a screen reader,
 // and nothing here is announced, since the time changes each second. How often
-// the hub reads, when it last did and its version are in the tip. With no read
-// to count down to, only how often the hub reads is said.
+// the hub reads, when it last did and its version are in the tip, and in the
+// link's description for whoever does not see one. The link leads to the hub's
+// status, which says more of all three. With no read to count down to, only
+// how often the hub reads is said.
 function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
+  const id = useId();
   const now = useNow(props.run);
   const run = props.run ?? null;
   const reading = isReading(run, now);
@@ -116,45 +121,52 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
       ? null
       : `${every === null ? "Last" : "last"} at ${clock(run.lastMs, now)}`;
   const often = [every, last].filter((part) => part !== null).join(", ");
-  const tip = [often, hub]
+  // A narrow window clips the words, so the tip says them too.
+  const tip = [reading ? READING : null, often, hub]
     .filter((part) => part !== null && part !== "")
     .map((part) => `${String(part)}.`)
     .join(" ");
-  if (!counting) {
-    return (
-      <div class="next-read idle" data-tip={tip}>
-        <Chip>{every}</Chip>
-      </div>
-    );
-  }
   return (
     <div
-      class={reading ? "next-read reading" : "next-read"}
+      class={`next-read${reading ? " reading" : counting ? "" : " idle"}`}
       data-tip={tip === "" ? undefined : tip}
     >
-      <Chip>
-        <svg
-          class="icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <circle class="track" cx="10" cy="10" r="7.5" />
-          <circle
-            class="run"
-            cx="10"
-            cy="10"
-            r="7.5"
-            pathLength="100"
-            stroke-dasharray="100"
-            stroke-dashoffset={(100 * (1 - ringProgress(run, now))).toFixed(2)}
-          />
-        </svg>
-        <span class="next-read-words">
-          {reading ? "Reading your hosts" : "Next read in "}
-        </span>
-        {left !== null && <b>{left}</b>}
+      <Chip href={SETTINGS.href} describedBy={tip === "" ? undefined : id}>
+        {counting ? (
+          <>
+            <svg
+              class="icon"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle class="track" cx="10" cy="10" r="7.5" />
+              <circle
+                class="run"
+                cx="10"
+                cy="10"
+                r="7.5"
+                pathLength="100"
+                stroke-dasharray="100"
+                stroke-dashoffset={(100 * (1 - ringProgress(run, now))).toFixed(
+                  2,
+                )}
+              />
+            </svg>
+            <span class="next-read-words">
+              {reading ? READING : "Next read in"}
+            </span>{" "}
+            {left !== null && <b>{left}</b>}
+          </>
+        ) : (
+          every
+        )}
       </Chip>
+      {tip !== "" && (
+        <span class="sr" id={id}>
+          {tip}
+        </span>
+      )}
     </div>
   );
 }
@@ -227,6 +239,7 @@ function Navigation(props: { current: Section | null } & Counts) {
             key={item.href}
             href={item.href}
             aria-current={item.section === props.current ? "page" : undefined}
+            data-tip={item.section === props.current ? undefined : item.label}
             aria-label={
               count === null
                 ? undefined

@@ -1404,8 +1404,9 @@ html {
 }
 
 /* A slot of one width, since the typeface's figures are not, so that nothing
-   beside the time moves as it ticks. */
-.next-read b {
+   beside the time moves as it ticks. Named through the chip, whose own rule
+   for what it holds would otherwise set the width. */
+.next-read .chip > b {
   flex: none;
   min-width: 4ch;
   text-align: right;
@@ -2346,6 +2347,7 @@ svg.bars .mk-text {
 /* On a touch screen each of the frame's controls is a 44 px target. */
 @media (pointer: coarse) {
   .pillnav a,
+  .masthead .next-read .chip,
   .tabs a,
   .palette li a {
     min-height: 44px;

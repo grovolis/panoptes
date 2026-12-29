@@ -280,13 +280,15 @@ export function Chip(props: {
   pressed?: boolean;
   href?: string;
   onClick?: () => void;
+  // The id of what says more of a link.
+  describedBy?: string;
   children: ComponentChildren;
 }) {
   const look = `chip${props.tone === undefined ? "" : ` ${props.tone}`}${props.pressed === true ? " on" : ""}`;
   const parts = chipParts(props.children);
   if (props.href !== undefined) {
     return (
-      <Link class={look} href={props.href}>
+      <Link class={look} href={props.href} aria-describedby={props.describedBy}>
         {parts}
       </Link>
     );

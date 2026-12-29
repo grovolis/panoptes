@@ -676,6 +676,59 @@ export function ruleFor(selector: string): string {
     .join("\n");
 }
 
+// How specific a selector is: its ids, its classes and their like, its tags.
+// `:not()` and `:is()` count as the most specific of what they hold.
+function specificity(selector: string): [number, number, number] {
+  const total: [number, number, number] = [0, 0, 0];
+  const add = (part: [number, number, number]) => {
+    for (const i of [0, 1, 2] as const) total[i] += part[i];
+  };
+  const rest = selector.replace(
+    /:(?:not|is)\(([^()]*)\)/g,
+    (_, inside: string) => {
+      const [most] = selectorsOf(inside)
+        .map(specificity)
+        .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+      if (most !== undefined) add(most);
+      return "";
+    },
+  );
+  const count = (pattern: RegExp) => rest.match(pattern)?.length ?? 0;
+  add([
+    count(/#[\w-]+/g),
+    count(/\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+/g),
+    count(/(?<![\w.#:[-])[a-z][\w-]*|::[\w-]+/g),
+  ]);
+  return total;
+}
+
+// The value a property takes on an element of the page by the app's
+// stylesheet, outside any at-rule: of the rules that match it, the most
+// specific one's, and of equals the last. A rule can say the right thing and
+// still lose, which reading its body alone does not show.
+export function winning(element: Element, property: string): string | null {
+  let plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const block of ["@media", "@supports", "@container", "@keyframes"]) {
+    plain = withoutBlocks(plain, block);
+  }
+  const declared = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`);
+  let best: { at: [number, number, number]; value: string } | null = null;
+  for (const rule of rules(plain)) {
+    const value = declared.exec(rule.body)?.[1]?.trim();
+    if (value === undefined) continue;
+    for (const selector of rule.selectors) {
+      if (selector.includes("::") || !element.matches(selector)) continue;
+      const at = specificity(selector);
+      const over =
+        best === null
+          ? 0
+          : at[0] - best.at[0] || at[1] - best.at[1] || at[2] - best.at[2];
+      if (over >= 0) best = { at, value };
+    }
+  }
+  return best?.value ?? null;
+}
+
 // The rules of the app's stylesheet with a selector that matches, those inside
 // an at-rule too.
 export function rulesMatching(
