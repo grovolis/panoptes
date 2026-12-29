@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Two settings saved at the same moment, in two tabs or by a page and a program, no longer undo one another, nor get past a check together: a notification channel keeps at least one use, and two hosts cannot be made to depend on each other. A ping that ends after you changed or removed the heartbeat address is no longer counted against the new one.
+
 ## [0.10.0] - 2026-12-25
 
 Several hosts lost at once are now told as one event, with one alert at most, and an assistant can read the timeline and propose a watch.

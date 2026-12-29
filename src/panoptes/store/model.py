@@ -36,7 +36,7 @@ from panoptes.model.base import Effort
 from panoptes.model.presets import PRESETS, Capability, Price
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.secrets import delete_secret, get_secret, has_secret
-from panoptes.store.settings import InvalidSettings, set_setting, warn_once
+from panoptes.store.settings import InvalidSettings, lock_settings, set_setting, warn_once
 
 ROW = "model"
 # The kind of the last failure that made a pass go on without the model, and when.
@@ -366,6 +366,7 @@ async def set_model_settings(
     """Change some of the settings, all or none. A job changes field by field; naming a different
     preset for it starts the job again from that preset, since its model, address and price
     belonged to the old one. `box` opens the stored keys, which no other field may hold."""
+    await lock_settings(conn)
     merged: dict[str, Any] = (await get_model_settings(conn)).model_dump(mode="json")
     problems: dict[str, str] = {}
     for name, value in changes.items():
@@ -442,6 +443,8 @@ async def bind_key(conn: AsyncConnection, preset_id: str, address: str | None) -
 
     For a preset whose address is the owner's, that is the one address its jobs use, or, when no
     job uses it yet (the setup wizard asks for the key first), the address the key came with."""
+    # The jobs' addresses are read as well as the keys', so neither may change before the write.
+    await lock_settings(conn)
     held = await _key_addresses(conn)
     if not _owner_addressed(preset_id):
         if held.pop(preset_id, None) is not None:
@@ -488,6 +491,7 @@ def saved_address(settings_: ModelSettings, preset_id: str) -> str | None:
 
 
 async def forget_key(conn: AsyncConnection, preset_id: str) -> None:
+    # Deleting first takes the write lock, so the addresses are read under it.
     await delete_secret(conn, key_name(preset_id))
     held = await _key_addresses(conn)
     if held.pop(preset_id, None) is not None:
