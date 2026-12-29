@@ -67,13 +67,23 @@ export function useEvents(choice: Choice) {
   async function take(
     mine: number,
     asked: Promise<EventsBody>,
-    before: TimelineEvent[],
+    above: Read | null,
   ) {
     setBusy(true);
     try {
       const found = readOf(await asked);
       if (mine !== live.current) return;
-      setRead({ ...found, events: [...before, ...found.events] });
+      // Rows added below leave those above as old as they were, and a later
+      // time would let them stand for newer facts than the lanes have told.
+      setRead(
+        above === null
+          ? found
+          : {
+              ...found,
+              now: above.now,
+              events: [...above.events, ...found.events],
+            },
+      );
       setAnswered(path);
       setError(null);
     } catch (failed) {
@@ -85,7 +95,7 @@ export function useEvents(choice: Choice) {
 
   function first() {
     live.current += 1;
-    void take(live.current, readKept<EventsBody>(path), []);
+    void take(live.current, readKept<EventsBody>(path), null);
   }
 
   function earlier() {
@@ -94,7 +104,7 @@ export function useEvents(choice: Choice) {
     void take(
       live.current,
       api<EventsBody>("GET", eventsPath(choice, Date.now(), read.next)),
-      read.events,
+      read,
     );
   }
 

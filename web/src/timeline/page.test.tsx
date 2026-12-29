@@ -759,6 +759,55 @@ test("what is chosen never goes back to older facts as its bar leaves the window
   expect(sheetNow()).not.toHaveTextContent("Needs you");
 });
 
+test("the list's own Earlier never brings back older facts of what is chosen", async () => {
+  const settled = event({
+    until_ms: NOW,
+    issue: issue(4, "Disk nearly full", {
+      resolved_ms: NOW,
+      summary: "It has room again.",
+    }),
+    spell: SPELL,
+  });
+  let read = 0;
+  openTimeline({
+    [`GET ${TODAY}`]: listBody(EVENING, "1799.1"),
+    [`GET ${TODAY}&cursor=1799.1`]: () => {
+      const { body } = listBody([UPDATE]);
+      return { body: { ...body, now_ms: NOW + 3 * MIN } };
+    },
+    [`GET ${WINDOW}`]: (call: { path: string }) => {
+      const to = Number(new URLSearchParams(call.path).get("to_ms"));
+      if (to >= NOW) return windowOf(EVENING)(call);
+      read += 1;
+      const { body } = windowOf(read === 1 ? [settled] : [])(call);
+      return { body: { ...body, now_ms: NOW + read * MIN } };
+    },
+  });
+  fireEvent.click(await rowOf(/New: Disk nearly full/));
+  const panel = await list();
+  const lanesEarlier = () =>
+    screen
+      .getAllByRole("button", { name: "Earlier" })
+      .find((button) => !panel.contains(button)) as HTMLElement;
+  fireEvent.click(lanesEarlier());
+  await vi.waitFor(() => {
+    expect(sheetNow()).toHaveTextContent("It has room again.");
+  });
+  fireEvent.click(lanesEarlier());
+  await vi.waitFor(() => {
+    expect(read).toBe(2);
+    expect(document.querySelector('.tl-mark[aria-pressed="true"]')).toBeNull();
+  });
+  // The page added is read later than the rows above it, which are no newer.
+  fireEvent.click(within(panel).getByRole("button", { name: "Earlier" }));
+  await rowOf(/Home Assistant Core updated 2026/);
+  await vi.waitFor(() => {
+    expect(within(panel).queryByRole("button", { name: "Earlier" })).toBeNull();
+  });
+  expect(sheetNow()).toHaveTextContent("It has room again.");
+  expect(sheetNow()).not.toHaveTextContent("Needs you");
+});
+
 test("an ending stays the ending that was chosen as its issue's facts change", async () => {
   const at = NOW - 23 * H;
   const words = (summary: string) => issue(5, "Backup slow", { summary });
