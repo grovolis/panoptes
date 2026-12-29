@@ -95,7 +95,7 @@ test("on a phone the four figures stand two by two and the weeks go under their 
 
 test("the list of parts gives way to a picker before the tables run out of room", () => {
   expect(css).toMatch(
-    /\.tuning-split \{[^}]*grid-template-columns: 176px minmax\(0, 1fr\);/,
+    /\.tuning-split \{[^}]*grid-template-columns: 230px minmax\(0, 1fr\);/,
   );
   // The width the page renders the picker at (NARROW, page.tsx).
   expect(media("(max-width: 1180px)")).toMatch(

@@ -545,7 +545,7 @@ test("a paired host shows where it is and who it is, and never offers its snippe
   const names = within(host)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"))
-    .filter((label) => label !== null);
+    .filter((label) => label !== null && label !== "Close");
   expect(names).toEqual([
     "Move media-box to another network",
     "Stop watching media-box",

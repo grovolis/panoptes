@@ -32,6 +32,18 @@ export const CheckIcon = () => (
   </Icon>
 );
 
+export const CloseIcon = () => (
+  <Icon>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+);
+
+export const FoldIcon = () => (
+  <Icon>
+    <path d="M4.7 4L8 7.3 11.3 4M4.7 8.7L8 12l3.3-3.3" />
+  </Icon>
+);
+
 // The frame's six pages, and the glass on its Jump button.
 export const TodayIcon = () => (
   <Icon>

@@ -11,7 +11,10 @@ import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import {
   Button,
+  Chip,
+  Emblem,
   Held,
+  RoundButton,
   SaveBar,
   Seg,
   Select,
@@ -20,7 +23,7 @@ import {
   Tabs,
   TextField,
 } from "./ui";
-import { selectsOutOfSystem } from "./test-helpers";
+import { ruleFor, selectsOutOfSystem } from "./test-helpers";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -343,7 +346,7 @@ test("the segmented choice is a 44 px target on a touch screen and keeps its sta
     /@media \(pointer: coarse\) \{[^@]*\.seg button \{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
+    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\](,[^{]*)? \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
   expect(css).toMatch(
     /\.seg button\[aria-pressed="true"\] \{ background: var\(--bg-raise\);/,
@@ -410,7 +413,7 @@ test("the tabs scroll within themselves and are touch-sized on a touch screen", 
     /@media \(pointer: coarse\) \{ \.nav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\] \{ border-color: Highlight; \}/,
+    /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\],[^{]*\{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
 });
 
@@ -551,4 +554,122 @@ test("held shapes do not move, and a forced palette still draws them", () => {
   expect(style).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.held-shape \{[^}]*GrayText/,
   );
+});
+
+test("a chip is a link, a pressed button or plain words", () => {
+  const pressed: string[] = [];
+  const { container } = render(
+    <>
+      <Chip href="/issues">47 problems</Chip>
+      <Chip pressed onClick={() => pressed.push("fold")}>
+        Fold repeats
+      </Chip>
+      <Chip pressed={false} onClick={() => undefined}>
+        Errors only
+      </Chip>
+      <Chip onClick={() => undefined}>Clear</Chip>
+      <Chip tone="amber">Needs you</Chip>
+    </>,
+  );
+  const link = screen.getByRole("link", { name: "47 problems" });
+  expect(link).toHaveClass("chip");
+  expect(link).toHaveAttribute("href", "/issues");
+  const on = screen.getByRole("button", { name: "Fold repeats" });
+  expect(on).toHaveAttribute("aria-pressed", "true");
+  expect(on).toHaveClass("on");
+  expect(on).toHaveAttribute("type", "button");
+  fireEvent.click(on);
+  expect(pressed).toEqual(["fold"]);
+  const off = screen.getByRole("button", { name: "Errors only" });
+  expect(off).toHaveAttribute("aria-pressed", "false");
+  expect(off).not.toHaveClass("on");
+  expect(screen.getByRole("button", { name: "Clear" })).not.toHaveAttribute(
+    "aria-pressed",
+  );
+  expect(container.querySelector("span.chip.amber")).toHaveTextContent(
+    "Needs you",
+  );
+});
+
+test("a chip keeps its words together, apart from a mark or a figure", () => {
+  const { container } = render(
+    <Chip>
+      <CheckIcon />
+      {16} times since <b>20:05</b>
+    </Chip>,
+  );
+  const chip = container.querySelector(".chip");
+  expect([...(chip?.children ?? [])].map((c) => c.tagName)).toEqual([
+    "svg",
+    "SPAN",
+    "B",
+  ]);
+  expect(chip).toHaveTextContent("16 times since 20:05");
+});
+
+test("a chip cuts a name too long for its line and never widens it", () => {
+  const rule = ruleFor(".chip");
+  expect(rule).toMatch(/max-width:\s*100%/);
+  expect(rule).toMatch(/min-width:\s*0/);
+  const words = ruleFor(".chip-words");
+  expect(words).toMatch(/overflow:\s*hidden/);
+  expect(words).toMatch(/text-overflow:\s*ellipsis/);
+  expect(words).toMatch(/white-space:\s*nowrap/);
+});
+
+test("a round button is named by its label, since it holds only an icon", () => {
+  const onClick = vi.fn();
+  render(
+    <>
+      <RoundButton label="Close" onClick={onClick}>
+        <svg aria-hidden="true" />
+      </RoundButton>
+      <RoundButton label="Later" glass>
+        <svg aria-hidden="true" />
+      </RoundButton>
+    </>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(close).toHaveClass("round");
+  expect(close).not.toHaveClass("glass");
+  expect(close).toHaveAttribute("type", "button");
+  fireEvent.click(close);
+  expect(onClick).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Later" })).toHaveClass(
+    "round",
+    "glass",
+  );
+});
+
+test("an emblem is plain, amber for what needs the owner, and small in a row", () => {
+  const { container } = render(
+    <>
+      <Emblem>
+        <CheckIcon />
+      </Emblem>
+      <Emblem tone="amber" small>
+        <CheckIcon />
+      </Emblem>
+    </>,
+  );
+  expect(
+    [...container.querySelectorAll(".emblem")].map((e) => e.className),
+  ).toEqual(["emblem", "emblem amber small"]);
+});
+
+test("every control is a 44 px target on a touch screen, on a phone too", () => {
+  const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const coarse = css
+    .split("@media (pointer: coarse) {")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("} }") + 1))
+    .join(" ");
+  for (const selector of [".btn", ".input", ".select"]) {
+    expect(coarse, selector).toMatch(
+      new RegExp(`(^|[ ,}])\\${selector}[^{}]*\\{ min-height: 44px;`),
+    );
+  }
+  expect(coarse).toMatch(/\.round \{ width: 44px; height: 44px; \}/);
+  // A later rule for a narrow window would win over the touch screen's.
+  expect(css).not.toMatch(/[}{] \.btn \{ min-height: 40px; \}/);
 });

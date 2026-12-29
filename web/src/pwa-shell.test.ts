@@ -66,6 +66,6 @@ test("on a phone the pane is the only thing that scrolls, below the status bar",
   );
   // Laid over the whole screen, Close stays clear of the clock.
   expect(phone).toMatch(
-    /\.pane > header\.top \{[^}]*padding-top: calc\(18px \+ env\(safe-area-inset-top, 0px\)\);/,
+    /\.pane > header\.top \{[^}]*padding-top: calc\(16px \+ env\(safe-area-inset-top, 0px\)\);/,
   );
 });

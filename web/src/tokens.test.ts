@@ -15,7 +15,13 @@ import monoLatinExt from "../public/fonts/red-hat-mono-latin-ext.woff2?inline";
 import monoLatin from "../public/fonts/red-hat-mono-latin.woff2?inline";
 import manifest from "../public/site.webmanifest?raw";
 import css from "./style.css?raw";
-import { DELETED_CLASSES } from "./test-helpers";
+import {
+  DELETED_CLASSES,
+  ruleFor,
+  rules,
+  rulesMatching,
+  withoutBlocks,
+} from "./test-helpers";
 
 // The design's tokens, light and dark: Graphite, neutral grounds and a grey
 // ramp, so that the only hues are amber, red and green, and the blue of focus.
@@ -202,6 +208,10 @@ const FLOORS: [string, string, number][] = [
   ...["ink", "ink-2", "ink-3"].flatMap((fg): [string, string, number][] =>
     ["ground", "bg-card", "tile", "bg-sunk"].map((bg) => [fg, bg, 4.5]),
   ),
+  // The track of a set of choices holds words and their counts.
+  ["ink-2", "track", 4.5],
+  ["ink-3", "track", 4.5],
+  ["focus", "track", 3],
   ["on-ink", "ink", 4.5],
   // The card of what needs the owner, its head and its words.
   ["amber-ink", "amber-wash-2", 4.5],
@@ -342,12 +352,42 @@ describe("the names of the design before this one", () => {
   });
 
   test("leave no property but the tokens, and no use of one that is not defined", () => {
-    expect([...properties(sheet).keys()]).toEqual([]);
+    // The one exception is the third ink on the glass, tested by itself.
+    const set = rules(sheet)
+      .filter((rule) => properties(`${rule.body};`).size > 0)
+      .map((rule) => [rule.selectors, [...properties(rule.body)]]);
+    expect(set).toEqual([
+      [[".glass", ".round.glass"], [["ink-3", "var(--ink-3-glass)"]]],
+    ]);
     const defined = [...properties(tokensBody).keys()];
     for (const [, name] of sheet.matchAll(/var\(--([\w-]+)/g)) {
       expect(defined, name).toContain(name);
     }
   });
+});
+
+test("whatever stands on glass takes the third ink that is read there", () => {
+  for (const selector of [".glass", ".round.glass"]) {
+    expect(ruleFor(selector), selector).toMatch(
+      /--ink-3:\s*var\(--ink-3-glass\);/,
+    );
+  }
+});
+
+test("glass is on the glass alone, and is solid where it cannot be seen through", () => {
+  const glass = rules(css).filter((rule) => /backdrop-filter/.test(rule.body));
+  expect(glass.length).toBeGreaterThan(0);
+  for (const rule of glass) {
+    for (const selector of rule.selectors) {
+      expect(selector).toMatch(/^\.(glass|round\.glass)$/);
+    }
+  }
+  expect(css).toMatch(
+    /@media \(prefers-reduced-transparency: reduce\)\s*{\s*\.glass,\s*\.round\.glass\s*{[^}]*background:\s*var\(--bg\)/,
+  );
+  expect(css).toMatch(
+    /@supports not \(backdrop-filter: blur\(1px\)\)\s*{\s*\.glass,\s*\.round\.glass\s*{[^}]*background:\s*var\(--bg\)/,
+  );
 });
 
 test("the stylesheet writes no colour of its own", () => {
@@ -358,7 +398,6 @@ test("the stylesheet writes no colour of its own", () => {
 
 // The sizes the design sets type in.
 const SIZES = [
-  "11",
   "11.5",
   "12",
   "12.5",
@@ -396,12 +435,18 @@ test("every font size is on the scale", () => {
 
 test("text is never smaller than the design allows", () => {
   // Small text is 12 px, and only a chart's ticks, a key's name and the
-  // labels of the phone's bar go down to 11.
-  const small = ["svg.bars text", ".key", ".tabbar a"];
+  // labels of the phone's bar go down to 11.5, and the count on the amber.
+  const small = [
+    "svg.bars text",
+    ".key",
+    ".tabbar a",
+    ".nav .n.hot",
+    ".tabs .n.hot",
+  ];
   for (const rule of rules(sheet)) {
     const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
     if (size === null || Number(size[1]) >= 12) continue;
-    expect(Number(size[1])).toBe(11);
+    expect(Number(size[1])).toBe(11.5);
     for (const selector of rule.selectors) {
       expect(small, `${selector} at ${size[1] ?? ""} px`).toContain(selector);
     }
@@ -501,16 +546,6 @@ test("no rule is left for a class the redesign deleted", () => {
     expect(css, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   }
 });
-
-// Every rule as its selectors and body, the comments left out; a rule inside
-// an at-rule is listed on its own.
-function rules(text: string): { selectors: string[]; body: string }[] {
-  const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
-    selectors: (m[1] ?? "").split(",").map((s) => s.trim()),
-    body: m[2] ?? "",
-  }));
-}
 
 // The last compound of a selector: what the rule styles.
 function subject(selector: string): string {
@@ -737,33 +772,28 @@ test("controls take their type longhand and inherit the root's features", () => 
   expect(reset?.body).toMatch(/font-variant-numeric:\s*inherit/);
 });
 
-// The rules of a stylesheet whose selectors include one that matches.
-function rulesFor(match: RegExp): { selectors: string[]; body: string }[] {
-  return rules(css).filter((rule) => rule.selectors.some((s) => match.test(s)));
-}
-
 describe("the select", () => {
-  const own = rulesFor(/^\.select$/);
-  const base = own.find((rule) => /min-height:\s*32px/.test(rule.body));
+  const own = rulesMatching(/^\.select$/);
+  const base = own.find((rule) => /min-height:\s*38px/.test(rule.body));
 
   test("is the text field's box with its chevron drawn by the CSS", () => {
     expect(base).toBeDefined();
     const body = base?.body ?? "";
     expect(body).toMatch(/appearance:\s*none;/);
     expect(body).toMatch(/border:\s*1px solid var\(--rim\);/);
-    expect(body).toMatch(/border-radius:\s*7px;/);
+    expect(body).toMatch(/border-radius:\s*12px;/);
     expect(body).toMatch(/background:\s*var\(--bg-raise\);/);
     expect(body).not.toMatch(/box-shadow/);
     // Room at the right for the chevron.
-    expect(body).toMatch(/padding:\s*0 32px 0 10px;/);
+    expect(body).toMatch(/padding:\s*0 36px 0 14px;/);
   });
 
   test("has the text field's focus ring and disabled look", () => {
-    const focus = rulesFor(/^\.select:focus$/);
+    const focus = rulesMatching(/^\.select:focus$/);
     expect(focus.map((r) => r.body).join(" ")).toMatch(
       /outline:\s*2px solid var\(--focus\);/,
     );
-    const disabled = rulesFor(/^\.select:disabled$/);
+    const disabled = rulesMatching(/^\.select:disabled$/);
     expect(disabled.map((r) => r.body).join(" ")).toMatch(
       /border-style:\s*dashed;/,
     );
@@ -789,7 +819,7 @@ describe("the select", () => {
   });
 
   test("draws its chevron with borders in the text colour, not an image", () => {
-    const box = rulesFor(/^\.select-box::after$/);
+    const box = rulesMatching(/^\.select-box::after$/);
     expect(box.length).toBeGreaterThan(0);
     const body = box.map((r) => r.body).join(" ");
     expect(body).toMatch(/border-right:\s*[\d.]+px solid currentcolor;/i);
@@ -810,12 +840,14 @@ describe("the select", () => {
 
 describe("the sentence's select", () => {
   test("has a chevron after the value and no box", () => {
-    const chevron = rulesFor(/^\.pick-box::after$/);
+    const chevron = rulesMatching(/^\.pick-box::after$/);
     expect(chevron.length).toBeGreaterThan(0);
     const body = chevron.map((r) => r.body).join(" ");
     expect(body).toMatch(/border-right:\s*[\d.]+px solid currentcolor;/i);
     expect(body).toMatch(/border-bottom:\s*[\d.]+px solid currentcolor;/i);
-    const pick = rulesFor(/^\.pick$/).find((r) => /appearance/.test(r.body));
+    const pick = rulesMatching(/^\.pick$/).find((r) =>
+      /appearance/.test(r.body),
+    );
     expect(pick?.body).toMatch(/border:\s*0;/);
     // Room for the chevron after the value and none before it.
     expect(pick?.body).toMatch(/padding:\s*0 16px 0 0;/);
@@ -867,22 +899,6 @@ describe("the open list", () => {
   });
 });
 
-// The stylesheet without each block that opens with the given prelude.
-function withoutBlocks(text: string, prelude: string): string {
-  let out = text;
-  for (let at = out.indexOf(prelude); at !== -1; at = out.indexOf(prelude)) {
-    let depth = 0;
-    let end = out.indexOf("{", at);
-    do {
-      if (out[end] === "{") depth += 1;
-      if (out[end] === "}") depth -= 1;
-      end += 1;
-    } while (depth > 0 && end < out.length);
-    out = out.slice(0, at) + out.slice(end);
-  }
-  return out;
-}
-
 describe("nothing moves down as a pane opens beside a list", () => {
   test("the pane has its width from the first frame: no width is animated, and any motion of the pane waits on the owner's leave", () => {
     for (const rule of rules(css)) {
@@ -911,26 +927,26 @@ describe("nothing moves down as a pane opens beside a list", () => {
   });
 
   test("the Issues list keeps one line for its search and filters and cuts what does not fit", () => {
-    const tools = rulesFor(/^\.iss-tools$/)[0]?.body ?? "";
+    const tools = rulesMatching(/^\.iss-tools$/)[0]?.body ?? "";
     expect(tools).not.toMatch(/flex-wrap:\s*wrap/);
-    expect(rulesFor(/^\.iss-cut$/)[0]?.body).toMatch(
+    expect(rulesMatching(/^\.iss-cut$/)[0]?.body).toMatch(
       /overflow: hidden;[\s\S]*text-overflow: ellipsis;[\s\S]*white-space: nowrap;/,
     );
-    expect(rulesFor(/^\.issues td\.iss-name$/)[0]?.body).toMatch(
+    expect(rulesMatching(/^\.issues td\.iss-name$/)[0]?.body).toMatch(
       /max-width: 0;/,
     );
     // The folded filters open over the rows, never in their way.
-    expect(rulesFor(/^\.iss-fold-panel$/)[0]?.body).toMatch(
+    expect(rulesMatching(/^\.iss-fold-panel$/)[0]?.body).toMatch(
       /position: absolute;/,
     );
   });
 
   test("the Hosts matrix keeps each row to one line, and what stands over it takes the width it has beside a pane", () => {
-    expect(rulesFor(/^\.hs-matrix \.hs-cut$/)[0]?.body).toMatch(
+    expect(rulesMatching(/^\.hs-matrix \.hs-cut$/)[0]?.body).toMatch(
       /white-space: nowrap;/,
     );
     // No rule lets a state in the matrix take a second line.
-    for (const rule of rulesFor(/^\.hs-matrix .*\.state$/)) {
+    for (const rule of rulesMatching(/^\.hs-matrix .*\.state$/)) {
       expect(rule.body).not.toMatch(/white-space:\s*normal/);
     }
     const plain = css.replace(/\s+/g, " ");

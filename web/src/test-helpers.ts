@@ -443,7 +443,7 @@ export const DELETED_CLASSES = [
     name narrow narrow-form neutral new no noise-head noise-table notice
     num occ-axis offer offers other-errors ov-below ov-context ov-controls
     ov-day ov-figs ov-handled ov-offnet ov-panel ov-waits page-head pair
-    pair-found panel panel-foot pill pin price price-fields problem
+    pair-found panel-foot pill pin price price-fields problem
     progress progress-label provenance pulse qr reason-field rec redacted
     related related-more related-offer restore-summary result review
     review-action review-aside review-bars review-body review-btn
@@ -476,6 +476,8 @@ export const DELETED_CLASSES = [
   "iss-field",
   "iss-select",
   "wiz-choice",
+  // The pane's Close before it was a round button.
+  "close",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
@@ -630,6 +632,52 @@ function selectorsOf(list: string): string[] {
     }
   }
   return found.filter((selector) => selector !== "");
+}
+
+// Every rule of a stylesheet as its selectors and body, the comments left out;
+// a rule inside an at-rule is listed on its own.
+export function rules(text: string): { selectors: string[]; body: string }[] {
+  const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: selectorsOf(m[1] ?? ""),
+    body: m[2] ?? "",
+  }));
+}
+
+// A stylesheet without each block that opens with the given prelude.
+export function withoutBlocks(text: string, prelude: string): string {
+  let out = text;
+  for (let at = out.indexOf(prelude); at !== -1; at = out.indexOf(prelude)) {
+    let depth = 0;
+    let end = out.indexOf("{", at);
+    do {
+      if (out[end] === "{") depth += 1;
+      if (out[end] === "}") depth -= 1;
+      end += 1;
+    } while (depth > 0 && end < out.length);
+    out = out.slice(0, at) + out.slice(end);
+  }
+  return out;
+}
+
+// The bodies, joined, of every rule of the app's stylesheet that lists exactly
+// this selector, whatever the window or the device: outside any `@media`.
+export function ruleFor(selector: string): string {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return rules(withoutBlocks(plain, "@media"))
+    .filter((rule) => rule.selectors.includes(selector))
+    .map((rule) => rule.body)
+    .join("\n");
+}
+
+// The rules of the app's stylesheet with a selector that matches, those inside
+// an at-rule too.
+export function rulesMatching(
+  pattern: RegExp,
+): { selectors: string[]; body: string }[] {
+  return rules(css).filter((rule) =>
+    rule.selectors.some((selector) => pattern.test(selector)),
+  );
 }
 
 // The selectors of the stylesheet's rules that paint with an amber or a red

@@ -154,7 +154,7 @@ test("the local Docker host can be turned off but not removed, renamed or tested
   const names = within(local)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"))
-    .filter((label) => label !== null);
+    .filter((label) => label !== null && label !== "Close");
   expect(names).toEqual(["Move nas to another network", "Stop watching nas"]);
   expect(
     within(local)

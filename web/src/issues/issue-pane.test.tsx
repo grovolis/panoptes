@@ -272,7 +272,7 @@ test("the pane's head is the state, the name, where it is and since when, and wh
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label") ?? b.textContent),
   ).toEqual([
-    "Close Esc",
+    "Close",
     "Resolve E",
     "Mute for a day M",
     "Mute for another length",

@@ -533,7 +533,7 @@ test("the words are gone with whatever showed them", async () => {
 test("the tooltip never takes the pointer and stays readable when forced", () => {
   expect(css).toMatch(/\.tip \{[^}]*pointer-events: none;/);
   expect(css).toMatch(
-    /\.tip \{[^}]*background: var\(--ink\);[^}]*color: var\(--bg\);/,
+    /\.tip \{[^}]*background: var\(--ink\);[^}]*color: var\(--on-ink\);/,
   );
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.tip \{ border: 1px solid CanvasText; \}/,

@@ -4,6 +4,8 @@ import { expect, test } from "vitest";
 import {
   CheckIcon,
   ChevronRightIcon,
+  CloseIcon,
+  FoldIcon,
   HostsIcon,
   IssuesIcon,
   LogsIcon,
@@ -17,6 +19,8 @@ test("icons are 16 px marks in the text colour that are hidden from assistive te
   for (const Icon of [
     ChevronRightIcon,
     CheckIcon,
+    CloseIcon,
+    FoldIcon,
     TodayIcon,
     IssuesIcon,
     HostsIcon,

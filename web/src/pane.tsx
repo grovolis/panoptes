@@ -1,19 +1,26 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
+import { CloseIcon, FoldIcon } from "./icons";
 import { matches } from "./media";
+import { Emblem, RoundButton } from "./ui";
 
 // The width under which the stylesheet lays the pane over the list.
 const OVER = "(max-width: 1180px)";
 
 // The right-hand pane of a split view: one issue, host or service, beside the
-// list it was chosen in. Its head (the state, Close, the title and whatever
-// the page puts under it) stays in view while the body scrolls. Escape closes
+// list it was chosen in. Its head (the emblem, the state and title, Close and
+// whatever the page puts under them) stays in view while the body scrolls. Escape closes
 // it, unless something nearer took the key or a dialog is open over it.
 export function Pane(props: {
   label: string;
   title: string;
   onClose: () => void;
+  // Shown as a button beside Close when given.
+  onFold?: () => void;
+  // An icon, or the mark of the state when the pane is of something that needs
+  // the owner.
+  emblem?: ComponentChildren;
   state?: ComponentChildren;
   // Over the title, such as the way back to what the pane was opened from.
   above?: ComponentChildren;
@@ -50,24 +57,24 @@ export function Pane(props: {
   }, []);
 
   return (
-    <aside class="pane" aria-label={props.label} tabIndex={-1} ref={pane}>
+    <aside class="panel pane" aria-label={props.label} tabIndex={-1} ref={pane}>
       <header class="top">
         <div class="pane-bar">
-          {props.state ?? <span />}
-          <button
-            type="button"
-            class="close"
-            aria-keyshortcuts="Escape"
-            onClick={props.onClose}
-          >
-            Close{" "}
-            <span class="key" aria-hidden="true">
-              Esc
-            </span>
-          </button>
+          {props.emblem !== undefined && <Emblem>{props.emblem}</Emblem>}
+          <div class="pane-name">
+            {props.state}
+            {props.above}
+            <h2 class="title">{props.title}</h2>
+          </div>
+          {props.onFold !== undefined && (
+            <RoundButton label="Fold the pane" onClick={props.onFold}>
+              <FoldIcon />
+            </RoundButton>
+          )}
+          <RoundButton label="Close" keys="Escape" onClick={props.onClose}>
+            <CloseIcon />
+          </RoundButton>
         </div>
-        {props.above}
-        <h2 class="title">{props.title}</h2>
         {props.head}
       </header>
       <div class="body" key={props.holds}>

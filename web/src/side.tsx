@@ -20,7 +20,7 @@ function Group(props: { group: Places; current: string }) {
   return (
     <>
       {name !== undefined && (
-        <p id={id} class="side-group">
+        <p id={id} class="label side-group">
           {name}
         </p>
       )}
@@ -88,7 +88,7 @@ export function SidePages(props: {
     );
   }
   return (
-    <nav class="side-pages" aria-label={props.label}>
+    <nav class="panel side-pages" aria-label={props.label}>
       {props.groups.map((group) => (
         <Group key={group.name ?? ""} group={group} current={props.current} />
       ))}

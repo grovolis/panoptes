@@ -361,7 +361,7 @@ test("the box sits over everything, its rows are touch-sized on a touch screen a
     /\.palette li\[aria-selected="true"\] a \{ background: var\(--bg-sunk\);/,
   );
   expect(css).toMatch(
-    /@media \(pointer: coarse\) \{[^@]*\.palette li a,[^{]*\{ min-height: 44px; \}/,
+    /@media \(pointer: coarse\) \{[^@]*\.palette li a(,[^{]*)? \{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.palette li\[aria-selected="true"\] a \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,

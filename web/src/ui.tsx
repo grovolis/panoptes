@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from "preact";
+import { type ComponentChildren, type JSX, toChildArray } from "preact";
 import {
   useContext,
   useEffect,
@@ -249,6 +249,100 @@ export function Button(props: {
       {props.icon}
       {props.children}
     </button>
+  );
+}
+
+// A chip's words in one box, which is what an ellipsis needs, with a mark, an
+// icon or a figure in bold beside it as an item of its own.
+function chipParts(children: ComponentChildren): ComponentChildren[] {
+  const parts: ComponentChildren[] = [];
+  let words = "";
+  function close() {
+    if (words.trim() !== "")
+      parts.push(<span class="chip-words">{words}</span>);
+    words = "";
+  }
+  for (const child of toChildArray(children)) {
+    if (typeof child === "string" || typeof child === "number") {
+      words += String(child);
+    } else {
+      close();
+      parts.push(child);
+    }
+  }
+  close();
+  return parts;
+}
+
+// A fact, or a choice that is on or off. With `href` it is a link, with
+// `onClick` a button, else plain words.
+export function Chip(props: {
+  tone?: "amber" | "green";
+  pressed?: boolean;
+  href?: string;
+  onClick?: () => void;
+  children: ComponentChildren;
+}) {
+  const look = `chip${props.tone === undefined ? "" : ` ${props.tone}`}${props.pressed === true ? " on" : ""}`;
+  const parts = chipParts(props.children);
+  if (props.href !== undefined) {
+    return (
+      <Link class={look} href={props.href}>
+        {parts}
+      </Link>
+    );
+  }
+  if (props.onClick !== undefined) {
+    return (
+      <button
+        type="button"
+        class={look}
+        aria-pressed={props.pressed}
+        onClick={props.onClick}
+      >
+        {parts}
+      </button>
+    );
+  }
+  return <span class={look}>{parts}</span>;
+}
+
+// A round button that holds only an icon; `label` is its accessible name.
+export function RoundButton(props: {
+  label: string;
+  onClick?: () => void;
+  // Floating over what passes under it.
+  glass?: boolean;
+  // The keys that do the same, for assistive technology.
+  keys?: string;
+  children: ComponentChildren;
+}) {
+  return (
+    <button
+      type="button"
+      class={props.glass === true ? "round glass" : "round"}
+      aria-label={props.label}
+      aria-keyshortcuts={props.keys}
+      onClick={props.onClick}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+// The square that stands at the head of a pane, a row or a thing that needs
+// the owner, holding an icon or a state's mark.
+export function Emblem(props: {
+  tone?: "amber";
+  small?: boolean;
+  children: ComponentChildren;
+}) {
+  return (
+    <span
+      class={`emblem${props.tone === undefined ? "" : ` ${props.tone}`}${props.small === true ? " small" : ""}`}
+    >
+      {props.children}
+    </span>
   );
 }
 
