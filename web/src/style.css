@@ -1,12 +1,12 @@
-/* Red Hat Text, Display and Mono, served by the hub; each is variable in
-   weight and comes in two files, so that the wider Latin is fetched only by a
-   page that sets it. */
+/* Poppins and Red Hat Mono, served by the hub. Poppins comes as one file a
+   weight and Mono is variable in weight; each is split in two, so that the
+   wider Latin is fetched only by a page that sets it. */
 @font-face {
-  font-family: "Red Hat Text";
+  font-family: "Poppins";
   font-style: normal;
-  font-weight: 300 700;
+  font-weight: 400;
   font-display: swap;
-  src: url("/fonts/red-hat-text-latin.woff2") format("woff2");
+  src: url("/fonts/poppins-400-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
     U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
@@ -14,11 +14,11 @@
 }
 
 @font-face {
-  font-family: "Red Hat Text";
+  font-family: "Poppins";
   font-style: normal;
-  font-weight: 300 700;
+  font-weight: 400;
   font-display: swap;
-  src: url("/fonts/red-hat-text-latin-ext.woff2") format("woff2");
+  src: url("/fonts/poppins-400-latin-ext.woff2") format("woff2");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
     U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
@@ -26,11 +26,11 @@
 }
 
 @font-face {
-  font-family: "Red Hat Display";
+  font-family: "Poppins";
   font-style: normal;
-  font-weight: 300 900;
+  font-weight: 500;
   font-display: swap;
-  src: url("/fonts/red-hat-display-latin.woff2") format("woff2");
+  src: url("/fonts/poppins-500-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
     U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
@@ -38,11 +38,59 @@
 }
 
 @font-face {
-  font-family: "Red Hat Display";
+  font-family: "Poppins";
   font-style: normal;
-  font-weight: 300 900;
+  font-weight: 500;
   font-display: swap;
-  src: url("/fonts/red-hat-display-latin-ext.woff2") format("woff2");
+  src: url("/fonts/poppins-500-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/poppins-600-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/poppins-600-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/poppins-700-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/poppins-700-latin-ext.woff2") format("woff2");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
     U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
@@ -73,30 +121,42 @@
     U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Graphite: neutral grounds and a grey ramp, so that colour says only what a
-   thing asks of the owner: amber that it needs them, red that it is serious
-   or out of reach, green that it is well, and everything else is ink. Each
-   colour is written once, as its light and dark pair, and the root's colour
-   scheme picks the side: the system's, unless the owner chose one in this
-   browser (Settings, Appearance), which theme.js marks on the root before the
-   first paint. The contrast floors are checked in tokens.test.ts. */
+/* Neutral grounds and a grey ramp, so that colour says only what a thing asks
+   of the owner: amber that it needs them, red that it is serious or out of
+   reach, green that it is well, and everything else is ink. Each colour is
+   written once, as its light and dark pair, and the root's colour scheme picks
+   the side: the system's, unless the owner chose one in this browser
+   (Settings, Appearance), which theme.js marks on the root before the first
+   paint. The contrast floors are checked in tokens.test.ts. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #0f0f10);
+  /* The page behind the panels, then what stands on it: a panel, a card in a
+     panel, a control, a sunk block, the sidebar, an icon tile, the ground of a
+     set of choices and the timeline's background. */
+  --ground: light-dark(#f1f2f4, #0c0c0e);
+  --bg: light-dark(#ffffff, #161618);
+  --bg-card: light-dark(#ffffff, #1d1d20);
+  --bg-raise: light-dark(#ffffff, #25252a);
+  --bg-sunk: light-dark(#f4f5f7, #202024);
   --bg-side: light-dark(#f5f5f6, #0a0a0b);
-  --bg-sunk: light-dark(#f7f7f8, #161617);
-  --bg-raise: light-dark(#ffffff, #1a1a1c);
-  --line: light-dark(#e6e6e8, #262628);
-  --line-2: light-dark(#d2d2d6, #38383b);
+  --tile: light-dark(#f1f2f4, #2a2a2f);
+  --track: light-dark(#e8e9ed, #0c0c0e);
+  --canvas: light-dark(#e6e8ec, #09090b);
+  --line: light-dark(#e4e5e9, #2b2b30);
+  --line-2: light-dark(#d9dae0, #3b3b42);
   /* A field's edge, which has to be told at 3:1 from every ground a field
      sits on, in both themes. */
-  --rim: light-dark(#8a8a90, #6a6a70);
+  --rim: light-dark(#8a8a90, #6e6e74);
   --ink: light-dark(#111113, #ededee);
+  --on-ink: light-dark(#ffffff, #111113);
   --ink-2: light-dark(#45454a, #b9b9bd);
-  --ink-3: light-dark(#6a6a71, #8f8f95);
+  --ink-3: light-dark(#64646b, #919197);
   --amber: light-dark(#f5a524, #f5a524);
   --amber-ink: light-dark(#8a4b00, #ffc56e);
-  --amber-wash: light-dark(#fff3d9, #33260b);
+  --amber-wash: light-dark(#fff3d9, #3a2a0a);
+  --amber-wash-2: light-dark(#fff7e6, #2a1f09);
+  --amber-line: light-dark(#f0dcb0, #5e4715);
+  --amber-sub: light-dark(#6b5a3c, #cdb98f);
   /* Words set on the amber itself, as a count is. */
   --amber-on: light-dark(#2b1a00, #2b1a00);
   --red: light-dark(#c4281c, #ff6f61);
@@ -104,15 +164,15 @@
   --green: light-dark(#17724a, #55c794);
   --green-wash: light-dark(#e6f4ec, #10291e);
   /* The data ramp, from nothing to the most, in greys. */
-  --d0: light-dark(#f0f0f2, #1b1b1d);
-  --d1: light-dark(#dcdce0, #2c2c2f);
-  --d2: light-dark(#b9b9c0, #45454a);
-  --d3: light-dark(#84848c, #77777e);
-  --d4: light-dark(#4d4d54, #a9a9b0);
+  --d0: light-dark(#eceef1, #232327);
+  --d1: light-dark(#dcdee3, #313137);
+  --d2: light-dark(#b9bbc3, #4a4a52);
+  --d3: light-dark(#84868f, #7b7b84);
+  --d4: light-dark(#4d4e56, #b3b3bb);
   --d5: light-dark(#1f1f23, #dcdce0);
   /* The one blue, since a focus ring must not be mistaken for data. */
   --focus: light-dark(#2b5fd9, #7aa2ff);
-  --select: light-dark(#ececf0, #26262a);
+  --select: light-dark(#f1f2f4, #2a2a2f);
   /* Neutral black, as the grounds are. The deep shadow's lower layer is
      taller in the dark, so each theme's layer is drawn in both and clear in
      the other. */
@@ -121,16 +181,30 @@
     0 8px 24px light-dark(rgba(0, 0, 0, 0.08), transparent),
     0 12px 32px light-dark(transparent, rgba(0, 0, 0, 0.45));
   /* The lift of the chosen one of a set: the current page, a pressed choice. */
-  --shadow-low: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4));
+  --shadow-low: 0 1px 3px light-dark(rgba(17, 17, 19, 0.14), rgba(0, 0, 0, 0.5));
+  /* A panel on the ground, and a sheet of glass over content. */
+  --shadow-panel:
+    0 0 0 1px light-dark(rgba(17, 17, 19, 0.06), rgba(255, 255, 255, 0.06)),
+    0 6px 28px light-dark(rgba(17, 17, 19, 0.07), rgba(0, 0, 0, 0.45));
+  --shadow-glass:
+    0 0 0 1px light-dark(rgba(17, 17, 19, 0.07), rgba(255, 255, 255, 0.08)),
+    0 8px 36px light-dark(rgba(17, 17, 19, 0.16), rgba(0, 0, 0, 0.6));
+  /* In the dark the glass is near solid, or the quietest ink would be lost
+     over an amber bar passing under it. */
+  --glass: light-dark(rgba(250, 250, 251, 0.8), rgba(26, 26, 30, 0.89));
+  --canvas-track: light-dark(
+    rgba(255, 255, 255, 0.62),
+    rgba(255, 255, 255, 0.045)
+  );
+  --canvas-line: light-dark(rgba(17, 17, 19, 0.07), rgba(255, 255, 255, 0.07));
   /* What dims the page behind the box that jumps. */
   --veil: light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55));
 
-  --sans: "Red Hat Text", system-ui, sans-serif;
-  --display: "Red Hat Display", "Red Hat Text", system-ui, sans-serif;
+  --sans: "Poppins", system-ui, sans-serif;
+  --display: var(--sans);
   --mono: "Red Hat Mono", ui-monospace, "SF Mono", monospace;
 
   font: 400 14px/1.45 var(--sans);
-  font-variant-numeric: tabular-nums;
 }
 
 :root[data-theme="light"] {
@@ -142,7 +216,7 @@
 }
 
 /* What every page stands on. Type is set longhand throughout, since the font
-   shorthand would set the tabular figures of :root back to normal. */
+   shorthand resets whatever it does not name. */
 *,
 *::before,
 *::after {
@@ -150,7 +224,7 @@
 }
 
 /* The browsers' own rule for these sets the features back to normal on the
-   element, which would drop the tabular figures of :root. */
+   element, so these take the page's instead. */
 button,
 input,
 select,
@@ -161,7 +235,7 @@ textarea {
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--ground);
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
@@ -368,7 +442,7 @@ a.brand {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -1534,7 +1608,7 @@ svg.bars .mk-text {
   padding: 9px 12px 10px;
   border-bottom: 2px solid transparent;
   color: var(--ink-3);
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -1592,7 +1666,7 @@ svg.bars .mk-text {
   padding: 14px 10px 4px;
   color: var(--ink-3);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .side-group:first-child {
@@ -1657,7 +1731,7 @@ svg.bars .mk-text {
   margin: 8px 0 4px;
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
 }
@@ -1696,7 +1770,7 @@ svg.bars .mk-text {
   margin-bottom: 8px;
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -1713,7 +1787,7 @@ svg.bars .mk-text {
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1929,7 +2003,7 @@ svg.bars .mk-text {
 
   .masthead .next-read b {
     color: var(--ink-2);
-    font-weight: 550;
+    font-weight: 500;
   }
 
   .masthead-jump {
@@ -2133,7 +2207,7 @@ svg.bars .mk-text {
 .today .verdict {
   font-family: var(--display);
   font-size: 34px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.02em;
 }
@@ -2196,7 +2270,7 @@ svg.bars .mk-text {
 
 .today .assurance .a-trouble button {
   color: var(--ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .today .assurance .turn {
@@ -2230,7 +2304,7 @@ svg.bars .mk-text {
 
 .today .assurance dt {
   color: var(--ink);
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -2270,7 +2344,7 @@ svg.bars .mk-text {
 
 .today .date {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -2281,7 +2355,7 @@ svg.bars .mk-text {
 
 .today .h2 {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -2350,7 +2424,7 @@ svg.bars .mk-text {
   border: 1px solid var(--line-2);
   border-radius: 12px;
   color: var(--red);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 /* What needs the owner: one panel, a block for each thing. */
@@ -2383,7 +2457,7 @@ svg.bars .mk-text {
   margin: 8px 0 6px;
   font-family: var(--display);
   font-size: 19px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -2406,7 +2480,7 @@ svg.bars .mk-text {
 }
 
 .today .need .next b {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* The issues that began with it, under a dashed line. */
@@ -2483,7 +2557,7 @@ svg.bars .mk-text {
 }
 
 .today .calm b {
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -2559,7 +2633,7 @@ svg.bars .mk-text {
   display: block;
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.1;
   letter-spacing: -0.01em;
 }
@@ -2602,7 +2676,7 @@ svg.bars .mk-text {
 
 .today .sieve .cost b {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* The month's spend against its cap. */
@@ -3038,7 +3112,7 @@ svg.bars .mk-text {
 .iss-rv-top h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -3137,7 +3211,7 @@ textarea.iss-details {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
@@ -3359,7 +3433,7 @@ button.iss-chip[aria-disabled="true"] {
   margin: 0;
   color: var(--ink);
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-ask h3:focus-visible {
@@ -3390,7 +3464,7 @@ button.iss-chip[aria-disabled="true"] {
   margin: 0;
   color: var(--ink);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .evi ul {
@@ -3689,7 +3763,7 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 .iss-story b {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-story .iss-w {
@@ -3738,7 +3812,7 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink);
   font-family: var(--display);
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-empty .iss-btn {
@@ -3907,7 +3981,7 @@ button.iss-chip[aria-disabled="true"] {
 
 .iss-assess dt {
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-assess dd {
@@ -4018,7 +4092,7 @@ button.iss-chip[aria-disabled="true"] {
 
 .grp-prog b {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .grp-segs {
@@ -4178,7 +4252,7 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -4289,7 +4363,7 @@ button.iss-chip[aria-disabled="true"] {
   margin: 0;
   color: var(--ink);
   font-size: 13.5px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .chat-offer p {
@@ -4624,7 +4698,7 @@ button.iss-chip[aria-disabled="true"] {
   margin: 6px 0;
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -4659,7 +4733,7 @@ button.iss-chip[aria-disabled="true"] {
 .iss-rv-action {
   font-family: var(--display);
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-rv-well p {
@@ -4742,7 +4816,7 @@ button.iss-chip[aria-disabled="true"] {
 .iss-rv-done h2 {
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-rv-done p {
@@ -4765,7 +4839,7 @@ button.iss-chip[aria-disabled="true"] {
   margin-bottom: 4px;
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .iss-rv-side-row {
@@ -5015,7 +5089,7 @@ button.iss-chip[aria-disabled="true"] {
 .hs-head h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -5165,7 +5239,7 @@ button.iss-chip[aria-disabled="true"] {
 
 .hs-lead b {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .hs-watch ul {
@@ -5315,7 +5389,7 @@ button.iss-chip[aria-disabled="true"] {
   padding-top: 22px;
   color: var(--ink-3);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -5323,7 +5397,7 @@ button.iss-chip[aria-disabled="true"] {
 .hs-host td {
   padding-top: 12px;
   border-top: 1px solid var(--line-2);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .hs-network + .hs-host td {
@@ -5394,7 +5468,7 @@ button.iss-chip[aria-disabled="true"] {
 }
 
 .hs-host .hs-name {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .hs-gone .hs-name {
@@ -5503,7 +5577,7 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink);
   font-family: var(--display);
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .list > .hs-empty {
@@ -5747,7 +5821,7 @@ button.iss-chip[aria-disabled="true"] {
 .hs-box h4 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -6071,7 +6145,7 @@ button.iss-chip[aria-disabled="true"] {
   padding: 10px 8px 4px;
   color: var(--ink-3);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .logs-tree ul {
@@ -6154,7 +6228,7 @@ button.iss-chip[aria-disabled="true"] {
 .logs-head h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
@@ -6825,7 +6899,7 @@ button.iss-chip[aria-disabled="true"] {
 .tuning-head h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -6871,7 +6945,7 @@ button.iss-chip[aria-disabled="true"] {
 .tuning h2 {
   margin: 32px 0 10px;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -6890,7 +6964,7 @@ button.iss-chip[aria-disabled="true"] {
   margin-bottom: 8px;
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -6992,7 +7066,7 @@ button.iss-chip[aria-disabled="true"] {
   color: var(--ink);
   font-family: var(--display);
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .tu-head {
@@ -7086,7 +7160,7 @@ button.iss-chip[aria-disabled="true"] {
 
 .tu-verdict strong {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .tu-weeks {
@@ -7412,7 +7486,7 @@ button.iss-chip[aria-disabled="true"] {
   margin: 6px 0;
   font-family: var(--display);
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -7426,7 +7500,7 @@ button.iss-chip[aria-disabled="true"] {
 
 .tu-txt strong {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .tu-txt blockquote {
@@ -7610,7 +7684,7 @@ span.tu-dots {
   margin: 0 0 2px;
   color: var(--ink);
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -7760,7 +7834,7 @@ span.tu-dots {
 
 .tu-told b {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* What was decided in the last week, folded under the list. */
@@ -7885,7 +7959,7 @@ span.tu-dots {
 .set-head h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
@@ -7914,7 +7988,7 @@ span.tu-dots {
 
 .set-section > header h2 {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -7931,7 +8005,7 @@ span.tu-dots {
 .set-section h3 {
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -8278,7 +8352,7 @@ label.set-check,
 .set-confirm h3 {
   color: var(--ink);
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -8539,7 +8613,7 @@ label.set-check,
   margin: 2px 0 0;
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
 }
@@ -8647,7 +8721,7 @@ label.set-check,
 .set-flag {
   margin-right: 6px;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .set-fix {
@@ -8737,7 +8811,7 @@ label.set-check,
 .gate h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -8795,7 +8869,7 @@ label.set-check,
   background: var(--bg-sunk);
   color: var(--ink);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -8969,7 +9043,7 @@ label.set-check,
   gap: 8px;
   margin-bottom: 8px;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -9110,7 +9184,7 @@ label.set-check,
 .evt h1 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -9153,7 +9227,7 @@ label.set-check,
   padding: 22px 0 8px;
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .evt-rows,
@@ -9430,7 +9504,7 @@ label.set-check,
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -9700,7 +9774,7 @@ label.set-check,
 .evl-what h2 {
   font-family: var(--display);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -9721,7 +9795,7 @@ label.set-check,
   margin-bottom: 8px;
   color: var(--ink-3);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .evl-near ul {
@@ -10047,7 +10121,7 @@ button.evl-colname {
 
 .gate-lede strong {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -10277,7 +10351,7 @@ a.gate-link {
   align-items: center;
   gap: 10px;
   min-height: 32px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .gate-check input {
@@ -10425,7 +10499,7 @@ a.gate-link {
 .wiz-head h2 {
   font-family: var(--display);
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
 }
@@ -10521,7 +10595,7 @@ a.gate-link {
 
 .wiz-host > b {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -10553,7 +10627,7 @@ a.gate-link {
 
 .wiz-group h3 {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -10599,7 +10673,7 @@ a.gate-link {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 

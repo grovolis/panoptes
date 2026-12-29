@@ -67,7 +67,7 @@ describe("with nothing chosen", () => {
       scheme: "light dark",
       frame: [
         ["#ffffff", "(prefers-color-scheme: light)"],
-        ["#0f0f10", "(prefers-color-scheme: dark)"],
+        ["#161618", "(prefers-color-scheme: dark)"],
       ],
     });
     expect(storedTheme()).toBe("auto");
@@ -83,7 +83,7 @@ describe.each(["light", "dark"] as const)("with %s chosen", (theme) => {
       scheme: theme,
       frame: [
         ["#ffffff", theme === "light" ? "all" : "not all"],
-        ["#0f0f10", theme === "dark" ? "all" : "not all"],
+        ["#161618", theme === "dark" ? "all" : "not all"],
       ],
     });
     expect(storedTheme()).toBe(theme);

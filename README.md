@@ -231,4 +231,4 @@ make image
 
 Panoptes is licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); see [LICENSE](LICENSE). If you run a modified copy as a service that others use over a network, you must offer those users the source code of your modified version.
 
-The web app bundles the Red Hat Display, Red Hat Text and Red Hat Mono typefaces, Copyright 2024 The Red Hat Project Authors, licensed under the SIL Open Font License, version 1.1; see [web/public/fonts/OFL.txt](web/public/fonts/OFL.txt).
+The web app bundles the Poppins typeface, Copyright 2020 The Poppins Project Authors, and Red Hat Mono, Copyright 2024 The Red Hat Project Authors; the website also carries Red Hat Text and Red Hat Display. All are licensed under the SIL Open Font License, version 1.1; see [OFL-Poppins.txt](web/public/fonts/OFL-Poppins.txt), [OFL.txt](web/public/fonts/OFL.txt) and [the website's OFL.txt](site/src/assets/fonts/OFL.txt).

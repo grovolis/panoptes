@@ -105,7 +105,7 @@
     var style = document.createElement("style");
     style.textContent =
       "[data-demo-badge]{position:fixed;right:16px;bottom:16px;z-index:2147483000;" +
-      "font:500 13px/1 'Red Hat Text',system-ui,sans-serif;padding:9px 14px;border-radius:999px;white-space:nowrap;" +
+      "font:500 13px/1 'Poppins',system-ui,sans-serif;padding:9px 14px;border-radius:999px;white-space:nowrap;" +
       "background:#f5a524;color:#2b1a00;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.25)}" +
       "[data-demo-badge]:hover{filter:brightness(1.05)}" +
       "@media (max-width:760px){[data-demo-badge]{right:auto;left:50%;transform:translateX(-50%);" +

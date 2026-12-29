@@ -9,7 +9,7 @@ const FILES = new Set([
   "/assets/main-abc.js",
   "/assets/ui-def.js",
   "/assets/page-ghi.js",
-  "/fonts/red-hat-text-latin.woff2",
+  "/fonts/poppins-400-latin.woff2",
 ]);
 
 function how(path: string, method = "GET", navigate = false, origin = ORIGIN) {
@@ -18,7 +18,7 @@ function how(path: string, method = "GET", navigate = false, origin = ORIGIN) {
 
 test("keeps the app's own files and nothing the hub answers", () => {
   expect(how("/assets/main-abc.js")).toBe("file");
-  expect(how("/fonts/red-hat-text-latin.woff2")).toBe("file");
+  expect(how("/fonts/poppins-400-latin.woff2")).toBe("file");
   // What the hub answers holds what was read from logs, and is never kept.
   expect(how("/api/attention")).toBeNull();
   expect(how("/api/issues", "GET", true)).toBeNull();
