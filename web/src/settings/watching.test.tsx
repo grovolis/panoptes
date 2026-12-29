@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -89,8 +95,6 @@ test("watching form shows bounds and field errors from a 422", async () => {
   expect(interval.getAttribute("aria-describedby")).toContain(message.id);
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 5000,
-    min_level: 30,
-    escalation_min_count: 5,
   });
 });
 
@@ -178,14 +182,9 @@ test("an empty field is sent as missing so that the server names it", async () =
   expect(
     await screen.findByText("Must be a whole number from 1 to 1000."),
   ).toBeInTheDocument();
-  expect(
-    (
-      fetched.to("PATCH /api/settings/pipeline")[0]?.body as Record<
-        string,
-        unknown
-      >
-    ).escalation_min_count,
-  ).toBeNull();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    escalation_min_count: null,
+  });
 });
 
 test("the days a gone container is remembered are set after the keeping periods", async () => {
@@ -265,9 +264,7 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
     expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
-    resolve_after_hours: 24,
     min_level: 40,
-    escalation_min_count: 5,
   });
 });
 
@@ -311,10 +308,6 @@ test("Home Assistant's settings are shown, the label as text", async () => {
     expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
-    resolve_after_hours: 24,
-    min_level: 30,
-    escalation_min_count: 5,
-    first_read_entries: 500,
     ha_expected_offline_label: "away",
   });
 });
@@ -363,4 +356,32 @@ test("a save lets go of the answers it made old", async () => {
   });
   expect(kept("/api/settings/pipeline")).toBeUndefined();
   expect(kept("/api/settings/volume")).toBeUndefined();
+});
+
+test("a setting the hub is found to have by its turn is not sent again", async () => {
+  const after = {
+    ...pipeline,
+    values: { ...pipeline.values, resolve_after_hours: 12 },
+  };
+  const first = held({ body: after });
+  const fetched = await openWatching({
+    "PATCH /api/settings/pipeline": first.reply,
+    "GET /api/settings/pipeline": [
+      { body: pipeline },
+      { body: pipeline },
+      { body: after },
+    ],
+  });
+  fill(HOURS, "12");
+  press("Save");
+  cleanup();
+  render(<App />);
+  await screen.findByLabelText(HOURS);
+  fill(HOURS, "12");
+  press("Save");
+  first.release();
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/pipeline")).toHaveLength(1);
 });

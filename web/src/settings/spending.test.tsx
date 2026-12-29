@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/preact";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -285,7 +285,6 @@ test("saves the caps, empty as none, and reads the spend again", async () => {
   expect(await screen.findByText("Near a cap")).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     monthly_cap_usd: "5",
-    monthly_token_cap: null,
   });
   expect(fetched.to("GET /api/settings/spend")).toHaveLength(2);
   expect(saveSentence()).toBe("Saved.");
@@ -301,7 +300,6 @@ test("sends a token cap as a number", async () => {
     expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    monthly_cap_usd: null,
     monthly_token_cap: 20000,
   });
 });
@@ -521,4 +519,67 @@ test("a saved cap lets go of the model's settings, which hold it too", async () 
     expect(saveSentence()).toBe("Saved.");
   });
   expect(kept("/api/settings/model")).toBeUndefined();
+});
+
+test("a cap emptied is sent as none, and the other is not sent", async () => {
+  const fetched = await openSpending(
+    spend({ cap_usd: "5.000000", token_cap: 30000 }),
+    { "PATCH /api/settings/model": { body: {} } },
+  );
+  fill("Monthly cap in dollars", "");
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+      monthly_cap_usd: null,
+    });
+  });
+});
+
+test("a cap saved on an earlier visit is not undone by one saved after it, though the page could not be read again", async () => {
+  const first = held({ body: {} });
+  const fetched = await openSpending(spend(), {
+    "PATCH /api/settings/model": [first.reply, { body: {} }],
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { body: spend() },
+      { status: 500, body: { detail: "The hub is busy." } },
+    ],
+  });
+  fill("Monthly cap in dollars", "5");
+  press("Save");
+  cleanup();
+  render(<App />);
+  await screen.findByText("Spent this month");
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  first.release();
+  await waitFor(() => {
+    expect(
+      fetched.to("PATCH /api/settings/model").map((call) => call.body),
+    ).toEqual([{ monthly_cap_usd: "5" }, { monthly_token_cap: 20000 }]);
+  });
+});
+
+test("a cap the hub is found to have by its turn is not sent again", async () => {
+  const first = held({ body: {} });
+  const fetched = await openSpending(spend(), {
+    "PATCH /api/settings/model": first.reply,
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { body: spend() },
+      { body: spend({ token_cap: 20000 }) },
+    ],
+  });
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  cleanup();
+  render(<App />);
+  await screen.findByText("Spent this month");
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  first.release();
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
 });

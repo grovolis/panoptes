@@ -278,12 +278,20 @@ export function Spending() {
     setFieldErrors({});
     const typed = dollars.trim();
     const sent = { dollars, tokens };
+    // Only what the owner changed, so that the other cap is not put back to
+    // what this page last read of it.
+    const body = {
+      ...(dollars === stored.dollars
+        ? {}
+        : { monthly_cap_usd: typed === "" ? null : typed }),
+      ...(tokens === stored.tokens
+        ? {}
+        : { monthly_token_cap: tokenBody(tokens) }),
+    };
     await run(async () => {
       try {
-        await change("PATCH", MODEL, {
-          monthly_cap_usd: typed === "" ? null : typed,
-          monthly_token_cap: tokenBody(tokens),
-        });
+        // Nothing is left to send when the hub was found to have it already.
+        if (Object.keys(body).length > 0) await change("PATCH", MODEL, body);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
           setFieldErrors(refused.fields);

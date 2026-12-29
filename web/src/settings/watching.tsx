@@ -88,20 +88,27 @@ export function Watching() {
   const lengths = pipeline.lengths ?? {};
   const loaded = asText(pipeline.values, shownNames(pipeline));
   const form = draft.over(loaded);
+  // Only these are sent, so that a setting nobody touched here is not put back
+  // to what this page last read of it.
+  const changed = Object.keys(form).filter(
+    (name) => form[name] !== loaded[name],
+  );
 
   async function save() {
     setSaved(false);
     setFieldErrors({});
     await run(async () => {
       const body = Object.fromEntries(
-        Object.keys(form).map((name) => [
+        changed.map((name) => [
           name,
           name in lengths ? (form[name] ?? "") : asNumber(form[name] ?? ""),
         ]),
       );
       try {
-        const answer = await change<Pipeline>("PATCH", PIPELINE, body);
-        setPipeline(answer);
+        // Nothing is left to send when the hub was found to have it already.
+        if (changed.length > 0) {
+          setPipeline(await change<Pipeline>("PATCH", PIPELINE, body));
+        }
         draft.settle(form);
         setSaved(true);
       } catch (refused) {
@@ -183,9 +190,7 @@ export function Watching() {
         </div>
         <ErrorAlert message={error} />
         <SaveBar
-          changed={Object.keys(form).some(
-            (name) => form[name] !== loaded[name],
-          )}
+          changed={changed.length > 0}
           busy={busy}
           saved={saved}
           onSave={save}
