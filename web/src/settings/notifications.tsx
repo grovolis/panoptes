@@ -15,7 +15,7 @@ import {
   useChannels,
   whole,
 } from "./channels";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { Deliveries, useDeliveries } from "./deliveries";
 import { ThisDevice } from "./device";
 import { useDraft } from "./draft";
@@ -66,7 +66,11 @@ function useSettingsSave(
     await action.run(async () => {
       let answer: NotificationsBody;
       try {
-        answer = await change<NotificationsBody>("PATCH", SETTINGS, changes);
+        answer = await changeInTime<NotificationsBody>(
+          "PATCH",
+          SETTINGS,
+          changes,
+        );
       } catch (caught) {
         const fields = refusedFields(caught);
         if (fields !== null) setErrors(fields);

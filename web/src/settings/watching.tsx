@@ -1,12 +1,13 @@
 import { useState } from "preact/hooks";
 
 import { ApiError } from "../api";
-import { kept, readKept } from "../kept";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
 import { Link } from "../router";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { ErrorAlert, messageOf, useAction } from "../ui";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { useDraft } from "./draft";
 import {
   DECIMAL,
@@ -68,7 +69,7 @@ export function Watching() {
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
   const first = useRead(
-    () => readKept<Pipeline>(PIPELINE),
+    (signal) => readWithin<Pipeline>(PIPELINE, signal),
     setPipeline,
     () => kept<Pipeline>(PIPELINE),
   );
@@ -107,7 +108,7 @@ export function Watching() {
       try {
         // Nothing is left to send when the hub was found to have it already.
         if (changed.length > 0) {
-          setPipeline(await change<Pipeline>("PATCH", PIPELINE, body));
+          setPipeline(await changeInTime<Pipeline>("PATCH", PIPELINE, body));
         }
         draft.settle(form);
         setSaved(true);

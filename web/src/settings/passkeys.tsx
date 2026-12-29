@@ -2,7 +2,8 @@ import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
-import { kept, readKept } from "../kept";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
 import { create, get, passkeysWork } from "../auth/webauthn";
 import { clock } from "../format";
 import { TextField } from "../fields";
@@ -398,7 +399,7 @@ export function PasskeysPanel(props: { proxy: boolean }) {
   }, [removals]);
 
   const first = useRead(
-    () => readKept<Listed>(PASSKEYS),
+    (signal) => readWithin<Listed>(PASSKEYS, signal),
     setListed,
     () => kept<Listed>(PASSKEYS),
   );

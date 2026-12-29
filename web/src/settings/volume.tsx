@@ -2,8 +2,9 @@ import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError } from "../api";
 import { kept, readKept } from "../kept";
+import { inTime, NO_ANSWER, readWithin, UNREAD } from "../limit";
 import { approx, costText, count, plural, usd } from "../format";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { useDraft } from "./draft";
 import type { ModelSettings } from "./model";
 import {
@@ -345,7 +346,7 @@ function CustomValues(props: {
         const answer =
           Object.keys(changes).length === 0
             ? pipeline
-            : await change<Pipeline>("PATCH", PIPELINE, changes);
+            : await changeInTime<Pipeline>("PATCH", PIPELINE, changes);
         draft.settle(form);
         box.settle({ checked: firstSightings });
         await props.onSaved(answer);
@@ -495,15 +496,15 @@ export function useVolumePrivacy(fromKept = false) {
 
   const [tries, setTries] = useState(0);
 
-  function read(): Promise<void> {
+  function read(signal?: AbortSignal): Promise<void> {
     setLoadError(null);
     readKept<PreviewBody>(PREVIEW).then(setPreview, (failed: unknown) => {
       setPreviewError(messageOf(failed));
     });
     return Promise.all([
-      readKept<VolumeBody>(VOLUME),
-      readKept<Pipeline>(PIPELINE),
-      readKept<ModelSettings>(MODEL),
+      readWithin<VolumeBody>(VOLUME, signal),
+      readWithin<Pipeline>(PIPELINE, signal),
+      readWithin<ModelSettings>(MODEL, signal),
     ]).then(
       ([v, p, m]) => {
         setVolume(v.preset);
@@ -512,7 +513,7 @@ export function useVolumePrivacy(fromKept = false) {
         setCap(m.monthly_cap_usd);
       },
       (failed: unknown) => {
-        setLoadError(messageOf(failed));
+        setLoadError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
       },
     );
   }
@@ -520,7 +521,10 @@ export function useVolumePrivacy(fromKept = false) {
   useEffect(() => {
     void read();
   }, [tries]);
-  useReadAfterChanges(read);
+  useReadAfterChanges(
+    read,
+    () => volume !== null && pipeline !== null && privacy !== null,
+  );
 
   // Asked for again, as Try again does when the first read failed.
   function again() {
@@ -534,7 +538,7 @@ export function useVolumePrivacy(fromKept = false) {
     setChosen(null);
     void choosing.run(async () => {
       const answer = await inTurn(() =>
-        change<Pipeline & VolumeBody>("PUT", VOLUME, { preset }),
+        changeInTime<Pipeline & VolumeBody>("PUT", VOLUME, { preset }),
       );
       setPipeline(answer);
       setVolume(answer.preset);
@@ -548,7 +552,7 @@ export function useVolumePrivacy(fromKept = false) {
     setPrivacySaved(null);
     void protecting.run(async () => {
       const answer = await inTurn(() =>
-        change<ModelSettings>("PATCH", MODEL, { privacy: level }),
+        changeInTime<ModelSettings>("PATCH", MODEL, { privacy: level }),
       );
       setPrivacy(answer.privacy);
       setPrivacySaved(
@@ -561,7 +565,10 @@ export function useVolumePrivacy(fromKept = false) {
     setPipeline(answer);
     setChosen(null);
     // The hub decides which preset the values now match, if any.
-    const read = await readKept<VolumeBody>(VOLUME);
+    const read = await inTime(
+      (signal) => readWithin<VolumeBody>(VOLUME, signal),
+      UNREAD,
+    );
     setVolume(read.preset);
   }
 

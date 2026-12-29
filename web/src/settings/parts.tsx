@@ -8,6 +8,7 @@ import {
 } from "preact/hooks";
 
 import { Button, ErrorAlert, messageOf } from "../ui";
+import { NO_ANSWER } from "../limit";
 import { useReadAfterChanges } from "../unsaved";
 
 // A part of a settings page: a panel with its heading, and with what the heading
@@ -59,7 +60,8 @@ export function Waiting(props: {
 // is made, and an answer the same as it is not taken again. A page opened
 // while changes are still waiting reads once more when they are made.
 export function useRead<T>(
-  read: () => Promise<T>,
+  // Given a signal only where the read must have an end.
+  read: (signal?: AbortSignal) => Promise<T>,
   take: (found: T) => void,
   had?: () => T | undefined,
 ): { error: string | null; again: () => void } {
@@ -67,24 +69,30 @@ export function useRead<T>(
   const [tries, setTries] = useState(0);
   const drawn = useRef<string | null>(null);
   const asked = useRef(0);
+  const shown = useRef(false);
+  function show(found: T) {
+    shown.current = true;
+    take(found);
+  }
   useLayoutEffect(() => {
     const found = had?.();
     if (found === undefined) return;
     drawn.current = JSON.stringify(found);
-    take(found);
+    show(found);
   }, []);
-  function ask(): Promise<void> {
+  function ask(signal?: AbortSignal): Promise<void> {
     const mine = ++asked.current;
     setError(null);
-    return read().then(
+    return read(signal).then(
       (found) => {
         if (mine !== asked.current) return;
         const same = drawn.current === JSON.stringify(found);
         drawn.current = null;
-        if (!same) take(found);
+        if (!same) show(found);
       },
       (failed: unknown) => {
-        if (mine === asked.current) setError(messageOf(failed));
+        if (mine !== asked.current) return;
+        setError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
       },
     );
   }
@@ -94,7 +102,7 @@ export function useRead<T>(
       asked.current += 1;
     };
   }, [tries]);
-  useReadAfterChanges(ask);
+  useReadAfterChanges(ask, () => shown.current);
   return {
     error,
     again: () => {

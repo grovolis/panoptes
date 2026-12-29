@@ -1,10 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { kept, readKept } from "../kept";
+import { readWithin } from "../limit";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { ErrorAlert, useAction } from "../ui";
 import { inTurn } from "../unsaved";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { MODEL, SPEND } from "./paths";
 
@@ -18,7 +19,7 @@ export function DryRun() {
   const [saved, setSaved] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const first = useRead(
-    () => readKept<Answer>(MODEL),
+    (signal) => readWithin<Answer>(MODEL, signal),
     (body) => {
       setOn(body.dry_run);
     },
@@ -41,7 +42,7 @@ export function DryRun() {
     setSaved(null);
     void run(async () => {
       const answer = await inTurn(() =>
-        change<Answer>("PATCH", MODEL, { dry_run: wanted }),
+        changeInTime<Answer>("PATCH", MODEL, { dry_run: wanted }),
       );
       setOn(answer.dry_run);
       setSaved(answer.dry_run ? "Dry run is on." : "Dry run is off.");

@@ -1,11 +1,12 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { keep, kept } from "../kept";
@@ -326,4 +327,30 @@ test("an address waiting its turn is sent though its page is left", async () => 
       url: ADDRESS,
     });
   });
+});
+
+test("a page the hub does not answer again behind an earlier change says that it may be old", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  const fetched = await openPage({
+    "GET /api/settings/heartbeat": [
+      { body: stored() },
+      { hang: true },
+      { body: stored() },
+    ],
+  });
+  await screen.findByText("Address set");
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(words()).toContain(
+    "The hub did not answer, so this page may be out of date.",
+  );
+  expect(fetched.to("GET /api/settings/heartbeat")).toHaveLength(2);
+  press("Try again");
+  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+  expect(fetched.to("GET /api/settings/heartbeat")).toHaveLength(3);
+  expect(words()).toBe("");
 });

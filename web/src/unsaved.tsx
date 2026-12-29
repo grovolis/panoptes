@@ -2,6 +2,7 @@ import { type ComponentChildren, createContext } from "preact";
 import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { keptMark } from "./kept";
+import { inTime, NoAnswer, UNREAD } from "./limit";
 import { useMedia } from "./media";
 import { Button } from "./ui";
 
@@ -16,7 +17,12 @@ type Entry = {
   discard: () => void;
 };
 
+// What a page opened over changes still waiting has to say of its own read:
+// that it waits for them, or that it could not be made, and how to ask again.
+type Reading = "waiting" | { again: () => void; busy: boolean };
+
 type Page = {
+  say: (reader: object, reading: Reading | null) => void;
   tell: (form: object, entry: Entry) => void;
   leave: (form: object) => void;
   save: (form: object) => void;
@@ -56,17 +62,20 @@ export function useUnsaved(entry: Entry): () => void {
   };
 }
 
+// Of a change asked for on a page the owner has left since.
+const SAVING = "Saving an earlier change…";
+
 function sentence(changed: number): string {
   return changed === 1
     ? "Changes are not saved yet"
     : `Changes in ${String(changed)} forms are not saved yet`;
 }
 
-function Bar(props: {
-  changed: number;
-  busy: boolean;
-  onSave: () => void;
-  onDiscard: () => void;
+// What floats at the window's foot, over the page's end.
+function Floating(props: {
+  label?: string;
+  note?: boolean;
+  children: ComponentChildren;
 }) {
   const phone = useMedia(PHONE);
   const bar = useRef<HTMLElement>(null);
@@ -80,11 +89,12 @@ function Bar(props: {
     },
     [],
   );
+  const own = props.note === true ? "unsaved unsaved-note" : "unsaved";
   return (
     <section
       ref={bar}
-      class={phone ? "glass actionbar unsaved" : "glass unsaved"}
-      aria-label="Unsaved changes"
+      class={phone ? `glass actionbar ${own}` : `glass ${own}`}
+      aria-label={props.label}
       onFocusIn={(event) => {
         const before = event.relatedTarget;
         if (before instanceof Node && bar.current?.contains(before) === true) {
@@ -93,14 +103,37 @@ function Bar(props: {
         from.current = before;
       }}
     >
-      <span>{sentence(props.changed)}</span>
+      {props.children}
+    </section>
+  );
+}
+
+function Bar(props: {
+  words: string;
+  busy: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <Floating label="Unsaved changes">
+      <span>{props.words}</span>
       <Button disabled={props.busy} onClick={props.onDiscard}>
         Discard
       </Button>
       <Button primary disabled={props.busy} onClick={props.onSave}>
         Save
       </Button>
-    </section>
+    </Floating>
+  );
+}
+
+// In the bar's place while there is nothing to save.
+function Note(props: { words: string; children?: ComponentChildren }) {
+  return (
+    <Floating note>
+      <span role="status">{props.words}</span>
+      {props.children}
+    </Floating>
   );
 }
 
@@ -111,6 +144,8 @@ function Bar(props: {
 // after one asked for later, and ends with the session.
 type Turn = {
   form: object | null;
+  // A page's read behind the changes, and not a change.
+  reads?: true;
   work: () => Promise<unknown>;
   // Told as the turn ends, or as the session does before it came.
   over: () => void;
@@ -166,37 +201,89 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 // For a page opened while changes are still waiting, which it was read too
 // early to show: `read` reads it again once they are made, and before any
-// change asked for on it since.
-export function useReadAfterChanges(read: () => Promise<unknown>) {
-  const latest = useRef(read);
-  latest.current = read;
+// change asked for on it since. Until then the page says that it waits, and if
+// the hub does not answer the read, that what is `drawn` may be old; a page
+// with nothing drawn says itself that it could not be read.
+export function useReadAfterChanges(
+  read: (signal: AbortSignal) => Promise<unknown>,
+  drawn: () => boolean,
+) {
+  const page = useContext(PageContext);
+  const latest = useRef({ read, drawn });
+  latest.current = { read, drawn };
   useLayoutEffect(() => {
     if (turnsNow().length === 0) return undefined;
+    const reader = {};
     let here = true;
-    join({
-      form: null,
-      work: async () => {
-        if (!here) return;
-        await latest.current();
-        // The next change is told from what the page then shows, which is
-        // drawn after this.
-        await new Promise((drawn) => setTimeout(drawn));
-      },
-      over: () => undefined,
-    });
+    const say = (reading: Reading | null) => {
+      if (here) page?.say(reader, reading);
+    };
+    const readBehind = () => {
+      join({
+        form: null,
+        reads: true,
+        work: async () => {
+          if (!here) return;
+          try {
+            // Those before it are made; a try again stays until it is answered.
+            if (!asked) say(null);
+            await inTime((signal) => latest.current.read(signal), UNREAD);
+            say(null);
+          } catch (failed) {
+            say(
+              failed instanceof NoAnswer && latest.current.drawn()
+                ? { again, busy: false }
+                : null,
+            );
+          }
+          // The next change is told from what the page then shows, which is
+          // drawn after this.
+          await new Promise((shown) => setTimeout(shown));
+        },
+        over: () => undefined,
+      });
+    };
+    let asked = false;
+    const again = () => {
+      asked = true;
+      say({ again, busy: true });
+      readBehind();
+    };
+    if (turnsNow().some((turn) => turn.reads !== true)) say("waiting");
+    readBehind();
     return () => {
+      page?.say(reader, null);
       here = false;
     };
   }, []);
 }
 
+type Now = {
+  changed: number;
+  busy: boolean;
+  waiting: boolean;
+  unread: { again: () => void; busy: boolean } | null;
+};
+
 // The forms of a page, and the saves it has been asked for.
-function pageOf(show: (now: { changed: number; busy: boolean }) => void) {
+function pageOf(show: (now: Now) => void) {
   const forms = new Map<object, Entry>();
+  const readers = new Map<object, Reading>();
 
   function count() {
     const all = [...forms.values()];
+    const unread = [...readers.values()].filter((one) => one !== "waiting");
     show({
+      waiting: [...readers.values()].includes("waiting"),
+      unread:
+        unread.length === 0
+          ? null
+          : {
+              busy: unread.some((one) => one.busy),
+              again: () => {
+                for (const one of unread) one.again();
+              },
+            },
       changed: all.filter((form) => form.changed).length,
       busy:
         turnsNow().some(({ form }) => form !== null && forms.has(form)) ||
@@ -219,6 +306,11 @@ function pageOf(show: (now: { changed: number; busy: boolean }) => void) {
   }
 
   return {
+    say: (reader: object, reading: Reading | null) => {
+      if (reading === null) readers.delete(reader);
+      else readers.set(reader, reading);
+      count();
+    },
     tell: (form: object, entry: Entry) => {
       forms.set(form, entry);
       count();
@@ -239,20 +331,35 @@ function pageOf(show: (now: { changed: number; busy: boolean }) => void) {
 
 // Holds the forms of the page inside it and draws one bar for them all.
 export function UnsavedProvider(props: { children: ComponentChildren }) {
-  const [now, setNow] = useState({ changed: 0, busy: false });
+  const [now, setNow] = useState<Now>({
+    changed: 0,
+    busy: false,
+    waiting: false,
+    unread: null,
+  });
   const [page] = useState(() => pageOf(setNow));
   return (
     <PageContext.Provider value={page}>
       {props.children}
       {/* There before the bar, so that a screen reader hears it come. */}
       <div class="unsaved-place" aria-live="polite">
-        {now.changed > 0 && (
+        {now.changed > 0 ? (
           <Bar
-            changed={now.changed}
+            words={now.waiting ? SAVING : sentence(now.changed)}
             busy={now.busy}
             onSave={page.saveAll}
             onDiscard={page.discardAll}
           />
+        ) : now.waiting ? (
+          <Note words={SAVING} />
+        ) : (
+          now.unread !== null && (
+            <Note words={UNREAD}>
+              <Button disabled={now.unread.busy} onClick={now.unread.again}>
+                Try again
+              </Button>
+            </Note>
+          )
         )}
       </div>
     </PageContext.Provider>

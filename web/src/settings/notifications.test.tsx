@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
   barReleased,
   fill,
@@ -21,6 +21,7 @@ import {
   selectsOutOfSystem,
   stubApi,
 } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 const PASSWORD = "not-a-real-password";
 const USER_KEY = "test-user-not-real";
@@ -1183,6 +1184,7 @@ test("a save after coming back is the last the hub is sent, over what was still 
   fill("Digest time", "09:00");
   press("Save");
   await comeBack();
+  expect(screen.getByText("Saving an earlier change…")).toBeInTheDocument();
   fill("Digest time", "10:00");
   press("Save");
   await aMoment();
@@ -1204,4 +1206,100 @@ test("a save after coming back is the last the hub is sent, over what was still 
   expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
   expect(screen.getByLabelText("Digest time")).toHaveValue("10:00");
   expect(saveSentence("Alerts")).toBe("");
+});
+
+const UNANSWERED =
+  "The hub did not answer, so the change may not be saved. Try again.";
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test("a save the hub never answers gives way after 30 seconds, says so, and can be tried again", async () => {
+  const saved = (own: Record<string, unknown>) => ({
+    body: body({ settings: settings(own) }),
+  });
+  const fetched = await openPage(body(), {
+    "PATCH /api/settings/notifications": [
+      { hang: true },
+      saved({ digest_time: "09:00" }),
+      saved({ digest_time: "09:00", alerts_per_hour: 8 }),
+    ],
+  });
+  const sent = () =>
+    fetched.to("PATCH /api/settings/notifications").map((call) => call.body);
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  fill("Digest time", "09:00");
+  press("Save");
+  await pass(29_999);
+  expect(sent()).toEqual([{ alerts_per_hour: 8 }]);
+  expect(screen.queryByText(UNANSWERED)).toBeNull();
+  await pass(1);
+  const alerts = within(screen.getByRole("region", { name: "Alerts" }));
+  expect(alerts.getByRole("alert")).toHaveTextContent(UNANSWERED);
+  expect(sent()).toEqual([{ alerts_per_hour: 8 }, { digest_time: "09:00" }]);
+  await pass(1);
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
+  await pass(1);
+  expect(sent()).toHaveLength(3);
+  expect(sent()[2]).toEqual({ alerts_per_hour: 8 });
+  expect(saveSentence("Alerts")).toBe("Saved.");
+  expect(alerts.queryByRole("alert")).toBeNull();
+});
+
+test("a save the hub may have taken lets go of what was kept of it", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": { hang: true },
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  press("Save");
+  await pass(30_000);
+  expect(kept("/api/settings/notifications")).toBeUndefined();
+});
+
+test("a save answered at 29 seconds is saved", async () => {
+  const late = held({
+    body: body({ settings: settings({ alerts_per_hour: 8 }) }),
+  });
+  const fetched = await openPage(body(), {
+    "PATCH /api/settings/notifications": late.reply,
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  press("Save");
+  await pass(29_000);
+  late.release();
+  await pass(60_000);
+  expect(saveSentence("Alerts")).toBe("Saved.");
+  expect(screen.queryByText(UNANSWERED)).toBeNull();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+});
+
+test("a page the hub does not answer again behind an earlier change says that it may be old", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  const fetched = await openPage([
+    { body: body() },
+    { hang: true },
+    { body: body() },
+  ]);
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(words()).toContain(
+    "The hub did not answer, so this page may be out of date.",
+  );
+  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(2);
+  press("Try again");
+  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(3);
+  expect(words()).toBe("");
 });

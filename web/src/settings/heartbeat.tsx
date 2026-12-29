@@ -2,12 +2,13 @@ import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { kept, readKept } from "../kept";
+import { readWithin } from "../limit";
 import { clock } from "../format";
 import { SaveBar } from "../save-bar";
 import { Button, ErrorAlert, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
 import { inTurn } from "../unsaved";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { HEARTBEAT } from "./paths";
 
@@ -75,7 +76,7 @@ function Stored(props: {
 
   function remove() {
     void run(async () => {
-      await inTurn(() => change("DELETE", HEARTBEAT));
+      await inTurn(() => changeInTime("DELETE", HEARTBEAT));
       props.onChanged(null);
     });
   }
@@ -186,7 +187,7 @@ function AddressForm(props: {
     const url = take(held);
     setTyped(false);
     await run(async () => {
-      const body = await change<HeartbeatBody>("PUT", HEARTBEAT, { url });
+      const body = await changeInTime<HeartbeatBody>("PUT", HEARTBEAT, { url });
       props.onSaved(body);
     });
   }
@@ -238,7 +239,7 @@ export function HeartbeatPage() {
   const [body, setBody] = useState<HeartbeatBody | null>(null);
   const [replacing, setReplacing] = useState(false);
   const first = useRead(
-    () => readKept<HeartbeatBody>(HEARTBEAT),
+    (signal) => readWithin<HeartbeatBody>(HEARTBEAT, signal),
     setBody,
     () => kept<HeartbeatBody>(HEARTBEAT),
   );

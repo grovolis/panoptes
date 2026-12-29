@@ -9,6 +9,7 @@ import {
 
 import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
+import { NO_ANSWER, readWithin } from "../limit";
 import { SelectField, TextField } from "../fields";
 import { Button, ErrorAlert, State, messageOf, useAction } from "../ui";
 import { useReadAfterChanges } from "../unsaved";
@@ -174,14 +175,16 @@ export function useChannels() {
     setDryRun(found.dry_run);
   }
 
-  async function reload(): Promise<void> {
+  async function reload(signal?: AbortSignal): Promise<void> {
     try {
-      const found = await readKept<NotificationsBody>(SETTINGS);
+      const found = await readWithin<NotificationsBody>(SETTINGS, signal);
       if (!live.current) return;
       show(found);
       setError(null);
     } catch (failed) {
-      if (live.current) setError(messageOf(failed));
+      if (live.current) {
+        setError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
+      }
     } finally {
       if (live.current) setLoading(false);
     }
@@ -194,7 +197,7 @@ export function useChannels() {
       live.current = false;
     };
   }, []);
-  useReadAfterChanges(reload);
+  useReadAfterChanges(reload, () => settings !== null);
 
   async function add(body: NewChannel): Promise<Channel> {
     const created = await change<Channel>("POST", CHANNELS, body);

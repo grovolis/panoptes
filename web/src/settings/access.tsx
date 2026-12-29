@@ -9,6 +9,7 @@ import {
 
 import { api } from "../api";
 import { kept, readKept } from "../kept";
+import { readWithin } from "../limit";
 import { clock, dateOf } from "../format";
 import { SelectField, TextField } from "../fields";
 import { Button, CopyButton, ErrorAlert, useAction } from "../ui";
@@ -297,7 +298,7 @@ function Activity(props: { grant: Grant }) {
   const [calls, setCalls] = useState<Call[] | null>(null);
   const path = `/api/access/${String(props.grant.id)}/activity`;
   const first = useRead(
-    () => readKept<{ calls: Call[] }>(path),
+    (signal) => readWithin<{ calls: Call[] }>(path, signal),
     (body) => {
       setCalls(body.calls);
     },
@@ -738,7 +739,7 @@ export function AccessPage(props: { via: Via; passkey: boolean }) {
   }, [focus]);
 
   const first = useRead(
-    () => readKept<Listed>(ACCESS),
+    (signal) => readWithin<Listed>(ACCESS, signal),
     setListed,
     () => kept<Listed>(ACCESS),
   );

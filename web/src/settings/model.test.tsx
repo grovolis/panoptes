@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1116,4 +1117,26 @@ test("what nobody touched follows the hub's fresh answer, within a job too, and 
     triage: { model: "other-model" },
   });
   expect(kept("/api/settings/model")).toBeUndefined();
+});
+
+test("a key the hub never answers is not told as refused, and stops the settings being saved", async () => {
+  const fetched = await openModel(
+    { "PUT /api/settings/model/keys/anthropic": { hang: true } },
+    settings({ triage: job({ preset: "anthropic" }) }),
+  );
+  vi.useFakeTimers();
+  fill("Key", "not-a-real-key");
+  fill("About my setup", "Two hosts.");
+  press("Save");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_001);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The hub did not answer, so the change may not be saved. Try again.",
+  );
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 });

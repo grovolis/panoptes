@@ -12,7 +12,7 @@ import { expect, test, vi } from "vitest";
 import { forgetKept } from "./kept";
 import { SaveBar } from "./save-bar";
 import { barReleased, fill, press, ruleFor } from "./test-helpers";
-import { UnsavedProvider } from "./unsaved";
+import { inTurn, UnsavedProvider, useReadAfterChanges } from "./unsaved";
 
 type Save = () => Promise<void>;
 
@@ -411,4 +411,116 @@ test("what is still waiting when the session ends is never sent, and holds up no
   expect(next.mock.calls).toEqual([["ef"]]);
   await alerts.take();
   expect(digest.save).not.toHaveBeenCalled();
+});
+
+const SAVING = "Saving an earlier change…";
+const STALE = "The hub did not answer, so this page may be out of date.";
+
+// A page's form over a read of its own, as each settings page has.
+function Reading(props: {
+  read: (signal: AbortSignal) => Promise<unknown>;
+  drawn?: boolean;
+  onSave?: (value: string) => Promise<void>;
+}) {
+  useReadAfterChanges(props.read, () => props.drawn ?? true);
+  return <Form name="Digest" onSave={props.onSave ?? done} />;
+}
+
+function openReading(props: Parameters<typeof Reading>[0]) {
+  return render(
+    <UnsavedProvider>
+      <Reading {...props} />
+    </UnsavedProvider>,
+  );
+}
+
+function place(): HTMLElement {
+  return document.querySelector(".unsaved-place") as HTMLElement;
+}
+
+function leaveSaving(alerts: ReturnType<typeof slow>) {
+  const view = oneForm("Alerts", alerts.save);
+  fill("Alerts field", "ab");
+  press("Save");
+  view.unmount();
+}
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test("a page opened over an earlier page's save says that it waits for it", async () => {
+  const alerts = slow();
+  const read = vi.fn(done);
+  leaveSaving(alerts);
+  openReading({ read });
+  expect(place()).toHaveAttribute("aria-live", "polite");
+  expect(within(place()).getByRole("status")).toHaveTextContent(SAVING);
+  // What is typed meanwhile can be saved, after it.
+  fill("Digest field", "cd");
+  expect(bar()).toHaveTextContent(SAVING);
+  press("Discard");
+  expect(place()).toHaveTextContent(SAVING);
+  expect(read).not.toHaveBeenCalled();
+  await alerts.take();
+  await waitFor(() => {
+    expect(place()).toBeEmptyDOMElement();
+  });
+  expect(read).toHaveBeenCalledOnce();
+});
+
+test("a page's own change is not told as an earlier one", async () => {
+  const own = slow();
+  openReading({ read: done, onSave: own.save });
+  fill("Digest field", "cd");
+  press("Save");
+  await act(nothing);
+  expect(bar()).toHaveTextContent("Changes are not saved yet");
+  await own.take();
+  await barReleased();
+  press("Discard");
+  const mine = slow();
+  void inTurn(() => mine.save(""));
+  await act(nothing);
+  expect(place()).toBeEmptyDOMElement();
+  await mine.take();
+});
+
+test("a page that cannot be read again in time says so, lets the next save go, and can be asked again", async () => {
+  vi.useFakeTimers();
+  const alerts = slow();
+  const save = vi.fn(done);
+  const signals: AbortSignal[] = [];
+  const read = vi.fn((signal: AbortSignal): Promise<unknown> => {
+    signals.push(signal);
+    return signals.length === 1 ? new Promise(nothing) : done();
+  });
+  leaveSaving(alerts);
+  openReading({ read, onSave: save });
+  await alerts.take();
+  fill("Digest field", "cd");
+  press("Save");
+  await pass(29_999);
+  expect(save).not.toHaveBeenCalled();
+  await pass(2);
+  expect(signals[0]?.aborted).toBe(true);
+  expect(save.mock.calls).toEqual([["cd"]]);
+  press("Discard");
+  expect(within(place()).getByRole("status")).toHaveTextContent(STALE);
+  press("Try again");
+  await pass(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(place()).toBeEmptyDOMElement();
+});
+
+test("a page with nothing drawn yet says for itself that it could not be read", async () => {
+  vi.useFakeTimers();
+  const alerts = slow();
+  leaveSaving(alerts);
+  openReading({ read: () => new Promise(nothing), drawn: false });
+  await alerts.take();
+  await pass(30_001);
+  expect(place()).toBeEmptyDOMElement();
 });

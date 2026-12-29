@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { kept, readKept } from "../kept";
+import { kept } from "../kept";
+import { NoAnswer, readWithin } from "../limit";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { Button, ErrorAlert, messageOf, useAction } from "../ui";
 import { inTurn } from "../unsaved";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { SecretField, take } from "./channels";
 import { useDraft } from "./draft";
 import { Section, Tag, Waiting, useRead } from "./parts";
@@ -491,7 +492,7 @@ export function KeyField(props: {
     setRefusal(undefined);
     setError(null);
     try {
-      const answer = await change<{ key_set: boolean }>("PUT", path, {
+      const answer = await changeInTime<{ key_set: boolean }>("PUT", path, {
         key: sent,
         ...(props.address == null ? {} : { base_url: props.address }),
       });
@@ -503,6 +504,8 @@ export function KeyField(props: {
     } catch (refused) {
       // Still not saved, though nothing is left to send.
       onStatus?.("refused");
+      // Nobody can say that it was not saved, as a refusal does.
+      if (refused instanceof NoAnswer) throw refused;
       const reason =
         refused instanceof ApiError ? refused.fields?.key : undefined;
       if (reason === undefined) setError(messageOf(refused));
@@ -557,7 +560,7 @@ export function KeyField(props: {
   function remove() {
     void run(async () => {
       const answer = await inTurn(() =>
-        change<{ key_set: boolean }>("DELETE", path),
+        changeInTime<{ key_set: boolean }>("DELETE", path),
       );
       setConfirming(false);
       props.onChanged(answer.key_set);
@@ -867,10 +870,10 @@ export function ModelProviders() {
   const keySending =
     triageKeyStatus === "sending" || digestKeyStatus === "sending";
   const first = useRead(
-    () =>
+    (signal) =>
       Promise.all([
-        readKept<{ presets: Preset[] }>(PRESETS),
-        readKept<ModelSettings>(MODEL),
+        readWithin<{ presets: Preset[] }>(PRESETS, signal),
+        readWithin<ModelSettings>(MODEL, signal),
       ]),
     ([listed, loaded]) => {
       setPresets(listed.presets);
@@ -944,7 +947,7 @@ export function ModelProviders() {
         const answer =
           Object.keys(body).length === 0
             ? saved
-            : await change<ModelSettings>("PATCH", MODEL, body);
+            : await changeInTime<ModelSettings>("PATCH", MODEL, body);
         setSaved(answer);
         shared.settle(form);
         jobs.triage.settle(form.triage);

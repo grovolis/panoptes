@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 
 import { ApiError } from "../api";
-import { kept, readKept } from "../kept";
+import { kept } from "../kept";
+import { inTime, readWithin, UNREAD } from "../limit";
 import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
 import { useMedia } from "../media";
@@ -11,7 +12,7 @@ import { SaveBar } from "../save-bar";
 import { TextField } from "../fields";
 import { CheckIcon } from "../icons";
 import { Chip, ErrorAlert, messageOf, useAction } from "../ui";
-import { change } from "./change";
+import { changeInTime } from "./change";
 import { useDraft } from "./draft";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
@@ -253,7 +254,7 @@ export function Spending() {
   }
 
   const first = useRead(
-    () => readKept<Spend>(SPEND),
+    (signal) => readWithin<Spend>(SPEND, signal),
     show,
     () => kept<Spend>(SPEND),
   );
@@ -291,7 +292,8 @@ export function Spending() {
     await run(async () => {
       try {
         // Nothing is left to send when the hub was found to have it already.
-        if (Object.keys(body).length > 0) await change("PATCH", MODEL, body);
+        if (Object.keys(body).length > 0)
+          await changeInTime("PATCH", MODEL, body);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
           setFieldErrors(refused.fields);
@@ -304,7 +306,9 @@ export function Spending() {
       setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
-        show(await readKept<Spend>(SPEND));
+        show(
+          await inTime((signal) => readWithin<Spend>(SPEND, signal), UNREAD),
+        );
       } catch (failed) {
         setError(messageOf(failed));
       }

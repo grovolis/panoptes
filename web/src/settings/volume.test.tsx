@@ -1,11 +1,12 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { keep, kept } from "../kept";
@@ -17,6 +18,7 @@ import {
   signedInRoutes,
   stubApi,
 } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 type Routes = Parameters<typeof stubApi>[0];
 
@@ -549,4 +551,27 @@ test("a preset lets go of the answers it made old", async () => {
   await screen.findByText(/^Frugal is set\./);
   expect(kept("/api/settings/volume")).toBeUndefined();
   expect(kept("/api/settings/pipeline")).toBeUndefined();
+});
+
+test("a page the hub does not answer again behind an earlier change says that it may be old", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  let silent = false;
+  await open({
+    "GET /api/settings/pipeline": () =>
+      silent ? { hang: true } : { body: pipeline },
+  });
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  silent = true;
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(words()).toContain(
+    "The hub did not answer, so this page may be out of date.",
+  );
+  silent = false;
+  press("Try again");
+  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+  expect(words()).toBe("");
 });

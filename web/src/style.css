@@ -9700,6 +9700,16 @@ label.set-check,
   border-radius: 999px;
 }
 
+/* A sentence with no buttons keeps the bar's height. */
+.unsaved.unsaved-note {
+  min-height: 56px;
+  padding-right: 20px;
+}
+
+.unsaved.unsaved-note:has(> .btn) {
+  padding-right: 10px;
+}
+
 /* Over the bar of pages, which stays within reach. */
 .actionbar.unsaved {
   right: 14px;
