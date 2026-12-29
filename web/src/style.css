@@ -11301,9 +11301,11 @@ button.tl-host {
     background: var(--canvas);
   }
 
+  /* No nearer the edge than the sheet below, which would leave a sliver of
+     each label showing beside it. */
   .tl-hours > .tl-hour {
     top: 0;
-    left: 6px;
+    left: 12px;
     transform: translateY(-50%);
   }
 

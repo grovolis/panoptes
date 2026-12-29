@@ -619,11 +619,13 @@ test("the next read leads to the hub's status, and says to the keyboard and a sc
   const link = screen.getByRole("link", { name: "Next read in 2:48" });
   expect(link).toHaveAttribute("href", "/settings");
   const said = "Every 5 minutes, last at 16:30. Hub 0.1.0.dev0.";
+  // The name is the count, so only the description can say where it leads.
+  const described = `${said} Opens the hub's status.`;
   await vi.waitFor(() => {
-    expect(link).toHaveAccessibleDescription(said);
+    expect(link).toHaveAccessibleDescription(described);
   });
   // It describes the link and is not met a second time after it.
-  expect(within(nextRead()).getByText(said)).not.toBeVisible();
+  expect(within(nextRead()).getByText(described)).not.toBeVisible();
   await act(() => {
     link.focus();
   });
@@ -641,7 +643,7 @@ test("while the hub reads, the tip and the description say so first, since a nar
   });
   expect(
     screen.getByRole("link", { name: "Reading your hosts" }),
-  ).toHaveAccessibleDescription(said);
+  ).toHaveAccessibleDescription(`${said} Opens the hub's status.`);
 });
 
 test("a page's link has its name as a tip only where it is its icon alone, and never the current one", () => {

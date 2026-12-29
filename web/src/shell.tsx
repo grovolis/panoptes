@@ -106,7 +106,8 @@ const READING = "Reading your hosts";
 // and nothing here is announced, since the time changes each second. How often
 // the hub reads, when it last did and its version are in the tip, and in the
 // link's description for whoever does not see one. The link leads to the hub's
-// status, which says more of all three. With no read to count down to, only
+// status, which says more of all three; its name is the count, so the
+// description also says where it goes. With no read to count down to, only
 // how often the hub reads is said.
 function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
   const id = useId();
@@ -138,7 +139,7 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
       class={`next-read${reading ? " reading" : counting ? "" : " idle"}`}
       data-tip={tip === "" ? undefined : tip}
     >
-      <Chip href={SETTINGS.href} describedBy={tip === "" ? undefined : id}>
+      <Chip href={SETTINGS.href} describedBy={id}>
         {counting ? (
           <>
             <svg
@@ -169,11 +170,9 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
           every
         )}
       </Chip>
-      {tip !== "" && (
-        <span hidden id={id}>
-          {tip}
-        </span>
-      )}
+      <span hidden id={id}>
+        {[tip, "Opens the hub's status."].filter(Boolean).join(" ")}
+      </span>
     </div>
   );
 }

@@ -88,27 +88,6 @@ test("Close is a round button that names its key without reading it out", () => 
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-test("the pane folds only where the page gives it a way to", () => {
-  renderPane();
-  expect(screen.queryByRole("button", { name: "Fold the pane" })).toBeNull();
-  cleanup();
-  const onFold = vi.fn();
-  render(
-    <Pane
-      label="The chosen issue"
-      title="Disk nearly full"
-      onFold={onFold}
-      onClose={() => undefined}
-    >
-      <p>Body</p>
-    </Pane>,
-  );
-  const fold = screen.getByRole("button", { name: "Fold the pane" });
-  expect(fold).toHaveClass("round");
-  fireEvent.click(fold);
-  expect(onFold).toHaveBeenCalledTimes(1);
-});
-
 test("the pane's head starts with its emblem where it is given one", () => {
   const { container } = render(
     <Pane

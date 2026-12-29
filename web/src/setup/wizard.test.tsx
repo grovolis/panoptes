@@ -1558,17 +1558,20 @@ test("the steps stand in the bar along the top, where the app's pages do", async
   expect(bar).toContainElement(steps);
   expect(ruleFor(".wiz-steps")).toMatch(/border-radius: 999px;/);
   expect(ruleFor(".wiz-steps li.now")).toMatch(/background: var\(--ink\);/);
-  // Where only the step now has the room for its words, the others say theirs
-  // when pointed at, or when the keyboard or a finger is on them.
+  // Only the step now has the room for its words, so it says where the owner
+  // is, and the others give theirs to a pointer. None takes the keyboard: there
+  // is nothing to do on one, and each would be a stop before the form.
   const items = within(steps).getAllByRole("listitem");
   expect(items[3]).not.toHaveAttribute("data-tip");
-  expect(items[3]).not.toHaveAttribute("tabindex");
+  expect(items[3]?.querySelector(".sr")).toBeNull();
+  expect(items[3]).toHaveTextContent(/^4Docker host$/);
+  expect(bar.querySelectorAll("[tabindex]")).toHaveLength(0);
   expect(items[4]).toHaveAttribute("data-tip", "Home Assistant");
+  expect(items[4]?.querySelector(".sr")).toHaveTextContent("Home Assistant");
   expect(document.querySelector(".tip")).toBeNull();
   await act(() => {
-    items[4]?.focus();
+    fireEvent.mouseOver(items[4] as HTMLElement);
   });
-  expect(items[4]).toHaveFocus();
   expect(document.querySelector(".tip")).toHaveTextContent(/^Home Assistant$/);
   // The mark and the name, as the bar has them, with the disc in ink.
   expect(bar.querySelector("svg.gate-mark")).not.toHaveClass("needs");

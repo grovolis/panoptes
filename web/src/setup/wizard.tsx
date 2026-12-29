@@ -83,8 +83,8 @@ const RESTORE_STEPS = [
 const CHOOSING = [...STEPS.slice(0, 3), "How to set up"];
 
 // The steps where the frame's pages are, in the bar's pill. Only the step now
-// has the room for its name; the others take the focus, so that the keyboard
-// and a finger are told theirs as a pointer is.
+// has the room for its name. The others give theirs to a pointer and a screen
+// reader alone: there is nothing to do on them, so the keyboard does not stop.
 function Steps({ names, now }: { names: string[]; now: number }) {
   return (
     <ol class="wiz-steps" aria-label="Steps">
@@ -97,7 +97,6 @@ function Steps({ names, now }: { names: string[]; now: number }) {
             class={state}
             aria-current={n === now ? "step" : undefined}
             data-tip={n === now ? undefined : name}
-            tabIndex={n === now ? undefined : 0}
           >
             <span class="wiz-n" aria-hidden="true">
               {n < now ? <CheckIcon /> : String(n)}

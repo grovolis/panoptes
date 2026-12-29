@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
-import { CloseIcon, FoldIcon } from "./icons";
+import { CloseIcon } from "./icons";
 import { matches } from "./media";
 import { Emblem, RoundButton } from "./ui";
 
@@ -16,8 +16,6 @@ export function Pane(props: {
   label: string;
   title: string;
   onClose: () => void;
-  // Shown as a button beside Close when given.
-  onFold?: () => void;
   // An icon, or the mark of the state when the pane is of something that needs
   // the owner.
   emblem?: ComponentChildren;
@@ -76,11 +74,6 @@ export function Pane(props: {
             <h2 class="title">{props.title}</h2>
             {props.where}
           </div>
-          {props.onFold !== undefined && (
-            <RoundButton label="Fold the pane" onClick={props.onFold}>
-              <FoldIcon />
-            </RoundButton>
-          )}
           <RoundButton label="Close" keys="Escape" onClick={props.onClose}>
             <CloseIcon />
           </RoundButton>

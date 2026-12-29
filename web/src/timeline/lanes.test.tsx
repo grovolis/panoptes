@@ -1,6 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
 
+import style from "../style.css?raw";
 import { deletedClassesIn, ruleFor } from "../test-helpers";
 import {
   BACKUP,
@@ -26,6 +27,28 @@ afterEach(() => {
 });
 
 const sheetOf = (name: string) => screen.findByRole("region", { name });
+
+const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+
+// A declaration of a rule as a phone takes it, in px.
+function phonePx(selector: string, property: string): number {
+  const phone = css
+    .split("@media (max-width: 820px) {")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("} }") + 1))
+    .join(" ");
+  const body = phone.split(`${selector} {`)[1]?.split("}")[0] ?? "";
+  const value = new RegExp(`(?:^|[; ])${property}: (\\d+)px`).exec(body)?.[1];
+  return Number(value);
+}
+
+// Nearer the screen's edge than what floats below them, a sliver of each label
+// shows beside the sheet.
+test("on a phone the hours begin no nearer the edge than the sheet does", () => {
+  expect(phonePx(".tl-hours > .tl-hour", "left")).toBeGreaterThanOrEqual(
+    phonePx(".tl > .tl-sheet", "left"),
+  );
+});
 
 test("every host on one clock, quiet ones too, grouped by network", async () => {
   openTimeline();
@@ -130,9 +153,13 @@ test("a host out of reach is told in red, never in amber", async () => {
 test("the sheet folds to its head, and closes with the focus back at the mark", async () => {
   openTimeline();
   const sheet = await sheetOf("Disk nearly full");
-  fireEvent.click(within(sheet).getByRole("button", { name: "Fold" }));
+  const fold = within(sheet).getByRole("button", { name: "Fold the details" });
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(fold);
   expect(within(sheet).queryByText("The data volume is at 94 %.")).toBeNull();
-  fireEvent.click(within(sheet).getByRole("button", { name: "Unfold" }));
+  const show = within(sheet).getByRole("button", { name: "Show the details" });
+  expect(show).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(show);
   expect(within(sheet).getByText("The data volume is at 94 %.")).toBeVisible();
   const close = within(sheet).getByRole("button", { name: "Close" });
   close.focus();

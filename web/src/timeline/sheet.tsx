@@ -148,7 +148,8 @@ export function Sheet(
       <Head row={row}>
         <StateChip row={row} />
         <RoundButton
-          label={props.folded ? "Unfold" : "Fold"}
+          label={props.folded ? "Show the details" : "Fold the details"}
+          expanded={!props.folded}
           onClick={props.onFold}
         >
           <FoldIcon />
