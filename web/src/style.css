@@ -151,6 +151,9 @@
   --on-ink: light-dark(#ffffff, #111113);
   --ink-2: light-dark(#45454a, #b9b9bd);
   --ink-3: light-dark(#64646b, #919197);
+  /* The third ink on glass, lighter in the dark so that it is still read with
+     an amber bar passing under. */
+  --ink-3-glass: light-dark(#64646b, #adadb2);
   --amber: light-dark(#f5a524, #f5a524);
   --amber-ink: light-dark(#8a4b00, #ffc56e);
   --amber-wash: light-dark(#fff3d9, #3a2a0a);
@@ -189,9 +192,7 @@
   --shadow-glass:
     0 0 0 1px light-dark(rgba(17, 17, 19, 0.07), rgba(255, 255, 255, 0.08)),
     0 8px 36px light-dark(rgba(17, 17, 19, 0.16), rgba(0, 0, 0, 0.6));
-  /* In the dark the glass is near solid, or the quietest ink would be lost
-     over an amber bar passing under it. */
-  --glass: light-dark(rgba(250, 250, 251, 0.8), rgba(26, 26, 30, 0.89));
+  --glass: light-dark(rgba(250, 250, 251, 0.8), rgba(26, 26, 30, 0.74));
   --canvas-track: light-dark(
     rgba(255, 255, 255, 0.62),
     rgba(255, 255, 255, 0.045)

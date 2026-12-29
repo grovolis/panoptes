@@ -37,6 +37,8 @@ const TOKENS = {
   "on-ink": ["#ffffff", "#111113"],
   "ink-2": ["#45454a", "#b9b9bd"],
   "ink-3": ["#64646b", "#919197"],
+  // The third ink where it stands on glass, which a bar may pass under.
+  "ink-3-glass": ["#64646b", "#adadb2"],
   amber: ["#f5a524", "#f5a524"],
   "amber-ink": ["#8a4b00", "#ffc56e"],
   "amber-wash": ["#fff3d9", "#3a2a0a"],
@@ -77,7 +79,7 @@ const OTHER = {
   "shadow-glass":
     "0 0 0 1px light-dark(rgba(17, 17, 19, 0.07), rgba(255, 255, 255, 0.08)), " +
     "0 8px 36px light-dark(rgba(17, 17, 19, 0.16), rgba(0, 0, 0, 0.6))",
-  glass: "light-dark(rgba(250, 250, 251, 0.8), rgba(26, 26, 30, 0.89))",
+  glass: "light-dark(rgba(250, 250, 251, 0.8), rgba(26, 26, 30, 0.74))",
   "canvas-track":
     "light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.045))",
   "canvas-line":
@@ -264,7 +266,7 @@ describe.each([
   // Words on glass are read whatever passes under it: the canvas, a grey bar
   // or an amber one.
   test.each(
-    ["ink", "ink-2", "ink-3"].flatMap((fg) =>
+    ["ink", "ink-2", "ink-3-glass"].flatMap((fg) =>
       ["canvas", "d3", "amber"].map((under): [string, string] => [fg, under]),
     ),
   )("%s on the glass over %s reaches 4.5:1", (fg, under) => {
