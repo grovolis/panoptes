@@ -21,7 +21,7 @@ export function Pane(props: {
   // An icon, or the mark of the state when the pane is of something that needs
   // the owner.
   emblem?: ComponentChildren;
-  emblemTone?: "amber";
+  emblemTone?: "amber" | "red";
   state?: ComponentChildren;
   // Over the title, such as the way back to what the pane was opened from.
   above?: ComponentChildren;

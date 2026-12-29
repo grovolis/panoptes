@@ -275,6 +275,9 @@ export function IssueActs(props: {
   const muted = group === null ? issue.muted : group.muted;
   const suggested = props.suggested ?? null;
   const phone = useMedia(PHONE) && props.inPlace !== true;
+  // A muted group of observations has none of them.
+  const hasRarer =
+    group === null || !muted || ignorable || props.onCheck !== undefined;
 
   function shut() {
     setOpen(null);
@@ -464,21 +467,23 @@ export function IssueActs(props: {
             <Key shown={props.keys}>M</Key>
           </Act>
         )}
-        <Act
-          round
-          button={moreButton}
-          label="More actions"
-          expanded={more}
-          controls={moreId}
-          onClick={() => {
-            if (more) shut();
-            else setMore(true);
-          }}
-        >
-          <MoreIcon />
-        </Act>
+        {hasRarer && (
+          <Act
+            round
+            button={moreButton}
+            label="More actions"
+            expanded={more}
+            controls={moreId}
+            onClick={() => {
+              if (more) shut();
+              else setMore(true);
+            }}
+          >
+            <MoreIcon />
+          </Act>
+        )}
       </div>
-      {more && (
+      {more && hasRarer && (
         <div
           id={moreId}
           class="iss-rarer"
@@ -570,7 +575,8 @@ export function IssueActs(props: {
               issue={issue}
               onCancel={close}
               onDone={() => {
-                close();
+                shut();
+                moreButton.current?.focus();
                 props.onWatched?.();
               }}
             />

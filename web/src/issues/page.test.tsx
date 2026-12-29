@@ -522,7 +522,7 @@ function choice(name: string): HTMLElement {
 function heads(): string[] {
   return screen
     .getAllByRole("columnheader")
-    .map((head) => head.textContent.replace(/[↑↓]/g, "").trim());
+    .map((head) => head.textContent.trim());
 }
 
 test("the last column holds what can be done to a row, and is left out where no row has anything", async () => {
@@ -2057,6 +2057,32 @@ test("the group's buttons and keys act on what is left of the group, and its iss
       "POST /api/issues/32/resolve",
     ]);
   });
+});
+
+test("a group whose rarer actions would be none has no More", async () => {
+  const held = [JOBS, JOBS_2].map((issue) => ({
+    ...issue,
+    kind: "observation",
+    stream: null,
+    muted: true,
+  }));
+  open("/issues/3?tab=aside&as=group", {
+    "GET /api/issues/3/group": {
+      body: {
+        source: { id: 1, name: "web-1" },
+        topic: "Failed jobs",
+        began_ms: Date.now() - 3 * H,
+        open: 2,
+        resolved: 0,
+        members: held.map((issue) => member(issue)),
+      },
+    },
+    "GET /api/issues/3": detail(held[0] as Body),
+  });
+  expect(
+    await screen.findByRole("button", { name: "Unmute all" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
 test("E over a group's pane resolves what is left of the group, as its button says", async () => {

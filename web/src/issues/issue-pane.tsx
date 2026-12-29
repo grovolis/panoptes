@@ -403,14 +403,18 @@ function Facts(props: { issue: IssueRow }) {
 }
 
 // What the pane's emblem holds: the mark of what needs the owner, on its
-// amber, and otherwise what the issue is of, a log or the thing itself.
+// amber, or of what is serious, on its red, and otherwise what the issue is
+// of, a log or the thing itself.
 export function emblemOf(issue: IssueRow): {
   emblem: ComponentChildren;
-  emblemTone?: "amber";
+  emblemTone?: "amber" | "red";
 } {
   const [kind] = stateOf(issue);
   if (kind === "needs" || kind === "serious") {
-    return { emblem: <State kind={kind} />, emblemTone: "amber" };
+    return {
+      emblem: <State kind={kind} />,
+      emblemTone: kind === "serious" ? "red" : "amber",
+    };
   }
   return { emblem: issue.kind === "log" ? <LogsIcon /> : <ContainerIcon /> };
 }
@@ -515,7 +519,12 @@ function Together(props: {
           const [kind, word] = stateOf(member);
           const needs = tabOf(member) === "needs";
           return (
-            <li key={member.id} class={needs ? "needs" : undefined}>
+            <li
+              key={member.id}
+              class={
+                kind === "serious" ? "serious" : needs ? "needs" : undefined
+              }
+            >
               <State kind={kind} />
               <IssueLink
                 id={member.id}
@@ -542,9 +551,13 @@ function Together(props: {
                 ).slice(12)}
                 label={`${issueName(member)}, last 12 hours`}
               />
-              <Chip tone={needs ? "amber" : undefined}>
-                {needs ? "Needs you" : word}
-              </Chip>
+              {kind === "serious" ? (
+                <Chip tone="red">{word}</Chip>
+              ) : (
+                <Chip tone={needs ? "amber" : undefined}>
+                  {needs ? "Needs you" : word}
+                </Chip>
+              )}
               {member === lead && story.cause_by && (
                 <p class="iss-w">{CAUSE_WORDS[story.cause_by]}</p>
               )}

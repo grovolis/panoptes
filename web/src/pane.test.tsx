@@ -128,8 +128,8 @@ test("the pane's head starts with its emblem where it is given one", () => {
   expect(document.querySelector(".emblem")).toBeNull();
 });
 
-test("the emblem takes the amber of what needs the owner only where it is told to", () => {
-  const pane = (tone?: "amber") => (
+test("the emblem takes the amber or the red of what it is of only where it is told to", () => {
+  const pane = (tone?: "amber" | "red") => (
     <Pane
       label="The chosen issue"
       title="Disk nearly full"
@@ -142,6 +142,9 @@ test("the emblem takes the amber of what needs the owner only where it is told t
   );
   const view = render(pane("amber"));
   expect(view.container.querySelector(".emblem")).toHaveClass("amber");
+  view.rerender(pane("red"));
+  expect(view.container.querySelector(".emblem")).toHaveClass("red");
+  expect(view.container.querySelector(".emblem")).not.toHaveClass("amber");
   view.rerender(pane());
   expect(view.container.querySelector(".emblem")).not.toHaveClass("amber");
 });
@@ -242,6 +245,15 @@ test("the pane's head stays in view while its body scrolls within the pane", () 
     /\.page\.split \{[^}]*grid-template-columns: minmax\(0, 1fr\) 500px;[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: calc\(100vh - 64px/,
   );
   expect(css).toMatch(/\.page\.split > \.list \{[^}]*overflow: auto;/);
+});
+
+test("beside the list the pane has no ground of its own, only its parts have", () => {
+  expect(css).toMatch(
+    /@media \(min-width: 1181px\) \{ \.pane \{ background: transparent; \} \}/,
+  );
+  for (const part of ["> header.top", "> .pane-lead", "> .body"]) {
+    expect(ruleFor(`.pane ${part}`), part).toMatch(/background: var\(--bg/);
+  }
 });
 
 test("the pane's body is sunk to the panel's foot, and the places it holds show on it", () => {

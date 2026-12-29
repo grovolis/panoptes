@@ -182,7 +182,7 @@ export function RoundButton(props: {
 // The square that stands at the head of a pane, a row or a thing that needs
 // the owner, holding an icon or a state's mark.
 export function Emblem(props: {
-  tone?: "amber";
+  tone?: "amber" | "red";
   small?: boolean;
   children: ComponentChildren;
 }) {

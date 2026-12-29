@@ -16,12 +16,14 @@ import {
   pickerSources,
   pinClock,
   ruleFor,
+  rulesMatching,
   signedInRoutes,
   stubApi,
   type Call,
   type Reply,
   perIssue,
 } from "../test-helpers";
+import style from "../style.css?raw";
 import type { IssueDetail } from "./issue";
 import { marksOf } from "./issue-pane";
 
@@ -2890,6 +2892,9 @@ test("Watch this asks how loud, how wide and how often, says what will happen an
   await waitFor(() => {
     expect(screen.queryByRole("group", { name: "Watch this" })).toBeNull();
   });
+  // What More holds is put away with it, and the focus is on More.
+  expect(screen.queryByRole("group", { name: "More actions" })).toBeNull();
+  expect(button("More actions")).toHaveFocus();
   // The pane reads the issue again, which the watch may have raised.
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42").length).toBe(2);
@@ -3094,6 +3099,70 @@ test("of the issues that began together, the one that needs the owner stands out
   expect(second?.querySelector(".chip")).toHaveTextContent("Ongoing");
   expect(ruleFor(".iss-members li.needs")).toMatch(
     /background: var\(--amber-wash-2\);/,
+  );
+});
+
+test("a serious issue is red and never amber, in its emblem and among what began with it", async () => {
+  const serious = {
+    ...BACKUP,
+    status: "new",
+    bucket: "needs",
+    hard_rule: true,
+  };
+  open(
+    detail({
+      hard_rule: true,
+      story: { id: 5, shown: 2, title: "The sensor" },
+    }),
+    {
+      "GET /api/stories/5": {
+        body: {
+          ...story(),
+          members: [
+            { issue_id: 42, shown: true, issue: row({ hard_rule: true }) },
+            { issue_id: 43, shown: true, issue: serious },
+          ],
+        },
+      },
+    },
+  );
+  await shown();
+  const emblem = pane().querySelector(".pane-bar > .emblem");
+  expect(emblem).toHaveClass("red");
+  expect(emblem).not.toHaveClass("amber");
+  const other = within(part("Began together")).getAllByRole("listitem")[1];
+  expect(other).toHaveClass("serious");
+  expect(other).not.toHaveClass("needs");
+  expect(other?.querySelector(".chip.red")).toHaveTextContent("Serious");
+});
+
+test("what Check now found is a live region that is there before it speaks", async () => {
+  open(detail());
+  await shown();
+  expect(pane().querySelector(".iss-checked")).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+  for (const { body } of rulesMatching(/\.iss-checked/)) {
+    expect(body).not.toMatch(/display: none|visibility: hidden/);
+  }
+});
+
+test("on a phone each issue that began together keeps its strip", () => {
+  const strips = rulesMatching(/^\.iss-members .*cellstrip/);
+  expect(strips.length).toBeGreaterThan(0);
+  for (const { body } of strips) expect(body).not.toMatch(/display: none/);
+});
+
+test("on a touch screen a row's name and the conversation's Send are 44 px targets", () => {
+  const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const coarse = css.split("@media (pointer: coarse) {").slice(1).join(" ");
+  expect(coarse).toMatch(
+    /\.chat-compose \.chat-row \.btn[^{}]*\{ min-height: 44px; \}/,
+  );
+  // The room is taken from around the name, so that the row stays as tall.
+  expect(coarse).toMatch(
+    /a\.iss-t \{ box-sizing: border-box; min-height: 44px; margin-block: -12px; padding-block: 12px; \}/,
   );
 });
 

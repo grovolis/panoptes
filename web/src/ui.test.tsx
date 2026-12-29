@@ -694,7 +694,7 @@ test("a round button is named by its label, since it holds only an icon", () => 
   expect(jump).toHaveAttribute("aria-expanded", "false");
 });
 
-test("an emblem is plain, amber for what needs the owner, and small in a row", () => {
+test("an emblem is plain, amber for what needs the owner, red for what is serious, and small in a row", () => {
   const { container } = render(
     <>
       <Emblem>
@@ -703,11 +703,19 @@ test("an emblem is plain, amber for what needs the owner, and small in a row", (
       <Emblem tone="amber" small>
         <CheckIcon />
       </Emblem>
+      <Emblem tone="red">
+        <CheckIcon />
+      </Emblem>
     </>,
   );
   expect(
     [...container.querySelectorAll(".emblem")].map((e) => e.className),
-  ).toEqual(["emblem", "emblem amber small"]);
+  ).toEqual(["emblem", "emblem amber small", "emblem red"]);
+  const red = ruleFor(".emblem.red");
+  expect(red).toMatch(/background: var\(--red-wash\);/);
+  expect(red).toMatch(
+    /box-shadow: 0 0 0 1px color-mix\(in srgb, var\(--red\) 30%, transparent\);/,
+  );
 });
 
 test("every control is a 44 px target on a touch screen, on a phone too", () => {
