@@ -707,6 +707,35 @@ test("what the keyboard reaches in the split view is not cut at an edge nor hidd
     );
     expect(rule?.body, part).toMatch(/visibility: hidden;/);
   }
+  // But what the page says there is still said: a status line is no Tab stop,
+  // and what is hidden is not announced.
+  const said = rules(phone.replace(/\s+/g, " ")).find((one) =>
+    one.selectors.includes(
+      ':root:has(.page.split > .pane) .page.split > :not(.pane) :is([aria-live], [role="status"])',
+    ),
+  );
+  expect(said?.body).toMatch(/visibility: visible;/);
+});
+
+test("on a phone the verdict, which has no panel there, is given no edge under a forced palette", () => {
+  const phone = block(
+    css,
+    /@media \(forced-colors: active\) and \(max-width: 820px\)\s*\{/,
+  );
+  const [told] = rules(phone).filter((rule) =>
+    rule.selectors.includes(".today .told"),
+  );
+  expect(told?.body).toMatch(/border: 0;/);
+});
+
+test("on the narrowest phones the digests' cells give their room to their words", () => {
+  const narrowest = [...css.matchAll(/@media \(max-width: 359px\)\s*\{/g)]
+    .map((found) => block(css.slice(found.index), /@media[^{]*\{/))
+    .join("\n");
+  const [cell] = rules(narrowest).filter((rule) =>
+    rule.selectors.includes(".dg-table :is(th, td)"),
+  );
+  expect(cell?.body).toMatch(/padding-right: 6px;\s*padding-left: 6px;/);
 });
 
 test("on a touch screen a link that stands by itself is a 44 px target", () => {

@@ -198,12 +198,15 @@ test("a message with an action stays until the action is used", async () => {
   expect(screen.queryByText("A new version of Panoptes is ready.")).toBeNull();
 });
 
-// The stylesheet as a phone's window has it, or outside any block: the bodies
-// of the blocks asked for, one after another.
-const PHONE = [...css.matchAll(/@media \(max-width: 820px\) \{([\s\S]*?)\n\}/g)]
-  .map((block) => block[1] ?? "")
-  .join("\n");
+// The rules outside any block, and after them those of the phone's blocks, which
+// is what a phone's window has.
 const WIDE = withoutBlocks(css.replace(/\/\*[\s\S]*?\*\//g, ""), "@media");
+const PHONE = [
+  WIDE,
+  ...[...css.matchAll(/@media \(max-width: 820px\) \{([\s\S]*?)\n\}/g)].map(
+    (block) => block[1] ?? "",
+  ),
+].join("\n");
 
 // One length of the rules that list exactly this selector: the last is the
 // one that holds.
@@ -228,13 +231,13 @@ test("on a phone a message stands clear of the bar of pages and of a screen's ow
     px(".tabbar", "bottom") + px(".tabbar", "height"),
   );
   expect(over).toBeGreaterThan(
-    px(".actionbar", "bottom", WIDE) + px(".actionbar", "height", WIDE),
+    px(".actionbar", "bottom") + px(".actionbar", "height"),
   );
   // The bar of unsaved changes is over the bar of pages, and a message over it.
   expect(
     px(":root:has(.actionbar.unsaved) .toaster", "bottom"),
   ).toBeGreaterThan(
-    px(".actionbar.unsaved", "bottom", WIDE) + px(".actionbar", "height", WIDE),
+    px(".actionbar.unsaved", "bottom") + px(".actionbar", "height"),
   );
 });
 

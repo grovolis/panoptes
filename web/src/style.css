@@ -2370,6 +2370,15 @@ svg.bars .mk-text {
     visibility: hidden;
   }
 
+  /* What the page says there is still heard: the pane covers it for the eye,
+     and it is no Tab stop. */
+  :root:has(.page.split > .pane)
+    .page.split
+    > :not(.pane)
+    :is([aria-live], [role="status"]) {
+    visibility: visible;
+  }
+
   :root:has(.page.split > .pane) {
     overflow: hidden;
   }

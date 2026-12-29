@@ -9,7 +9,14 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { fill, press, signedInRoutes, stubApi, winning } from "../test-helpers";
+import {
+  fill,
+  focusMoves,
+  press,
+  signedInRoutes,
+  stubApi,
+  winning,
+} from "../test-helpers";
 
 const TOKEN = "test-ha-token-not-real";
 const OTHER_TOKEN = "test-ha-token-other-not-real";
@@ -579,8 +586,13 @@ test("removes Home Assistant after asking, and offers to add it again", async ()
   expect(
     screen.getByText(/every issue found in them are deleted/),
   ).toBeVisible();
+  const moves = focusMoves();
   press("Remove the host");
-  expect(await screen.findByText("Home Assistant is removed.")).toBeVisible();
+  const said = await screen.findByText("Home Assistant is removed.");
+  expect(said).toBeVisible();
+  // The line takes the focus once the pane that covers it on a phone is gone.
+  expect(moves).toEqual([{ to: said, pane: null }]);
+  expect(said).toHaveFocus();
   expect(fetched.to("DELETE /api/sources/2")).toHaveLength(1);
   expect(screen.queryByText(URL_)).toBeNull();
   // Nothing is chosen any more, and Home Assistant can be added again.
@@ -677,10 +689,17 @@ test("lists a Docker host with the other hosts and offers to add one", async () 
   expect(screen.getByLabelText("Host name")).toHaveFocus();
   // While a host is added, no row is the chosen one.
   expect(row("Home Assistant")).not.toHaveClass("hs-sel");
+  const moves = focusMoves();
   fireEvent.click(within(pane()).getByRole("button", { name: /^Close/ }));
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
   // The host chosen before is shown again, and the keyboard is back on the
-  // button that offered to add one.
+  // button that offered to add one, once the form's pane is gone.
+  expect(moves).toEqual([
+    {
+      to: screen.getByRole("button", { name: "Add a host" }),
+      pane: "The chosen host",
+    },
+  ]);
   expect(row("Home Assistant")).toHaveClass("hs-sel");
   expect(screen.getByRole("button", { name: "Add a host" })).toHaveFocus();
 });
@@ -813,6 +832,26 @@ test("change network", async () => {
       ["No network", ["nas"]],
     ]);
   });
+});
+
+test("what is told while the pane stays open takes the focus each time, the same words again too", async () => {
+  await openPage([docker({ network: "Office" })], {
+    "PATCH /api/sources/1": { body: docker({ network: "Office" }) },
+  });
+  const moves = focusMoves();
+  for (const time of [1, 2]) {
+    await manage("nas");
+    press("Move nas to another network");
+    fill("Network", "Office");
+    moves.length = 0;
+    press("Save network");
+    await waitFor(() => {
+      const said = screen.getByText("The network of nas is saved.");
+      expect(moves.at(-1)?.to, String(time)).toBe(said);
+      expect(said).toHaveFocus();
+    });
+    expect(pane()).toBeInTheDocument();
+  }
 });
 
 test("Escape closes the box that is open, and the pane only once none is", async () => {

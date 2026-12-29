@@ -13,6 +13,7 @@ import { forgetKept } from "../kept";
 import css from "../style.css?raw";
 import {
   deletedClassesIn,
+  focusMoves,
   selectsOutOfSystem,
   signedInRoutes,
   stubApi,
@@ -1191,11 +1192,14 @@ test("Enter on a row's name takes the keyboard into its pane, and Escape hands i
     expect(pane()).toHaveAccessibleName("The chosen host");
     expect(pane()).toHaveFocus();
   });
+  // Behind a pane that covers the page nothing takes the focus, so it moves
+  // with the draw that takes the pane away and not before.
+  const moves = focusMoves();
   fireEvent.keyDown(pane(), { key: "Escape" });
   expect(window.location.pathname).toBe("/hosts");
-  expect(
-    within(row("web-1")).getByRole("link", { name: "web-1" }),
-  ).toHaveFocus();
+  const back = within(row("web-1")).getByRole("link", { name: "web-1" });
+  expect(moves).toEqual([{ to: back, pane: null }]);
+  expect(back).toHaveFocus();
   // A pointer's click leaves the keyboard where it was.
   fireEvent.click(name, { detail: 1 });
   await vi.waitFor(() => {

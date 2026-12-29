@@ -516,6 +516,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   // A notice the owner must act on reads as attention, not as done.
   const [warns, setWarns] = useState(false);
+  const [, setTold] = useState(0);
   const [keysOn] = useKeysSetting();
   const status = useRef<HTMLParagraphElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -666,7 +667,8 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     const to = backTo.current;
     if (to === null) return;
     backTo.current = null;
-    to.focus({ preventScroll: true });
+    // The list keeps its place, and what was told is brought into view.
+    to.focus({ preventScroll: to !== status.current });
   });
 
   function choose(href: string, byKey = false) {
@@ -704,10 +706,14 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     });
   }
 
+  // Told as a pane closes, the line takes the focus with the draw that takes
+  // the pane away. The same words again change nothing, so a draw is asked for:
+  // the focus would otherwise wait for one that comes long after.
   function tell(text: string, warning = false) {
     setNotice(text);
     setWarns(warning);
-    status.current?.focus();
+    setTold((n) => n + 1);
+    backTo.current = status.current;
   }
 
   function added(source: Source) {

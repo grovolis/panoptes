@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 import css from "./style.css?raw";
 
@@ -96,6 +96,30 @@ export const AFTERNOON = new Date(2026, 11, 3, 15, 30).getTime();
 export function pinClock(at: number = AFTERNOON): void {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
   vi.setSystemTime(at);
+}
+
+// Every move of the focus the page makes from now on: the element, and the name
+// of the pane in the page at that moment. jsdom lets what the stylesheet hides
+// behind a pane take the focus, where a browser does not.
+export function focusMoves(): { to: HTMLElement; pane: string | null }[] {
+  const moves: { to: HTMLElement; pane: string | null }[] = [];
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")
+    ?.value as (this: HTMLElement, options?: FocusOptions) => void;
+  const spy = vi
+    .spyOn(HTMLElement.prototype, "focus")
+    .mockImplementation(function (this: HTMLElement, options) {
+      moves.push({
+        to: this,
+        pane:
+          document.querySelector("aside.pane")?.getAttribute("aria-label") ??
+          null,
+      });
+      own.call(this, options);
+    });
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  return moves;
 }
 
 export const healthy: Reply = {
