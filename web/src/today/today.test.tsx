@@ -23,6 +23,7 @@ import {
   press,
   type Reply,
   ruleFor,
+  rulesMatching,
   stubApi,
 } from "../test-helpers";
 import { firstHour } from "./model";
@@ -2069,12 +2070,13 @@ test("the known problems that carry on are listed with now against usual, at mos
   }
   expect(within(first).getByRole("link")).toHaveAttribute("href", "/issues/1");
   expect(within(first).getByRole("link")).toHaveTextContent(
-    /^Camera streams reconnectingapp on nas$/,
+    /^Camera streams reconnectingapp on nas3 patterns\. 2\.6 times its usual rate\.$/,
   );
-  // The rest is said when the row is pointed at or takes the focus.
+  // Where a pointer rests on the row or the keyboard reaches it, all of it
+  // is shown, the name too, which may be cut.
   expect(within(first).getByRole("link")).toHaveAttribute(
     "data-tip",
-    "Camera streams reconnecting, app on nas, 3 patterns. 2.6 times its usual rate.",
+    "Camera streams reconnecting, app on nas. 3 patterns. 2.6 times its usual rate.",
   );
   const bullet = within(first).getByRole("img");
   expect(bullet).toHaveAccessibleName(
@@ -2272,10 +2274,6 @@ test("every link and button of the page is a 44 px target on a touch screen, and
   expect(phone).toMatch(
     /\.today \.sieve \.parts \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/,
   );
-  // What began with it is named whole, on as many lines as that takes.
-  expect(phone).toMatch(
-    /\.today \.need \.with \.chip > :not\(\.state\) \{[^}]*white-space: normal;/,
-  );
   // A host's state stays, beside its name.
   expect(phone).toMatch(/\.today \.day \{[^}]*grid-auto-flow: row dense;/);
   expect(phone).not.toMatch(/\.today \.day[^{]*\.tail \{\s*display: none/);
@@ -2449,4 +2447,53 @@ test("a phone is given the assurance lines short while all is well, and the othe
     "The model is not answering. 12 problems are waiting.",
   );
   vi.unstubAllGlobals();
+});
+
+test("how a known problem goes is read out always, and shown where nothing can point at it", async () => {
+  open(dashboard(), {
+    [ONGOING]: problems([problem({ id: 1, topic: "Slow queries" })], 1),
+  });
+  const known = await screen.findByRole("region", {
+    name: "Carrying on as usual",
+  });
+  const link = await within(known).findByRole("link", { name: /Slow queries/ });
+  const trend = link.querySelector(".trend");
+  expect(trend).toHaveTextContent(/\S/);
+  expect(trend).toHaveClass("sr", "sub");
+  expect(trend).not.toHaveAttribute("aria-hidden");
+  const coarse = withinMedia("(pointer: coarse)");
+  expect(coarse).toMatch(
+    /\.today \.known \.trend \{[^}]*position: static;[^}]*clip: auto;/,
+  );
+});
+
+test("what began with it is named whole at every width", () => {
+  expect(ruleFor(".today .need .with .chip > :not(.state)")).toMatch(
+    /white-space: normal;/,
+  );
+});
+
+test("what a chip opens stands after all three, so that the keyboard goes as the page is drawn", async () => {
+  open(dashboard());
+  const watching = await screen.findByRole("button", { name: /Watching/ });
+  const reaching = screen.getByRole("button", { name: /Reaching you/ });
+  fireEvent.click(watching);
+  const opened = screen.getByRole("region", { name: "Watching" });
+  expect(watching).toHaveAttribute("aria-controls", opened.id);
+  expect(
+    screen.getByRole("list", { name: "What this rests on" }),
+  ).not.toContainElement(opened);
+  expect(
+    reaching.compareDocumentPosition(opened) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  // One place for what is open: another chip takes it over.
+  fireEvent.click(reaching);
+  expect(watching).toHaveAttribute("aria-expanded", "false");
+  expect(watching).not.toHaveAttribute("aria-controls");
+  expect(screen.queryByRole("region", { name: "Watching" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Reaching you" })).toBeVisible();
+  // Neither the order nor the list's own meaning is changed by the styles.
+  for (const { body } of rulesMatching(/^\.today \.assurance/)) {
+    expect(body).not.toMatch(/display: contents|(^|\s)order:/);
+  }
 });

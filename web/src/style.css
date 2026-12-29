@@ -2493,9 +2493,8 @@ svg.bars .mk-text {
   letter-spacing: -0.025em;
 }
 
-/* What the verdict rests on: three chips that keep their places. What one
-   opens stands in its own item, after its chip for a reader and the keyboard,
-   and is laid under the row of them. */
+/* What the verdict rests on: three chips that keep their places, and under
+   them what the open one says. */
 .today .assurance {
   display: flex;
   flex-wrap: wrap;
@@ -2506,7 +2505,9 @@ svg.bars .mk-text {
 }
 
 .today .assurance > li {
-  display: contents;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* What is wrong is never cut. */
@@ -2545,41 +2546,39 @@ svg.bars .mk-text {
   color: var(--ink);
 }
 
-.today .assurance .opened {
+.today .opened {
   display: grid;
-  flex: 1 0 100%;
   gap: 8px;
-  order: 1;
-  min-width: 0;
+  margin-top: 8px;
   padding: 12px 14px;
   color: var(--ink-2);
   font-size: 13px;
 }
 
-.today .assurance dl {
+.today .opened dl {
   display: grid;
   gap: 4px;
   margin: 0;
 }
 
-.today .assurance dl > div {
+.today .opened dl > div {
   display: grid;
   grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
   gap: 12px;
 }
 
-.today .assurance dt {
+.today .opened dt {
   color: var(--ink);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 
-.today .assurance dd {
+.today .opened dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.today .assurance p a {
+.today .opened p a {
   margin-right: 16px;
 }
 
@@ -2616,7 +2615,7 @@ svg.bars .mk-text {
 
 .today a.more,
 .today .lede a,
-.today .assurance p a,
+.today .opened p a,
 .today .note a,
 .today .cost a,
 .today p.sub a {
@@ -2632,7 +2631,7 @@ svg.bars .mk-text {
 
 .today a.more:hover,
 .today .lede a:hover,
-.today .assurance p a:hover,
+.today .opened p a:hover,
 .today .note a:hover,
 .today .cost a:hover,
 .today p.sub a:hover {
@@ -2784,8 +2783,19 @@ svg.bars .mk-text {
   max-width: 100%;
 }
 
-.today .need .with .state {
+/* A name too long for the line goes on to the next rather than be cut, with
+   where it is beside it. One line is still a full pill. */
+.today .need .with .chip {
+  border-radius: 14px;
+}
+
+.today .need .with .chip > :not(.state) {
+  white-space: normal;
+}
+
+.today .need .with .chip > :is(.state, :last-child) {
   flex: none;
+  max-width: 45%;
 }
 
 .today .need .seen {
@@ -3190,7 +3200,10 @@ svg.bars .mk-text {
   grid-template-columns: auto minmax(0, 1fr) 84px;
 }
 
+/* How it goes is in the tip where something can point at the row, and always
+   read out; the box holds the hidden words in their own row. */
 .today .known a {
+  position: relative;
   display: grid;
   min-width: 0;
 }
@@ -3269,13 +3282,17 @@ svg.bars .mk-text {
     margin: 12px -4px 0;
   }
 
-  .today .assurance dl > div {
+  .today .opened {
+    margin: 6px -4px 0;
+  }
+
+  .today .opened dl > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
 
   /* A well is lost on the ground, so what would be one stands up from it. */
-  .today .assurance .opened,
+  .today .opened,
   .today .handled .calm a {
     background: var(--bg);
     box-shadow: var(--shadow-panel);
@@ -3323,16 +3340,15 @@ svg.bars .mk-text {
     gap: 6px;
   }
 
-  /* Too narrow for the name and where it is on one line: neither is cut. */
+  /* Too narrow for the name and where it is on one line. */
   .today .need .with .chip {
     flex-wrap: wrap;
     gap: 0 6px;
-    border-radius: 14px;
   }
 
   .today .need .with .chip > :not(.state) {
     flex: 1 0 calc(100% - 15px);
-    white-space: normal;
+    max-width: calc(100% - 15px);
   }
 
   .today .need .with .chip > :last-child {
@@ -3434,13 +3450,22 @@ svg.bars .mk-text {
 
 /* On a touch screen every link and button of the page is a 44 px target. */
 @media (pointer: coarse) {
-  .today .assurance p a,
+  .today .opened p a,
   .today a.more,
   .today .day .who,
   .today .changes > li > a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+
+  /* Nothing can point at the row, so how it goes is a line of it. */
+  .today .known .trend {
+    position: static;
+    width: auto;
+    height: auto;
+    clip: auto;
+    white-space: normal;
   }
 
   .today .sieve .part,

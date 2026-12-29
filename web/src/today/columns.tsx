@@ -178,12 +178,12 @@ export function Changes(props: {
 // The most ongoing problems listed, with the way to them all.
 export const MAX_KNOWN = 5;
 
-// The whole of a row, whose name may be cut.
+// How a known problem goes, in words: how many patterns it takes, and its rate
+// against its usual one or when it was last seen.
 function knownWords(problem: Problem, now: number): string {
-  const where = whereOf(problem.lead.source, problem.lead.stream);
   const patterns =
-    problem.members > 1 ? `, ${count(problem.members)} patterns` : "";
-  return `${issueName(problem.lead)}, ${where}${patterns}. ${trendWords(problem, now)}.`;
+    problem.members > 1 ? `${count(problem.members)} patterns. ` : "";
+  return `${patterns}${trendWords(problem, now)}.`;
 }
 
 // Now against usual for what is counted; for a condition that holds or does
@@ -257,21 +257,25 @@ export function Known(props: {
             Each bar is its rate now. The tick is its usual rate.
           </p>
           <ul class="known">
-            {problems.map((problem) => (
-              <li key={problem.lead.id}>
-                <State kind="ongoing" />
-                <Link
-                  href={`/issues/${String(problem.lead.id)}`}
-                  data-tip={knownWords(problem, props.now)}
-                >
-                  <b>{issueName(problem.lead)}</b>
-                  <span class="sub">
-                    {whereOf(problem.lead.source, problem.lead.stream)}
-                  </span>
-                </Link>
-                <KnownChart problem={problem} />
-              </li>
-            ))}
+            {problems.map((problem) => {
+              const name = issueName(problem.lead);
+              const where = whereOf(problem.lead.source, problem.lead.stream);
+              const words = knownWords(problem, props.now);
+              return (
+                <li key={problem.lead.id}>
+                  <State kind="ongoing" />
+                  <Link
+                    href={`/issues/${String(problem.lead.id)}`}
+                    data-tip={`${name}, ${where}. ${words}`}
+                  >
+                    <b>{name}</b>
+                    <span class="sub">{where}</span>
+                    <span class="sub sr trend">{words}</span>
+                  </Link>
+                  <KnownChart problem={problem} />
+                </li>
+              );
+            })}
           </ul>
           <p class="foot">
             <Link class="more" href="/issues?tab=ongoing">
