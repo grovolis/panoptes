@@ -55,7 +55,7 @@ from panoptes.notify.message import MAX_TITLE, Message
 from panoptes.notify.send import SENTENCES, SendResult
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.secrets import delete_secret, get_secret, put_secret
-from panoptes.store.settings import InvalidSettings, set_setting, warn_once
+from panoptes.store.settings import InvalidSettings, lock_settings, set_setting, warn_once
 from panoptes.triage.response import tidy
 
 ROW = "notifications"
@@ -203,6 +203,7 @@ async def set_notification_settings(
     conn: AsyncConnection, changes: Mapping[str, object]
 ) -> NotificationSettings:
     """Change some of the settings, all or none."""
+    await lock_settings(conn)
     merged: dict[str, Any] = (await get_notification_settings(conn)).model_dump()
     problems: dict[str, str] = {}
     for name, value in changes.items():

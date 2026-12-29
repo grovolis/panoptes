@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import settings
 from panoptes.store.secrets import delete_secret, put_secret
-from panoptes.store.settings import set_setting
+from panoptes.store.settings import lock_settings, set_setting
 
 SECRET = "heartbeat_url"  # noqa: S105  (the name it is sealed under)
 STATE = "heartbeat.state"
@@ -69,6 +69,7 @@ async def record_ping(
     """Record a ping that was answered (`problem` None) or failed, and return the new state. A
     test ping is shown like any other but leaves the streak alone, so that the owner's tests
     neither raise the "Heartbeat failing" notice nor end the run a pass's pings are in."""
+    await lock_settings(conn)
     if test:
         current = await read_state(conn)
         recorded = replace(current, last_ms=now_ms, ok=problem is None, problem=problem)

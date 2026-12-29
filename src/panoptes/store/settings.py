@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from sqlalchemy import Text, cast, select
+from sqlalchemy import Text, cast, false, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -251,6 +251,15 @@ async def set_setting(conn: AsyncConnection, key: str, value: object) -> None:
             index_elements=[settings.c.key], set_={"value": statement.excluded.value}
         )
     )
+
+
+async def lock_settings(conn: AsyncConnection) -> None:
+    """Take SQLite's write lock for the caller's transaction, before it reads a row it will write
+    back changed. The driver begins a transaction only at the first write, so what is read before
+    one may be old by the time it is written back, undoing what another request changed meanwhile.
+    A write that matches no row is enough, and does nothing more in a transaction that holds the
+    lock already."""
+    await conn.execute(update(settings).where(false()).values(key=settings.c.key))
 
 
 class InvalidSettings(ValueError):
