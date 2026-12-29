@@ -567,6 +567,7 @@ export const DELETED_CLASSES = [
   "hs-col-name",
   "hs-fold",
   "hs-kind",
+  "hs-wide",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

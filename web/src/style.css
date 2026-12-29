@@ -5935,12 +5935,18 @@ textarea.iss-details {
   min-width: 0;
 }
 
-/* In a chip a state is the chip's own words, with its mark. */
+/* In a chip a state is the chip's own words, with its mark: a block, since a
+   flex box's words are cut with no ellipsis. */
 .hs .chip > .state {
-  gap: 6px;
+  display: block;
   color: inherit;
   font-size: inherit;
   font-weight: inherit;
+}
+
+.hs .chip > .state > .mark {
+  margin-right: 6px;
+  vertical-align: middle;
 }
 
 /* What the page says once something is done, and what the owner must still
@@ -6175,6 +6181,12 @@ textarea.iss-details {
 .hs-host.hs-sel {
   background: var(--select);
   box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+/* A strip's empty cells are all but the chosen ground's own shade. The row
+   adds no weight, so that a cell's own shade still wins. */
+:where(.hs-sel) .cellstrip > * {
+  background: var(--bg-card);
 }
 
 .hs-none {

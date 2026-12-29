@@ -16,7 +16,8 @@ export function kindLine(kind: string): string {
   return KIND_LINES[kind] ?? kind;
 }
 
-const TONES: Partial<Record<Kind, "amber" | "green" | "red">> = {
+// The colour a state gives the chip that says it.
+export const TONES: Partial<Record<Kind, "amber" | "green" | "red">> = {
   needs: "amber",
   serious: "red",
   ok: "green",

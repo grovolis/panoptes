@@ -21,7 +21,7 @@ import {
   troubleWords,
   type Update,
 } from "./cells";
-import { OpenCount, Part, Rate, StateChip } from "./frame";
+import { OpenCount, Part, Rate, StateChip, TONES } from "./frame";
 import { weekTime } from "./model";
 import { type Read, useRead } from "./reads";
 import { cadence, line } from "./routines";
@@ -204,17 +204,7 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
                     </Link>
                     <p>{`Since ${clock(issue.first_seen_ms, context.now)}`}</p>
                   </div>
-                  <Chip
-                    tone={
-                      kind === "serious"
-                        ? "red"
-                        : kind === "needs"
-                          ? "amber"
-                          : undefined
-                    }
-                  >
-                    {word}
-                  </Chip>
+                  <Chip tone={TONES[kind]}>{word}</Chip>
                 </li>
               );
             })}

@@ -9,7 +9,7 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+import { fill, press, signedInRoutes, stubApi, winning } from "../test-helpers";
 
 const TOKEN = "test-ha-token-not-real";
 const OTHER_TOKEN = "test-ha-token-other-not-real";
@@ -935,11 +935,14 @@ test("a long name ends in an ellipsis and a long network wraps", async () => {
   );
 });
 
-test("a long host name keeps to one line and carries its whole self as a title", async () => {
+test("a long host name wraps to be read whole, and carries itself as a title", async () => {
   const name = "production-database-replica-in-the-far-cupboard-01";
   await openPage([docker({ name })]);
   expect(within(row(name)).getByRole("link", { name })).toHaveAttribute(
     "title",
     name,
   );
+  const link = within(row(name)).getByRole("link", { name });
+  expect(winning(link, "white-space")).toBe("normal");
+  expect(winning(link, "overflow-wrap")).toBe("anywhere");
 });

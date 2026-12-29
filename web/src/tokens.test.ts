@@ -950,10 +950,19 @@ describe("nothing moves down as a pane opens beside a list", () => {
     expect(rulesMatching(/^\.hs-table \.hs-cut$/)[0]?.body).toMatch(
       /white-space: nowrap;/,
     );
-    // No rule lets a state there take a second line.
-    for (const rule of rulesMatching(/^\.hs-table .*\.(state|chip)$/)) {
-      expect(rule.body).not.toMatch(/white-space:\s*normal/);
-    }
+    // An ellipsis is drawn for a block's own words, never for a flex box's,
+    // so in a chip a state is a block and its mark is spaced by a margin.
+    const state = ruleFor(".hs .chip > .state");
+    expect(state).toMatch(/display: block;/);
+    expect(state).not.toMatch(/white-space|overflow/);
+    expect(ruleFor(".hs .chip > .state > .mark")).toMatch(/margin-right: 6px;/);
+    expect(ruleFor(".chip > :not(.icon, .mark)")).toMatch(
+      /overflow: hidden;[\s\S]*text-overflow: ellipsis;[\s\S]*white-space: nowrap;/,
+    );
+    // Empty cells would be lost on the chosen row's ground.
+    expect(ruleFor(":where(.hs-sel) .cellstrip > *")).toMatch(
+      /background: var\(--bg-card\);/,
+    );
     // Opening a pane then moves nothing of the heading and its choices.
     expect(rulesMatching(/^\.hs-top$/)[0]?.body).toMatch(
       /grid-column: 1 \/ -1;/,
