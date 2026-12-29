@@ -506,7 +506,7 @@ async def test_the_overview_draws_the_issues_of_its_reference(
     assert body["first_hour_ms"] == MIDNIGHT - H
 
 
-async def test_the_sidebar_counts_twelve_suggestions_each_of_which_can_be_accepted(
+async def test_the_bar_counts_twelve_suggestions_each_of_which_can_be_accepted(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:
     client, _ = scene_client

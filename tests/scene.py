@@ -2441,7 +2441,7 @@ async def _learning_call(seed: Seed, at_ms: int) -> int:
 
 
 async def _suggestions(seed: Seed, scene: Scene) -> None:
-    """Of the twelve open suggestions the sidebar counts, the facts the model proposed from the
+    """Of the twelve open suggestions the top bar counts, the facts the model proposed from the
     owner's reasons and the one after Postgres was updated, each offered on the night the
     producer would have and acceptable as it stands."""
     now = seed.now_ms
