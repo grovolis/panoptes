@@ -53,7 +53,7 @@ function useSettingsSave(
     return Object.keys(changedOnly(form, stored)).length > 0;
   }
 
-  function save(form: Record<string, unknown>) {
+  async function save(form: Record<string, unknown>) {
     if (action.busy) return;
     setErrors({});
     const changes = changedOnly(form, stored);
@@ -62,7 +62,7 @@ function useSettingsSave(
       return;
     }
     setSaved(false);
-    void action.run(async () => {
+    await action.run(async () => {
       let answer: NotificationsBody;
       try {
         answer = await api<NotificationsBody>("PATCH", SETTINGS, changes);
@@ -130,14 +130,7 @@ function AlertSettings(props: {
 
   return (
     <Section title="Alerts">
-      <form
-        class="set-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          saving.save(form());
-        }}
-      >
+      <form class="set-form" noValidate>
         <div class="set-fields">
           <TextField
             label="Alerts an hour"
@@ -173,6 +166,7 @@ function AlertSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
+          onSave={() => saving.save(form())}
           onDiscard={() => {
             show(stored);
             saving.discard();
@@ -222,14 +216,7 @@ function DigestSettings(props: {
 
   return (
     <Section title="Digest">
-      <form
-        class="set-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          saving.save(form());
-        }}
-      >
+      <form class="set-form" noValidate>
         <div class="set-fields">
           <TextField
             label="Digest time"
@@ -283,6 +270,7 @@ function DigestSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
+          onSave={() => saving.save(form())}
           onDiscard={() => {
             show(stored);
             saving.discard();
@@ -313,7 +301,8 @@ export function Notifications() {
   }
 
   // Each form takes only its own settings from an answer, which holds them
-  // all: with both saved at once, the later answer may be the older one.
+  // all: one changed meanwhile on another device would otherwise make the
+  // other form look changed here, where nobody touched it.
   function onSaved(own: Partial<NotificationSettings>) {
     channels.setSettings((was) => (was === null ? was : { ...was, ...own }));
   }

@@ -935,28 +935,6 @@ textarea.input {
   resize: vertical;
 }
 
-/* One Save at the foot of a form, over an ink rule, with the sentence that
-   says whether anything has changed. */
-.save-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 16px 20px;
-  border-top: 1px solid var(--line);
-}
-
-.save-bar p {
-  color: var(--ink-2);
-}
-
-@media (max-width: 719px) {
-  .save-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-}
-
 /* What the hub refused, in its own words: on the sunk ground, after the amber
    mark that says it needs the owner. */
 .error {
@@ -9684,7 +9662,13 @@ html:has(.unsaved) {
   padding-bottom: 62px;
 }
 
-/* What stands at a form's foot when the page has the bar. */
+/* Out of the page's grid, where its live region would leave a gap while it
+   is empty. */
+.unsaved-place {
+  position: absolute;
+}
+
+/* What stands at a form's foot. */
 .save-said {
   color: var(--ink-2);
   font-size: 13px;

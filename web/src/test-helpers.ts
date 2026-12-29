@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { vi } from "vitest";
 
 import css from "./style.css?raw";
@@ -247,6 +247,16 @@ export function fill(label: string, value: string) {
 
 export function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
+}
+
+// Until a save has settled the bar is held, so its buttons do nothing yet.
+export async function barReleased() {
+  await waitFor(() => {
+    const save = screen.getByRole("button", { name: "Save" });
+    if (save.getAttribute("aria-disabled") === "true") {
+      throw new Error("The bar is still held.");
+    }
+  });
 }
 
 // What a settings page says of its forms: the bar's sentence while anything is
@@ -592,6 +602,8 @@ export const DELETED_CLASSES = [
   "set-doctor",
   "set-flag",
   "set-fix",
+  // A Save of its own at each form's foot.
+  "save-bar",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

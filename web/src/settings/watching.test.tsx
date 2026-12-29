@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { App } from "../app";
 import { keep } from "../kept";
 import {
+  barReleased,
   authState,
   fill,
   healthy,
@@ -151,6 +152,7 @@ test("Discard puts the settings back and takes a refusal with it", async () => {
   fireSelect("Lowest log level to look at", "40");
   press("Save");
   await screen.findByText("Must be a level.");
+  await barReleased();
   press("Discard");
   expect(field.value).toBe(was);
   expect(screen.queryByText("Must be a level.")).toBeNull();

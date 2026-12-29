@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -10,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import { keep } from "../kept";
 import {
+  barReleased,
   fill,
   held,
   press,
@@ -792,6 +794,7 @@ test("a form the hub refuses keeps the bar and its message while the other is sa
   ).toHaveTextContent("Saved.");
   expect(screen.getByLabelText("Alerts an hour")).toHaveValue("99");
 
+  await barReleased();
   press("Discard");
   expect(screen.getByLabelText("Alerts an hour")).toHaveValue("4");
   expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
@@ -799,38 +802,135 @@ test("a form the hub refuses keeps the bar and its message while the other is sa
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("two forms saved at once are both settled, whichever answer is last", async () => {
-  // The hub took the alerts first and its answer to them is the last to land,
-  // still with the digest as it was.
-  const alerts = held({
-    body: body({ settings: settings({ alerts_per_hour: 7 }) }),
-  });
-  await openPage(body(), {
-    "PATCH /api/settings/notifications": (call) =>
-      "digest_time" in (call.body as Record<string, unknown>)
-        ? {
-            body: body({
-              settings: settings({ alerts_per_hour: 7, digest_time: "07:30" }),
-            }),
-          }
-        : alerts.reply,
-  });
+// The hub keeps both forms' settings in one row, which each change reads and
+// writes back whole: of two on their way together, one would undo the other.
+function oneAtATime(alerts: Parameters<typeof held>[0]) {
+  const first = held(alerts);
+  return {
+    release: first.release,
+    routes: {
+      "PATCH /api/settings/notifications": [
+        first.reply,
+        {
+          body: body({
+            settings: settings({ alerts_per_hour: 7, digest_time: "07:30" }),
+          }),
+        },
+      ],
+    },
+  };
+}
+
+const TAKEN = { body: body({ settings: settings({ alerts_per_hour: 7 }) }) };
+
+function changeBoth() {
   fill("Alerts an hour", "7");
+  fill("Digest time", "07:30");
+}
+
+function submitWithEnter(part: string) {
+  const button = screen
+    .getByRole("region", { name: part })
+    .querySelector('button[type="submit"]');
+  fireEvent.click(button as HTMLButtonElement);
+}
+
+// Long enough for a request that did not wait to have gone.
+async function aMoment() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
+test.each([
+  [
+    "the bar's Save",
+    () => {
+      press("Save");
+    },
+  ],
+  [
+    "Enter in each",
+    () => {
+      submitWithEnter("Alerts");
+      submitWithEnter("Digest");
+    },
+  ],
+])(
+  "with %s, the second form is sent only once the first is answered",
+  async (_, save) => {
+    const hub = oneAtATime(TAKEN);
+    const fetched = await openPage(body(), hub.routes);
+    changeBoth();
+    save();
+    const sent = () =>
+      fetched.to("PATCH /api/settings/notifications").map((call) => call.body);
+    await aMoment();
+    expect(sent()).toEqual([{ alerts_per_hour: 7 }]);
+    hub.release();
+    await waitFor(() => {
+      expect(saveSentence("Digest")).toBe("Saved.");
+    });
+    expect(saveSentence("Alerts")).toBe("Saved.");
+    expect(sent()).toEqual([{ alerts_per_hour: 7 }, { digest_time: "07:30" }]);
+    expect(screen.getByLabelText("Alerts an hour")).toHaveValue("7");
+    expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
+  },
+);
+
+test("a first form the hub refuses still lets the second be sent, after it", async () => {
+  const hub = oneAtATime(REFUSED);
+  const fetched = await openPage(body(), hub.routes);
+  changeBoth();
+  press("Save");
+  await aMoment();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+  hub.release();
+  expect(
+    await screen.findByText("Must be a whole number from 1 to 60."),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(2);
+  });
+});
+
+test("what another device changed in one form does not mark it changed when the other is saved", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": {
+      body: body({
+        settings: settings({ alerts_per_hour: 9, digest_time: "07:30" }),
+      }),
+    },
+  });
   fill("Digest time", "07:30");
   press("Save");
   await waitFor(() => {
-    expect(
-      within(screen.getByRole("region", { name: "Digest" })).getByRole(
-        "status",
-      ),
-    ).toHaveTextContent("Saved.");
+    expect(saveSentence("Digest")).toBe("Saved.");
   });
-  alerts.release();
+  expect(saveSentence("Alerts")).toBe("");
+});
+
+test("Discard puts the digest's time, zone and tick box back", async () => {
+  const fetched = await openPage();
+  const time = screen.getByLabelText<HTMLInputElement>("Digest time");
+  const zone = screen.getByLabelText<HTMLSelectElement>("Time zone");
+  const box = screen.getByLabelText<HTMLInputElement>(
+    "Send a digest on a day with nothing to report",
+  );
+  const was = [time.value, zone.value, box.checked];
+  const other = [...zone.options].find((one) => one.value !== zone.value);
+  fill("Digest time", "07:31");
+  fireEvent.change(zone, { target: { value: other?.value } });
+  fireEvent.click(box);
   await waitFor(() => {
-    expect(saveSentence("Alerts")).toBe("Saved.");
+    expect([time.value, zone.value, box.checked]).toEqual([
+      "07:31",
+      other?.value,
+      !was[2],
+    ]);
   });
-  expect(saveSentence("Digest")).toBe("Saved.");
-  expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
+  press("Discard");
+  expect([time.value, zone.value, box.checked]).toEqual(was);
+  expect(saveSentence("Digest")).toBe("");
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(0);
 });
 
 test("shows a refusal per field", async () => {

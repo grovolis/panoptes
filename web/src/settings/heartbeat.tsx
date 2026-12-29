@@ -1,5 +1,4 @@
 import { useRef, useState } from "preact/hooks";
-import type { FormEvent } from "preact/compat";
 
 import { api } from "../api";
 import { kept, readKept } from "../kept";
@@ -175,13 +174,12 @@ function AddressForm(props: {
   const [typed, setTyped] = useState(false);
   const { busy, error, setError, run } = useAction();
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  async function save() {
     if (busy) return;
     // Out of the field before the request goes, whatever comes back.
     const url = take(field);
     setTyped(false);
-    void run(async () => {
+    await run(async () => {
       const body = await api<HeartbeatBody>("PUT", "/api/settings/heartbeat", {
         url,
       });
@@ -191,7 +189,7 @@ function AddressForm(props: {
 
   return (
     <Section title="Address">
-      <form class="set-form" onSubmit={submit} noValidate>
+      <form class="set-form" noValidate>
         <SecretField
           label="Heartbeat address"
           inputRef={field}
@@ -206,6 +204,7 @@ function AddressForm(props: {
           changed={typed}
           busy={busy}
           saved={false}
+          onSave={save}
           onDiscard={() => {
             take(field);
             setTyped(false);

@@ -274,13 +274,12 @@ export function Spending() {
     );
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setFieldErrors({});
     const typed = dollars.trim();
     const sent = { dollars, tokens };
-    void run(async () => {
+    await run(async () => {
       try {
         await api("PATCH", "/api/settings/model", {
           monthly_cap_usd: typed === "" ? null : typed,
@@ -345,7 +344,7 @@ export function Spending() {
         </div>
       </Section>
       <Section title="Caps">
-        <form class="set-form" onSubmit={submit} noValidate>
+        <form class="set-form" noValidate>
           <p class="set-words">
             Leave a cap empty for none. Once either is reached, Panoptes runs
             without the model until the month ends or the cap is raised.
@@ -384,6 +383,7 @@ export function Spending() {
             changed={dollars !== stored.dollars || tokens !== stored.tokens}
             busy={busy}
             saved={saved}
+            onSave={save}
             onDiscard={() => {
               setDollars(stored.dollars);
               setTokens(stored.tokens);

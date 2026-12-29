@@ -1,21 +1,28 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { useState } from "preact/hooks";
 import { expect, test, vi } from "vitest";
 
 import { SaveBar } from "./save-bar";
-import { fill, press, ruleFor } from "./test-helpers";
+import { barReleased, fill, press, ruleFor } from "./test-helpers";
 import { UnsavedProvider } from "./unsaved";
 
-function Form(props: { name: string; busy?: boolean; onSave: () => void }) {
+type Save = () => Promise<void>;
+
+function Form(props: {
+  name: string;
+  busy?: boolean;
+  onSave: (value: string) => Promise<void>;
+}) {
   const [value, setValue] = useState("a");
   return (
-    <form
-      aria-label={props.name}
-      onSubmit={(event) => {
-        event.preventDefault();
-        props.onSave();
-      }}
-    >
+    <form aria-label={props.name}>
       <input
         aria-label={`${props.name} field`}
         value={value}
@@ -27,6 +34,7 @@ function Form(props: { name: string; busy?: boolean; onSave: () => void }) {
         changed={value !== "a"}
         busy={props.busy ?? false}
         saved={false}
+        onSave={() => props.onSave(value)}
         onDiscard={() => {
           setValue("a");
         }}
@@ -35,18 +43,65 @@ function Form(props: { name: string; busy?: boolean; onSave: () => void }) {
   );
 }
 
+// A save that is on its way until the test settles it.
+function slow() {
+  let taken: () => void = nothing;
+  let refused: () => void = nothing;
+  const save = vi.fn<(value: string) => Promise<void>>(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        taken = resolve;
+        refused = () => {
+          reject(new Error("refused"));
+        };
+      }),
+  );
+  return {
+    save,
+    take: () =>
+      act(() => {
+        taken();
+      }),
+    refuse: () =>
+      act(() => {
+        refused();
+      }),
+  };
+}
+
+// As the browser submits a form when Enter is pressed in one of its fields.
+function enter(name: string) {
+  const button = screen
+    .getByRole("form", { name })
+    .querySelector<HTMLButtonElement>('button[type="submit"]');
+  fireEvent.click(button as HTMLButtonElement);
+}
+
 const nothing = () => undefined;
+const done: Save = () => Promise.resolve();
 
 function bar(): HTMLElement | null {
   return screen.queryByRole("region", { name: "Unsaved changes" });
 }
 
-test("a page with two changed forms has one bar that saves them both", () => {
+test("a page with two changed forms has one bar that saves them both", async () => {
   const saved: string[] = [];
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={() => saved.push("alerts")} />
-      <Form name="Digest" onSave={() => saved.push("digest")} />
+      <Form
+        name="Alerts"
+        onSave={() => {
+          saved.push("alerts");
+          return done();
+        }}
+      />
+      <Form
+        name="Digest"
+        onSave={() => {
+          saved.push("digest");
+          return done();
+        }}
+      />
     </UnsavedProvider>,
   );
   expect(bar()).toBeNull();
@@ -56,15 +111,29 @@ test("a page with two changed forms has one bar that saves them both", () => {
   expect(bar()).toHaveTextContent("Changes in 2 forms are not saved yet");
   expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
   press("Save");
-  expect(saved).toEqual(["alerts", "digest"]);
+  await waitFor(() => {
+    expect(saved).toEqual(["alerts", "digest"]);
+  });
 });
 
 test("only the forms that have changed are saved", () => {
   const saved: string[] = [];
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={() => saved.push("alerts")} />
-      <Form name="Digest" onSave={() => saved.push("digest")} />
+      <Form
+        name="Alerts"
+        onSave={() => {
+          saved.push("alerts");
+          return done();
+        }}
+      />
+      <Form
+        name="Digest"
+        onSave={() => {
+          saved.push("digest");
+          return done();
+        }}
+      />
     </UnsavedProvider>,
   );
   fill("Digest field", "ab");
@@ -75,8 +144,8 @@ test("only the forms that have changed are saved", () => {
 test("Discard puts every changed form back and the bar goes", () => {
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={nothing} />
-      <Form name="Digest" onSave={nothing} />
+      <Form name="Alerts" onSave={done} />
+      <Form name="Digest" onSave={done} />
     </UnsavedProvider>,
   );
   fill("Alerts field", "ab");
@@ -88,7 +157,7 @@ test("Discard puts every changed form back and the bar goes", () => {
 });
 
 test("the bar is held while any form is busy", () => {
-  const save = vi.fn();
+  const save = vi.fn(done);
   render(
     <UnsavedProvider>
       <Form name="Alerts" onSave={save} />
@@ -110,7 +179,7 @@ test("the bar is held while any form is busy", () => {
 test("the bar goes with the form that had the changes", () => {
   const view = render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={nothing} />
+      <Form name="Alerts" onSave={done} />
     </UnsavedProvider>,
   );
   fill("Alerts field", "ab");
@@ -126,7 +195,7 @@ test("the bar goes with the form that had the changes", () => {
 test("the focus goes back to the field when the bar goes from under it", () => {
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={nothing} />
+      <Form name="Alerts" onSave={done} />
     </UnsavedProvider>,
   );
   const field = screen.getByLabelText("Alerts field");
@@ -142,7 +211,7 @@ test("the focus goes back to the field when the bar goes from under it", () => {
 
 // A form with several fields and no submit button is not submitted by Enter.
 test("a form keeps a submit button for Enter, off with nothing to save", () => {
-  const save = vi.fn();
+  const save = vi.fn(done);
   render(
     <UnsavedProvider>
       <Form name="Alerts" onSave={save} />
@@ -174,6 +243,7 @@ test.each([
             changed={changed}
             busy={false}
             saved={saved}
+            onSave={done}
             onDiscard={nothing}
           />
         </form>
@@ -185,19 +255,92 @@ test.each([
   },
 );
 
-test("with no page listening a form keeps its own bar", () => {
-  render(<Form name="Step" onSave={nothing} />);
-  expect(
-    screen.getByRole("button", { name: "Save changes" }),
-  ).toBeInTheDocument();
-  fill("Step field", "ab");
-  expect(bar()).toBeNull();
+function twoForms(
+  alerts: ReturnType<typeof slow>,
+  digest: ReturnType<typeof slow>,
+) {
+  const view = render(
+    <UnsavedProvider>
+      <Form name="Alerts" onSave={alerts.save} />
+      <Form name="Digest" onSave={digest.save} />
+    </UnsavedProvider>,
+  );
+  fill("Alerts field", "ab");
+  fill("Digest field", "cd");
+  return view;
+}
+
+test("the bar saves one form at a time, and is held until the last is settled", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  twoForms(alerts, digest);
+  press("Save");
+  expect(alerts.save).toHaveBeenCalledOnce();
+  await act(nothing);
+  expect(digest.save).not.toHaveBeenCalled();
+  const button = screen.getByRole("button", { name: "Save" });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  await alerts.take();
+  expect(digest.save).toHaveBeenCalledOnce();
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  await digest.take();
+  await barReleased();
+  expect(alerts.save).toHaveBeenCalledOnce();
+  expect(digest.save).toHaveBeenCalledOnce();
+});
+
+test("a form that fails to save still lets the next one go", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  twoForms(alerts, digest);
+  press("Save");
+  await alerts.refuse();
+  expect(digest.save).toHaveBeenCalledOnce();
+});
+
+test("Enter in a form waits for the one being saved, and sends what it then holds, once", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  twoForms(alerts, digest);
+  enter("Alerts");
+  enter("Digest");
+  enter("Digest");
+  await act(nothing);
+  expect(alerts.save).toHaveBeenCalledOnce();
+  expect(digest.save).not.toHaveBeenCalled();
+  fill("Digest field", "cde");
+  await alerts.take();
+  await digest.take();
+  expect(digest.save.mock.calls).toEqual([["cde"]]);
+});
+
+test("a form waiting its turn is saved though its page is left", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  const view = twoForms(alerts, digest);
+  press("Save");
+  view.rerender(
+    <UnsavedProvider>
+      <p>Another page</p>
+    </UnsavedProvider>,
+  );
+  await alerts.take();
+  expect(digest.save.mock.calls).toEqual([["cd"]]);
+});
+
+// An empty region in the page's grid would leave a gap at the page's foot.
+test("the bar's live region is always there and takes no room", () => {
+  const { container } = render(
+    <UnsavedProvider>
+      <Form name="Alerts" onSave={done} />
+    </UnsavedProvider>,
+  );
+  const region = container.querySelector('div[aria-live="polite"]');
+  expect(region).toBeEmptyDOMElement();
+  expect(region).toHaveClass("unsaved-place");
+  expect(ruleFor(".unsaved-place")).toMatch(/position:\s*absolute;/);
 });
 
 test("the bar floats at the window's foot as a glass pill", () => {
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={nothing} />
+      <Form name="Alerts" onSave={done} />
     </UnsavedProvider>,
   );
   fill("Alerts field", "ab");
@@ -219,7 +362,7 @@ test("on a phone the bar is the action bar", () => {
   );
   render(
     <UnsavedProvider>
-      <Form name="Alerts" onSave={nothing} />
+      <Form name="Alerts" onSave={done} />
     </UnsavedProvider>,
   );
   fill("Alerts field", "ab");

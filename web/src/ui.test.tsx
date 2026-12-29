@@ -10,7 +10,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
 import { Tabs } from "./tabs";
-import { SaveBar } from "./save-bar";
 import { Select, SelectField, TextField } from "./fields";
 import { Button, Chip, Emblem, Held, RoundButton, Seg, State } from "./ui";
 import { ruleFor, rulesMatching, selectsOutOfSystem } from "./test-helpers";
@@ -79,60 +78,6 @@ test("a disabled button stays focusable and ignores a press", () => {
   save.click();
   screen.getByRole("button", { name: "Other" }).click();
   expect(pressed).toBe(0);
-});
-
-test.each([
-  [false, false, "Nothing has changed yet."],
-  [true, false, "You have unsaved changes."],
-  [false, true, "Saved."],
-  [true, true, "You have unsaved changes."],
-])("a save bar changed %s and saved %s says %s", (changed, saved, sentence) => {
-  render(
-    <SaveBar
-      changed={changed}
-      busy={false}
-      saved={saved}
-      onDiscard={() => undefined}
-    />,
-  );
-  expect(screen.getByRole("status")).toHaveTextContent(sentence);
-  expect(screen.getByRole("button", { name: "Save changes" })).toHaveAttribute(
-    "type",
-    "submit",
-  );
-});
-
-test("a save bar takes its own label and is held while busy", () => {
-  render(
-    <SaveBar
-      changed
-      busy
-      saved={false}
-      label="Save values"
-      onDiscard={() => undefined}
-    />,
-  );
-  expect(screen.getByRole("button", { name: "Save values" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-});
-
-test("a save bar's button is the one filled button of its form", () => {
-  const { container } = render(
-    <form>
-      <Button>Replace key</Button>
-      <SaveBar
-        changed={false}
-        busy={false}
-        saved={false}
-        onDiscard={() => undefined}
-      />
-    </form>,
-  );
-  const filled = container.querySelectorAll("form .btn.primary");
-  expect(filled).toHaveLength(1);
-  expect(filled[0]).toHaveTextContent("Save changes");
 });
 
 test("a button with an icon shows it before its label", () => {

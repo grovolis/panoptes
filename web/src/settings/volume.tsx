@@ -333,12 +333,11 @@ function CustomValues(props: {
     changes[FIRST_SIGHTINGS] = firstSightings;
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setRestart("");
     setFieldErrors({});
-    void run(async () => {
+    await run(async () => {
       try {
         const answer =
           Object.keys(changes).length === 0
@@ -360,7 +359,7 @@ function CustomValues(props: {
 
   return (
     <Section title="Custom values">
-      <form class="set-form" onSubmit={submit} noValidate>
+      <form class="set-form" noValidate>
         <p class="set-words">
           Editing any of these makes the volume Custom. Each shows the range it
           accepts and its default.
@@ -439,6 +438,7 @@ function CustomValues(props: {
           changed={Object.keys(changes).length > 0}
           busy={busy}
           saved={saved}
+          onSave={save}
           onDiscard={() => {
             setForm(asText(pipeline.values, PRESET_SETTINGS));
             setFirstSightings(pipeline.values[FIRST_SIGHTINGS] === true);

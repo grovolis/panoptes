@@ -89,11 +89,10 @@ export function Watching() {
   const lengths = pipeline.lengths ?? {};
   const loaded = asText(pipeline.values, shownNames(pipeline));
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setFieldErrors({});
-    void run(async () => {
+    await run(async () => {
       const body = Object.fromEntries(
         Object.keys(form).map((name) => [
           name,
@@ -121,7 +120,7 @@ export function Watching() {
   return (
     <Section title="Reading and issues">
       {/* The hub's sentence for a value out of range is the one to show, under its field, not the browser's bubble. */}
-      <form class="set-form" onSubmit={submit} noValidate>
+      <form class="set-form" noValidate>
         <p class="set-words">
           How Panoptes reads and when a problem becomes an issue. Each setting
           shows the range it accepts and its default.
@@ -193,6 +192,7 @@ export function Watching() {
           )}
           busy={busy}
           saved={saved}
+          onSave={save}
           onDiscard={() => {
             setForm(loaded);
             setFieldErrors({});

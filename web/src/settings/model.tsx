@@ -901,8 +901,7 @@ export function ModelProviders() {
     setForm({ ...form, [job]: restored });
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     if (form === null || saved === null || presets === null) return;
     // A key on its way decides whether the rest goes; wait for it.
     if (keySending) return;
@@ -917,7 +916,7 @@ export function ModelProviders() {
     // The hub forgets a key when its job moves to a new address, so a key typed
     // with the new address is sent after it, for that address.
     const moving = addressMoves(saved, form);
-    void run(async () => {
+    await run(async () => {
       if (!moving && !(await savePendingKeys([triageKey, digestKey]))) {
         setError(KEY_NOT_SAVED);
         return;
@@ -991,7 +990,7 @@ export function ModelProviders() {
   }
 
   return (
-    <form class="set-sections" onSubmit={submit} noValidate>
+    <form class="set-sections" noValidate>
       <Section title="Triage">
         <div class="set-form">
           <JobFields
@@ -1106,6 +1105,7 @@ export function ModelProviders() {
           }
           busy={busy || keySending}
           saved={done}
+          onSave={save}
           onDiscard={() => {
             setForm(formOf(saved));
             setErrors({});
