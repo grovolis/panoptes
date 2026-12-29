@@ -7,6 +7,7 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import dependencies, sources
+from panoptes.store.settings import lock_settings
 
 # Far more than a small setup has, and a bound on what the rule of stories is handed.
 MAX_DEPENDENCIES = 200
@@ -65,6 +66,9 @@ async def add(
     suggestion_id: int | None = None,
 ) -> int:
     """Keep that `source_id` depends on `on_source_id`, refusing what cannot be one."""
+    # The unique index covers one direction only, so the reverse one and the cap are checked
+    # against what no other request can then add to.
+    await lock_settings(conn)
     if source_id == on_source_id:
         raise Refused("A host cannot depend on itself.")
     known = set(

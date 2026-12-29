@@ -804,8 +804,8 @@ test("a form the hub refuses keeps the bar and its message while the other is sa
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-// The hub keeps both forms' settings in one row, which each change reads and
-// writes back whole: of two on their way together, one would undo the other.
+// Both forms' settings are parts of one row of the hub's, and the page sends
+// its changes one at a time, in the order they were asked.
 function oneAtATime(alerts: Parameters<typeof held>[0]) {
   const first = held(alerts);
   return {

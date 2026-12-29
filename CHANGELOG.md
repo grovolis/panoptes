@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A settings page opened again soon after a change no longer starts from the setting before it, and a field you have not touched follows what the hub has.
 - A settings page no longer waits for ever on a hub that does not answer. After 30 seconds it says that a change may not be saved. From then until you press **Reload**, which shows what the hub has, no settings page offers Save, and no change still waiting to be saved is sent. The setup wizard does the same. A settings page that waits for a change made on an earlier one says so.
+- Two settings saved at the same moment, in two tabs or by a page and a program, no longer undo one another, nor get past a check together: a notification channel keeps at least one use, and two hosts cannot be made to depend on each other. A ping that ends after you changed or removed the heartbeat address is no longer counted against the new one.
 
 ## [0.10.0] - 2026-12-25
 

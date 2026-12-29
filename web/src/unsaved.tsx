@@ -143,11 +143,10 @@ function Note(props: { words: string; children?: ComponentChildren }) {
   );
 }
 
-// One change at a time, whichever page asked for it: two settings can be parts
-// of one row of the hub's, which it reads and writes back whole, so that of two
-// changes on their way together one would undo the other. The queue outlives
-// the page, since a change still waiting as its page is left must not land
-// after one asked for later, and ends with the session.
+// One change at a time, whichever page asked for it, so that changes reach the
+// hub in the order they were asked and one that gets no answer holds the rest.
+// The queue outlives the page, since a change still waiting as its page is left
+// must not land after one asked for later, and ends with the session.
 type Turn = {
   form: object | null;
   // A page's read behind the changes, and not a change.
