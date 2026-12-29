@@ -258,7 +258,7 @@ function pageFor(
     return { current: "logs", body: <Logs />, whole: true };
   }
   if (match("/timeline", path) !== null) {
-    return { current: "timeline", body: <TimelinePage /> };
+    return { current: "timeline", whole: true, body: <TimelinePage /> };
   }
   if (match("/digests", path) !== null) {
     // The digests are earlier days of Today.

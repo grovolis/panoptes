@@ -158,6 +158,8 @@ export function RoundButton(props: {
   onClick?: () => void;
   // Floating over what passes under it.
   glass?: boolean;
+  // Off for now, and still in the tab order, as a button is.
+  disabled?: boolean;
   // The keys that do the same, for assistive technology.
   keys?: string;
   // Whether the dialog it opens is open, for one that opens a dialog.
@@ -172,7 +174,8 @@ export function RoundButton(props: {
       aria-keyshortcuts={props.keys}
       aria-haspopup={props.dialogOpen === undefined ? undefined : "dialog"}
       aria-expanded={props.dialogOpen}
-      onClick={props.onClick}
+      aria-disabled={props.disabled === true ? "true" : undefined}
+      onClick={props.disabled === true ? undefined : props.onClick}
     >
       {props.children}
     </button>

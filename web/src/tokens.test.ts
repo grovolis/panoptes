@@ -446,6 +446,7 @@ test("text is never smaller than the design allows", () => {
     ".pillnav .n",
     ".pillnav .n.hot",
     ".tabs .n.hot",
+    ".tl-hour",
   ];
   for (const rule of rules(sheet)) {
     const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
@@ -637,9 +638,8 @@ test("marks drawn in colour alone keep it under a forced palette", () => {
   // Each says it where it is drawn.
   for (const selector of [
     ".state > .mark",
-    ".evl-mark",
-    ".evl-vmark",
-    ".evl-key",
+    ".tl-mark",
+    ".tl-swatch",
     ".cellstrip > *",
     "svg.bars",
     ".bullet",

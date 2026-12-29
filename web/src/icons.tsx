@@ -148,6 +148,19 @@ export const PreviousIcon = () => (
   </Icon>
 );
 
+// A longer window on the timeline's lanes, and a shorter one.
+export const ZoomOutIcon = () => (
+  <Icon>
+    <path d="M3.5 8h9" />
+  </Icon>
+);
+
+export const ZoomInIcon = () => (
+  <Icon>
+    <path d="M8 3.5v9M3.5 8h9" />
+  </Icon>
+);
+
 export const FilterIcon = () => (
   <Icon>
     <path d="M2.7 2.7h10.6l-4 5.3v4l-2.6-1.3V8z" />

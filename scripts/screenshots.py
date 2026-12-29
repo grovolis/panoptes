@@ -54,7 +54,8 @@ async def _add_host(page: Page) -> None:
 
 
 async def _open_db(page: Page) -> None:
-    await page.get_by_role("button", name="db-1").first.click()
+    # The host's own name: a row of the list and a mark on the lanes hold it further in.
+    await page.get_by_role("button", name=re.compile(r"^db-1")).first.click()
 
 
 _ALONE = re.compile(r"/api/issues/\d+/group$")
@@ -76,15 +77,8 @@ SHOTS = [
     Shot("hosts-add", lambda s: "/hosts", prepare=_add_host),
     # Tall enough to reach the disk's warning at 22:38 among the hour's ignored connections.
     Shot("logs", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=(1440, 1240)),
-    # The evening as the timeline lists it, newest first.
-    Shot("timeline", lambda s: "/timeline", viewport=(1440, 1100)),
-    # The same evening on one clock, db-1 opened to its services and its disk chosen.
-    Shot(
-        "timeline-lanes",
-        lambda s: "/timeline?view=lanes",
-        viewport=(1440, 1100),
-        prepare=_open_db,
-    ),
+    # The evening as a list and on one clock, db-1 opened to its services and its disk chosen.
+    Shot("timeline", lambda s: "/timeline", viewport=(1440, 920), prepare=_open_db),
     Shot("tuning", lambda s: "/tuning", viewport=(1440, 1100)),
     Shot("status", lambda s: "/settings", viewport=(1440, 1100)),
     Shot("notifications", lambda s: "/settings/notifications"),
@@ -96,7 +90,6 @@ SHOTS = [
     Shot("logs-phone", lambda s: f"/logs?stream={s.streams['db-1/postgres']}", viewport=PHONE),
     Shot("tuning-phone", lambda s: "/tuning", viewport=PHONE),
     Shot("timeline-phone", lambda s: "/timeline", viewport=PHONE),
-    Shot("timeline-lanes-phone", lambda s: "/timeline?view=lanes", viewport=PHONE),
 ]
 
 

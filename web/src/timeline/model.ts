@@ -461,14 +461,7 @@ export function groupOf(at: number, now: number): string {
   return `${weekday(at)} ${longDate(at, now)}`;
 }
 
-export function headingOf(range: Range, now: number): string {
-  if (range === "today") return `${weekday(now)} so far`;
-  if (range === "7d") return "The last 7 days";
-  if (range === "30d") return "The last 30 days";
-  return "Everything Panoptes keeps";
-}
-
-// What the rows read so far say, for the sentence under the heading.
+// What the rows read so far say, for the sentence at the list's foot.
 export function ledeOf(rows: EventRow[], more: boolean, range: Range): string {
   if (rows.length === 0) return "";
   const needs = new Set(

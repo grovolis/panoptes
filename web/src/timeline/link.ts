@@ -16,6 +16,14 @@ const OF_A_SERVICE = [
   "spike",
 ];
 
+// One event told apart from every other, whichever read gave it and when.
+export function keyOf(event: TimelineEvent): string {
+  const { stream, issue, alert, window } = event;
+  return [event.kind, event.at_ms, event.source.id]
+    .concat([stream, issue, alert, window].map((of) => of?.id ?? 0))
+    .join(":");
+}
+
 function sameId(a: { id: number } | null, b: { id: number } | null): boolean {
   return a !== null && b !== null && a.id === b.id;
 }

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { Mark } from "./lanes-model";
 import {
   eventFor,
+  keyOf,
   lanesForRange,
   markFor,
   sameThing,
@@ -227,4 +228,15 @@ test("today and seven days set the lanes; the longer ranges leave them", () => {
     span: 72,
     to: 5,
   });
+});
+
+test("an event is the same one in a later read, and no other", () => {
+  const issue = { id: 7 };
+  const first = event("issue_new", T0, { issue });
+  expect(keyOf({ ...first, until_ms: T0 + H })).toBe(keyOf(first));
+  // A story's members begin in one millisecond, on one host.
+  expect(keyOf(event("issue_new", T0, { issue: { id: 8 } }))).not.toBe(
+    keyOf(first),
+  );
+  expect(keyOf(event("issue_worse", T0, { issue }))).not.toBe(keyOf(first));
 });

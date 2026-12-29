@@ -37,6 +37,20 @@ test("a field with an error is described by its message", () => {
   ).toBeTruthy();
 });
 
+test("a round button that is off stays focusable and ignores a press", () => {
+  const onClick = vi.fn();
+  render(
+    <RoundButton label="Later" disabled onClick={onClick}>
+      <svg aria-hidden="true" />
+    </RoundButton>,
+  );
+  const later = screen.getByRole("button", { name: "Later" });
+  expect(later).toHaveAttribute("aria-disabled", "true");
+  expect(later).not.toHaveAttribute("disabled");
+  fireEvent.click(later);
+  expect(onClick).not.toHaveBeenCalled();
+});
+
 test("a disabled button stays focusable and ignores a press", () => {
   let pressed = 0;
   render(
