@@ -1,11 +1,14 @@
 import { useEffect } from "preact/hooks";
 
+import { usePath } from "./router";
+
 // The words of whatever carries `data-tip`, shown above it while it is
 // pointed at or holds the keyboard's focus. One listener for the whole app,
 // mounted once in App, so that a strip of hundreds of cells adds none. The
 // words are set as text, and hidden from a screen reader, which has them from
 // the element's own name.
 export function Tips() {
+  const path = usePath();
   useEffect(() => {
     let tip: HTMLElement | null = null;
 
@@ -54,6 +57,8 @@ export function Tips() {
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("scroll", hide, true);
     };
-  }, []);
+    // A page that changes under a tip takes it along: a finger that tapped a
+    // link never leaves it, as a pointer does.
+  }, [path]);
   return null;
 }

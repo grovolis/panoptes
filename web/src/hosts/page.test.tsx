@@ -2282,7 +2282,7 @@ test("the page keeps to the window: a phone's row keeps a strip of 120 px, and t
   expect(plain).toMatch(/\.hs-host > \.round \{ width: 44px; height: 44px; \}/);
   expect(plain).toMatch(/\.hs-count \{ padding: 8px 0; margin: -8px 0; \}/);
   expect(plain).toMatch(
-    /\.hs-open \{ display: inline-block; padding: 12px 0; margin: -12px 0; \}/,
+    /\.hs-open \{ display: inline-block; padding: 13px 0; margin: -13px 0; \}/,
   );
 });
 

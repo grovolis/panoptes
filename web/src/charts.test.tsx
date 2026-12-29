@@ -5,9 +5,10 @@ import {
   screen,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { Bars, Bullet, shade, Strip, type StripCell } from "./charts";
+import { Link } from "./router";
 import style from "./style.css?raw";
 import { Tips } from "./tip";
 
@@ -539,6 +540,27 @@ test("the words are gone with whatever showed them", async () => {
     view.unmount();
   });
   expect(tip()).toBeNull();
+});
+
+test("the tooltip goes when the page changes under it, as after a tap on a link", async () => {
+  render(
+    <>
+      <Tips />
+      <Link href="/hosts" data-tip="Hosts">
+        Hosts
+      </Link>
+    </>,
+  );
+  const link = screen.getByRole("link", { name: "Hosts" });
+  fireEvent.mouseOver(link);
+  expect(tip()).toHaveTextContent("Hosts");
+  fireEvent.click(link);
+  await vi.waitFor(() => {
+    expect(tip()).toBeNull();
+  });
+  // And it is still shown on the page after.
+  fireEvent.mouseOver(link);
+  expect(tip()).toHaveTextContent("Hosts");
 });
 
 test("the tooltip never takes the pointer and stays readable when forced", () => {

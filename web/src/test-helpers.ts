@@ -607,6 +607,8 @@ export const DELETED_CLASSES = [
   // The digests, setup and the consent page before their panels.
   "dg-none",
   "wiz-side",
+  // A second copy of what `.sr` does, in the top bar.
+  "next-read-words",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

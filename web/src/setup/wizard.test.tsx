@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1558,10 +1559,17 @@ test("the steps stand in the bar along the top, where the app's pages do", async
   expect(ruleFor(".wiz-steps")).toMatch(/border-radius: 999px;/);
   expect(ruleFor(".wiz-steps li.now")).toMatch(/background: var\(--ink\);/);
   // Where only the step now has the room for its words, the others say theirs
-  // when pointed at.
+  // when pointed at, or when the keyboard or a finger is on them.
   const items = within(steps).getAllByRole("listitem");
   expect(items[3]).not.toHaveAttribute("data-tip");
+  expect(items[3]).not.toHaveAttribute("tabindex");
   expect(items[4]).toHaveAttribute("data-tip", "Home Assistant");
+  expect(document.querySelector(".tip")).toBeNull();
+  await act(() => {
+    items[4]?.focus();
+  });
+  expect(items[4]).toHaveFocus();
+  expect(document.querySelector(".tip")).toHaveTextContent(/^Home Assistant$/);
   // The mark and the name, as the bar has them, with the disc in ink.
   expect(bar.querySelector("svg.gate-mark")).not.toHaveClass("needs");
   expect(bar.querySelector(".gate-name")).toHaveTextContent("Panoptes");

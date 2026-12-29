@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 
 import { count, midnight, plural } from "../format";
 import { modalOpen, typing, useKeysSetting } from "../issues/keys";
@@ -653,6 +659,16 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     shown.focus();
   });
 
+  // On a phone what is behind the pane cannot take the focus until the pane is
+  // gone, which is with the next draw.
+  const backTo = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const to = backTo.current;
+    if (to === null) return;
+    backTo.current = null;
+    to.focus({ preventScroll: true });
+  });
+
   function choose(href: string, byKey = false) {
     setAdding(false);
     intoPane.current = byKey;
@@ -665,7 +681,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   function close() {
     if (adding) {
       setAdding(false);
-      addButton.current?.focus({ preventScroll: true });
+      backTo.current = addButton.current;
       return;
     }
     const from =
@@ -675,7 +691,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
           // Its service is folded away.
           rowLink(paneHref(chosenHost.id)));
     if (props.id !== undefined) go(`/hosts${search}`, false);
-    from?.focus({ preventScroll: true });
+    backTo.current = from;
   }
 
   function setInQuery(name: string, value: string, plain: string) {

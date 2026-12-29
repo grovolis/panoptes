@@ -68,6 +68,12 @@ const BAR = [...PAGES, SETTINGS].filter(
 // stylesheet has the same figure, for the page's own measures.
 const PHONE = "(max-width: 820px)";
 
+// As the window narrows, words give way before the bar would wrap: first the
+// next read's, then those of every page but the current one. They stay for a
+// screen reader.
+const NARROW = "(max-width: 1180px)";
+const ICONS = "(max-width: 1000px)";
+
 // The bar's mark is the kit's whole eye. Its disc turns amber while
 // something needs the owner, as the tab's icon does.
 function Brand(props: { needs: boolean }) {
@@ -104,6 +110,7 @@ const READING = "Reading your hosts";
 // how often the hub reads is said.
 function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
   const id = useId();
+  const narrow = useMedia(NARROW);
   const now = useNow(props.run);
   const run = props.run ?? null;
   const reading = isReading(run, now);
@@ -153,7 +160,7 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
                 )}
               />
             </svg>
-            <span class="next-read-words">
+            <span class={narrow ? "sr" : undefined}>
               {reading ? READING : "Next read in"}
             </span>{" "}
             {left !== null && <b>{left}</b>}
@@ -163,7 +170,7 @@ function NextRead(props: { run: RunTiming | undefined; foot: Foot }) {
         )}
       </Chip>
       {tip !== "" && (
-        <span class="sr" id={id}>
+        <span hidden id={id}>
           {tip}
         </span>
       )}
@@ -230,16 +237,18 @@ function countOf(
 }
 
 function Navigation(props: { current: Section | null } & Counts) {
+  const icons = useMedia(ICONS);
   return (
     <nav class="pillnav" aria-label="Pages">
       {PAGES.map((item) => {
         const count = countOf(item.section, props);
+        const alone = icons && item.section !== props.current;
         return (
           <Link
             key={item.href}
             href={item.href}
             aria-current={item.section === props.current ? "page" : undefined}
-            data-tip={item.section === props.current ? undefined : item.label}
+            data-tip={alone ? item.label : undefined}
             aria-label={
               count === null
                 ? undefined
@@ -247,7 +256,7 @@ function Navigation(props: { current: Section | null } & Counts) {
             }
           >
             <item.icon />
-            <span class="words">{item.label}</span>
+            <span class={alone ? "sr" : undefined}>{item.label}</span>
             {count !== null && (
               <span class={item.section === "issues" ? "n hot" : "n"}>
                 {count.n}
@@ -261,24 +270,36 @@ function Navigation(props: { current: Section | null } & Counts) {
 }
 
 // The current page is its icon and its word, the others their icon alone. The
-// dot on Issues repeats what the tab's title counts.
+// dot on Issues repeats what the tab's title counts, and is told to a screen
+// reader as the link's description.
 function TabBar(props: { current: Section | null; needs: number }) {
+  const id = useId();
+  const count = countOf("issues", { ...props, suggestions: 0 });
   return (
     <nav class="tabbar glass" aria-label="Pages">
-      {BAR.map((item) =>
-        item.section === props.current ? (
+      {BAR.map((item) => {
+        const dot = item.section === "issues" && count !== null;
+        return item.section === props.current ? (
           <Link key={item.href} href={item.href} aria-current="page">
             <item.icon />
             {item.label}
           </Link>
         ) : (
-          <Link key={item.href} href={item.href} aria-label={item.label}>
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-label={item.label}
+            aria-describedby={dot ? id : undefined}
+          >
             <item.icon />
-            {item.section === "issues" && props.needs > 0 && (
-              <span class="dot" />
-            )}
+            {dot && <span class="dot" />}
           </Link>
-        ),
+        );
+      })}
+      {count !== null && (
+        <span hidden id={id}>
+          {count.n} {count.of}
+        </span>
       )}
     </nav>
   );

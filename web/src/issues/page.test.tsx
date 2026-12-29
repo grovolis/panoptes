@@ -2225,6 +2225,42 @@ test("on a phone the state sits under the name where the tab's rows can differ",
   );
 });
 
+test.each([
+  ["laid over the list", "(max-width: 1180px)"],
+  ["over the whole screen", "(max-width: 820px)"],
+])(
+  "a pane %s takes the focus, and gives it back to its row",
+  async (_, narrowest) => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((asked: string) => ({
+        matches: asked === "(max-width: 1180px)" || asked === narrowest,
+        media: asked,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    open("/issues?tab=ongoing", {
+      "GET /api/issues/2": detail(BILLING),
+    });
+    const name = "Upstream timeouts to the billing API";
+    await listed(name);
+    const link = () =>
+      within(rowOf(name)).getByRole("link", { name: new RegExp(name) });
+    link().focus();
+    fireEvent.click(link());
+    await screen.findByRole("heading", { level: 2, name });
+    expect(document.querySelector(".pane")).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => {
+      expect(document.querySelector(".pane")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(link()).toHaveFocus();
+    });
+  },
+);
+
 test("on a phone an issue's address is its pane alone, and Close goes to the list, read then", async () => {
   phone();
   const fetched = open("/issues/2?tab=ongoing", {

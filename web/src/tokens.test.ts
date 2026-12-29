@@ -23,7 +23,7 @@ import {
   withoutBlocks,
 } from "./test-helpers";
 
-// The design's tokens, light and dark: Graphite, neutral grounds and a grey
+// The design's tokens, light and dark: neutral grounds and a grey
 // ramp, so that the only hues are amber, red and green, and the blue of focus.
 const TOKENS = {
   ground: ["#f1f2f4", "#0c0c0e"],
@@ -92,9 +92,11 @@ const OTHER = {
   veil: "light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55))",
 };
 
-// The names and scales of the design of 4 December, which stood on these
-// tokens as aliases while the pages were rebuilt. None is defined or used.
+// The names and scales of the designs before this one, some of which stood on
+// these tokens as aliases while the pages were rebuilt. None is defined or used.
 const GONE = [
+  // The headings' own face, before one typeface set everything.
+  "display",
   // The sidebar's ground.
   "bg-side",
   "page",
@@ -242,6 +244,15 @@ const FLOORS: [string, string, number][] = [
   // bright: its word always stands beside it.
   ...GROUNDS.map((bg): [string, string, number] => ["focus", bg, 3]),
   ...GROUNDS.map((bg): [string, string, number] => ["rim", bg, 3]),
+  // The same on the page behind the panels and on a card, where the colours
+  // of a state, a field and the ring stand as well.
+  ...["ground", "bg-card"].flatMap((bg): [string, string, number][] => [
+    ["amber-ink", bg, 4.5],
+    ["red", bg, 4.5],
+    ["green", bg, 4.5],
+    ["focus", bg, 3],
+    ["rim", bg, 3],
+  ]),
   ["d3", "bg", 3],
   ["d3", "bg-raise", 3],
   ["d4", "d0", 3],
@@ -290,6 +301,18 @@ describe.each([
     expect(contrast(theme.get(fg) ?? "", ground)).toBeGreaterThanOrEqual(4.5);
   });
 
+  // The ring on glass is drawn over it, whatever passes under.
+  test.each(["canvas", "d3", "amber"])(
+    "the focus ring on the glass over %s reaches 3:1",
+    (under) => {
+      const [r = 0, g = 0, b = 0, alpha = 0] = GLASS[index] ?? [];
+      const ground = over([r, g, b], alpha, theme.get(under) ?? "");
+      expect(contrast(theme.get("focus") ?? "", ground)).toBeGreaterThanOrEqual(
+        3,
+      );
+    },
+  );
+
   // The ramp runs one way, so that a darker cell always says more.
   test("the data ramp moves steadily away from the page", () => {
     const steps = ["d0", "d1", "d2", "d3", "d4", "d5"].map((name) =>
@@ -309,13 +332,7 @@ test("the depths, the glass and the veil are as the design has them", () => {
 
 test("the block of tokens defines the colours, the depths, the glass, the veil and the typefaces", () => {
   expect([...properties(tokensBody).keys()].sort()).toEqual(
-    [
-      ...Object.keys(TOKENS),
-      ...Object.keys(OTHER),
-      "sans",
-      "display",
-      "mono",
-    ].sort(),
+    [...Object.keys(TOKENS), ...Object.keys(OTHER), "sans", "mono"].sort(),
   );
 });
 
@@ -410,17 +427,13 @@ const SIZES = [
   "13.5",
   "14",
   "15",
-  "16",
   "17",
   "18",
   "19",
   "20",
   "22",
-  "24",
   "26",
-  "27",
   "29",
-  "34",
   "36",
 ];
 
@@ -497,22 +510,19 @@ describe("the shapes", () => {
   test("take their radius from the design's few", () => {
     const radii = [
       "0",
-      "1px",
       "2px",
-      "4px",
-      "6px",
-      "7px",
-      "8px",
-      "9px",
-      "12px",
-      "50%",
       "3px",
+      "4px",
       "5px",
+      "6px",
+      "9px",
       "10px",
+      "12px",
       "14px",
       "20px",
       "24px",
       "999px",
+      "50%",
     ];
     let seen = 0;
     for (const rule of rules(sheet)) {
@@ -602,18 +612,18 @@ test("no triangle is drawn with borders", () => {
 });
 
 test("a pressed toggle keeps its state under a forced palette", () => {
-  const forced = block(css, /@media \(forced-colors: active\)\s*\{/).replace(
-    /\s+/g,
-    " ",
-  );
-  for (const selector of ['.seg button[aria-pressed="true"]']) {
-    const rule = new RegExp(
-      `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
-    ).exec(forced);
-    expect(rule, selector).not.toBeNull();
-    expect(rule?.[1]).toMatch(/forced-color-adjust: none;/);
-    expect(rule?.[1]).toMatch(/background: Highlight;/);
-    expect(rule?.[1]).toMatch(/color: HighlightText;/);
+  for (const selector of [
+    '.seg button[aria-pressed="true"]',
+    '.chat-scope button[aria-pressed="true"]',
+    ".chip.on",
+  ]) {
+    const body = forcedRules()
+      .filter((rule) => rule.selectors.includes(selector))
+      .map((rule) => rule.body)
+      .join(" ");
+    expect(body, selector).toMatch(/forced-color-adjust: none;/);
+    expect(body, selector).toMatch(/background: Highlight;/);
+    expect(body, selector).toMatch(/color: HighlightText;/);
   }
 });
 
@@ -635,6 +645,115 @@ function forcedRules(): { selectors: string[]; body: string }[] {
   }
   return found;
 }
+
+test("no later rule takes the selection's colours back under a forced palette", () => {
+  // A rule in a block weighs what it weighs outside it, so the forced one must
+  // come after the one that gives the ground.
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  let seen = 0;
+  for (const { selectors, body } of forcedRules()) {
+    if (!/background: Highlight;/.test(body)) continue;
+    for (const selector of selectors) {
+      seen += 1;
+      const last = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter(
+          ([, list, inside]) =>
+            /background: /.test(inside ?? "") &&
+            (list ?? "").split(",").some((one) => one.trim() === selector),
+        )
+        .at(-1);
+      expect(last?.[2], selector).toMatch(/background: Highlight;/);
+    }
+  }
+  expect(seen).toBeGreaterThan(0);
+});
+
+test("a chosen row's state, chip and wash are read on the selection's ground", () => {
+  const found = (selector: string) =>
+    forcedRules()
+      .filter((rule) => rule.selectors.includes(selector))
+      .map((rule) => rule.body)
+      .join(" ");
+  // The amber wash is the more specific, and would stay under the white words.
+  expect(found('.tl-event[aria-current="true"]:has(.s-needs)')).toMatch(
+    /background: Highlight;/,
+  );
+  // A pressed choice's count is in the third ink otherwise.
+  expect(found('.seg button[aria-pressed="true"] *')).toMatch(
+    /color: HighlightText;/,
+  );
+  for (const row of [".issues tr.sel", '.tl-event[aria-current="true"]']) {
+    expect(found(`${row} .state`), row).toMatch(/color: HighlightText;/);
+    expect(found(`${row} .chip`), row).toMatch(
+      /border-color: HighlightText; background: Highlight; color: HighlightText;/,
+    );
+  }
+});
+
+test("what the keyboard reaches in the split view is not cut at an edge nor hidden", () => {
+  // The ring is 4 px outside what holds the focus, and the pane's head and a
+  // table's stay over what scrolls under them.
+  expect(ruleFor(".page.split > .list")).toMatch(/scroll-padding: 48px 0 8px;/);
+  expect(ruleFor(".pane")).toMatch(/scroll-padding: 96px 0 8px;/);
+  const phone = [
+    ...css.matchAll(/@media \(max-width: 820px\) \{([\s\S]*?)\n\}/g),
+  ]
+    .map((found) => found[1] ?? "")
+    .join("\n");
+  // Under a pane that covers the whole screen nothing takes the focus unseen.
+  for (const part of [".masthead", ".tabbar", ".page.split > :not(.pane)"]) {
+    const rule = rules(phone).find((one) =>
+      one.selectors.includes(`:root:has(.page.split > .pane) ${part}`),
+    );
+    expect(rule?.body, part).toMatch(/visibility: hidden;/);
+  }
+});
+
+test("on a touch screen a link that stands by itself is a 44 px target", () => {
+  const coarse = [...css.matchAll(/@media \(pointer: coarse\) \{/g)]
+    .map((found) => block(css.slice(found.index), /@media[^{]*\{/))
+    .join("\n");
+  const said = (selector: string) =>
+    rules(coarse)
+      .filter((rule) => rule.selectors.includes(selector))
+      .map((rule) => rule.body)
+      .join(" ");
+  expect(said(".masthead .brand")).toMatch(/min-height: 44px;/);
+  // The room is taken from around the words, so that nothing moves.
+  for (const selector of [
+    ".today .need h3 a",
+    ".pane dd > a",
+    ".hs-host h3 > .hs-name",
+    ".hs-open",
+    ".hs-issues a",
+    ".tuning :is(th, td, li) > a:not(.btn, .chip)",
+  ]) {
+    const [, room] = /padding: (\d+)px 0;/.exec(said(selector)) ?? [];
+    expect(Number(room), selector).toBeGreaterThanOrEqual(9);
+    expect(said(selector), selector).toMatch(
+      new RegExp(`margin: -${room ?? ""}px 0;`),
+    );
+  }
+});
+
+test("what is told from the page by its ground alone has an edge under a forced palette", () => {
+  const edged = forcedRules()
+    .filter((rule) => /border: 1px solid CanvasText;/.test(rule.body))
+    .flatMap((rule) => rule.selectors);
+  for (const selector of [
+    ".panel",
+    ".well",
+    ".emblem",
+    ".glass",
+    ".toast",
+    ".tip",
+    ".error",
+    ".gate-warn",
+    ".gate-note",
+  ]) {
+    expect(edged, selector).toContain(selector);
+  }
+});
 
 test("marks drawn in colour alone keep it under a forced palette", () => {
   // Each says it where it is drawn.
@@ -710,7 +829,6 @@ test("no weight is asked of a typeface that does not have it", () => {
 
 test("text is set in Poppins and log text in Red Hat Mono", () => {
   expect(tokensBody).toMatch(/--sans:\s*"Poppins", system-ui, sans-serif;/);
-  expect(tokensBody).toMatch(/--display:\s*var\(--sans\);/);
   expect(tokensBody).toMatch(
     /--mono:\s*"Red Hat Mono", ui-monospace, "SF Mono", monospace;/,
   );
@@ -762,21 +880,15 @@ test("the fonts' licence ships with them", () => {
   expect(poppinsLicence).toContain("The Poppins Project Authors");
 });
 
-test("controls take their type longhand and inherit the root's features", () => {
-  // The font shorthand, the browsers' own for buttons and inputs included,
-  // resets what it does not name.
+test("controls take their type longhand", () => {
+  // The font shorthand resets what it does not name.
   for (const rule of rules(css)) {
     if (!rule.selectors.some((s) => /^(\.btn|\.input|\.tok)$/.test(s)))
       continue;
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }
-  const reset = rules(css).find((rule) =>
-    ["button", "input", "select", "textarea"].every((tag) =>
-      rule.selectors.includes(tag),
-    ),
-  );
-  expect(reset?.body).toMatch(/font-feature-settings:\s*inherit/);
-  expect(reset?.body).toMatch(/font-variant-numeric:\s*inherit/);
+  // Neither face has figures or a set to ask for.
+  expect(css).not.toMatch(/font-(feature-settings|variant-numeric)/);
 });
 
 describe("the select", () => {

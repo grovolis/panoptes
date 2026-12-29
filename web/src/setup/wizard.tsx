@@ -82,7 +82,9 @@ const RESTORE_STEPS = [
 // Until the owner chooses how to set up, neither branch's count is known.
 const CHOOSING = [...STEPS.slice(0, 3), "How to set up"];
 
-// The steps where the frame's pages are, in the bar's pill.
+// The steps where the frame's pages are, in the bar's pill. Only the step now
+// has the room for its name; the others take the focus, so that the keyboard
+// and a finger are told theirs as a pointer is.
 function Steps({ names, now }: { names: string[]; now: number }) {
   return (
     <ol class="wiz-steps" aria-label="Steps">
@@ -95,11 +97,12 @@ function Steps({ names, now }: { names: string[]; now: number }) {
             class={state}
             aria-current={n === now ? "step" : undefined}
             data-tip={n === now ? undefined : name}
+            tabIndex={n === now ? undefined : 0}
           >
             <span class="wiz-n" aria-hidden="true">
               {n < now ? <CheckIcon /> : String(n)}
             </span>
-            <span class="words">
+            <span class={n === now ? undefined : "sr"}>
               {name}
               {n < now && <span class="sr"> (done)</span>}
             </span>

@@ -715,6 +715,19 @@ export function IssuesPage(props: {
     }
   }, [covered]);
 
+  // The pane took the focus as it opened over the list, or held it where a
+  // button of its own was pressed: closed, it goes back to the pane's row.
+  const paneWas = useRef(id);
+  useEffect(() => {
+    const was = paneWas.current;
+    paneWas.current = id;
+    if (was === undefined || id !== undefined) return;
+    if (document.activeElement !== document.body) return;
+    rowLinks()
+      .find((row) => row.dataset.row === was)
+      ?.focus({ preventScroll: true });
+  }, [id]);
+
   // A page left open stays true: it reads again after each of the hub's
   // reads and when the tab comes back, but never under the owner's hand.
   const run = useContext(RunContext);

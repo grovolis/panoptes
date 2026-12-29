@@ -100,6 +100,19 @@ function stubPhone(phone = true) {
   );
 }
 
+// A window of this width, for the questions the frame asks about one.
+function stubWidth(width: number) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })),
+  );
+}
+
 function top(): HTMLElement {
   const found = document.querySelector<HTMLElement>("header.masthead");
   if (found === null) throw new Error("the page has no top bar");
@@ -237,6 +250,21 @@ test("a phone's Issues carries an amber dot while something needs the owner, unl
   expect(dots()).toEqual([]);
 });
 
+test("the dot on a phone's Issues is said as the link's description, and its name stays", () => {
+  stubPhone();
+  const one = renderShell({ current: "today", needs: 1 });
+  const issues = () => within(bar()).getByRole("link", { name: "Issues" });
+  expect(issues()).toHaveAccessibleDescription("1 needs you");
+  one.unmount();
+  const two = renderShell({ current: "today", needs: 2 });
+  expect(issues()).toHaveAccessibleDescription("2 need you");
+  // Heard as the link's own, not met again beside it.
+  expect(within(bar()).getByText("2 need you")).not.toBeVisible();
+  two.unmount();
+  renderShell({ current: "today", needs: 0 });
+  expect(issues()).not.toHaveAttribute("aria-describedby");
+});
+
 test("a page that is not in the phone's bar lights none of the five", () => {
   stubPhone();
   renderShell({ needs: 0, current: "logs" });
@@ -244,21 +272,33 @@ test("a page that is not in the phone's bar lights none of the five", () => {
 });
 
 test("the bar is one line at every width, with words giving way to icons", () => {
-  const css = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
   expect(ruleFor(".masthead")).toMatch(/flex-wrap:\s*nowrap/);
-  expect(css).toMatch(
-    /@media \(max-width: 1180px\)[^@]*\.next-read-words\s*{[^}]*clip/,
-  );
-  expect(css).toMatch(
-    /@media \(max-width: 1000px\)[^@]*\.pillnav a:not\(\[aria-current\]\) \.words\s*{[^}]*clip/,
-  );
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  // The words that give way are kept for a screen reader, in the one class
+  // that hides from the eye alone.
+  const hidden = (width: number) => {
+    stubWidth(width);
+    const view = renderShell({ current: "issues", needs: 0, run: RUN });
+    const said = Array.from(top().querySelectorAll(".sr")).map(
+      (part) => part.textContent,
+    );
+    view.unmount();
+    return said;
+  };
+  expect(hidden(1440)).toEqual([]);
+  expect(hidden(1180)).toEqual(["Next read in"]);
+  expect(hidden(1000)).toEqual([
+    "Today",
+    "Timeline",
+    "Hosts",
+    "Logs",
+    "Tuning",
+    "Next read in",
+  ]);
   // Where there is no ring to stand for them, the words are cut, not the bar.
   expect(ruleFor(".masthead-end:has(.next-read.idle)")).toMatch(
     /min-width: 0;/,
-  );
-  // Kept for a screen reader.
-  expect(css).not.toMatch(
-    /\.(next-read-words|words)\s*{[^}]*(display:\s*none|visibility)/,
   );
 });
 
@@ -394,7 +434,7 @@ test("while the hub can read its database there is no line under the page, at ei
     expect(document.querySelector("footer")).toBeNull();
     // The version is in the next read's tip and description alone.
     expect(within(document.body).queryAllByText(/Hub 0/)).toEqual(
-      Array.from(document.querySelectorAll(".next-read > .sr")),
+      Array.from(document.querySelectorAll(".next-read > [hidden]")),
     );
     unmount();
   }
@@ -538,9 +578,7 @@ test("the time stands apart from its words, in a slot that nothing beside it mov
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   renderShell({ run: RUN });
-  expect(nextRead().querySelector(".next-read-words")).toHaveTextContent(
-    /^Next read in$/,
-  );
+  expect(within(nextRead()).getByText("Next read in").tagName).toBe("SPAN");
   expect(within(nextRead()).getByText("2:48").tagName).toBe("B");
   // As the page has it: a chip's own rule for what it holds sets a width too.
   const time = within(nextRead()).getByText("2:48");
@@ -584,7 +622,8 @@ test("the next read leads to the hub's status, and says to the keyboard and a sc
   await vi.waitFor(() => {
     expect(link).toHaveAccessibleDescription(said);
   });
-  expect(nextRead().querySelector(".sr")).toHaveTextContent(said);
+  // It describes the link and is not met a second time after it.
+  expect(within(nextRead()).getByText(said)).not.toBeVisible();
   await act(() => {
     link.focus();
   });
@@ -605,12 +644,18 @@ test("while the hub reads, the tip and the description say so first, since a nar
   ).toHaveAccessibleDescription(said);
 });
 
-test("a page's link has its name as a tip, for when it is its icon alone, but not the current one", () => {
+test("a page's link has its name as a tip only where it is its icon alone, and never the current one", () => {
+  const tips = () =>
+    within(screen.getByRole("navigation", { name: "Pages" }))
+      .getAllByRole("link")
+      .map((link) => link.dataset.tip);
+  stubWidth(1001);
+  const wide = renderShell({ current: "hosts", needs: 1 });
+  expect(tips()).toEqual(Array(6).fill(undefined));
+  wide.unmount();
+  stubWidth(1000);
   renderShell({ current: "hosts", needs: 1 });
-  const links = within(
-    screen.getByRole("navigation", { name: "Pages" }),
-  ).getAllByRole("link");
-  expect(links.map((link) => link.dataset.tip)).toEqual([
+  expect(tips()).toEqual([
     "Today",
     "Issues",
     "Timeline",

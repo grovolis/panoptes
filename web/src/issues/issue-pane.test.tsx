@@ -16,6 +16,7 @@ import {
   pickerSources,
   pinClock,
   ruleFor,
+  rules,
   rulesMatching,
   signedInRoutes,
   stubApi,
@@ -3160,6 +3161,15 @@ test("on a touch screen a row's name and the conversation's Send are 44 px targe
   expect(coarse).toMatch(
     /\.chat-compose \.chat-row \.btn[^{}]*\{ min-height: 44px; \}/,
   );
+  for (const selector of [".chat-scope button", ".chat-link"]) {
+    expect(
+      rules(coarse)
+        .filter((rule) => rule.selectors.includes(selector))
+        .map((rule) => rule.body)
+        .join(" "),
+      selector,
+    ).toMatch(/min-height: 44px;/);
+  }
   // The room is taken from around the name, so that the row stays as tall.
   expect(coarse).toMatch(
     /a\.iss-t \{ box-sizing: border-box; min-height: 44px; margin-block: -12px; padding-block: 12px; \}/,
