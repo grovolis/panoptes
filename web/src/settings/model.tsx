@@ -6,8 +6,8 @@ import { NoAnswer, readWithin } from "../limit";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { Button, ErrorAlert, messageOf, useAction } from "../ui";
-import { inTurn } from "../unsaved";
-import { changeInTime } from "./change";
+import { useTurn } from "../unsaved";
+import { changeInTime, UNANSWERED, unlessSaved, unsettledIn } from "./change";
 import { SecretField, take } from "./channels";
 import { useDraft } from "./draft";
 import { Section, Tag, Waiting, useRead } from "./parts";
@@ -85,6 +85,11 @@ export const MODEL_NEEDED = "Enter the model's name.";
 const LOCALHOST =
   "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.";
 const KEY_NOT_SAVED = "The key was not saved, so nothing else was.";
+// The field is emptied as it is sent, so there is nothing left to try again.
+const KEY_AGAIN =
+  "The hub did not answer, so the key may not be saved. Type it again.";
+export const KEY_UNSURE = "The key may not be saved, so nothing else was.";
+const ONLY_KEY_UNSURE = "The settings are saved, but the key may not be.";
 
 export function takesAddress(p: Preset): boolean {
   return p.local || p.id === "custom" || p.base_url === null;
@@ -373,9 +378,16 @@ export function JobFields(props: {
   );
 }
 
-function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
-  const { saved, form, job } = props;
-  if (!saved[job].key_set || !addressMoved(saved, form, job)) return null;
+function KeyMoves(props: {
+  job: Job;
+  saved: ModelSettings;
+  form: Form;
+  unsure: Unsure;
+}) {
+  const { saved, form, job, unsure } = props;
+  if (!saved[job].key_set || !addressMoved(saved, form, job, unsure)) {
+    return null;
+  }
   return (
     <p class="set-note">
       Saving the new address removes the stored key, so that it is never sent to
@@ -388,9 +400,10 @@ function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
 // its own Save, so that it is not lost when the page or the step moves on.
 export type PendingKey = { current: (() => Promise<boolean>) | null };
 
-// A key typed and not sent, one on its way to the hub, or one the hub
-// refused, whose field is empty again; none is all of them saved or never typed.
-export type KeyStatus = "none" | "typed" | "sending" | "refused";
+// A key typed and not sent, one on its way to the hub, or one the hub refused
+// or never answered, whose field is empty again; none is all of them saved or
+// never typed.
+export type KeyStatus = "none" | "typed" | "sending" | "refused" | "unanswered";
 
 // What a test of a key or an address found, in the hub's words.
 type KeyTest = {
@@ -435,6 +448,8 @@ export function KeyField(props: {
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const { busy, error, setError, run } = useAction();
+  const inTurn = useTurn();
+  const unanswered = refusal === KEY_AGAIN;
   const confirmId = useId();
   const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
   const { onStatus } = props;
@@ -484,6 +499,25 @@ export function KeyField(props: {
     onStatus?.(now ? "typed" : "none");
   }
 
+  // Nothing more is to come of a key the hub never answered.
+  function giveUp() {
+    take(field);
+    noteTyped(false);
+    setRefusal(undefined);
+    setReplacing(false);
+  }
+
+  // Found stored where there was none, or gone: what had no answer was done.
+  useEffect(() => {
+    if (props.keySet && unanswered && !typed) giveUp();
+    if (error === UNANSWERED) {
+      setError(null);
+      setConfirming(false);
+    }
+  }, [props.keySet]);
+
+  // False once it is refused; a key with no answer throws, since nobody can
+  // say that it was not saved.
   async function send(): Promise<boolean> {
     // Out of the field before the request goes, whatever comes back.
     const sent = take(held);
@@ -492,20 +526,28 @@ export function KeyField(props: {
     setRefusal(undefined);
     setError(null);
     try {
-      const answer = await changeInTime<{ key_set: boolean }>("PUT", path, {
-        key: sent,
-        ...(props.address == null ? {} : { base_url: props.address }),
-      });
+      const answer = await changeInTime<{ key_set: boolean }>(
+        "PUT",
+        path,
+        {
+          key: sent,
+          ...(props.address == null ? {} : { base_url: props.address }),
+        },
+        KEY_AGAIN,
+      );
       onStatus?.("none");
       setReplacing(false);
       props.onChanged(answer.key_set);
       void test(true);
       return true;
     } catch (refused) {
+      if (refused instanceof NoAnswer) {
+        onStatus?.("unanswered");
+        setRefusal(KEY_AGAIN);
+        throw new NoAnswer(KEY_UNSURE);
+      }
       // Still not saved, though nothing is left to send.
       onStatus?.("refused");
-      // Nobody can say that it was not saved, as a refusal does.
-      if (refused instanceof NoAnswer) throw refused;
       const reason =
         refused instanceof ApiError ? refused.fields?.key : undefined;
       if (reason === undefined) setError(messageOf(refused));
@@ -551,9 +593,14 @@ export function KeyField(props: {
   }
 
   function save() {
-    if (busy) return;
+    if (busy || (unanswered && !typed)) return;
     void run(async () => {
-      await inTurn(send);
+      try {
+        await inTurn(send);
+      } catch (failed) {
+        // Told under the field.
+        if (!(failed instanceof NoAnswer)) throw failed;
+      }
     });
   }
 
@@ -646,24 +693,23 @@ export function KeyField(props: {
         error={refusal}
         onEdit={() => {
           held.current = field.current;
-          noteTyped((field.current?.value ?? "") !== "");
+          const now = (field.current?.value ?? "") !== "";
+          noteTyped(now);
+          // Emptied again, it is still the key that had no answer.
+          if (!now && unanswered) onStatus?.("unanswered");
         }}
       />
       <div class="set-acts">
         <Button disabled={busy} onClick={save}>
           Save key
         </Button>
-        {replacing && (
-          <Button
-            onClick={() => {
-              take(field);
-              noteTyped(false);
-              setRefusal(undefined);
-              setReplacing(false);
-            }}
-          >
-            Keep
-          </Button>
+        {replacing ? (
+          <Button onClick={giveUp}>Keep</Button>
+        ) : (
+          unanswered &&
+          !props.preset.key_required && (
+            <Button onClick={giveUp}>Go on without the key</Button>
+          )
         )}
       </div>
       <ErrorAlert message={error} />
@@ -680,6 +726,12 @@ type Shared = {
   digest_max_tokens: string;
 };
 type Form = Shared & { triage: JobValue; digest: JobValue };
+// The fields the owner touched of which it is not known what the hub has.
+type Unsure = {
+  shared: (keyof Shared)[];
+  triage: (keyof JobValue)[];
+  digest: (keyof JobValue)[];
+};
 
 function jobValue(job: JobValue): JobValue {
   return {
@@ -714,9 +766,10 @@ const JOB_FIELDS = ["model", "base_url", "capability", "price"] as const;
 function jobChanges(
   before: JobValue,
   after: JobValue,
+  unsure: (keyof JobValue)[],
 ): Partial<JobValue> | null {
   const changed: Partial<JobValue> = {};
-  if (after.preset !== before.preset) {
+  if (after.preset !== before.preset || unsure.includes("preset")) {
     // The hub drops the rest of the job for a new preset; only what was typed
     // since, an address the preset needs, say, goes with it.
     changed.preset = after.preset;
@@ -727,7 +780,10 @@ function jobChanges(
     return changed;
   }
   for (const field of JOB_FIELDS) {
-    if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) {
+    if (
+      unsure.includes(field) ||
+      JSON.stringify(after[field]) !== JSON.stringify(before[field])
+    ) {
       Object.assign(changed, { [field]: after[field] });
     }
   }
@@ -737,40 +793,57 @@ function jobChanges(
 // A job kept on its provider and sent to another address. The hub keeps a key
 // for that one address, so a key typed with the new address goes after it,
 // whether or not one was stored before.
-function addressMoved(saved: ModelSettings, form: Form, job: Job): boolean {
+function addressMoved(
+  saved: ModelSettings,
+  form: Form,
+  job: Job,
+  unsure: Unsure,
+): boolean {
   return (
     form[job].preset === saved[job].preset &&
-    (form[job].base_url ?? "") !== (saved[job].base_url ?? "")
+    (unsure[job].includes("base_url") ||
+      (form[job].base_url ?? "") !== (saved[job].base_url ?? ""))
   );
 }
 
-function addressMoves(saved: ModelSettings, form: Form): boolean {
+function addressMoves(
+  saved: ModelSettings,
+  form: Form,
+  unsure: Unsure,
+): boolean {
   return (
-    addressMoved(saved, form, "triage") || addressMoved(saved, form, "digest")
+    addressMoved(saved, form, "triage", unsure) ||
+    addressMoved(saved, form, "digest", unsure)
   );
 }
 
-function changesOf(saved: ModelSettings, form: Form): Record<string, unknown> {
+function changesOf(
+  saved: ModelSettings,
+  form: Form,
+  unsure: Unsure,
+): Record<string, unknown> {
+  const differs = (name: keyof Shared) =>
+    form[name] !== sharedOf(saved)[name] || unsure.shared.includes(name);
   const body: Record<string, unknown> = {};
   for (const job of ["triage", "digest"] as const) {
-    const changed = jobChanges(jobValue(saved[job]), form[job]);
+    const changed = jobChanges(jobValue(saved[job]), form[job], unsure[job]);
     if (changed !== null) body[job] = changed;
   }
-  if (form.about_setup !== saved.about_setup) {
+  if (differs("about_setup")) {
     body.about_setup = form.about_setup;
   }
-  if (form.timeout_seconds !== String(saved.timeout_seconds)) {
+  if (differs("timeout_seconds")) {
     // Empty goes as null, which the hub refuses by name.
     const text = form.timeout_seconds.trim();
     body.timeout_seconds = text === "" ? null : Number(text);
   }
-  if (form.keep_request_bodies !== saved.keep_request_bodies) {
+  if (differs("keep_request_bodies")) {
     body.keep_request_bodies = form.keep_request_bodies;
   }
-  if (form.digest_effort !== saved.digest_effort) {
+  if (differs("digest_effort")) {
     body.digest_effort = form.digest_effort;
   }
-  if (form.digest_max_tokens !== String(saved.digest_max_tokens)) {
+  if (differs("digest_max_tokens")) {
     // Empty goes as null, which the hub refuses by name.
     const text = form.digest_max_tokens.trim();
     body.digest_max_tokens = text === "" ? null : Number(text);
@@ -852,8 +925,17 @@ function CheckField(props: {
 export function ModelProviders() {
   const [presets, setPresets] = useState<Preset[] | null>(null);
   const [saved, setSaved] = useState<ModelSettings | null>(null);
-  const shared = useDraft<Shared>();
-  const jobs = { triage: useDraft<JobValue>(), digest: useDraft<JobValue>() };
+  const unsettled = unsettledIn(MODEL);
+  const shared = useDraft<Shared>((name) => unsettled.has(name));
+  const jobs = {
+    triage: useDraft<JobValue>(() => unsettled.has("triage")),
+    digest: useDraft<JobValue>(() => unsettled.has("digest")),
+  };
+  const unsure: Unsure = {
+    shared: shared.unsure,
+    triage: jobs.triage.unsure,
+    digest: jobs.digest.unsure,
+  };
   const [keys, setKeys] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
@@ -914,9 +996,12 @@ export function ModelProviders() {
     // On another preset the job is the owner's whole, and none of the saved
     // one's fields stand in it.
     if (next.preset !== kept.preset) jobs[job].edit(next, {});
-    // Back on the saved preset, its saved fields come back with it.
-    else if (next.preset !== form[job].preset) jobs[job].discard();
-    else jobs[job].edit(next, kept);
+    // Back on the saved preset, its saved fields come back with it. The hub
+    // may have started the job again, so they are then all to be sent.
+    else if (next.preset !== form[job].preset) {
+      if (unsettled.has(job)) jobs[job].edit(kept, {});
+      else jobs[job].discard();
+    } else jobs[job].edit(next, kept);
   }
 
   function setShared(change: Partial<Shared>) {
@@ -928,16 +1013,21 @@ export function ModelProviders() {
     // A key on its way decides whether the rest goes; wait for it.
     if (keySending) return;
     setDone(false);
+    // Its field is empty, so this Save would go on without it.
+    if ([triageKeyStatus, digestKeyStatus].includes("unanswered")) {
+      setError(KEY_UNSURE);
+      return;
+    }
     const missing = missingModels(presets, {
       triage: form.triage,
       digest: form.digest,
     });
     setErrors(missing);
     if (Object.keys(missing).length > 0) return;
-    const body = changesOf(saved, form);
+    const body = changesOf(saved, form, unsure);
     // The hub forgets a key when its job moves to a new address, so a key typed
     // with the new address is sent after it, for that address.
-    const moving = addressMoves(saved, form);
+    const moving = addressMoves(saved, form, unsure);
     await run(async () => {
       if (!moving && !(await savePendingKeys([triageKey, digestKey]))) {
         setError(KEY_NOT_SAVED);
@@ -953,9 +1043,16 @@ export function ModelProviders() {
         jobs.triage.settle(form.triage);
         jobs.digest.settle(form.digest);
         setKeys((was) => ({ ...was, ...keysOf(answer) }));
-        if (moving && !(await savePendingKeys([triageKey, digestKey]))) {
-          setError(KEY_NOT_SAVED);
-          return;
+        if (moving) {
+          try {
+            if (!(await savePendingKeys([triageKey, digestKey]))) {
+              setError(KEY_NOT_SAVED);
+              return;
+            }
+          } catch {
+            setError(ONLY_KEY_UNSURE);
+            return;
+          }
         }
         // A key refused before and not typed again is given up by this Save:
         // its refusal stays under its field.
@@ -1013,6 +1110,10 @@ export function ModelProviders() {
     );
   }
 
+  const changed =
+    Object.keys(changesOf(saved, form, unsure)).length > 0 ||
+    triageKeyStatus !== "none" ||
+    digestKeyStatus !== "none";
   return (
     <form class="set-sections" noValidate>
       <Section title="Triage">
@@ -1027,7 +1128,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("triage")}
-          <KeyMoves job="triage" saved={saved} form={form} />
+          <KeyMoves job="triage" saved={saved} form={form} unsure={unsure} />
         </div>
       </Section>
       <Section title="Digest">
@@ -1042,7 +1143,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("digest")}
-          <KeyMoves job="digest" saved={saved} form={form} />
+          <KeyMoves job="digest" saved={saved} form={form} unsure={unsure} />
           <div class="set-fields">
             <SelectField
               label="Effort"
@@ -1108,7 +1209,7 @@ export function ModelProviders() {
         </div>
       </Section>
       <div class="set-foot">
-        <ErrorAlert message={error} />
+        <ErrorAlert message={unlessSaved(error, changed)} />
         <OtherErrors
           errors={errors}
           shown={[
@@ -1122,11 +1223,7 @@ export function ModelProviders() {
           ]}
         />
         <SaveBar
-          changed={
-            Object.keys(changesOf(saved, form)).length > 0 ||
-            triageKeyStatus !== "none" ||
-            digestKeyStatus !== "none"
-          }
+          changed={changed}
           busy={busy || keySending}
           saved={done}
           onSave={save}

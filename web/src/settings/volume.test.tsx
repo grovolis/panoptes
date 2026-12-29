@@ -575,3 +575,100 @@ test("a page the hub does not answer again behind an earlier change says that it
   await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
   expect(words()).toBe("");
 });
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test("a preset and a privacy level the hub never answered show none as chosen, so that the old one can be set", async () => {
+  let silent = false;
+  const read = (own: object) => () => (silent ? { hang: true } : { body: own });
+  const fetched = await open({
+    "GET /api/settings/volume": read({ preset: "balanced" }),
+    "GET /api/settings/pipeline": read(pipeline),
+    "GET /api/settings/model": read({ privacy: "standard" }),
+    "PUT /api/settings/volume": [
+      { hang: true },
+      { body: { ...pipeline, preset: "balanced" } },
+    ],
+    "PATCH /api/settings/model": [
+      { hang: true },
+      { body: { privacy: "standard" } },
+    ],
+  });
+  vi.useFakeTimers();
+  silent = true;
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await pass(60_001);
+  fireEvent.click(screen.getByRole("radio", { name: "Strict" }));
+  await pass(60_001);
+  for (const radio of screen.getAllByRole("radio")) {
+    expect(radio).not.toBeChecked();
+  }
+  fireEvent.click(screen.getByRole("radio", { name: /Balanced/ }));
+  await pass(1);
+  fireEvent.click(screen.getByRole("radio", { name: "Standard" }));
+  await pass(1);
+  expect(fetched.to("PUT /api/settings/volume")[1]?.body).toEqual({
+    preset: "balanced",
+  });
+  expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
+    privacy: "standard",
+  });
+  expect(screen.getByRole("radio", { name: /Balanced/ })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "Standard" })).toBeChecked();
+});
+
+test("a preset the hub is found to have taken is not told as perhaps not saved", async () => {
+  let taken = false;
+  await open({
+    "GET /api/settings/volume": () => ({
+      body: { preset: taken ? "frugal" : "balanced" },
+    }),
+    "PUT /api/settings/volume": () => {
+      taken = true;
+      return { hang: true };
+    },
+  });
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await pass(30_001);
+  expect(screen.getByRole("radio", { name: "Frugal" })).toBeChecked();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("custom values can be put back while what the hub has of them, or of the preset, is not known", async () => {
+  let silent = false;
+  const fetched = await open({
+    "GET /api/settings/pipeline": () =>
+      silent ? { hang: true } : { body: pipeline },
+    "PUT /api/settings/volume": { hang: true },
+    "PATCH /api/settings/pipeline": [{ hang: true }, { body: pipeline }],
+  });
+  const samples = "Sample lines sent with each issue";
+  vi.useFakeTimers();
+  silent = true;
+  fill(samples, "7");
+  press("Save");
+  await pass(60_001);
+  fill(samples, "3");
+  press("Save");
+  await pass(1);
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await pass(60_001);
+  // Nothing typed is nothing to save, whatever the preset has set.
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  fill(samples, "7");
+  fill(samples, "3");
+  press("Save");
+  await pass(1);
+  expect(
+    fetched.to("PATCH /api/settings/pipeline").map((call) => call.body),
+  ).toEqual([
+    { triage_samples: 7 },
+    { triage_samples: 3 },
+    { triage_samples: 3 },
+  ]);
+});

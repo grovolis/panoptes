@@ -12,7 +12,7 @@ import { SaveBar } from "../save-bar";
 import { TextField } from "../fields";
 import { CheckIcon } from "../icons";
 import { Chip, ErrorAlert, messageOf, useAction } from "../ui";
-import { changeInTime } from "./change";
+import { changeInTime, unlessSaved, unsettledIn } from "./change";
 import { useDraft } from "./draft";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
@@ -235,9 +235,15 @@ function tokenBody(text: string): number | string | null {
   return /^\d+$/.test(typed) ? Number(typed) : typed;
 }
 
+// The caps by the hub's names.
+const CAPS = { dollars: "monthly_cap_usd", tokens: "monthly_token_cap" };
+
 export function Spending() {
   const [spend, setSpend] = useState<Spend | null>(null);
-  const draft = useDraft<{ dollars: string; tokens: string }>();
+  const unsettled = unsettledIn(SPEND);
+  const draft = useDraft<{ dollars: string; tokens: string }>((name) =>
+    unsettled.has(CAPS[name]),
+  );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // The caps as the hub last took them, which the fields are compared with.
   const [stored, setStored] = useState({ dollars: "", tokens: "" });
@@ -274,6 +280,10 @@ export function Spending() {
     );
   }
 
+  const differs = (name: "dollars" | "tokens") =>
+    draft.over(stored)[name] !== stored[name] || draft.unsure.includes(name);
+  const changed = differs("dollars") || differs("tokens");
+
   async function save() {
     setSaved(false);
     setFieldErrors({});
@@ -282,12 +292,10 @@ export function Spending() {
     // Only what the owner changed, so that the other cap is not put back to
     // what this page last read of it.
     const body = {
-      ...(dollars === stored.dollars
-        ? {}
-        : { monthly_cap_usd: typed === "" ? null : typed }),
-      ...(tokens === stored.tokens
-        ? {}
-        : { monthly_token_cap: tokenBody(tokens) }),
+      ...(differs("dollars")
+        ? { monthly_cap_usd: typed === "" ? null : typed }
+        : {}),
+      ...(differs("tokens") ? { monthly_token_cap: tokenBody(tokens) } : {}),
     };
     await run(async () => {
       try {
@@ -394,9 +402,9 @@ export function Spending() {
             system notices, in{" "}
             <Link href="/settings/notifications">Notifications</Link>.
           </p>
-          <ErrorAlert message={error} />
+          <ErrorAlert message={unlessSaved(error, changed)} />
           <SaveBar
-            changed={dollars !== stored.dollars || tokens !== stored.tokens}
+            changed={changed}
             busy={busy}
             saved={saved}
             onSave={save}

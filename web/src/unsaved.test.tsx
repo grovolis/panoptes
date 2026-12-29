@@ -12,7 +12,12 @@ import { expect, test, vi } from "vitest";
 import { forgetKept } from "./kept";
 import { SaveBar } from "./save-bar";
 import { barReleased, fill, press, ruleFor } from "./test-helpers";
-import { inTurn, UnsavedProvider, useReadAfterChanges } from "./unsaved";
+import {
+  inTurn,
+  unanswered,
+  UnsavedProvider,
+  useReadAfterChanges,
+} from "./unsaved";
 
 type Save = () => Promise<void>;
 
@@ -457,7 +462,9 @@ test("a page opened over an earlier page's save says that it waits for it", asyn
   leaveSaving(alerts);
   openReading({ read });
   expect(place()).toHaveAttribute("aria-live", "polite");
-  expect(within(place()).getByRole("status")).toHaveTextContent(SAVING);
+  // The place is heard as it is; a status within it would be said twice.
+  expect(within(place()).queryByRole("status")).toBeNull();
+  expect(place()).toHaveTextContent(SAVING);
   // What is typed meanwhile can be saved, after it.
   fill("Digest field", "cd");
   expect(bar()).toHaveTextContent(SAVING);
@@ -508,7 +515,7 @@ test("a page that cannot be read again in time says so, lets the next save go, a
   expect(signals[0]?.aborted).toBe(true);
   expect(save.mock.calls).toEqual([["cd"]]);
   press("Discard");
-  expect(within(place()).getByRole("status")).toHaveTextContent(STALE);
+  expect(place()).toHaveTextContent(STALE);
   press("Try again");
   await pass(1);
   expect(read).toHaveBeenCalledTimes(2);
@@ -523,4 +530,132 @@ test("a page with nothing drawn yet says for itself that it could not be read", 
   await alerts.take();
   await pass(30_001);
   expect(place()).toBeEmptyDOMElement();
+});
+
+const AGAIN = "Reading the settings again…";
+
+test("a page says that it is being read again for as long as a save waits for it", async () => {
+  vi.useFakeTimers();
+  const alerts = slow();
+  const save = vi.fn(done);
+  leaveSaving(alerts);
+  openReading({ read: () => new Promise(nothing), onSave: save });
+  await alerts.take();
+  await pass(1);
+  expect(place()).toHaveTextContent(AGAIN);
+  fill("Digest field", "cd");
+  press("Save");
+  await pass(29_000);
+  expect(bar()).toHaveTextContent(AGAIN);
+  expect(save).not.toHaveBeenCalled();
+  await pass(1_000);
+  expect(place()).not.toHaveTextContent(AGAIN);
+  expect(save).toHaveBeenCalledOnce();
+});
+
+test("a page that is refused its read again says so, and not that the hub was silent", async () => {
+  const alerts = slow();
+  const read = vi
+    .fn<() => Promise<unknown>>(done)
+    .mockRejectedValueOnce(new Error("refused"));
+  leaveSaving(alerts);
+  openReading({ read });
+  await alerts.take();
+  await waitFor(() => {
+    expect(place()).toHaveTextContent(
+      "This page could not be read again, so it may be out of date.",
+    );
+  });
+  press("Try again");
+  await waitFor(() => {
+    expect(place()).toBeEmptyDOMElement();
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("Discard on a page that may be old reads it again", async () => {
+  const alerts = slow();
+  const read = vi
+    .fn<() => Promise<unknown>>(done)
+    .mockRejectedValueOnce(new Error("refused"));
+  leaveSaving(alerts);
+  openReading({ read });
+  await alerts.take();
+  await screen.findByRole("button", { name: "Try again" });
+  fill("Digest field", "cd");
+  expect(bar()).toHaveTextContent("it may be out of date.");
+  press("Discard");
+  await waitFor(() => {
+    expect(place()).toBeEmptyDOMElement();
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+const MISSED = "The hub did not answer, so an earlier change may not be saved.";
+
+// A form whose save is given up, as `changeInTime` tells the queue.
+function leaveUnanswered() {
+  const alerts = slow();
+  const view = oneForm("Alerts", async (value) => {
+    await alerts.save(value);
+    unanswered();
+  });
+  fill("Alerts field", "ab");
+  press("Save");
+  view.unmount();
+  return alerts;
+}
+
+test("a change given up after its page was left is told on whichever page is open, until it is dismissed", async () => {
+  const alerts = leaveUnanswered();
+  // No page is open as it is given up.
+  await alerts.take();
+  await act(nothing);
+  const first = oneForm("Digest", done);
+  expect(place()).toHaveTextContent(MISSED);
+  fill("Digest field", "cd");
+  expect(bar()).toHaveTextContent(MISSED);
+  press("Discard");
+  first.unmount();
+  const second = oneForm("Digest", done);
+  expect(place()).toHaveTextContent(MISSED);
+  press("Dismiss");
+  expect(place()).toBeEmptyDOMElement();
+  second.unmount();
+  oneForm("Digest", done);
+  expect(place()).toBeEmptyDOMElement();
+});
+
+test("a change given up is not told to the next session", async () => {
+  const alerts = leaveUnanswered();
+  await alerts.take();
+  forgetKept();
+  oneForm("Digest", done);
+  expect(place()).toBeEmptyDOMElement();
+});
+
+test("after a change given up its page is read again before the next change goes", async () => {
+  const order: string[] = [];
+  openReading({
+    read: () => {
+      order.push("read");
+      return done();
+    },
+    onSave: () => {
+      order.push("first");
+      unanswered();
+      return done();
+    },
+  });
+  fill("Digest field", "cd");
+  press("Save");
+  void inTurn(() => {
+    order.push("second");
+    return done();
+  });
+  await waitFor(() => {
+    expect(order).toEqual(["first", "read", "second"]);
+  });
+  // The form is there to say it.
+  expect(place()).not.toHaveTextContent(MISSED);
 });

@@ -185,6 +185,8 @@ export function useChannels() {
       if (live.current) {
         setError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
       }
+      // For what is waiting on this read to know that it failed.
+      if (signal !== undefined) throw failed;
     } finally {
       if (live.current) setLoading(false);
     }

@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A settings page opened again soon after a change no longer starts from the setting before it, and a field you have not touched follows what the hub has.
-- A setting the hub does not answer for no longer holds up the ones saved after it. After 30 seconds the form says that the change may not be saved, so that you can try again, and the next is sent; a settings page that waits for a change made on an earlier one says so.
+- A setting the hub does not answer for no longer holds up the ones saved after it. After 30 seconds the page says that the change may not be saved, or that a key or an address has to be typed again, reads the settings again and sends the next. If you have left that page by then, the settings page you are on says so instead, or the next one you open, until you dismiss it. A settings page that waits for a change made on an earlier one says that too.
 
 ## [0.10.0] - 2026-12-25
 

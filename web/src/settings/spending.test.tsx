@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -588,4 +589,33 @@ test("a cap the hub is found to have by its turn is not sent again", async () =>
     expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+});
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test("a cap the hub never answered can be put back while what it has is not known", async () => {
+  const fetched = await openSpending(spend({ cap_usd: "5.000000" }), {
+    "GET /api/settings/spend": [
+      { body: spend({ cap_usd: "5.000000", token_cap: 2000 }) },
+      { hang: true },
+      { body: spend({ cap_usd: "5.000000", token_cap: 2000 }) },
+    ],
+    "PATCH /api/settings/model": [{ hang: true }, { body: {} }],
+  });
+  vi.useFakeTimers();
+  fill("Monthly cap in dollars", "50");
+  press("Save");
+  await pass(60_001);
+  fill("Monthly cap in dollars", "5");
+  press("Save");
+  await pass(1);
+  // Not the other cap, which was never in doubt.
+  expect(
+    fetched.to("PATCH /api/settings/model").map((call) => call.body),
+  ).toEqual([{ monthly_cap_usd: "50" }, { monthly_cap_usd: "5" }]);
+  expect(saveSentence()).toBe("Saved.");
 });

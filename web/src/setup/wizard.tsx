@@ -10,6 +10,7 @@ import { HomeAssistantForm, type Source } from "../hosts/sources";
 import {
   type JobValue,
   JobFields,
+  KEY_UNSURE,
   KeyField,
   type ModelSettings,
   NO_DEFAULT_MODEL,
@@ -35,6 +36,7 @@ import {
   StillNeedsSecret,
 } from "./restore";
 import { StepHead } from "./step-head";
+import { useTurn } from "../unsaved";
 import { TextField } from "../fields";
 import {
   Button,
@@ -584,9 +586,11 @@ function ModelProvider(props: { onContinue: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
   const id = useId();
+  const inTurn = useTurn();
   const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
   // A key typed and not yet saved lets the step go on: Continue saves it
-  // first. One refused, its field empty again, does not.
+  // first. One refused, its field empty again, does not, and nor does one the
+  // hub never answered until it is typed again or given up.
   const [keyStatus, setKeyStatus] = useState<KeyStatus>("none");
 
   useEffect(() => {
@@ -633,6 +637,11 @@ function ModelProvider(props: { onContinue: () => void }) {
   function submit(event: Event) {
     event.preventDefault();
     if (blocked) return;
+    // Its field is empty, so the step would go on without it.
+    if (keyStatus === "unanswered") {
+      setError(KEY_UNSURE);
+      return;
+    }
     setErrors({});
     // One choice serves both jobs, so the digest needs no step of its own.
     const job: Partial<JobValue> = { preset: value.preset };
@@ -640,7 +649,7 @@ function ModelProvider(props: { onContinue: () => void }) {
     const triage = modelShown ? { ...job, model: value.model } : job;
     const digest = modelShown && preset.digest_model === null ? triage : job;
     void run(async () => {
-      if (!(await savePendingKeys([pendingKey]))) return;
+      if (!(await inTurn(() => savePendingKeys([pendingKey])))) return;
       try {
         await api("PATCH", "/api/settings/model", { triage, digest });
         props.onContinue();
@@ -799,7 +808,7 @@ function Privacy(props: { onContinue: () => void }) {
             {v.cap !== undefined && (
               <p class="gate-note">{firstReadSpend(v.cap)}</p>
             )}
-            <PrivacyChoice value={privacy} onChoose={v.protect} />
+            <PrivacyChoice value={v.privacyShown} onChoose={v.protect} />
             <ErrorAlert message={v.protecting.error} />
             <p role="status" aria-live="polite" class="gate-result">
               {v.privacySaved}
@@ -845,7 +854,7 @@ function Volume(props: { onContinue: () => void }) {
                 </p>
               )}
               <VolumeChoice
-                value={volume}
+                value={v.volumeShown}
                 onChoose={v.choose}
                 preview={preview}
                 allowCustom={false}

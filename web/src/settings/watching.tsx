@@ -7,7 +7,7 @@ import { Link } from "../router";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { ErrorAlert, messageOf, useAction } from "../ui";
-import { changeInTime } from "./change";
+import { changeInTime, unlessSaved, unsettledIn } from "./change";
 import { useDraft } from "./draft";
 import {
   DECIMAL,
@@ -64,7 +64,8 @@ function shownNames(pipeline: Pipeline): string[] {
 
 export function Watching() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const draft = useDraft<Record<string, string>>();
+  const unsettled = unsettledIn(PIPELINE);
+  const draft = useDraft<Record<string, string>>((name) => unsettled.has(name));
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
@@ -92,7 +93,7 @@ export function Watching() {
   // Only these are sent, so that a setting nobody touched here is not put back
   // to what this page last read of it.
   const changed = Object.keys(form).filter(
-    (name) => form[name] !== loaded[name],
+    (name) => form[name] !== loaded[name] || draft.unsure.includes(name),
   );
 
   async function save() {
@@ -189,7 +190,7 @@ export function Watching() {
             );
           })}
         </div>
-        <ErrorAlert message={error} />
+        <ErrorAlert message={unlessSaved(error, changed.length > 0)} />
         <SaveBar
           changed={changed.length > 0}
           busy={busy}

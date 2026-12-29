@@ -1119,24 +1119,147 @@ test("what nobody touched follows the hub's fresh answer, within a job too, and 
   expect(kept("/api/settings/model")).toBeUndefined();
 });
 
-test("a key the hub never answers is not told as refused, and stops the settings being saved", async () => {
+const KEY_AGAIN =
+  "The hub did not answer, so the key may not be saved. Type it again.";
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test("a key the hub never answers must be typed again before Save says that anything is saved", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": [
+        { hang: true },
+        { body: { key_set: true } },
+      ],
+      "PATCH /api/settings/model": {
+        body: settings({
+          triage: job({ preset: "anthropic", key_set: true }),
+          about_setup: "Two hosts.",
+        }),
+      },
+    },
+    settings({ triage: job({ preset: "anthropic" }) }),
+  );
+  const puts = () => fetched.to("PUT /api/settings/model/keys/anthropic");
+  vi.useFakeTimers();
+  fill("Key", "not-a-real-key");
+  fill("About my setup", "Two hosts.");
+  press("Save");
+  await pass(30_001);
+  for (let presses = 0; presses < 2; presses += 1) {
+    expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(KEY_AGAIN);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The key may not be saved, so nothing else was.",
+    );
+    expect(saveSentence()).toBe("Changes are not saved yet");
+    expect(puts()).toHaveLength(1);
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+    press("Save");
+    await pass(1);
+  }
+  fill("Key", "not-a-real-key");
+  press("Save");
+  await pass(1);
+  expect(puts()).toHaveLength(2);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  expect(saveSentence()).toBe("Saved.");
+  expect(screen.queryByText(KEY_AGAIN)).toBeNull();
+});
+
+test("Save key does not go on without the key the hub never answered", async () => {
   const fetched = await openModel(
     { "PUT /api/settings/model/keys/anthropic": { hang: true } },
     settings({ triage: job({ preset: "anthropic" }) }),
   );
   vi.useFakeTimers();
   fill("Key", "not-a-real-key");
+  press("Save key");
+  await pass(30_001);
+  press("Save key");
+  await pass(1);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
+  expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(KEY_AGAIN);
+});
+
+test("a key the hub is found to have taken is told as stored", async () => {
+  await openModel(
+    {
+      "GET /api/settings/model": [
+        { body: settings({ triage: job({ preset: "anthropic" }) }) },
+        {
+          body: settings({
+            triage: job({ preset: "anthropic", key_set: true }),
+          }),
+        },
+      ],
+      "PUT /api/settings/model/keys/anthropic": { hang: true },
+    },
+    settings(),
+  );
+  vi.useFakeTimers();
+  fill("Key", "not-a-real-key");
+  press("Save key");
+  await pass(30_001);
+  expect(screen.getByText("A key is stored.")).toBeInTheDocument();
+  expect(screen.queryByText(KEY_AGAIN)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("a key that goes after its new address and is not answered is not told as nothing saved", async () => {
+  const at = (base_url: string) =>
+    settings({ triage: job({ preset: "azure", model: "m", base_url }) });
+  const fetched = await openModel(
+    {
+      "PATCH /api/settings/model": { body: at("https://b.example.org") },
+      "PUT /api/settings/model/keys/azure": { hang: true },
+    },
+    at("https://a.example.org"),
+  );
+  vi.useFakeTimers();
+  fill("Address", "https://b.example.org");
+  fill("Key", "not-a-real-key");
+  press("Save");
+  await pass(30_001);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The settings are saved, but the key may not be.",
+  );
+});
+
+test("a provider and a note with no answer can be put back while what the hub has is not known", async () => {
+  const was = settings({
+    triage: job({ preset: "anthropic", model: "small-model", key_set: true }),
+  });
+  const fetched = await openModel(
+    {
+      "GET /api/settings/model": [{ body: was }, { hang: true }],
+      "PATCH /api/settings/model": [{ hang: true }, { body: was }],
+    },
+    was,
+  );
+  const provider = panel("Triage").getByLabelText("Provider");
+  vi.useFakeTimers();
+  fireEvent.change(provider, { target: { value: "groq" } });
   fill("About my setup", "Two hosts.");
   press("Save");
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(30_001);
-  });
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "The hub did not answer, so the change may not be saved. Try again.",
-  );
-  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  await pass(60_001);
+  fireEvent.change(provider, { target: { value: "anthropic" } });
+  fill("About my setup", was.about_setup);
+  press("Save");
+  await pass(1);
+  expect(
+    fetched.to("PATCH /api/settings/model").map((call) => call.body),
+  ).toEqual([
+    { triage: { preset: "groq" }, about_setup: "Two hosts." },
+    // Whole, as the hub starts a job again with its provider.
+    {
+      triage: { preset: "anthropic", model: "small-model" },
+      about_setup: was.about_setup,
+    },
+  ]);
+  expect(saveSentence()).toBe("Saved.");
 });

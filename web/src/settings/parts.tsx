@@ -55,7 +55,7 @@ export function Waiting(props: {
 }
 
 // A page's first read: made on arrival, and again when Try again asks. A
-// slower answer to an earlier try never replaces a later one. What this
+// slower answer to an earlier try never replaces a later one's. What this
 // session last read, `had`, is drawn before the first paint while the read
 // is made, and an answer the same as it is not taken again. A page opened
 // while changes are still waiting reads once more when they are made.
@@ -69,6 +69,8 @@ export function useRead<T>(
   const [tries, setTries] = useState(0);
   const drawn = useRef<string | null>(null);
   const asked = useRef(0);
+  const answered = useRef(0);
+  const [, redraw] = useState(0);
   const shown = useRef(false);
   function show(found: T) {
     shown.current = true;
@@ -85,14 +87,21 @@ export function useRead<T>(
     setError(null);
     return read(signal).then(
       (found) => {
-        if (mine !== asked.current) return;
+        // One asked for since may have failed, and this is then the newest.
+        if (mine < answered.current) return;
+        answered.current = mine;
+        setError(null);
         const same = drawn.current === JSON.stringify(found);
         drawn.current = null;
         if (!same) show(found);
+        // What the page could not tell it now can, though nothing changed.
+        else redraw((n) => n + 1);
       },
       (failed: unknown) => {
         if (mine !== asked.current) return;
         setError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
+        // For what is waiting on this read to know that it failed.
+        if (signal !== undefined) throw failed;
       },
     );
   }
@@ -100,6 +109,7 @@ export function useRead<T>(
     void ask();
     return () => {
       asked.current += 1;
+      answered.current = asked.current;
     };
   }, [tries]);
   useReadAfterChanges(ask, () => shown.current);

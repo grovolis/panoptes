@@ -18,6 +18,9 @@ export const NO_ANSWER = "The hub did not answer.";
 // What a page says when a read behind a change was not answered.
 export const UNREAD =
   "The hub did not answer, so this page may be out of date.";
+// The same, of a read that failed in any other way.
+export const UNREADABLE =
+  "This page could not be read again, so it may be out of date.";
 
 // Gives up on a request the hub has not answered by the limit, with `sentence`
 // for the owner. It does not count on the request to fail as it is aborted,

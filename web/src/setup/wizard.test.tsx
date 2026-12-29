@@ -1806,3 +1806,28 @@ test("a key the provider refuses is said and does not hold the step", async () =
     await screen.findByRole("heading", { name: "Choose volume" }),
   ).toBeInTheDocument();
 });
+
+test("an optional key the hub never answered is not passed over in silence", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  vi.useFakeTimers();
+  press("Continue");
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  press("Continue");
+  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+  expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(
+    "The hub did not answer, so the key may not be saved. Type it again.",
+  );
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  // The owner may still say that it goes on without one.
+  press("Go on without the key");
+  press("Continue");
+  await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+});

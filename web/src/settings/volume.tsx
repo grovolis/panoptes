@@ -4,7 +4,7 @@ import { ApiError } from "../api";
 import { kept, readKept } from "../kept";
 import { inTime, NO_ANSWER, readWithin, UNREAD } from "../limit";
 import { approx, costText, count, plural, usd } from "../format";
-import { changeInTime } from "./change";
+import { changeInTime, doubtsOf, unlessSaved, unsettledIn } from "./change";
 import { useDraft } from "./draft";
 import type { ModelSettings } from "./model";
 import {
@@ -20,7 +20,7 @@ import { LevelField, type Pipeline } from "./watching";
 import { SaveBar } from "../save-bar";
 import { TextField } from "../fields";
 import { ErrorAlert, messageOf, useAction } from "../ui";
-import { inTurn, useReadAfterChanges } from "../unsaved";
+import { useReadAfterChanges, useTurn } from "../unsaved";
 import { Section, Waiting } from "./parts";
 import { MODEL, PIPELINE, PREVIEW, VOLUME } from "./paths";
 
@@ -136,7 +136,8 @@ function Choice(props: {
 }
 
 export function VolumeChoice(props: {
-  value: Volume;
+  // Null while it is not known, so that any of them can be chosen.
+  value: Volume | null;
   onChoose: (p: Preset) => void;
   preview: PreviewBody | null;
   allowCustom: boolean;
@@ -215,7 +216,8 @@ const PRIVACY: { value: Privacy; title: string; detail: string }[] = [
 ];
 
 export function PrivacyChoice(props: {
-  value: Privacy;
+  // Null while it is not known, as the volume is.
+  value: Privacy | null;
   onChoose: (v: Privacy) => void;
 }) {
   const name = useId();
@@ -316,10 +318,14 @@ function CustomValues(props: {
   onSaved: (pipeline: Pipeline) => Promise<void>;
 }) {
   const { pipeline } = props;
-  const draft = useDraft<Record<string, string>>();
+  const unsettled = unsettledIn(PIPELINE);
+  // A preset sets them all.
+  const doubted = (name: string) =>
+    unsettled.has(name) || unsettled.has("preset");
+  const draft = useDraft<Record<string, string>>(doubted);
   const loaded = asText(pipeline.values, PRESET_SETTINGS);
   const form = draft.over(loaded);
-  const box = useDraft<{ checked: boolean }>();
+  const box = useDraft<{ checked: boolean }>(() => doubted(FIRST_SIGHTINGS));
   const stored = { checked: pipeline.values[FIRST_SIGHTINGS] === true };
   const firstSightings = box.over(stored).checked;
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -331,9 +337,11 @@ function CustomValues(props: {
   const changes: Record<string, number | boolean | null> = {};
   for (const [name, text] of Object.entries(form)) {
     const value = asNumber(text);
-    if (value !== pipeline.values[name]) changes[name] = value;
+    if (value !== pipeline.values[name] || draft.unsure.includes(name)) {
+      changes[name] = value;
+    }
   }
-  if (firstSightings !== stored.checked) {
+  if (firstSightings !== stored.checked || box.unsure.length > 0) {
     changes[FIRST_SIGHTINGS] = firstSightings;
   }
 
@@ -433,7 +441,9 @@ function CustomValues(props: {
             )}
           </div>
         )}
-        <ErrorAlert message={error} />
+        <ErrorAlert
+          message={unlessSaved(error, Object.keys(changes).length > 0)}
+        />
         {/* Present before it is filled, so that the note is announced. */}
         <p role="status" aria-live="polite" class="set-said">
           {restart}
@@ -493,6 +503,11 @@ export function useVolumePrivacy(fromKept = false) {
   const [chosenCount, setChosenCount] = useState(0);
   const choosing = useAction();
   const protecting = useAction();
+  const inTurn = useTurn();
+  // What was last asked for, which the hub may be found to have.
+  const [asked, setAsked] = useState<{ volume?: Preset; privacy?: Privacy }>(
+    {},
+  );
 
   const [tries, setTries] = useState(0);
 
@@ -514,6 +529,8 @@ export function useVolumePrivacy(fromKept = false) {
       },
       (failed: unknown) => {
         setLoadError(signal?.aborted === true ? NO_ANSWER : messageOf(failed));
+        // For what is waiting on this read to know that it failed.
+        if (signal !== undefined) throw failed;
       },
     );
   }
@@ -536,6 +553,7 @@ export function useVolumePrivacy(fromKept = false) {
     if (choosing.busy || pipeline === null) return;
     const before = pipeline;
     setChosen(null);
+    setAsked((was) => ({ ...was, volume: preset }));
     void choosing.run(async () => {
       const answer = await inTurn(() =>
         changeInTime<Pipeline & VolumeBody>("PUT", VOLUME, { preset }),
@@ -550,6 +568,7 @@ export function useVolumePrivacy(fromKept = false) {
   function protect(level: Privacy) {
     if (protecting.busy) return;
     setPrivacySaved(null);
+    setAsked((was) => ({ ...was, privacy: level }));
     void protecting.run(async () => {
       const answer = await inTurn(() =>
         changeInTime<ModelSettings>("PATCH", MODEL, { privacy: level }),
@@ -572,8 +591,12 @@ export function useVolumePrivacy(fromKept = false) {
     setVolume(read.preset);
   }
 
+  const volumeKnown = doubtsOf(VOLUME).size === 0;
+  const privacyKnown = !doubtsOf(MODEL).has("privacy");
   return {
     volume,
+    volumeShown: volumeKnown ? volume : null,
+    privacyShown: privacyKnown ? privacy : null,
     pipeline,
     privacy,
     cap,
@@ -587,8 +610,20 @@ export function useVolumePrivacy(fromKept = false) {
     choose,
     protect,
     valuesSaved,
-    choosing: { busy: choosing.busy, error: choosing.error },
-    protecting: { busy: protecting.busy, error: protecting.error },
+    choosing: {
+      busy: choosing.busy,
+      error: unlessSaved(
+        choosing.error,
+        !volumeKnown || volume !== asked.volume,
+      ),
+    },
+    protecting: {
+      busy: protecting.busy,
+      error: unlessSaved(
+        protecting.error,
+        !privacyKnown || privacy !== asked.privacy,
+      ),
+    },
   };
 }
 
@@ -616,7 +651,7 @@ export function VolumePrivacy() {
             How much Panoptes sends to the model, and how often.
           </p>
           <VolumeChoice
-            value={volume}
+            value={v.volumeShown}
             onChoose={v.choose}
             preview={preview}
             allowCustom
@@ -639,7 +674,7 @@ export function VolumePrivacy() {
       />
       <Section title="Privacy">
         <div class="set-form">
-          <PrivacyChoice value={privacy} onChoose={v.protect} />
+          <PrivacyChoice value={v.privacyShown} onChoose={v.protect} />
           <ErrorAlert message={v.protecting.error} />
           <p role="status" aria-live="polite" class="set-said">
             {v.privacySaved}
