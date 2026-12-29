@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count } from "../format";
+import { SearchIcon } from "../icons";
 import { typing, useKeysSetting } from "../issues/keys";
 import { useMedia } from "../media";
 import { Link, navigate, useQuery } from "../router";
-import { ErrorAlert, messageOf, Seg, useTitle } from "../ui";
+import { Chip, ErrorAlert, messageOf, Seg, useTitle } from "../ui";
 import { HOUR, type Hour, HourBars, hourOf } from "./hours";
 import {
   Detail,
@@ -504,25 +505,28 @@ function SearchField(props: {
     };
   }, [text]);
   return (
-    <input
-      ref={props.field}
-      class="input logs-search"
-      type="search"
-      placeholder="Search these lines"
-      aria-label="Search these lines"
-      aria-keyshortcuts={props.keys ? "/" : undefined}
-      maxLength={MAX_FILTER}
-      spellcheck={false}
-      autocapitalize="off"
-      value={text}
-      onInput={(event) => {
-        setText(event.currentTarget.value);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") onChange.current(text.trim());
-        if (event.key === "Escape") event.currentTarget.blur();
-      }}
-    />
+    <span class="logs-field logs-search">
+      <SearchIcon />
+      <input
+        ref={props.field}
+        class="input"
+        type="search"
+        placeholder="Search these lines"
+        aria-label="Search these lines"
+        aria-keyshortcuts={props.keys ? "/" : undefined}
+        maxLength={MAX_FILTER}
+        spellcheck={false}
+        autocapitalize="off"
+        value={text}
+        onInput={(event) => {
+          setText(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") onChange.current(text.trim());
+          if (event.key === "Escape") event.currentTarget.blur();
+        }}
+      />
+    </span>
   );
 }
 
@@ -637,7 +641,7 @@ function Run(
         <span class="text">
           <Text text={newest.text} />
         </span>
-        <span class="count" aria-hidden="true">
+        <span class="chip count" aria-hidden="true">
           {`×${n}, ${span}`}
         </span>
       </button>
@@ -672,7 +676,7 @@ function Lines(props: LinesProps & { events: Shown[]; fold: boolean }) {
     );
   };
   return (
-    <ol class="logs-lines" aria-label="Lines, newest first">
+    <ol class="inset logs-lines" aria-label="Lines, newest first">
       {rows.flatMap((row) => {
         if (row.kind === "line") return [line(row.line, false)];
         const open = openRuns.has(row.key);
@@ -708,7 +712,7 @@ function Patterns(props: {
   const total = Math.max(1, props.fold?.lines ?? 0);
   if (rows.length === 0) return <p class="logs-foot">No pattern matches.</p>;
   return (
-    <div class="logs-scroll">
+    <div class="inset logs-scroll">
       <table class="logs-patterns">
         <thead>
           <tr>
@@ -759,7 +763,7 @@ function Patterns(props: {
                 <td>
                   <button
                     type="button"
-                    class="btn"
+                    class="btn sm"
                     onClick={() => {
                       props.onPattern(pattern.fingerprint);
                     }}
@@ -938,7 +942,7 @@ export function Logs() {
           onRetry={reload}
         />
       )}
-      <div class="logs-reader">
+      <div class="panel logs-reader">
         {noList && (
           <ServicePicker
             listed={listed}
@@ -1046,7 +1050,7 @@ export function Logs() {
               />
             )}
             {(windowed || choice.pattern !== null) && (
-              <div class="logs-scope">
+              <div class="well logs-scope">
                 <span>
                   {choice.from !== null &&
                     choice.to !== null &&
@@ -1088,41 +1092,35 @@ export function Logs() {
               />
               <div class="logs-levels" role="group" aria-label="Level">
                 {LEVEL_CHIPS.map(([level, words]) => (
-                  <button
+                  <Chip
                     key={level}
-                    type="button"
-                    class="logs-chip"
-                    aria-pressed={choice.levels.includes(level)}
+                    pressed={choice.levels.includes(level)}
                     onClick={() => {
                       toggleLevel(level);
                     }}
                   >
                     {words}
-                  </button>
+                  </Chip>
                 ))}
               </div>
               {choice.view === "lines" && (
-                <button
-                  type="button"
-                  class="logs-chip"
-                  aria-pressed={choice.fold}
+                <Chip
+                  pressed={choice.fold}
                   onClick={() => {
                     choose({ fold: !choice.fold });
                   }}
                 >
                   Fold repeats
-                </button>
+                </Chip>
               )}
-              <button
-                type="button"
-                class="logs-chip"
-                aria-pressed={choice.only}
+              <Chip
+                pressed={choice.only}
                 onClick={() => {
                   choose({ only: !choice.only });
                 }}
               >
                 Only what is new or part of an issue
-              </button>
+              </Chip>
             </div>
             {live && (
               <p class="logs-status" role="status">

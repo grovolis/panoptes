@@ -568,6 +568,8 @@ export const DELETED_CLASSES = [
   "hs-fold",
   "hs-kind",
   "hs-wide",
+  // A filter of the Logs page, before the shared chip.
+  "logs-chip",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

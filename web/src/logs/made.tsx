@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 
 import { count } from "../format";
 import { Link } from "../router";
-import { CopyButton } from "../ui";
+import { Chip, CopyButton } from "../ui";
 
 export type MadeKind = "ignored" | "issue" | "harmless" | "new" | "known";
 export type Made = { kind: MadeKind; rule?: number; issue?: number };
@@ -101,7 +101,7 @@ function issueOf(made: Made | undefined, named: Named): LineIssue | null {
 }
 
 // The class of a line or a pattern's row, which colours its edge and its
-// margin by what became of it: amber only where its issue needs the owner.
+// ground by what became of it: amber only where its issue needs the owner.
 export function madeClass(made: Made | undefined, named: Named): string {
   if (made === undefined) return "";
   switch (made.kind) {
@@ -126,11 +126,17 @@ export function MadeWords(props: {
   if (made === undefined) return null;
   switch (made.kind) {
     case "issue": {
-      const words = `Part of: ${issueOf(made, named)?.name ?? "an open issue"}`;
+      const issue = issueOf(made, named);
+      const words = `Part of: ${issue?.name ?? "an open issue"}`;
       return made.issue === undefined ? (
         <>{words}</>
       ) : (
-        <Link href={`/issues/${String(made.issue)}`}>{words}</Link>
+        <Chip
+          href={`/issues/${String(made.issue)}`}
+          {...(issue?.needs === true ? { tone: "amber" as const } : {})}
+        >
+          {words}
+        </Chip>
       );
     }
     case "harmless":

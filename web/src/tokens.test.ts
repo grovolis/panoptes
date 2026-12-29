@@ -219,6 +219,8 @@ const FLOORS: [string, string, number][] = [
   // The card of what needs the owner, its head and its words.
   ["amber-ink", "amber-wash-2", 4.5],
   ["amber-sub", "amber-wash-2", 4.5],
+  // A log line of an issue that needs the owner: its time and its level.
+  ["ink-3", "amber-wash-2", 4.5],
   // What a state says in colour, on the page, a raised panel and its wash.
   ...["bg", "bg-raise", "bg-sunk", "amber-wash"].map(
     (bg): [string, string, number] => ["amber-ink", bg, 4.5],

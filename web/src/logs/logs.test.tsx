@@ -15,6 +15,8 @@ import {
   deletedClassesIn,
   selectsOutOfSystem,
   press,
+  ruleFor,
+  rulesMatching,
   signedInRoutes,
   pickerSources,
   stubApi,
@@ -1680,6 +1682,77 @@ test("only what is new or part of an issue is asked of the hub", async () => {
   expect(window.location.search).toBe("?stream=11");
 });
 
+test("the filters are chips that say whether they are on", async () => {
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const fold = screen.getByRole("button", { name: "Fold repeats" });
+  expect(fold).toHaveAttribute("aria-pressed", "true");
+  expect(fold).toHaveClass("chip", "on");
+  const warning = screen.getByRole("button", { name: "Warning" });
+  expect(warning).toHaveAttribute("aria-pressed", "false");
+  expect(warning).toHaveClass("chip");
+  expect(warning).not.toHaveClass("on");
+});
+
+test("the line of an issue leads to it from an amber chip", async () => {
+  open("/logs?stream=11", judged());
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const link = screen.getByRole("link", { name: "Part of: Disk nearly full" });
+  expect(link).toHaveClass("chip", "amber");
+  expect(link.closest(".logline")).toHaveClass("m-needs");
+  expect(ruleFor(".m-needs")).toMatch(/background: var\(--amber-wash-2\);/);
+});
+
+test("the line of an issue that does not need the owner leads to it from a plain chip", async () => {
+  const reply = judged();
+  open("/logs?stream=11", {
+    body: {
+      ...(reply.body as Body),
+      issues: { "7": { name: "Slow query", level: 30, needs: false } },
+    },
+  });
+  await screen.findByRole("list", { name: "Lines, newest first" });
+  const link = screen.getByRole("link", { name: "Part of: Slow query" });
+  expect(link).toHaveClass("chip");
+  expect(link).not.toHaveClass("amber");
+  expect(link.closest(".logline")).toHaveClass("m-issue");
+});
+
+test("a log line is never coloured by its level", () => {
+  const found = rulesMatching(/\.logline/);
+  expect(found.length).toBeGreaterThan(0);
+  for (const { body } of found) expect(body).not.toMatch(/var\(--red/);
+});
+
+test("the services and the reader are two panels, with the chart and the lines set in", async () => {
+  open("/logs?stream=11", judged());
+  const list = await screen.findByRole("list", { name: "Lines, newest first" });
+  const strip = await screen.findByRole("group", { name: "Lines each hour" });
+  expect(tree()).toHaveClass("panel");
+  const reader = list.closest(".panel");
+  expect(reader).toContainElement(screen.getByRole("heading", { level: 1 }));
+  expect(reader).not.toContainElement(tree());
+  expect(list).toHaveClass("inset");
+  expect(strip.closest(".inset")).toContainElement(
+    screen.getByText("Nothing of note"),
+  );
+  // Its hosts are small headings, and the chosen service is on the ink.
+  expect(within(tree()).getByText("nas")).toHaveClass("label");
+  const chosen = ruleFor('.logs-tree li a[aria-current="true"]');
+  expect(chosen).toMatch(/background: var\(--ink\);/);
+  expect(chosen).toMatch(/color: var\(--on-ink\);/);
+  press("Patterns");
+  expect(screen.getByRole("table").closest(".inset")).not.toBeNull();
+});
+
+test("a line's edge says what became of it, and an ignored line has none", () => {
+  const edge = (kind: string) => ruleFor(`.${kind} > i`);
+  expect(edge("m-ignored")).toBe("");
+  expect(edge("m-known")).toMatch(/background: var\(--d1\);/);
+  expect(edge("m-new")).toMatch(/background: var\(--ink\);/);
+  expect(edge("m-needs")).toMatch(/background: var\(--amber\);/);
+});
+
 // --- runs of the same line ---------------------------------------------------
 
 // Five routine connections around a line that belongs to an issue, then two
@@ -1738,10 +1811,9 @@ test("a run of one pattern with one outcome folds into one row, which opens in p
     "5 lines from 22:38 to 22:39, the newest: connection authorized: user=app at " +
       String(at + 80_000),
   );
-  expect(within(button).getByText("×5, 22:38 to 22:39")).toHaveAttribute(
-    "aria-hidden",
-    "true",
-  );
+  const many = within(button).getByText("×5, 22:38 to 22:39");
+  expect(many).toHaveAttribute("aria-hidden", "true");
+  expect(many).toHaveClass("chip");
   expect(folded.querySelector(":scope > .made")?.textContent).toBe(
     "Ignored by your rule: Routine connections",
   );
@@ -1773,7 +1845,7 @@ test("Fold repeats is on by default, goes into the address when off, and reads n
   await screen.findByRole("list", { name: "Lines, newest first" });
   const chip = () => screen.getByRole("button", { name: "Fold repeats" });
   expect(chip()).toHaveAttribute("aria-pressed", "true");
-  expect(chip()).toHaveClass("logs-chip");
+  expect(chip()).toHaveClass("chip", "on");
   expect(lines()).toHaveLength(4);
   fireEvent.click(chip());
   expect(window.location.search).toBe("?stream=11&fold=0");
@@ -1998,24 +2070,32 @@ test("a line keeps to one line until it is opened, and then wraps within its col
 
 test("a folded run keeps its count beside its text, and its opened lines sit under it", () => {
   expect(rule(".logs-run > button")).toMatch(
-    /grid-template-columns: 70px 62px minmax\(0, 1fr\) auto;/,
+    /grid-template-columns: 62px 54px minmax\(0, 1fr\) auto;/,
   );
   expect(rule(".logline .count")).toMatch(/white-space: nowrap;/);
-  expect(rule(".logline .count")).toMatch(/font-family: var\(--sans\);/);
   expect(rule(".logline.in-run > button")).toMatch(/padding-left: 16px;/);
+  // Where what became of a line is under its text, it is set in with it.
+  const narrow = own.slice(own.indexOf("@media (max-width: 1279px)"));
+  expect(narrow).toMatch(/\.logline > \.made \{[^}]*padding: 0 0 9px 140px;/);
+  expect(narrow).toMatch(
+    /\.logline\.in-run > \.made \{ padding-left: 156px; \}/,
+  );
   // On a phone the count goes under the text, which keeps the width.
   const phone = own.slice(own.indexOf("@media (max-width: 820px)"));
   expect(phone).toMatch(
     /\.logs-run > button \{ grid-template-columns: 62px minmax\(0, 1fr\); \}/,
   );
-  expect(phone).toMatch(/\.logline \.count \{ grid-column: 2; \}/);
+  expect(phone).toMatch(
+    /\.logline \.count \{ grid-column: 2; justify-self: start;/,
+  );
 });
 
 test("amber is only for what needs the owner, and a level has no colour", () => {
   expect(rule(".m-needs > i, .m-needs .pattern i")).toMatch(
     /background: var\(--amber\);/,
   );
-  expect(own.match(/var\(--amber(-ink)?\)/g)).toHaveLength(3);
+  // The edge and the hour's bar; the way to the issue is the shared chip.
+  expect(own.match(/var\(--amber(-ink)?\)/g)).toHaveLength(2);
   expect(own).not.toMatch(/var\(--red/);
   expect(rule(".logline time, .logline .level, .logs-patterns .level")).toMatch(
     /color: var\(--ink-3\);/,
@@ -2031,15 +2111,13 @@ test("the two search boxes have an edge that can be told from the page", () => {
 test("the page's toggles keep their state under a forced palette and are touch-sized", () => {
   const forced = own.slice(own.indexOf("@media (forced-colors: active)"));
   expect(forced).toMatch(
-    /\.logs-tree li a\[aria-current="true"\], \.logs-chip\[aria-pressed="true"\], \.logs \.btn\[aria-pressed="true"\], \.logs-hours button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
+    /\.logs-tree li a\[aria-current="true"\], \.logs \.btn\[aria-pressed="true"\], \.logs-hours button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
   const coarse = own.slice(
     own.indexOf("@media (pointer: coarse)"),
     own.indexOf("@media (forced-colors: active)"),
   );
-  expect(coarse).toMatch(
-    /\.logs-chip, \.logs-tree li a \{ min-height: 44px; \}/,
-  );
+  expect(coarse).toMatch(/\.logs-tree li a \{ min-height: 44px; \}/);
   expect(coarse).toMatch(/\.logline > button \{ min-height: 44px; \}/);
   // The chart's colours say what an hour held, so they are kept.
   expect(rule(".logs-hours i, .logs-legend i")).toMatch(
@@ -2052,7 +2130,9 @@ test("under 1080 px the list gives way and the page scrolls as one", () => {
   expect(narrow).toMatch(
     /\.logs \{ grid-template-columns: minmax\(0, 1fr\); height: auto; \}/,
   );
-  expect(narrow).toMatch(/\.logs-reader \{ overflow: visible; \}/);
+  expect(narrow).toMatch(
+    /\.logs-reader \{ max-height: none; overflow: visible; \}/,
+  );
   // The patterns keep their columns and scroll within their own box.
   expect(rule(".logs-scroll")).toMatch(/overflow-x: auto;/);
 });

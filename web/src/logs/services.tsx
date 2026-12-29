@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { kept, readKept } from "../kept";
 import { count } from "../format";
+import { SearchIcon } from "../icons";
 import { Link } from "../router";
 import { Select } from "../fields";
 import { ErrorAlert, messageOf } from "../ui";
@@ -118,7 +119,7 @@ function HostServices(props: {
   const id = useId();
   return (
     <>
-      <p class="logs-host" id={id}>
+      <p class="label logs-host" id={id}>
         {props.host.name}
       </p>
       <ul aria-labelledby={id}>
@@ -172,19 +173,22 @@ export function ServiceTree(props: {
     }
   }, [known, props.chosen]);
   return (
-    <nav class="logs-tree" aria-label="Services" ref={tree}>
-      <input
-        class="input logs-find"
-        type="search"
-        placeholder="Find a service"
-        aria-label="Find a service"
-        spellcheck={false}
-        autocapitalize="off"
-        value={typed}
-        onInput={(event) => {
-          setTyped(event.currentTarget.value);
-        }}
-      />
+    <nav class="panel logs-tree" aria-label="Services" ref={tree}>
+      <span class="logs-field logs-find">
+        <SearchIcon />
+        <input
+          class="input"
+          type="search"
+          placeholder="Find a service"
+          aria-label="Find a service"
+          spellcheck={false}
+          autocapitalize="off"
+          value={typed}
+          onInput={(event) => {
+            setTyped(event.currentTarget.value);
+          }}
+        />
+      </span>
       {listed.kind === "loading" && (
         <p class="logs-none" role="status">
           Reading the services.
