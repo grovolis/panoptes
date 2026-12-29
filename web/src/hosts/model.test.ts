@@ -375,11 +375,11 @@ describe("how a service's state is shown", () => {
     ).toEqual({ kind: "needs", word: "Not read" });
   });
 
-  test("silence is ongoing, and what is new or updated is fine", () => {
+  test("silence is quiet, and what is new or updated is fine", () => {
     expect(
       serviceShown({ word: "Silent for 6 days", look: "silent" }, quiet, false)
         .kind,
-    ).toBe("ongoing");
+    ).toBe("quiet");
     expect(
       serviceShown({ word: "Updated today", look: "new" }, quiet, false).kind,
     ).toBe("ok");

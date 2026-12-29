@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { Leftover, refusedFields } from "../settings/channels";
 import { TextField } from "../fields";
-import { Button, ErrorAlert, useAction } from "../ui";
+import { count } from "../format";
+import { Button, Chip, ErrorAlert, type Kind, State, useAction } from "../ui";
 
 const KIND_LINES: Record<string, string> = {
   docker_local: "Docker, on the hub",
@@ -13,6 +14,59 @@ const KIND_LINES: Record<string, string> = {
 
 export function kindLine(kind: string): string {
   return KIND_LINES[kind] ?? kind;
+}
+
+const TONES: Partial<Record<Kind, "amber" | "green" | "red">> = {
+  needs: "amber",
+  serious: "red",
+  ok: "green",
+  resolved: "green",
+};
+
+// A state as the hosts and their panes show it: a chip, whose colour or mark
+// repeats its word, and plain quiet words for what asks nothing.
+export function StateChip(props: { kind: Kind | null; word: string }) {
+  const { kind, word } = props;
+  if (kind === null) return <span class="hs-tag">{word}</span>;
+  const tone = TONES[kind];
+  return (
+    <Chip tone={tone}>
+      {tone === undefined ? <State kind={kind}>{word}</State> : word}
+    </Chip>
+  );
+}
+
+export function Rate(props: { n: number }) {
+  return (
+    <Chip>
+      <b>{count(props.n)}</b> lines an hour
+    </Chip>
+  );
+}
+
+export function OpenCount(props: { n: number }) {
+  return (
+    <Chip>
+      <b>{count(props.n)}</b> open
+    </Chip>
+  );
+}
+
+// A part of a pane: its heading, and what it holds on a card. A list reaches
+// the card's edges, so that its rows can be ruled off across it.
+export function Part(props: {
+  title: ComponentChildren;
+  list?: boolean;
+  children: ComponentChildren;
+}) {
+  return (
+    <section>
+      <h3>{props.title}</h3>
+      <div class={props.list === true ? "inset hs-part list" : "inset hs-part"}>
+        {props.children}
+      </div>
+    </section>
+  );
 }
 
 // What a button of the pane opens under it: a form, or a question before

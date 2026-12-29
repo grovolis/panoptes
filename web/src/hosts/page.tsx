@@ -4,10 +4,11 @@ import { count, midnight, plural } from "../format";
 import { modalOpen, typing, useKeysSetting } from "../issues/keys";
 import { byNetwork } from "../networks";
 import { useBeside } from "../beside";
+import { HostsIcon, PlusIcon } from "../icons";
 import { useMedia } from "../media";
 import { Pane } from "../pane";
 import { Link, navigate, useQuery } from "../router";
-import { Button, ErrorAlert, Held, Seg, State, useTitle } from "../ui";
+import { Button, Chip, ErrorAlert, Held, Seg, useTitle } from "../ui";
 import {
   AddHostForm,
   AGENT_NOT_TOLD,
@@ -16,7 +17,6 @@ import {
   useHosts,
 } from "./agents";
 import {
-  axisOf,
   hoursBack,
   indexTrouble,
   type Measure,
@@ -60,14 +60,15 @@ import {
   sameName,
   useSourceList,
 } from "./sources";
-import type {
-  Change,
-  HostReach,
-  Lane,
-  ReachBody,
-  SourceView,
-  StreamView,
-  TroubleBody,
+import {
+  type Change,
+  type HostReach,
+  type Lane,
+  type ReachBody,
+  type SourceView,
+  startsOpen,
+  type StreamView,
+  type TroubleBody,
 } from "./views";
 import { watchedName, watchLead, watchList } from "./watch";
 
@@ -77,9 +78,12 @@ const PHONE = "(max-width: 820px)";
 // The hub's furthest reach for the trouble read, and for a host's hours.
 const MOST_TROUBLE_HOURS = 721;
 const MOST_VOLUME_HOURS = 169;
-// With more hosts than this the services start folded away, so that the
-// hosts fit a screen.
-const MANY_HOSTS = 8;
+// The strips' column, as it is headed.
+const HEADED: Record<Period, string> = {
+  "24h": "Last 24 hours",
+  "7d": "Last 7 days",
+  "30d": "Last 30 days",
+};
 // How many services the 30 days' lead lists under its sentence.
 const WATCHED = 5;
 
@@ -250,7 +254,7 @@ function Watch(props: {
   const lead = top === undefined ? null : watchLead(top);
   const rest = rows.length - WATCHED;
   return (
-    <section class="hs-watch" aria-label="Where it hurts">
+    <section class="panel hs-watch" aria-label="Where it hurts">
       <p class="hs-lead">
         {lead === null ? (
           "Nothing had trouble of its own in the last 30 days."
@@ -269,7 +273,7 @@ function Watch(props: {
                 {watchedName(row)}
               </Link>
               {row.needs ? (
-                <State kind="needs">{row.trend}</State>
+                <Chip tone="amber">{row.trend}</Chip>
               ) : (
                 <span>{row.trend}</span>
               )}
@@ -321,14 +325,15 @@ function AddPane(props: {
     <Pane
       label="Add a host"
       title="Add a host"
+      emblem={<HostsIcon />}
       onClose={() => {
         // Closed part of the way through, the host stays, and the owner is
         // told where to go on.
         if (waiting.current === null) props.onClose();
         else props.onLeftWaiting(waiting.current);
       }}
-      head={
-        <div class="acts">
+      lead={
+        <div>
           <Seg
             label="What to add"
             value={kind}
@@ -341,7 +346,7 @@ function AddPane(props: {
         </div>
       }
     >
-      <div ref={body}>
+      <div class="inset hs-part" ref={body}>
         {kind === "host" ? (
           <AddHostForm
             hosts={props.hosts}
@@ -367,12 +372,22 @@ function AddPane(props: {
   );
 }
 
+// One of a set of choices, with how many it leaves in the quieter ink.
+function Choice(props: { words: string; n: number }) {
+  return (
+    <>
+      {`${props.words} `}
+      <span class="hs-n">{count(props.n)}</span>
+    </>
+  );
+}
+
 // The name of the row that opens this address, which a closing pane hands
 // the keyboard back to.
 function rowLink(href: string): HTMLElement | null {
   const row = [
-    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
-  ].find((tr) => tr.dataset.row === href);
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
+  ].find((of) => of.dataset.row === href);
   return row?.querySelector<HTMLElement>(".hs-name") ?? null;
 }
 
@@ -489,8 +504,9 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const [only, setOnly] = useState<"all" | "look">("all");
   const [sort, setSort] = useState<Sort>({ key: "look", dir: 1 });
   const phone = useMedia(PHONE);
-  // The hosts whose fold the owner has changed from how it starts.
-  const [turned, setTurned] = useState<ReadonlySet<number>>(new Set());
+  // Whether each host is open, once the owner or the page has settled it; the
+  // others are as they start. Kept for the visit and no longer.
+  const [folds, setFolds] = useState<ReadonlyMap<number, boolean>>(new Map());
   const [notice, setNotice] = useState<string | null>(null);
   // A notice the owner must act on reads as attention, not as done.
   const [warns, setWarns] = useState(false);
@@ -519,7 +535,15 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     return kind === "serious" || kind === "needs";
   });
   const named = groups.some((g) => g.network !== null);
-  const startFolded = (sources?.length ?? 0) > MANY_HOSTS;
+  const chosenHost =
+    props.id === undefined
+      ? undefined
+      : sources?.find((s) => String(s.id) === props.id);
+  const starts = (id: number) =>
+    startsOpen(
+      { id, needs: stateOf(id).kind === "needs" },
+      chosenHost?.id ?? null,
+    );
   let services = 0;
   let looked = 0;
   const rows = groups.map((group) => ({
@@ -555,7 +579,12 @@ export function HostsPage(props: { id?: string; stream?: string }) {
         services: sortServices(only === "look" ? changed : all, sort),
         total: all.length,
         went,
-        folded: startFolded !== turned.has(source.id),
+        // Narrowed to what changed, a host that has any shows it: folded, it
+        // would hide what was asked for.
+        open:
+          folds.get(source.id) ??
+          (starts(source.id) ||
+            (only === "look" && changed.length + went.length > 0)),
       };
     }),
   }));
@@ -563,16 +592,35 @@ export function HostsPage(props: { id?: string; stream?: string }) {
   const defaultTaken =
     sources?.some((s) => sameName(s.name, DEFAULT_HOME_NAME)) ?? false;
 
-  const chosenHost =
-    props.id === undefined
-      ? undefined
-      : sources?.find((s) => String(s.id) === props.id);
   const chosenStream: StreamView | undefined =
     chosenHost === undefined || props.stream === undefined
       ? undefined
       : views
           ?.get(chosenHost.id)
           ?.streams.find((s) => String(s.id) === props.stream);
+
+  // A host that opened by itself stays open when what opened it has passed, so
+  // that no row goes from under the reader.
+  const opened = [...states.keys()].filter(starts).join(" ");
+  useEffect(() => {
+    if (opened === "") return;
+    setFolds((was) => {
+      const found = opened
+        .split(" ")
+        .map(Number)
+        .filter((id) => !was.has(id));
+      return found.length === 0
+        ? was
+        : new Map([...was, ...found.map((id) => [id, true] as const)]);
+    });
+  }, [opened]);
+
+  // A service opened from elsewhere is shown in its host, even one the owner
+  // had folded, who can fold it again.
+  const inHost = chosenStream === undefined ? undefined : chosenHost?.id;
+  useEffect(() => {
+    if (inHost !== undefined) fold(inHost, true);
+  }, [inHost, chosenStream?.id]);
 
   function paneHref(host: number, stream?: number): string {
     const service = stream === undefined ? "" : `/services/${String(stream)}`;
@@ -623,7 +671,9 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     const from =
       chosenHost === undefined
         ? null
-        : rowLink(paneHref(chosenHost.id, chosenStream?.id));
+        : (rowLink(paneHref(chosenHost.id, chosenStream?.id)) ??
+          // Its service is folded away.
+          rowLink(paneHref(chosenHost.id)));
     if (props.id !== undefined) go(`/hosts${search}`, false);
     from?.focus({ preventScroll: true });
   }
@@ -667,12 +717,10 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     );
   }
 
-  function fold(id: number) {
-    setTurned((was) => {
-      const next = new Set(was);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+  function fold(id: number, open: boolean) {
+    setFolds((was) =>
+      was.get(id) === open ? was : new Map([...was, [id, open]]),
+    );
   }
 
   function draw(source: Source, stream: StreamView | null): Drawn | null {
@@ -721,7 +769,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
       const key = event.key.toLowerCase();
       if (key !== "j" && key !== "k") return;
       const all = [
-        ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+        ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
       ];
       if (all.length === 0) return;
       const at = all.findIndex((row) => row.classList.contains("hs-sel"));
@@ -824,6 +872,10 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               failed: trouble.failed,
             },
             updates: updates.byStream.get(chosenStream.id) ?? [],
+            rate:
+              chosenStream.gone || stateOf(chosenHost.id).kind === "serious"
+                ? null
+                : chosenStream.events_per_hour,
             now,
             refresh,
             issuesHref: issuesHref(chosenHost.id, chosenStream.id),
@@ -886,22 +938,14 @@ export function HostsPage(props: { id?: string; stream?: string }) {
     shown !== null,
     "The chosen host or service",
     () =>
-      [
-        ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
-      ].find((tr) => tr.dataset.row === shownRow.current) ?? null,
+      [...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]")].find(
+        (of) => of.dataset.row === shownRow.current,
+      ) ?? null,
   );
-
-  const shows =
-    measure === "volume"
-      ? `Lines read over ${periodWords(period)}`
-      : `Trouble over ${periodWords(period)}`;
 
   return (
     <div class={shown === null ? "page split hs alone" : "page split hs"}>
-      <div class="list">
-        <p class="sr" aria-live="polite">
-          {told}
-        </p>
+      <div class="hs-top">
         <header class="hs-head">
           <div>
             <h1>{sources === null ? "Hosts" : title(sources)}</h1>
@@ -926,7 +970,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
                 }}
               />
               <Seg
-                label="What the cells show"
+                label="What the strips show"
                 value={measure}
                 options={[
                   ["trouble", "Trouble"],
@@ -946,6 +990,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
                   setAdding(!adding);
                 }}
               >
+                <PlusIcon />
                 Add a host
               </button>
             </div>
@@ -959,6 +1004,33 @@ export function HostsPage(props: { id?: string; stream?: string }) {
           class={warns ? "hs-said warn" : "hs-said"}
         >
           {notice}
+        </p>
+        {(services > 0 || !volumeKept) && (
+          <div class="hs-bar">
+            {services > 0 && (
+              <Seg
+                label="Which services"
+                value={only}
+                options={[
+                  ["all", <Choice words="All" n={services} />],
+                  ["look", <Choice words="Changed or silent" n={looked} />],
+                ]}
+                onChange={setOnly}
+              />
+            )}
+            {services > 0 && phone && <SortBy sort={sort} onSort={setSort} />}
+            {!volumeKept && (
+              <p class="hs-note">
+                Lines are kept by the hour for 7 days, so 30 days show trouble
+                only.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      <div class="list">
+        <p class="sr" aria-live="polite">
+          {told}
         </p>
         {sources === null ? (
           <div class="hs-state">
@@ -977,7 +1049,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
             )}
           </div>
         ) : sources.length === 0 ? (
-          <div class="hs-empty">
+          <div class="panel hs-empty">
             <b>Nothing is watched yet</b>
             <p>No hosts yet. Add one to start watching its logs.</p>
             <Button
@@ -993,26 +1065,6 @@ export function HostsPage(props: { id?: string; stream?: string }) {
             {period === "30d" && (
               <Watch trouble={trouble} now={now} paneHref={paneHref} />
             )}
-            <div class="hs-bar">
-              {services > 0 && (
-                <Seg
-                  label="Which services"
-                  value={only}
-                  options={[
-                    ["all", `All ${count(services)}`],
-                    ["look", `Changed or silent ${count(looked)}`],
-                  ]}
-                  onChange={setOnly}
-                />
-              )}
-              {services > 0 && phone && <SortBy sort={sort} onSort={setSort} />}
-              {!volumeKept && (
-                <p class="hs-note">
-                  Lines are kept by the hour for 7 days, so 30 days show trouble
-                  only.
-                </p>
-              )}
-            </div>
             {dashboard.failed && (
               <div class="hs-state">
                 <p class="hs-note" role="status">
@@ -1041,8 +1093,7 @@ export function HostsPage(props: { id?: string; stream?: string }) {
               narrow={phone}
               groups={rows}
               named={named}
-              axis={axisOf(period, spans)}
-              shows={shows}
+              period={HEADED[period]}
               sort={sort}
               onSort={sortBy}
               chosen={

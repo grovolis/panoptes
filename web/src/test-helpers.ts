@@ -563,6 +563,10 @@ export const DELETED_CLASSES = [
   "evt-views",
   "evt-where",
   "evt-wide",
+  "hs-ax",
+  "hs-col-name",
+  "hs-fold",
+  "hs-kind",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

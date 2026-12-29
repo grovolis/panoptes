@@ -26,6 +26,12 @@ export const ChevronRightIcon = () => (
   </Icon>
 );
 
+export const ChevronDownIcon = () => (
+  <Icon>
+    <path d="M3.5 6L8 10.5 12.5 6" />
+  </Icon>
+);
+
 export const CheckIcon = () => (
   <Icon>
     <path d="M3 8.5l3 3 7-7" />
@@ -148,18 +154,20 @@ export const PreviousIcon = () => (
   </Icon>
 );
 
-// A longer window on the timeline's lanes, and a shorter one.
 export const ZoomOutIcon = () => (
   <Icon>
     <path d="M3.5 8h9" />
   </Icon>
 );
 
-export const ZoomInIcon = () => (
+export const PlusIcon = () => (
   <Icon>
     <path d="M8 3.5v9M3.5 8h9" />
   </Icon>
 );
+
+// Beside ZoomOutIcon, on the timeline's lanes.
+export const ZoomInIcon = PlusIcon;
 
 export const FilterIcon = () => (
   <Icon>

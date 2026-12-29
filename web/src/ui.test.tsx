@@ -771,3 +771,14 @@ test("a chip says that something is serious in red, and that it opens something"
     "false",
   );
 });
+
+test("a round button that folds something says whether it is open", () => {
+  render(
+    <RoundButton label="Fold db-1" expanded>
+      <span />
+    </RoundButton>,
+  );
+  const fold = screen.getByRole("button", { name: "Fold db-1" });
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  expect(fold).not.toHaveAttribute("aria-haspopup");
+});

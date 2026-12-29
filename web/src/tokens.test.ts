@@ -946,20 +946,17 @@ describe("nothing moves down as a pane opens beside a list", () => {
     );
   });
 
-  test("the Hosts matrix keeps each row to one line, and what stands over it takes the width it has beside a pane", () => {
-    expect(rulesMatching(/^\.hs-matrix \.hs-cut$/)[0]?.body).toMatch(
+  test("a host's services keep each row to one line, and what stands over the hosts spans the pane beside them", () => {
+    expect(rulesMatching(/^\.hs-table \.hs-cut$/)[0]?.body).toMatch(
       /white-space: nowrap;/,
     );
-    // No rule lets a state in the matrix take a second line.
-    for (const rule of rulesMatching(/^\.hs-matrix .*\.state$/)) {
+    // No rule lets a state there take a second line.
+    for (const rule of rulesMatching(/^\.hs-table .*\.(state|chip)$/)) {
       expect(rule.body).not.toMatch(/white-space:\s*normal/);
     }
-    const plain = css.replace(/\s+/g, " ");
-    expect(plain).toMatch(
-      /@media \(min-width: 1181px\) \{ \.hs-head > div:first-child \{ flex: 0 1 calc\(min\(100vw, 1440px\) - 556px - 262px - 24px\);/,
-    );
-    expect(plain).toMatch(
-      /\.hs > \.list > :is\(\.hs-watch, \.hs-bar, \.hs-key\) \{ max-width: calc\(min\(100vw, 1440px\) - 556px\); \}/,
+    // Opening a pane then moves nothing of the heading and its choices.
+    expect(rulesMatching(/^\.hs-top$/)[0]?.body).toMatch(
+      /grid-column: 1 \/ -1;/,
     );
   });
 });

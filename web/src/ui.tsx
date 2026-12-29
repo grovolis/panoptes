@@ -164,6 +164,8 @@ export function RoundButton(props: {
   keys?: string;
   // Whether the dialog it opens is open, for one that opens a dialog.
   dialogOpen?: boolean;
+  // Whether what it folds is open, for one that folds something in the page.
+  expanded?: boolean;
   children: ComponentChildren;
 }) {
   return (
@@ -173,7 +175,7 @@ export function RoundButton(props: {
       aria-label={props.label}
       aria-keyshortcuts={props.keys}
       aria-haspopup={props.dialogOpen === undefined ? undefined : "dialog"}
-      aria-expanded={props.dialogOpen}
+      aria-expanded={props.dialogOpen ?? props.expanded}
       aria-disabled={props.disabled === true ? "true" : undefined}
       onClick={props.disabled === true ? undefined : props.onClick}
     >
@@ -254,7 +256,7 @@ export function State(props: { children?: string; kind: Kind }) {
 export function Seg<T extends string>(props: {
   label: string;
   value: T;
-  options: readonly (readonly [T, string])[];
+  options: readonly (readonly [T, ComponentChildren])[];
   off?: readonly T[];
   onChange: (value: T) => void;
   again?: boolean;

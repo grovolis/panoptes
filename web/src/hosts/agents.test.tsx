@@ -110,7 +110,7 @@ function listOf(sources: unknown[]) {
 
 function row(name: string): HTMLElement {
   const found = [
-    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
   ].find((item) => item.querySelector(".hs-name")?.textContent === name);
   if (found === undefined) throw new Error(`no host for ${name}`);
   return found;

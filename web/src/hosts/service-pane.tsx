@@ -10,7 +10,8 @@ import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { amendToast, useToast } from "../toast";
 import { SelectField } from "../fields";
-import { ErrorAlert, type Kind, messageOf, State } from "../ui";
+import { ContainerIcon } from "../icons";
+import { Chip, ErrorAlert, type Kind, messageOf, State } from "../ui";
 import { PartsWaiting, Together, useLanded } from "../together";
 import {
   lastDay,
@@ -20,6 +21,7 @@ import {
   troubleWords,
   type Update,
 } from "./cells";
+import { OpenCount, Part, Rate, StateChip } from "./frame";
 import { weekTime } from "./model";
 import { type Read, useRead } from "./reads";
 import { cadence, line } from "./routines";
@@ -34,6 +36,8 @@ export type ServiceContext = {
   host: { id: number; name: string };
   hostHref: string;
   state: { kind: Kind; word: string } | { kind: null; word: string };
+  // Its lines an hour; null where it is not being read.
+  rate: number | null;
   reach: Read<HostReach | undefined>;
   // Its trouble in each of the last 24 hours; null until it is read.
   trouble: Read<Sum[] | undefined>;
@@ -106,8 +110,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
       words: `${u.words}, ${hourWords(u.at_ms)}`,
     }));
   return (
-    <section>
-      <h3>Lines read, last 24 hours</h3>
+    <Part title="Lines read, last 24 hours">
       {values === null ? (
         <p class="hs-note">
           {hours.failed || hours.body !== null
@@ -118,7 +121,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
         <Bars
           values={values}
           // Drawn at the pane's width, so that the ticks keep their size.
-          width={narrow ? 320 : 452}
+          width={narrow ? 320 : 406}
           height={narrow ? 100 : 110}
           marks={marks}
           ticks={[0, 6, 12, 18, 23].map((at) => ({
@@ -134,7 +137,7 @@ function Volume(props: { stream: StreamView; context: ServiceContext }) {
       <p class="hs-note">
         {`About ${count(stream.events_per_hour)} an hour.${lastLine(stream.last_event_ms, now)}`}
       </p>
-    </section>
+    </Part>
   );
 }
 
@@ -144,10 +147,9 @@ function Trouble(props: { context: ServiceContext }) {
   useLanded(trouble.body !== null || trouble.failed);
   if (trouble.failed) {
     return (
-      <section>
-        <h3>Trouble, last 24 hours</h3>
+      <Part title="Trouble, last 24 hours">
         <p class="hs-note">The last 24 hours could not be read.</p>
-      </section>
+      </Part>
     );
   }
   const cells = troubleCells({
@@ -160,10 +162,9 @@ function Trouble(props: { context: ServiceContext }) {
     href: context.issuesHref,
   });
   return (
-    <section>
-      <h3>Trouble, last 24 hours</h3>
+    <Part title="Trouble, last 24 hours">
       <Strip oneStop cells={cells} label={`${troubleWords(cells, "24h")}.`} />
-    </section>
+    </Part>
   );
 }
 
@@ -176,8 +177,7 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
   const body = read.body;
   useLanded(body !== null || read.failed);
   return (
-    <section>
-      <h3>Open issues</h3>
+    <Part title="Open issues" list>
       {read.failed && <p class="hs-note">Its open issues could not be read.</p>}
       {body !== null &&
         (body.issues.length === 0 ? (
@@ -187,16 +187,34 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
             {body.issues.map((issue) => {
               const [kind, word] = issueState(issue);
               return (
-                <li key={issue.id}>
+                <li
+                  key={issue.id}
+                  class={
+                    kind === "serious" || kind === "needs" ? kind : undefined
+                  }
+                >
+                  <State kind={kind} />
                   <div>
                     <Link href={`/issues/${String(issue.id)}`}>
-                      {issue.topic !== null && issue.topic !== ""
-                        ? issue.topic
-                        : issue.title}
+                      {issue.topic !== null && issue.topic !== "" ? (
+                        issue.topic
+                      ) : (
+                        <Pattern text={issue.title} />
+                      )}
                     </Link>
                     <p>{`Since ${clock(issue.first_seen_ms, context.now)}`}</p>
                   </div>
-                  <State kind={kind}>{word}</State>
+                  <Chip
+                    tone={
+                      kind === "serious"
+                        ? "red"
+                        : kind === "needs"
+                          ? "amber"
+                          : undefined
+                    }
+                  >
+                    {word}
+                  </Chip>
                 </li>
               );
             })}
@@ -209,7 +227,7 @@ function Issues(props: { stream: StreamView; context: ServiceContext }) {
           </Link>
         </p>
       )}
-    </section>
+    </Part>
   );
 }
 
@@ -244,10 +262,9 @@ function RoutineActivity(props: {
   useLanded(body !== null || read.failed);
   if (read.failed) {
     return (
-      <section>
-        <h3>Routine activity</h3>
+      <Part title="Routine activity">
         <p class="hs-note">Its routine lines could not be read.</p>
-      </section>
+      </Part>
     );
   }
   if (body === null || body.kinds === 0) return null;
@@ -257,8 +274,7 @@ function RoutineActivity(props: {
       ? ""
       : ` since ${dateOf(body.since_ms, context.now)}`;
   return (
-    <section>
-      <h3>Routine activity</h3>
+    <Part title="Routine activity">
       <p>
         {`${plural(body.kinds, "kind")} of routine line, ${plural(body.lines, "line")}${since}.`}
       </p>
@@ -284,7 +300,7 @@ function RoutineActivity(props: {
             : "Panoptes keeps the text of a line only once it became an issue."}
         </p>
       )}
-    </section>
+    </Part>
   );
 }
 
@@ -303,8 +319,7 @@ function Routine(props: { stream: StreamView; context: ServiceContext }) {
   );
   if (own.length === 0 && offered.length === 0) return null;
   return (
-    <section>
-      <h3>Its routine</h3>
+    <Part title="Its routine">
       {own.map((routine) => (
         <p key={routine.id}>
           <b>
@@ -322,7 +337,7 @@ function Routine(props: { stream: StreamView; context: ServiceContext }) {
           Offered in <Link href="/tuning">Tuning</Link>, not yet accepted.
         </p>
       ))}
-    </section>
+    </Part>
   );
 }
 
@@ -428,8 +443,7 @@ function Told(props: { stream: StreamView; context: ServiceContext }) {
   const whole = (row: { stream_id: number | null }) =>
     row.stream_id === null ? ` (all of ${context.host.name})` : "";
   return (
-    <section>
-      <h3>What Panoptes has been told about it</h3>
+    <Part title="What Panoptes has been told about it" list>
       {failed && (
         <p class="hs-note">Not all of what it was told could be read.</p>
       )}
@@ -438,19 +452,19 @@ function Told(props: { stream: StreamView; context: ServiceContext }) {
           {ownFacts.map((fact) => (
             <li key={`fact-${String(fact.id)}`}>
               <span>{`${fact.text}${whole(fact)}`}</span>
-              <Link href="/tuning/facts">Fact</Link>
+              <Chip href="/tuning/facts">Fact</Chip>
             </li>
           ))}
           {ownRules.map((rule) => (
             <li key={`rule-${String(rule.id)}`}>
               <RuleWords rule={rule} />
-              <Link href="/tuning/rules">Ignore rule</Link>
+              <Chip href="/tuning/rules">Ignore rule</Chip>
             </li>
           ))}
           {ownQuiet.map((hours) => (
             <li key={`quiet-${String(hours.id)}`}>
               <span>{`${quietWords(hours)}${whole(hours)}`}</span>
-              <Link href="/tuning/quiet-hours">Quiet hours</Link>
+              <Chip href="/tuning/quiet-hours">Quiet hours</Chip>
             </li>
           ))}
         </ul>
@@ -467,7 +481,7 @@ function Told(props: { stream: StreamView; context: ServiceContext }) {
           )}
         </p>
       )}
-    </section>
+    </Part>
   );
 }
 
@@ -541,7 +555,7 @@ function Severity(props: { stream: StreamView; context: ServiceContext }) {
   }
 
   return (
-    <section>
+    <section class="inset hs-part">
       <SelectField
         label={`Severity for everything on ${stream.name}`}
         value={asking ?? pin ?? ""}
@@ -601,24 +615,24 @@ export function ServicePane(props: {
       label="The chosen service"
       title={stream.name}
       onClose={context.onClose}
-      state={
-        context.state.kind === null ? (
-          <span class="hs-tag">{context.state.word}</span>
-        ) : (
-          <State kind={context.state.kind}>{context.state.word}</State>
-        )
+      emblem={<ContainerIcon />}
+      where={
+        <p class="hs-sub">
+          On <Link href={context.hostHref}>{context.host.name}</Link>
+          {what != null && what !== "" && (
+            <>
+              , <span class="mono">{what}</span>
+            </>
+          )}
+        </p>
       }
-      head={
+      lead={
         <>
-          <p class="hs-sub">
-            On <Link href={context.hostHref}>{context.host.name}</Link>.
-            {what != null && what !== "" && (
-              <>
-                {" "}
-                <span class="mono">{what}</span>
-              </>
-            )}
-          </p>
+          <div class="hs-chips">
+            <StateChip {...context.state} />
+            {context.rate !== null && <Rate n={context.rate} />}
+            {stream.open_issues > 0 && <OpenCount n={stream.open_issues} />}
+          </div>
           {stream.gone ? (
             <p class="hs-error">
               {`Its container is gone, and its logs can no longer be read.${lastListed(stream.last_listed_ms, context.now)}`}
@@ -629,7 +643,7 @@ export function ServicePane(props: {
               {stream.no_logs !== null && (
                 <p class="hs-error">{stream.no_logs}</p>
               )}
-              <div class="acts">
+              <div class="hs-acts">
                 <Link
                   class="btn primary"
                   href={`/logs?stream=${String(stream.id)}`}

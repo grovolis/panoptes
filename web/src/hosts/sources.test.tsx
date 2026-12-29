@@ -64,7 +64,7 @@ async function openPage(sources: unknown[], extra: Routes = {}) {
 
 function row(name: string): HTMLElement {
   const found = [
-    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
   ].find((item) => item.querySelector(".hs-name")?.textContent === name);
   if (found === undefined) throw new Error(`no host for ${name}`);
   return found;
@@ -89,11 +89,10 @@ async function manage(name: string): Promise<HTMLElement> {
 // The networks in their order, each with the hosts under it.
 function byNetwork(): [string, string[]][] {
   const found: [string, string[]][] = [];
-  for (const tr of document.querySelectorAll(".hs-matrix tbody tr")) {
-    if (tr.classList.contains("hs-network")) {
-      found.push([tr.textContent, []]);
-    } else if (tr.classList.contains("hs-host")) {
-      found.at(-1)?.[1].push(tr.querySelector(".hs-name")?.textContent ?? "");
+  for (const of of document.querySelectorAll(".hs-network, .hs-host")) {
+    if (of.classList.contains("hs-network")) found.push([of.textContent, []]);
+    else {
+      found.at(-1)?.[1].push(of.querySelector(".hs-name")?.textContent ?? "");
     }
   }
   return found;
@@ -120,10 +119,9 @@ function passed() {
 test("lists both sources with their states and never a token", async () => {
   await openPage([docker(), home({ state: "unreachable", error: "Down." })]);
   expect(within(row("nas")).getByText("Quiet")).toHaveClass("s-quiet");
-  expect(within(row("Home Assistant")).getByText("Out of reach")).toHaveClass(
-    "state",
-    "s-serious",
-  );
+  expect(
+    within(row("Home Assistant")).getByText("Out of reach").closest(".chip"),
+  ).toHaveClass("red");
   const local = await manage("nas");
   expect(within(local).getByText("Docker, on the hub.")).toBeInTheDocument();
   const ha = await manage("Home Assistant");
@@ -759,14 +757,12 @@ test("lists the hosts by network with their words", async () => {
       name: "backup-1 is out of reach.",
     }),
   ).toBeInTheDocument();
-  expect(within(row("web-1")).getByText("Needs you")).toHaveClass(
-    "state",
-    "s-needs",
-  );
-  expect(within(row("backup-1")).getByText("Out of reach")).toHaveClass(
-    "state",
-    "s-serious",
-  );
+  expect(
+    within(row("web-1")).getByText("Needs you").closest(".chip"),
+  ).toHaveClass("amber");
+  expect(
+    within(row("backup-1")).getByText("Out of reach").closest(".chip"),
+  ).toHaveClass("red");
   await manage("ha-frontdesk");
   expect(window.location.pathname).toBe("/hosts/2");
   expect(row("ha-frontdesk")).toHaveClass("hs-sel");
@@ -930,11 +926,11 @@ test("a long name ends in an ellipsis and a long network wraps", async () => {
   expect(rule(".hs-name")).toContain("text-overflow: ellipsis;");
   expect(rule(".hs-name")).toContain("min-width: 0;");
   expect(rule(".hs-name")).toContain("white-space: nowrap;");
-  expect(rule(".hs-network th")).toContain("overflow-wrap: anywhere;");
-  expect(rule(".hs .pane h2.title")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".hs-network")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".pane h2.title")).toContain("overflow-wrap: anywhere;");
   expect(rule(".hs-conn")).toContain("overflow-wrap: anywhere;");
   await openPage([docker({ name: "n".repeat(60), network: "w".repeat(60) })]);
-  expect(document.querySelector(".hs-network th")).toHaveTextContent(
+  expect(document.querySelector(".hs-network")).toHaveTextContent(
     "w".repeat(60),
   );
 });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 
 import {
-  axisOf,
   hoursBack,
   indexTrouble,
   lastDay,
@@ -85,22 +84,6 @@ describe("a period's cells", () => {
       start: at(3, 0),
       end: new Date(2026, 11, 4).getTime(),
     });
-  });
-
-  test("a few of their times are written over the column", () => {
-    const day = axisOf("24h", spansOf("24h", NOW));
-    expect(day).toHaveLength(4);
-    expect(day.every((label) => label.span === 6)).toBe(true);
-    expect(day[0]?.words).toMatch(/^\d\d:\d\d$/);
-    expect(axisOf("7d", spansOf("7d", NOW))).toEqual(
-      ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"].map((words) => ({
-        words,
-        span: 4,
-      })),
-    );
-    expect(
-      axisOf("30d", spansOf("30d", NOW)).map((label) => label.words),
-    ).toEqual(["4 Nov", "14 Nov", "24 Nov"]);
   });
 
   test("a cell says when it was", () => {
