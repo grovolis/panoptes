@@ -8,10 +8,11 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
 import {
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
@@ -1074,4 +1075,45 @@ test("a result goes when the model it was for changes", async () => {
     target: { value: "other-model" },
   });
   expect(screen.queryByText(TESTED.sentence)).not.toBeInTheDocument();
+});
+
+test("what nobody touched follows the hub's fresh answer, within a job too, and an edit is left", async () => {
+  keep("/api/settings/presets", { presets });
+  keep("/api/settings/model", settings());
+  const late = held({
+    body: settings({
+      timeout_seconds: 90,
+      about_setup: "A rack in the cellar",
+      triage: job({
+        preset: "anthropic",
+        key_set: true,
+        capability: "json_object",
+      }),
+    }),
+  });
+  const fetched = await openModel({
+    "GET /api/settings/model": late.reply,
+    "PATCH /api/settings/model": { body: settings() },
+  });
+  fill("About my setup", "Two hosts");
+  fireEvent.input(panel("Triage").getByLabelText("Model"), {
+    target: { value: "other-model" },
+  });
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Request time-out, in seconds")).toHaveValue(
+      90,
+    );
+  });
+  expect(screen.getByLabelText("About my setup")).toHaveValue("Two hosts");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  // Neither the time-out nor the rest of the job, which the hub alone changed.
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    about_setup: "Two hosts",
+    triage: { model: "other-model" },
+  });
+  expect(kept("/api/settings/model")).toBeUndefined();
 });

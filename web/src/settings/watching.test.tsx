@@ -2,12 +2,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
   barReleased,
   authState,
   fill,
   healthy,
+  held,
   press,
   saveSentence,
   selectsOutOfSystem,
@@ -325,4 +326,41 @@ function fireSelect(label: string, value: string) {
 test("draws the settings this session last read while it reads again", async () => {
   keep("/api/settings/pipeline", pipeline);
   await openWatching({ "GET /api/settings/pipeline": { hang: true } });
+});
+
+const HOURS =
+  "Longest wait, in hours without an event, before an issue is resolved";
+
+test("settings nobody touched follow the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/pipeline", pipeline);
+  const fresh = {
+    ...pipeline,
+    values: { ...pipeline.values, resolve_after_hours: 48, min_level: 40 },
+  };
+  const late = held({ body: fresh });
+  await openWatching({ "GET /api/settings/pipeline": late.reply });
+  fill(HOURS, "12");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Lowest log level to look at")).toHaveValue(
+      "40",
+    );
+  });
+  expect(screen.getByLabelText(HOURS)).toHaveValue(12);
+  press("Discard");
+  expect(screen.getByLabelText(HOURS)).toHaveValue(48);
+});
+
+test("a save lets go of the answers it made old", async () => {
+  await openWatching({
+    "PATCH /api/settings/pipeline": { body: pipeline },
+  });
+  keep("/api/settings/volume", { preset: "balanced" });
+  fill(HOURS, "12");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(kept("/api/settings/pipeline")).toBeUndefined();
+  expect(kept("/api/settings/volume")).toBeUndefined();
 });

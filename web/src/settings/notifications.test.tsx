@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1098,4 +1099,109 @@ test("draws the channels this session last read while it reads again", async () 
   expect(
     await screen.findByRole("list", { name: "Channels" }),
   ).toBeInTheDocument();
+});
+
+// A hub that remembers its settings, and takes the first change only when it
+// is let go.
+function rememberingHub(hold = false) {
+  let row = settings();
+  const gate = held({});
+  let first = true;
+  const routes: Routes = {
+    "GET /api/settings/notifications": () => ({
+      body: body({ settings: row }),
+    }),
+    "PATCH /api/settings/notifications": (call) => {
+      const after = { ...row, ...(call.body as Record<string, unknown>) };
+      const reply = { body: body({ settings: after }) };
+      if (!hold || !first) {
+        row = after;
+        return reply;
+      }
+      first = false;
+      void gate.reply.after?.then(() => {
+        row = after;
+      });
+      return { ...reply, after: gate.reply.after };
+    },
+  };
+  return { routes, release: gate.release, row: () => row };
+}
+
+async function comeBack() {
+  cleanup();
+  render(<App />);
+  await screen.findByLabelText("Digest time");
+}
+
+test("a page left after a save and opened again has nothing unsaved, and sends only what is then changed", async () => {
+  const hub = rememberingHub();
+  const fetched = await openPage(body(), hub.routes);
+  fill("Alerts an hour", "8");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Alerts")).toBe("Saved.");
+  });
+  await comeBack();
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
+  await aMoment();
+  expect(saveSentence("Alerts")).toBe("");
+  fill("Digest time", "09:00");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(
+    fetched.to("PATCH /api/settings/notifications").map((call) => call.body),
+  ).toEqual([{ alerts_per_hour: 8 }, { digest_time: "09:00" }]);
+});
+
+test("a field nobody touched follows the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/notifications", body());
+  const late = held({
+    body: body({
+      settings: settings({ alerts_per_hour: 9, cool_down_minutes: 45 }),
+    }),
+  });
+  await openPage(body(), { "GET /api/settings/notifications": late.reply });
+  fill("Cool-down in minutes", "10");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Alerts an hour")).toHaveValue("9");
+  });
+  expect(screen.getByLabelText("Cool-down in minutes")).toHaveValue("10");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Discard");
+  expect(screen.getByLabelText("Cool-down in minutes")).toHaveValue("45");
+});
+
+test("a save after coming back is the last the hub is sent, over what was still waiting", async () => {
+  const hub = rememberingHub(true);
+  const fetched = await openPage(body(), hub.routes);
+  fill("Alerts an hour", "8");
+  fill("Digest time", "09:00");
+  press("Save");
+  await comeBack();
+  fill("Digest time", "10:00");
+  press("Save");
+  await aMoment();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+  hub.release();
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(
+    fetched.to("PATCH /api/settings/notifications").map((call) => call.body),
+  ).toEqual([
+    { alerts_per_hour: 8 },
+    { digest_time: "09:00" },
+    { digest_time: "10:00" },
+  ]);
+  expect(hub.row()).toMatchObject({ alerts_per_hour: 8, digest_time: "10:00" });
+  // What the page before was saving is shown here too, though it was read
+  // before the hub had taken it.
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
+  expect(screen.getByLabelText("Digest time")).toHaveValue("10:00");
+  expect(saveSentence("Alerts")).toBe("");
 });

@@ -8,6 +8,7 @@ import {
 } from "preact/hooks";
 
 import { Button, ErrorAlert, messageOf } from "../ui";
+import { useReadAfterChanges } from "../unsaved";
 
 // A part of a settings page: a panel with its heading, and with what the heading
 // carries at its right: a state, or what a chart's figures are in.
@@ -55,8 +56,8 @@ export function Waiting(props: {
 // A page's first read: made on arrival, and again when Try again asks. A
 // slower answer to an earlier try never replaces a later one. What this
 // session last read, `had`, is drawn before the first paint while the read
-// is made, and an answer the same as it is not taken again, so that a field
-// the owner has begun to change is left alone.
+// is made, and an answer the same as it is not taken again. A page opened
+// while changes are still waiting reads once more when they are made.
 export function useRead<T>(
   read: () => Promise<T>,
   take: (found: T) => void,
@@ -65,30 +66,35 @@ export function useRead<T>(
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const drawn = useRef<string | null>(null);
+  const asked = useRef(0);
   useLayoutEffect(() => {
     const found = had?.();
     if (found === undefined) return;
     drawn.current = JSON.stringify(found);
     take(found);
   }, []);
-  useEffect(() => {
-    let current = true;
+  function ask(): Promise<void> {
+    const mine = ++asked.current;
     setError(null);
-    read().then(
+    return read().then(
       (found) => {
-        if (!current) return;
+        if (mine !== asked.current) return;
         const same = drawn.current === JSON.stringify(found);
         drawn.current = null;
         if (!same) take(found);
       },
       (failed: unknown) => {
-        if (current) setError(messageOf(failed));
+        if (mine === asked.current) setError(messageOf(failed));
       },
     );
+  }
+  useEffect(() => {
+    void ask();
     return () => {
-      current = false;
+      asked.current += 1;
     };
   }, [tries]);
+  useReadAfterChanges(ask);
   return {
     error,
     again: () => {

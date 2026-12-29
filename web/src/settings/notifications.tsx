@@ -1,6 +1,5 @@
 import { useState } from "preact/hooks";
 
-import { api } from "../api";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { ErrorAlert, useAction } from "../ui";
@@ -16,8 +15,10 @@ import {
   useChannels,
   whole,
 } from "./channels";
+import { change } from "./change";
 import { Deliveries, useDeliveries } from "./deliveries";
 import { ThisDevice } from "./device";
+import { useDraft } from "./draft";
 import { Section, Waiting } from "./parts";
 
 function timezones(): string[] | null {
@@ -65,7 +66,7 @@ function useSettingsSave(
     await action.run(async () => {
       let answer: NotificationsBody;
       try {
-        answer = await api<NotificationsBody>("PATCH", SETTINGS, changes);
+        answer = await change<NotificationsBody>("PATCH", SETTINGS, changes);
       } catch (caught) {
         const fields = refusedFields(caught);
         if (fields !== null) setErrors(fields);
@@ -103,18 +104,21 @@ function AlertSettings(props: {
   onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
-  const [perHour, setPerHour] = useState(String(stored.alerts_per_hour));
-  const [coolDown, setCoolDown] = useState(String(stored.cool_down_minutes));
-  const [baseUrl, setBaseUrl] = useState(stored.base_url ?? "");
-
-  function show(settings: NotificationSettings) {
-    setPerHour(String(settings.alerts_per_hour));
-    setCoolDown(String(settings.cool_down_minutes));
-    setBaseUrl(settings.base_url ?? "");
-  }
+  const draft = useDraft<{
+    perHour: string;
+    coolDown: string;
+    baseUrl: string;
+  }>();
+  const was = {
+    perHour: String(stored.alerts_per_hour),
+    coolDown: String(stored.cool_down_minutes),
+    baseUrl: stored.base_url ?? "",
+  };
+  const shown = draft.over(was);
+  const { perHour, coolDown, baseUrl } = shown;
   const saving = useSettingsSave(stored, (settings) => {
     const { alerts_per_hour, cool_down_minutes, base_url } = settings;
-    show(settings);
+    draft.settle(shown);
     props.onSaved({ alerts_per_hour, cool_down_minutes, base_url });
   });
   const { errors } = saving;
@@ -138,7 +142,9 @@ function AlertSettings(props: {
             value={perHour}
             hint="From 1 to 60. Past it, the streams that would alert wait and go out together in one message."
             error={errors.alerts_per_hour}
-            onInput={setPerHour}
+            onInput={(perHour) => {
+              draft.edit({ perHour }, was);
+            }}
           />
           <TextField
             label="Cool-down in minutes"
@@ -146,7 +152,9 @@ function AlertSettings(props: {
             value={coolDown}
             hint="From 0 to 1440. After an alert, a stream does not alert again for this long."
             error={errors.cool_down_minutes}
-            onInput={setCoolDown}
+            onInput={(coolDown) => {
+              draft.edit({ coolDown }, was);
+            }}
           />
           <TextField
             label="Hub address"
@@ -154,7 +162,9 @@ function AlertSettings(props: {
             placeholder="https://panoptes.example.org"
             hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
             error={errors.base_url}
-            onInput={setBaseUrl}
+            onInput={(baseUrl) => {
+              draft.edit({ baseUrl }, was);
+            }}
           />
         </div>
         <SaveStatus
@@ -168,7 +178,7 @@ function AlertSettings(props: {
           saved={saving.saved}
           onSave={() => saving.save(form())}
           onDiscard={() => {
-            show(stored);
+            draft.discard();
             saving.discard();
           }}
         />
@@ -182,19 +192,19 @@ function DigestSettings(props: {
   onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
-  const [time, setTime] = useState(stored.digest_time);
-  const [zone, setZone] = useState(stored.digest_timezone);
-  const [allClear, setAllClear] = useState(stored.all_clear);
+  const draft = useDraft<{ time: string; zone: string; allClear: boolean }>();
+  const was = {
+    time: stored.digest_time,
+    zone: stored.digest_timezone,
+    allClear: stored.all_clear,
+  };
+  const shown = draft.over(was);
+  const { time, zone, allClear } = shown;
   const zones = timezones();
 
-  function show(settings: NotificationSettings) {
-    setTime(settings.digest_time);
-    setZone(settings.digest_timezone);
-    setAllClear(settings.all_clear);
-  }
   const saving = useSettingsSave(stored, (settings) => {
     const { digest_time, digest_timezone, all_clear } = settings;
-    show(settings);
+    draft.settle(shown);
     props.onSaved({ digest_time, digest_timezone, all_clear });
   });
   const { errors } = saving;
@@ -223,7 +233,9 @@ function DigestSettings(props: {
             type="time"
             value={time}
             error={errors.digest_time}
-            onInput={setTime}
+            onInput={(time) => {
+              draft.edit({ time }, was);
+            }}
           />
           {listed === null ? (
             <TextField
@@ -232,7 +244,9 @@ function DigestSettings(props: {
               placeholder="Europe/London"
               hint="A name such as Europe/London. Leave empty for the hub's own time zone."
               error={errors.digest_timezone}
-              onInput={setZone}
+              onInput={(zone) => {
+                draft.edit({ zone }, was);
+              }}
             />
           ) : (
             <SelectField
@@ -244,7 +258,9 @@ function DigestSettings(props: {
               ]}
               hint={zoneHint}
               error={errors.digest_timezone}
-              onChange={setZone}
+              onChange={(zone) => {
+                draft.edit({ zone }, was);
+              }}
             />
           )}
         </div>
@@ -253,7 +269,7 @@ function DigestSettings(props: {
             type="checkbox"
             checked={allClear}
             onChange={(event) => {
-              setAllClear(event.currentTarget.checked);
+              draft.edit({ allClear: event.currentTarget.checked }, was);
             }}
           />
           Send a digest on a day with nothing to report
@@ -272,7 +288,7 @@ function DigestSettings(props: {
           saved={saving.saved}
           onSave={() => saving.save(form())}
           onDiscard={() => {
-            show(stored);
+            draft.discard();
             saving.discard();
           }}
         />

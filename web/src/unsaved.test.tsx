@@ -9,6 +9,7 @@ import {
 import { useState } from "preact/hooks";
 import { expect, test, vi } from "vitest";
 
+import { forgetKept } from "./kept";
 import { SaveBar } from "./save-bar";
 import { barReleased, fill, press, ruleFor } from "./test-helpers";
 import { UnsavedProvider } from "./unsaved";
@@ -367,4 +368,47 @@ test("on a phone the bar is the action bar", () => {
   );
   fill("Alerts field", "ab");
   expect(bar()).toHaveClass("glass", "actionbar", "unsaved");
+});
+
+function oneForm(name: string, onSave: (value: string) => Promise<void>) {
+  return render(
+    <UnsavedProvider>
+      <Form name={name} onSave={onSave} />
+    </UnsavedProvider>,
+  );
+}
+
+test("a page mounted anew sends its save after those the page before it left waiting", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  const later = vi.fn(done);
+  const view = twoForms(alerts, digest);
+  press("Save");
+  view.unmount();
+  oneForm("Digest", later);
+  fill("Digest field", "ef");
+  press("Save");
+  await act(nothing);
+  expect(later).not.toHaveBeenCalled();
+  await alerts.take();
+  expect(digest.save.mock.calls).toEqual([["cd"]]);
+  expect(later).not.toHaveBeenCalled();
+  await digest.take();
+  await waitFor(() => {
+    expect(later.mock.calls).toEqual([["ef"]]);
+  });
+});
+
+test("what is still waiting when the session ends is never sent, and holds up nothing of the next", async () => {
+  const [alerts, digest] = [slow(), slow()];
+  const next = vi.fn(done);
+  const view = twoForms(alerts, digest);
+  press("Save");
+  view.unmount();
+  forgetKept();
+  oneForm("Digest", next);
+  fill("Digest field", "ef");
+  press("Save");
+  expect(next.mock.calls).toEqual([["ef"]]);
+  await alerts.take();
+  expect(digest.save).not.toHaveBeenCalled();
 });

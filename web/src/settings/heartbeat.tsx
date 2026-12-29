@@ -6,6 +6,8 @@ import { clock } from "../format";
 import { SaveBar } from "../save-bar";
 import { Button, ErrorAlert, State, useAction } from "../ui";
 import { ConfirmBox, SecretField, take } from "./channels";
+import { inTurn } from "../unsaved";
+import { change } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { HEARTBEAT } from "./paths";
 
@@ -73,7 +75,7 @@ function Stored(props: {
 
   function remove() {
     void run(async () => {
-      await api("DELETE", "/api/settings/heartbeat");
+      await inTurn(() => change("DELETE", HEARTBEAT));
       props.onChanged(null);
     });
   }
@@ -167,22 +169,24 @@ function Stored(props: {
 
 function AddressForm(props: {
   replacing: boolean;
+  onTyped: () => void;
   onCancel: () => void;
   onSaved: (body: HeartbeatBody) => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
+  // The field itself, which still holds the address when the page is left
+  // before its turn to be saved comes.
+  const held = useRef<HTMLInputElement | null>(null);
   const [typed, setTyped] = useState(false);
   const { busy, error, setError, run } = useAction();
 
   async function save() {
     if (busy) return;
     // Out of the field before the request goes, whatever comes back.
-    const url = take(field);
+    const url = take(held);
     setTyped(false);
     await run(async () => {
-      const body = await api<HeartbeatBody>("PUT", "/api/settings/heartbeat", {
-        url,
-      });
+      const body = await change<HeartbeatBody>("PUT", HEARTBEAT, { url });
       props.onSaved(body);
     });
   }
@@ -196,7 +200,9 @@ function AddressForm(props: {
           hint="The address your monitor gave you, starting with http:// or https://."
           onEdit={() => {
             setError(null);
+            held.current = field.current;
             setTyped((field.current?.value ?? "") !== "");
+            props.onTyped();
           }}
         />
         <ErrorAlert message={error} />
@@ -278,6 +284,10 @@ export function HeartbeatPage() {
       ) : (
         <AddressForm
           replacing={body.url_set}
+          // An address stored meanwhile does not take away the one typed.
+          onTyped={() => {
+            setReplacing(true);
+          }}
           onCancel={() => {
             setReplacing(false);
           }}

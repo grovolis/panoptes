@@ -8,9 +8,10 @@ import {
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
@@ -515,4 +516,37 @@ test("draws the volume this session last read while it reads again", async () =>
     "GET /api/settings/volume/preview": { hang: true },
   });
   expect(screen.getByRole("radio", { name: /Balanced/ })).toBeChecked();
+});
+
+test("custom values nobody touched follow the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/volume", { preset: "balanced" });
+  keep("/api/settings/pipeline", pipeline);
+  keep("/api/settings/model", { privacy: "standard" });
+  const late = held({
+    body: {
+      ...pipeline,
+      values: { ...VALUES, triage_samples: 9, triage_first_sightings: true },
+    },
+  });
+  await open({ "GET /api/settings/pipeline": late.reply });
+  const samples = "Sample lines sent with each issue";
+  fill(samples, "7");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+  expect(screen.getByLabelText(samples)).toHaveValue(7);
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Discard");
+  expect(screen.getByLabelText(samples)).toHaveValue(9);
+});
+
+test("a preset lets go of the answers it made old", async () => {
+  await open({
+    "PUT /api/settings/volume": { body: { ...pipeline, preset: "frugal" } },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await screen.findByText(/^Frugal is set\./);
+  expect(kept("/api/settings/volume")).toBeUndefined();
+  expect(kept("/api/settings/pipeline")).toBeUndefined();
 });

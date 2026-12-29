@@ -1,10 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import { clock } from "../format";
-import { press, signedInRoutes, stubApi } from "../test-helpers";
+import { held, press, signedInRoutes, stubApi } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 const ADDRESS = "http://127.0.0.1:9/ping/test-heartbeat-not-real";
 const PINGED = Date.UTC(2026, 10, 19, 9, 30, 0);
@@ -279,4 +286,44 @@ test("draws the heartbeat this session last read while it reads again", async ()
   keep("/api/settings/heartbeat", stored());
   await openPage({ "GET /api/settings/heartbeat": { hang: true } });
   expect(await screen.findByText("Address set")).toBeInTheDocument();
+});
+
+test("an address being typed is kept when the hub's fresh answer has one stored", async () => {
+  keep("/api/settings/heartbeat", stored({ url_set: false }));
+  const late = held({ body: stored() });
+  const api = await openPage({
+    "GET /api/settings/heartbeat": late.reply,
+    "PUT /api/settings/heartbeat": { body: stored() },
+  });
+  fireEvent.input(screen.getByLabelText("Heartbeat address"), {
+    target: { value: ADDRESS },
+  });
+  late.release();
+  await screen.findByRole("button", { name: "Keep the current address" });
+  expect(screen.getByLabelText("Heartbeat address")).toHaveValue(ADDRESS);
+  press("Save");
+  await screen.findByText("Address set");
+  expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
+    url: ADDRESS,
+  });
+  expect(kept("/api/settings/heartbeat")).toBeUndefined();
+});
+
+test("an address waiting its turn is sent though its page is left", async () => {
+  const api = await openPage({
+    "GET /api/settings/heartbeat": { body: stored({ url_set: false }) },
+    "PUT /api/settings/heartbeat": { body: stored() },
+  });
+  const input = await screen.findByLabelText("Heartbeat address");
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  fireEvent.input(input, { target: { value: ADDRESS } });
+  press("Save");
+  cleanup();
+  before.release();
+  await waitFor(() => {
+    expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
+      url: ADDRESS,
+    });
+  });
 });

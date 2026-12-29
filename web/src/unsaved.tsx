@@ -1,6 +1,7 @@
 import { type ComponentChildren, createContext } from "preact";
 import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 
+import { keptMark } from "./kept";
 import { useMedia } from "./media";
 import { Button } from "./ui";
 
@@ -103,40 +104,114 @@ function Bar(props: {
   );
 }
 
+// One change at a time, whichever page asked for it: two settings can be parts
+// of one row of the hub's, which it reads and writes back whole, so that of two
+// changes on their way together one would undo the other. The queue outlives
+// the page, since a change still waiting as its page is left must not land
+// after one asked for later, and ends with the session.
+type Turn = {
+  form: object | null;
+  work: () => Promise<unknown>;
+  // Told as the turn ends, or as the session does before it came.
+  over: () => void;
+};
+let queue: { session: number; turns: Turn[] } = { session: -1, turns: [] };
+
+// First here is the one under way.
+function turnsNow(): Turn[] {
+  if (queue.session !== keptMark()) {
+    queue = { session: keptMark(), turns: [] };
+  }
+  return queue.turns;
+}
+
+function next(turns: Turn[]) {
+  if (turns !== turnsNow()) {
+    for (const turn of turns.splice(0)) turn.over();
+    return;
+  }
+  const [turn] = turns;
+  if (turn === undefined) return;
+  const ended = () => {
+    turns.shift();
+    turn.over();
+    next(turns);
+  };
+  turn.work().then(ended, ended);
+}
+
+function join(turn: Turn) {
+  const turns = turnsNow();
+  turns.push(turn);
+  if (turns.length === 1) next(turns);
+}
+
+// Makes a change that no form of the page holds, after those still waiting.
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    join({
+      form: null,
+      work: () => {
+        const done = work();
+        done.then(resolve, reject);
+        return done;
+      },
+      // Settled already, unless the session ended before its turn.
+      over: () => {
+        reject(new DOMException("The session has ended.", "AbortError"));
+      },
+    });
+  });
+}
+
+// For a page opened while changes are still waiting, which it was read too
+// early to show: `read` reads it again once they are made, and before any
+// change asked for on it since.
+export function useReadAfterChanges(read: () => Promise<unknown>) {
+  const latest = useRef(read);
+  latest.current = read;
+  useLayoutEffect(() => {
+    if (turnsNow().length === 0) return undefined;
+    let here = true;
+    join({
+      form: null,
+      work: async () => {
+        if (!here) return;
+        await latest.current();
+        // The next change is told from what the page then shows, which is
+        // drawn after this.
+        await new Promise((drawn) => setTimeout(drawn));
+      },
+      over: () => undefined,
+    });
+    return () => {
+      here = false;
+    };
+  }, []);
+}
+
 // The forms of a page, and the saves it has been asked for.
 function pageOf(show: (now: { changed: number; busy: boolean }) => void) {
   const forms = new Map<object, Entry>();
-  // One save at a time: forms of one page can be parts of one row of the
-  // hub's, which it reads and writes back whole, so that of two saves on
-  // their way together one would undo the other. First here is the form being
-  // saved. An entry is kept whole, as its form may be gone by its turn.
-  const turns = new Map<object, Entry>();
 
   function count() {
     const all = [...forms.values()];
     show({
       changed: all.filter((form) => form.changed).length,
-      busy: turns.size > 0 || all.some((form) => form.busy),
+      busy:
+        turnsNow().some(({ form }) => form !== null && forms.has(form)) ||
+        all.some((form) => form.busy),
     });
-  }
-
-  function next() {
-    const [turn] = turns;
-    count();
-    if (turn === undefined) return;
-    const [form, entry] = turn;
-    const settled = () => {
-      turns.delete(form);
-      next();
-    };
-    entry.save().then(settled, settled);
   }
 
   function save(form: object) {
     const entry = forms.get(form);
-    if (entry === undefined || turns.has(form)) return;
-    turns.set(form, entry);
-    if (turns.size === 1) next();
+    if (entry === undefined || turnsNow().some((turn) => turn.form === form)) {
+      return;
+    }
+    // The entry is kept whole, as its form may be gone by its turn.
+    join({ form, work: () => entry.save(), over: count });
+    count();
   }
 
   function changed() {

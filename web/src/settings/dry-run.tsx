@@ -1,9 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 
-import { api } from "../api";
 import { kept, readKept } from "../kept";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { ErrorAlert, useAction } from "../ui";
+import { inTurn } from "../unsaved";
+import { change } from "./change";
 import { Section, Waiting, useRead } from "./parts";
 import { MODEL, SPEND } from "./paths";
 
@@ -35,13 +36,13 @@ export function DryRun() {
     );
   }, []);
 
-  function change(wanted: boolean) {
+  function turn(wanted: boolean) {
     if (busy) return;
     setSaved(null);
     void run(async () => {
-      const answer = await api<Answer>("PATCH", "/api/settings/model", {
-        dry_run: wanted,
-      });
+      const answer = await inTurn(() =>
+        change<Answer>("PATCH", MODEL, { dry_run: wanted }),
+      );
       setOn(answer.dry_run);
       setSaved(answer.dry_run ? "Dry run is on." : "Dry run is off.");
     });
@@ -71,7 +72,7 @@ export function DryRun() {
                 // Held until the hub has answered, so that a refusal leaves
                 // the box as the setting is.
                 event.currentTarget.checked = on;
-                change(!on);
+                turn(!on);
               }}
             />
             Dry run

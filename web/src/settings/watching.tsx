@@ -1,11 +1,13 @@
 import { useState } from "preact/hooks";
 
-import { ApiError, api } from "../api";
+import { ApiError } from "../api";
 import { kept, readKept } from "../kept";
 import { Link } from "../router";
 import { SaveBar } from "../save-bar";
 import { SelectField, TextField } from "../fields";
 import { ErrorAlert, messageOf, useAction } from "../ui";
+import { change } from "./change";
+import { useDraft } from "./draft";
 import {
   DECIMAL,
   LEVEL_FIELDS,
@@ -61,16 +63,13 @@ function shownNames(pipeline: Pipeline): string[] {
 
 export function Watching() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const [form, setForm] = useState<Record<string, string>>({});
+  const draft = useDraft<Record<string, string>>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
   const first = useRead(
     () => readKept<Pipeline>(PIPELINE),
-    (loaded) => {
-      setPipeline(loaded);
-      setForm(asText(loaded.values, shownNames(loaded)));
-    },
+    setPipeline,
     () => kept<Pipeline>(PIPELINE),
   );
 
@@ -88,6 +87,7 @@ export function Watching() {
 
   const lengths = pipeline.lengths ?? {};
   const loaded = asText(pipeline.values, shownNames(pipeline));
+  const form = draft.over(loaded);
 
   async function save() {
     setSaved(false);
@@ -100,13 +100,9 @@ export function Watching() {
         ]),
       );
       try {
-        const answer = await api<Pipeline>(
-          "PATCH",
-          "/api/settings/pipeline",
-          body,
-        );
+        const answer = await change<Pipeline>("PATCH", PIPELINE, body);
         setPipeline(answer);
-        setForm(asText(answer.values, shownNames(answer)));
+        draft.settle(form);
         setSaved(true);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -141,7 +137,7 @@ export function Watching() {
                   hint={textHintOf(pipeline.defaults[name], length)}
                   error={fieldErrors[name]}
                   onInput={(value) => {
-                    setForm({ ...form, [name]: value });
+                    draft.edit({ [name]: value }, loaded);
                   }}
                 />
               );
@@ -163,7 +159,7 @@ export function Watching() {
                 error={fieldErrors[name]}
                 hint={hint}
                 onChange={(value) => {
-                  setForm({ ...form, [name]: value });
+                  draft.edit({ [name]: value }, loaded);
                 }}
               />
             ) : (
@@ -179,7 +175,7 @@ export function Watching() {
                 hint={hint}
                 error={fieldErrors[name]}
                 onInput={(value) => {
-                  setForm({ ...form, [name]: value });
+                  draft.edit({ [name]: value }, loaded);
                 }}
               />
             );
@@ -194,7 +190,7 @@ export function Watching() {
           saved={saved}
           onSave={save}
           onDiscard={() => {
-            setForm(loaded);
+            draft.discard();
             setFieldErrors({});
             setError(null);
             setSaved(false);

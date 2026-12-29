@@ -11,6 +11,8 @@ import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
 import { SelectField, TextField } from "../fields";
 import { Button, ErrorAlert, State, messageOf, useAction } from "../ui";
+import { useReadAfterChanges } from "../unsaved";
+import { change } from "./change";
 import { Tag } from "./parts";
 import { NOTIFICATIONS } from "./paths";
 
@@ -192,9 +194,10 @@ export function useChannels() {
       live.current = false;
     };
   }, []);
+  useReadAfterChanges(reload);
 
   async function add(body: NewChannel): Promise<Channel> {
-    const created = await api<Channel>("POST", CHANNELS, body);
+    const created = await change<Channel>("POST", CHANNELS, body);
     setChannels((list) => [
       ...list.filter((c) => c.id !== created.id),
       created,
@@ -206,13 +209,13 @@ export function useChannels() {
     id: number,
     changes: Partial<Assignment> & { name?: string; enabled?: boolean },
   ): Promise<Channel> {
-    const changed = await api<Channel>("PATCH", apiChannelPath(id), changes);
+    const changed = await change<Channel>("PATCH", apiChannelPath(id), changes);
     setChannels((list) => sameChannels(list, changed));
     return changed;
   }
 
   async function replaceAddress(id: number, body: AddressBody): Promise<void> {
-    await api("PUT", `${apiChannelPath(id)}/address`, body);
+    await change("PUT", `${apiChannelPath(id)}/address`, body);
     // A restored channel is turned on by the hub as its address arrives, so the list is read
     // again rather than patched here.
     try {
@@ -227,7 +230,7 @@ export function useChannels() {
 
   async function remove(id: number): Promise<void> {
     try {
-      await api("DELETE", apiChannelPath(id));
+      await change("DELETE", apiChannelPath(id));
     } catch (caught) {
       // Removed elsewhere meanwhile: it goes from the list all the same.
       if (!(caught instanceof ApiError && caught.status === 404)) throw caught;

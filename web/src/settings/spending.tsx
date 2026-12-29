@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 
-import { ApiError, api } from "../api";
+import { ApiError } from "../api";
 import { kept, readKept } from "../kept";
 import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
@@ -11,9 +11,11 @@ import { SaveBar } from "../save-bar";
 import { TextField } from "../fields";
 import { CheckIcon } from "../icons";
 import { Chip, ErrorAlert, messageOf, useAction } from "../ui";
+import { change } from "./change";
+import { useDraft } from "./draft";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
-import { SPEND } from "./paths";
+import { MODEL, SPEND } from "./paths";
 
 type SpendState = "ok" | "warning" | "capped";
 
@@ -234,23 +236,20 @@ function tokenBody(text: string): number | string | null {
 
 export function Spending() {
   const [spend, setSpend] = useState<Spend | null>(null);
-  const [dollars, setDollars] = useState("");
-  const [tokens, setTokens] = useState("");
+  const draft = useDraft<{ dollars: string; tokens: string }>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // The caps as the hub last took them, which the fields are compared with.
   const [stored, setStored] = useState({ dollars: "", tokens: "" });
+  const { dollars, tokens } = draft.over(stored);
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
 
   function show(body: Spend) {
-    const caps = {
+    setSpend(body);
+    setStored({
       dollars: capText(body.cap_usd),
       tokens: body.token_cap === null ? "" : String(body.token_cap),
-    };
-    setSpend(body);
-    setStored(caps);
-    setDollars(caps.dollars);
-    setTokens(caps.tokens);
+    });
   }
 
   const first = useRead(
@@ -281,7 +280,7 @@ export function Spending() {
     const sent = { dollars, tokens };
     await run(async () => {
       try {
-        await api("PATCH", "/api/settings/model", {
+        await change("PATCH", MODEL, {
           monthly_cap_usd: typed === "" ? null : typed,
           monthly_token_cap: tokenBody(tokens),
         });
@@ -293,6 +292,7 @@ export function Spending() {
         return;
       }
       setStored(sent);
+      draft.settle(sent);
       setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
@@ -362,7 +362,9 @@ export function Spending() {
               value={dollars}
               hint="From 0.01 to 100000, in US dollars over the calendar month (UTC)."
               error={fieldErrors.monthly_cap_usd}
-              onInput={setDollars}
+              onInput={(dollars) => {
+                draft.edit({ dollars }, stored);
+              }}
             />
             <TextField
               label="Monthly cap in tokens"
@@ -370,7 +372,9 @@ export function Spending() {
               value={tokens}
               hint="From 1000 to 10000000000."
               error={fieldErrors.monthly_token_cap}
-              onInput={setTokens}
+              onInput={(tokens) => {
+                draft.edit({ tokens }, stored);
+              }}
             />
           </div>
           <p class="set-note">
@@ -385,8 +389,7 @@ export function Spending() {
             saved={saved}
             onSave={save}
             onDiscard={() => {
-              setDollars(stored.dollars);
-              setTokens(stored.tokens);
+              draft.discard();
               setFieldErrors({});
               setError(null);
               setSaved(false);

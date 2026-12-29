@@ -2,10 +2,11 @@ import { render, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
   deletedClassesIn,
   fill,
+  held,
   pinClock,
   press,
   saveSentence,
@@ -493,4 +494,31 @@ test("draws the spend this session last read while it reads again", async () => 
   // The page's own read never answers, so what it shows was kept.
   await openSpending(spend(), { "GET /api/settings/spend": { hang: true } });
   expect(screen.getByText("Spent this month")).toBeInTheDocument();
+});
+
+test("a cap nobody touched follows the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/spend", spend({ cap_usd: "5.000000" }));
+  const late = held({
+    body: spend({ cap_usd: "8.000000", token_cap: 30000 }),
+  });
+  await openSpending(spend(), { "GET /api/settings/spend": late.reply });
+  fill("Monthly cap in tokens", "20000");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("8");
+  });
+  expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("20000");
+  press("Discard");
+  expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("30000");
+});
+
+test("a saved cap lets go of the model's settings, which hold it too", async () => {
+  await openSpending(spend(), { "PATCH /api/settings/model": { body: {} } });
+  keep("/api/settings/model", { monthly_token_cap: null });
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(kept("/api/settings/model")).toBeUndefined();
 });

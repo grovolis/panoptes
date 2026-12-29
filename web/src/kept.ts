@@ -27,6 +27,8 @@ type Flight = {
   // never gives up is waiting too.
   waiting: number;
   held: boolean;
+  // Begun before a change to what it reads, so that its answer may be old.
+  overtaken: boolean;
 };
 const flights = new Map<string, Flight>();
 // The latest read begun for each address: only its answer is kept, so that a
@@ -57,6 +59,19 @@ export function keep(key: string, answer: unknown, mark: number = era): void {
   if (mark !== era) return;
   answers.set(key, answer);
   keptAt.set(key, Date.now());
+}
+
+// The owner changed what these addresses read: their answers are let go, and
+// a read of one still on its way is made again when it lands.
+export function written(...paths: string[]): void {
+  for (const path of paths) {
+    answers.delete(path);
+    keptAt.delete(path);
+    const flight = latest.get(path);
+    if (flight !== undefined) flight.overtaken = true;
+    flights.delete(path);
+    latest.delete(path);
+  }
 }
 
 export function forgetKept(): void {
@@ -96,10 +111,16 @@ function fly(
     controller,
     waiting: 0,
     held: false,
+    overtaken: false,
     answer: Promise.resolve(),
   };
   latest.set(path, flight);
   flight.answer = read(controller.signal).then((body) => {
+    if (flight.overtaken && began === era) {
+      const again = fly(path, read);
+      again.held = true;
+      return again.answer;
+    }
     if (latest.get(path) === flight) keep(path, body, began);
     return body;
   });
