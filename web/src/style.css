@@ -390,6 +390,11 @@ a.brand {
   animation: toast-in 0.25s ease-out;
 }
 
+/* Clear of the bar of unsaved changes, which floats at the same place. */
+:root:has(.unsaved) .toaster {
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
 /* A reason typed into the toast, which holds still meanwhile. */
 .toast-fix {
   display: flex;
@@ -2123,7 +2128,8 @@ svg.bars .mk-text {
   opacity: 0.75;
 }
 
-/* The box that jumps to a page, a host, a service or an issue by name. */
+/* The box that jumps to a page, a host, a service or an issue by name: a
+   .glass over the veil. */
 .veil {
   position: fixed;
   inset: 0;
@@ -2137,16 +2143,12 @@ svg.bars .mk-text {
 .palette {
   width: min(620px, 92vw);
   overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: var(--bg-raise);
-  box-shadow: var(--shadow);
 }
 
 .palette input {
   width: 100%;
   height: 48px;
-  padding: 0 16px;
+  padding: 0 20px;
   border: 0;
   border-bottom: 1px solid var(--line);
   background: none;
@@ -2155,16 +2157,22 @@ svg.bars .mk-text {
   font-size: 15px;
 }
 
+.palette input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
 /* The field holds the focus for as long as the box is open, and its caret
    says so; a ring round it would only frame the box's top. */
 .palette input:focus-visible {
   outline: none;
 }
 
+/* Tall enough for the nine rows it shows at most, where the window is. */
 .palette ul {
-  max-height: 340px;
+  max-height: min(420px, 60vh);
   margin: 0;
-  padding: 6px;
+  padding: 8px;
   overflow: auto;
   list-style: none;
 }
@@ -2173,14 +2181,14 @@ svg.bars .mk-text {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: 9px 12px;
+  border-radius: 12px;
   color: var(--ink);
 }
 
 .palette li a:hover,
 .palette li[aria-selected="true"] a {
-  background: var(--bg-sunk);
+  background: var(--tile);
   text-decoration: none;
 }
 
@@ -2194,13 +2202,13 @@ svg.bars .mk-text {
 .palette li small {
   flex: none;
   margin-left: auto;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 12px;
 }
 
 .palette .none {
-  padding: 14px 10px;
-  color: var(--ink-3);
+  padding: 14px 20px;
+  color: var(--ink-2);
 }
 
 /* What a cell or a bar says when pointed at. */
@@ -2306,6 +2314,16 @@ svg.bars .mk-text {
     height: 60px;
     padding: 0 6px;
     border-radius: 999px;
+  }
+
+  /* A message is clear of the bar of pages, of a screen's own bar in its
+     place, and of the bar of unsaved changes over it. */
+  :root:has(.tabbar) .toaster {
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+
+  :root:has(.actionbar.unsaved) .toaster {
+    bottom: calc(162px + env(safe-area-inset-bottom, 0px));
   }
 
   .tabbar a {
@@ -5245,7 +5263,7 @@ textarea.iss-details {
 .iss-rv-top {
   display: grid;
   gap: 6px;
-  margin-bottom: 20px;
+  padding: 0 6px;
 }
 
 .iss-rv-top p {
@@ -5272,20 +5290,14 @@ textarea.iss-details {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   align-items: start;
-  gap: 32px;
-}
-
-.iss-rv-card {
-  border-radius: 20px;
-  background: var(--bg);
-  box-shadow: var(--shadow-panel);
+  gap: 20px;
 }
 
 .iss-rv-head {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 14px 22px;
+  padding: 16px 24px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -5325,28 +5337,30 @@ textarea.iss-details {
 }
 
 .iss-rv-body {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.iss-rv-words {
   display: grid;
+  flex: 999 1 420px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 18px;
-  padding: 20px 22px;
+  min-width: 0;
+  padding: 20px 24px 22px;
 }
 
 .iss-rv-where {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--ink-3);
-  font-size: 13px;
-}
-
-.iss-rv-where b {
-  color: var(--ink-2);
-  font-weight: 600;
+  gap: 8px;
 }
 
 .iss-rv-title {
-  margin: 6px 0;
+  margin: 12px 0 8px;
   font-family: var(--display);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.025em;
@@ -5365,9 +5379,7 @@ textarea.iss-details {
 .iss-rv-well {
   display: grid;
   gap: 4px;
-  padding: 11px 13px;
-  border-radius: 14px;
-  background: var(--bg-sunk);
+  padding: 14px 18px 16px;
 }
 
 .iss-rv-well > span:first-child,
@@ -5395,7 +5407,13 @@ textarea.iss-details {
 
 .iss-rv-evidence {
   display: grid;
-  gap: 14px;
+  flex: 1 1 300px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  margin: 10px;
+  padding: 16px 18px;
 }
 
 .iss-rv-day {
@@ -5423,7 +5441,7 @@ textarea.iss-details {
   padding: 10px 12px;
   overflow-x: auto;
   border-radius: 14px;
-  background: var(--bg-sunk);
+  background: var(--bg-card);
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.7;
@@ -5434,7 +5452,7 @@ textarea.iss-details {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 14px 22px;
+  padding: 16px 24px;
   border-top: 1px solid var(--line);
 }
 
@@ -5449,7 +5467,7 @@ textarea.iss-details {
 }
 
 .iss-rv-else {
-  padding: 14px 22px;
+  padding: 16px 24px;
   border-top: 1px solid var(--line);
 }
 
@@ -5457,13 +5475,14 @@ textarea.iss-details {
   display: grid;
   justify-items: start;
   gap: 10px;
-  padding: 28px 22px;
+  padding: 26px 28px 28px;
 }
 
 .iss-rv-done h2 {
   font-family: var(--display);
   font-size: 20px;
   font-weight: 600;
+  letter-spacing: -0.025em;
 }
 
 .iss-rv-done p {
@@ -5482,11 +5501,15 @@ textarea.iss-details {
   gap: 14px;
 }
 
+.iss-rv-side {
+  padding: 18px 22px 12px;
+}
+
 .iss-rv-side h2 {
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   color: var(--ink-3);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 700;
 }
 
 .iss-rv-side-row {
@@ -5494,7 +5517,10 @@ textarea.iss-details {
   grid-template-columns: 9px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
-  padding: 9px 0;
+  padding: 10px 0;
+}
+
+.iss-rv-side-row + .iss-rv-side-row {
   border-top: 1px solid var(--line);
 }
 
@@ -5511,6 +5537,10 @@ textarea.iss-details {
 
 .iss-rv-side-row > div > :not(:first-child) {
   color: var(--ink-3);
+}
+
+.iss-rv-aside > .iss-keys {
+  padding: 0 6px;
 }
 
 .iss-rv-mark {
@@ -5692,12 +5722,16 @@ textarea.iss-details {
   }
 
   .iss-rv-head,
-  .iss-rv-body,
+  .iss-rv-words,
   .iss-rv-foot,
   .iss-rv-else,
   .iss-rv-done {
     padding-right: 16px;
     padding-left: 16px;
+  }
+
+  .iss-rv-evidence {
+    margin: 0 16px 16px;
   }
 
   .iss-rv-open {
@@ -9881,16 +9915,16 @@ html:has(.unsaved) {
 .lost h1,
 .gate h1 {
   font-family: var(--display);
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 
 .dg-lede,
 .lost p {
   max-width: 76ch;
-  margin-top: 8px;
+  margin-top: 6px;
   color: var(--ink-2);
   font-size: 15px;
 }
@@ -9902,8 +9936,6 @@ html:has(.unsaved) {
 }
 
 .dg-more,
-.dg-lede a,
-.lost a,
 .gate p a,
 .gate-link {
   color: var(--ink-2);
@@ -9914,8 +9946,6 @@ html:has(.unsaved) {
 }
 
 .dg-more:hover,
-.dg-lede a:hover,
-.lost a:hover,
 .gate p a:hover,
 .gate-link:hover {
   color: var(--ink);
@@ -9934,9 +9964,8 @@ html:has(.unsaved) {
   align-items: baseline;
   gap: 8px;
   max-width: 76ch;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  padding: 12px 16px;
+  border-radius: 14px;
   background: var(--bg-sunk);
   color: var(--ink);
   font-size: 13px;
@@ -9970,7 +9999,10 @@ html:has(.unsaved) {
 /* Digests: the earlier days of Today, as a list and each as the day's
    report. The head has the day at the left and the ways on at the right. */
 .dg {
+  width: 100%;
   min-width: 0;
+  max-width: 960px;
+  margin: 0 auto;
 }
 
 .dg-head {
@@ -9978,7 +10010,8 @@ html:has(.unsaved) {
   justify-content: space-between;
   align-items: flex-start;
   gap: 24px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
+  padding: 0 6px;
 }
 
 .dg-head > div:first-child {
@@ -10021,14 +10054,17 @@ html:has(.unsaved) {
   font-size: 15px;
 }
 
-.dg-wait,
-.dg-none {
-  color: var(--ink-3);
+.dg-panel {
+  padding: 20px 24px 22px;
 }
 
-.dg-none {
-  padding: 28px 0;
-  border-top: 1px solid var(--line-2);
+/* A table's cells bring their own room at the sides. */
+.dg-list {
+  padding: 12px;
+}
+
+.dg-wait {
+  color: var(--ink-3);
 }
 
 .dg-failed,
@@ -10039,7 +10075,7 @@ html:has(.unsaved) {
 }
 
 .dg-foot {
-  margin-top: 16px;
+  padding: 14px 12px 6px;
 }
 
 .dg-table {
@@ -10049,7 +10085,7 @@ html:has(.unsaved) {
 
 .dg-table th {
   padding: 8px 12px;
-  border-bottom: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line);
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 600;
@@ -10066,19 +10102,16 @@ html:has(.unsaved) {
 }
 
 .dg-table tbody tr:last-child td {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 0;
 }
 
-.dg-table :is(th, td):first-child {
+/* In a part of the report the table keeps to the edge of its heading. */
+.dg-counts :is(th, td):first-child {
   padding-left: 0;
 }
 
-.dg-table :is(th, td):last-child {
+.dg-counts :is(th, td):last-child {
   padding-right: 0;
-}
-
-.dg-days {
-  max-width: 720px;
 }
 
 .dg-days td:first-child a {
@@ -10095,41 +10128,48 @@ html:has(.unsaved) {
   background: var(--bg-sunk);
 }
 
+.dg-days td:first-child {
+  border-radius: 12px 0 0 12px;
+}
+
+.dg-days td:last-child {
+  border-radius: 0 12px 12px 0;
+}
+
 .dg-table .dg-num {
   text-align: right;
   white-space: nowrap;
 }
 
-/* The report: its parts down the page, each under its own heading. */
+/* The report: its parts down the page, a panel each. */
 .dg-report {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 36px;
-  max-width: 960px;
+  gap: 20px;
 }
 
-.dg-report h2 {
+.dg-panel > h2 {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin-bottom: 8px;
-  font-size: 15px;
+  font-family: var(--display);
+  font-size: 17px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.45;
+  letter-spacing: -0.025em;
 }
 
 .dg-n {
   color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 /* What the model wrote reads as prose, in a measure made for reading. */
-.dg-prose {
-  max-width: 72ch;
-}
-
 .dg-prose p {
+  max-width: 72ch;
   color: var(--ink);
   font-size: 15px;
   line-height: 1.55;
@@ -10161,8 +10201,16 @@ html:has(.unsaved) {
   grid-template-columns: 104px minmax(0, 1fr);
   align-items: baseline;
   gap: 12px;
-  padding: 10px 0;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
+}
+
+.dg-items > li:first-child {
+  border-top: 0;
+}
+
+.dg-items > li:last-child {
+  padding-bottom: 0;
 }
 
 .dg-what > a {
@@ -10200,9 +10248,21 @@ html:has(.unsaved) {
   overflow-x: auto;
 }
 
-/* "No such page", in the frame. */
+/* "No such page" and "No such digest", in the frame: a sentence and its way
+   on. */
 .lost {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: 100%;
   min-width: 0;
+  max-width: 440px;
+  margin: 24px auto;
+  padding: 26px 28px 28px;
+}
+
+.lost > .btn {
+  margin-top: 10px;
 }
 
 /* The screens that stand outside the frame: sign-in, the consent page, a
@@ -10222,11 +10282,7 @@ html:has(.unsaved) {
   grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   width: 100%;
-  max-width: 372px;
-}
-
-.gate-col.wide {
-  max-width: 520px;
+  max-width: 440px;
 }
 
 /* Timeline: every host on one clock, filling the window under the bar, with
@@ -11482,7 +11538,7 @@ button.tl-host {
   font-size: 24px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
 .gate-tag {
@@ -11493,10 +11549,7 @@ button.tl-host {
 
 .gate-panel {
   min-width: 0;
-  padding: 22px;
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: var(--bg-raise);
+  padding: 26px 28px 28px;
 }
 
 .gate-panel,
@@ -11510,7 +11563,7 @@ button.tl-host {
 .gate-panel h1 {
   font-size: 20px;
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
 .gate-lede {
@@ -11526,7 +11579,7 @@ button.tl-host {
 
 /* Edge to edge, out through the panel's own padding. */
 .gate-rule {
-  margin: 4px -22px;
+  margin: 4px -28px;
   border: 0;
   border-top: 1px solid var(--line);
 }
@@ -11564,9 +11617,8 @@ a.gate-link {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  padding: 12px 16px;
+  border-radius: 14px;
   background: var(--bg-sunk);
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -11585,8 +11637,8 @@ a.gate-link {
 /* What must be read before going on: the amber mark, on its wash. */
 .gate-warn {
   position: relative;
-  padding: 10px 12px 10px 31px;
-  border-radius: 7px;
+  padding: 12px 16px 12px 35px;
+  border-radius: 14px;
   background: var(--amber-wash);
   color: var(--ink);
   font-size: 13px;
@@ -11595,8 +11647,8 @@ a.gate-link {
 .gate-warn::before,
 .wiz-problems li::before {
   position: absolute;
-  top: 15px;
-  left: 12px;
+  top: 17px;
+  left: 16px;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -11766,83 +11818,74 @@ a.gate-link {
   margin: -4px 0 8px 26px;
 }
 
-/* Setup, laid out as the app's own frame is, with the steps where its pages
-   are: a column at the side on a wide screen, and above the step on a
-   phone. */
+/* Setup, laid out as the app's own frame is: the bar along the top with the
+   steps where its pages are, and under it one panel for the step. */
 .wiz {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
   min-height: 100vh;
 }
 
-.wiz-side {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  padding: 20px 20px 16px;
-  overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--bg);
+/* The brand and an empty end take equal shares, so that the steps stand in
+   the middle, as the pages do. */
+.wiz .gate-brand,
+.wiz > .masthead::after {
+  flex: 1 1 180px;
 }
 
-.wiz-side .gate-brand {
+.wiz > .masthead::after {
+  content: "";
+}
+
+.wiz .gate-brand {
   gap: 10px;
-  padding-bottom: 24px;
 }
 
-.wiz-side .gate-mark {
-  width: 26px;
+.wiz .gate-mark {
+  width: 30px;
 }
 
-.wiz-side .gate-name {
-  font-size: 16px;
+.wiz .gate-name {
+  font-size: 19px;
 }
 
-.wiz-side h1 {
-  font-size: 17px;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-}
-
-.wiz-about {
-  margin-top: 6px;
-  color: var(--ink-2);
-  font-size: 13px;
-}
-
-/* The steps read as the frame's pages do: the one now on the page's ground,
-   those done ticked in the green of what is fine. */
+/* The steps read as the frame's pages do: the one now filled in ink, those
+   done ticked in the green of what is fine. Nine names do not fit, so only
+   the step now is named, and the others when pointed at. */
 .wiz-steps {
-  display: grid;
-  gap: 2px;
-  margin: 20px -10px 0;
-  padding: 0;
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--tile);
   list-style: none;
 }
 
 .wiz-steps li {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 7px;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
   color: var(--ink-3);
-  font-weight: 500;
-}
-
-.wiz-steps li.done {
-  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .wiz-steps li.now {
-  background: var(--bg);
-  box-shadow:
-    0 0 0 1px var(--line),
-    var(--shadow-low);
-  color: var(--ink);
-  font-weight: 600;
+  padding: 0 14px 0 10px;
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.wiz-steps li:not(.now) .words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .wiz-n {
@@ -11850,7 +11893,7 @@ a.gate-link {
   flex: none;
   place-items: center;
   width: 18px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -11882,32 +11925,48 @@ a.gate-link {
 }
 
 .wiz-main {
-  min-width: 0;
-  padding: 56px 48px 72px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  width: 100%;
+  max-width: 816px;
+  margin: 0 auto;
+  padding: 24px 28px 48px;
+}
+
+.wiz-top {
+  padding: 0 6px;
+}
+
+.wiz-about {
+  max-width: 76ch;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 15px;
 }
 
 /* A step: what it asks as the heading, then what it holds, then what
-   completes it over a rule. No box round it. */
+   completes it over a rule. */
 .wiz-step {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
-  max-width: 640px;
+  gap: 20px;
+  min-width: 0;
+  padding: 24px 28px 22px;
 }
 
 .wiz-head h2 {
   font-family: var(--display);
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 
 .wiz-head p {
   max-width: 68ch;
-  margin-top: 8px;
+  margin-top: 6px;
   color: var(--ink-2);
-  font-size: 15px;
 }
 
 .wiz-body,
@@ -11925,10 +11984,11 @@ a.gate-link {
   align-items: center;
   gap: 8px 12px;
   padding-top: 16px;
-  border-top: 1px solid var(--line-2);
+  border-top: 1px solid var(--line);
 }
 
 .wiz-aside {
+  flex: 1 1 200px;
   max-width: 46ch;
   margin-right: auto;
   color: var(--ink-3);
@@ -11955,7 +12015,7 @@ a.gate-link {
   height: 196px;
   overflow: hidden;
   border: 1px solid var(--line-2);
-  border-radius: 7px;
+  border-radius: 14px;
 }
 
 .wiz-qr img {
@@ -11974,22 +12034,20 @@ a.gate-link {
 
 .wiz-secret code {
   flex: 1 1 12em;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: 9px 14px;
+  border-radius: 12px;
   background: var(--bg-sunk);
   font-size: 13px;
   letter-spacing: 0.08em;
 }
 
-/* The Docker host found: its name and whether it answers, between two
-   rules. */
+/* The Docker host found: its name and whether it answers. */
 .wiz-host {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px 16px;
-  padding: 14px 0;
-  border-block: 1px solid var(--line);
+  padding: 14px 18px;
 }
 
 .wiz-host > b {
@@ -12031,12 +12089,18 @@ a.gate-link {
 }
 
 /* The two ways to set up, each button over what it leads to. */
+.wiz-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 14px;
+}
+
 .wiz-ways > div {
   display: grid;
   justify-items: start;
-  gap: 8px;
-  padding: 16px 0;
-  border-top: 1px solid var(--line);
+  align-content: start;
+  gap: 10px;
+  padding: 16px 18px 18px;
 }
 
 .wiz-ways .hint {
@@ -12067,12 +12131,12 @@ a.gate-link {
   margin-right: 12px;
   padding: 0 12px;
   border: 1px solid var(--line-2);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--bg-raise);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -12127,6 +12191,11 @@ a.gate-link {
   border-top: 1px solid var(--line);
 }
 
+.wiz-needs > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .wiz-need {
   display: flex;
   flex-wrap: wrap;
@@ -12171,24 +12240,27 @@ a.gate-link {
     min-width: 520px;
   }
 
-  .dg-report {
-    gap: 28px;
+  .dg-panel,
+  .wiz-step {
+    padding: 18px;
   }
 
-  .wiz {
-    display: block;
+  .dg-list {
+    padding: 8px 6px;
   }
 
-  .wiz-side {
-    position: static;
-    height: auto;
-    padding: 16px 16px 14px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+  .gate-panel,
+  .lost {
+    padding: 22px 20px 24px;
   }
 
-  .wiz-side .gate-brand {
-    padding-bottom: 14px;
+  .gate-rule {
+    margin-right: -20px;
+    margin-left: -20px;
+  }
+
+  .wiz .gate-name {
+    font-size: 18px;
   }
 
   .wiz-steps {
@@ -12209,7 +12281,7 @@ a.gate-link {
   }
 
   .wiz-main {
-    padding: 24px 16px 48px;
+    padding: 18px 14px 48px;
   }
 
   .wiz-step > footer .btn {
@@ -12235,7 +12307,6 @@ a.gate-link {
    field's text is large enough that a phone does not zoom in on it. */
 @media (pointer: coarse) {
   .dg-more,
-  .lost a,
   .dg-days td:first-child a,
   .dg-what > a,
   .gate-link,
@@ -12276,8 +12347,7 @@ a.gate-link {
   }
 
   .gate-warn,
-  .gate-note,
-  .gate-panel {
+  .gate-note {
     border: 1px solid CanvasText;
   }
 }

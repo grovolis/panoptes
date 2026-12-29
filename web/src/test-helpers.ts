@@ -604,6 +604,9 @@ export const DELETED_CLASSES = [
   "set-fix",
   // A Save of its own at each form's foot.
   "save-bar",
+  // The digests, setup and the consent page before their panels.
+  "dg-none",
+  "wiz-side",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

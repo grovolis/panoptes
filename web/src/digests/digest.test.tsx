@@ -9,7 +9,12 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { clock, dateOf } from "../format";
-import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  deletedClassesIn,
+  signedInRoutes,
+  stubApi,
+  winning,
+} from "../test-helpers";
 
 const DAY = 86_400_000;
 const END = new Date(2026, 10, 12, 8, 0).getTime();
@@ -435,6 +440,9 @@ test("an unknown digest shows No such digest", async () => {
   expect(
     screen.getByRole("link", { name: "Go to the digests" }),
   ).toHaveAttribute("href", "/digests");
+  expect(
+    screen.getByRole("heading", { level: 1 }).closest(".panel"),
+  ).toContainElement(screen.getByRole("link", { name: "Go to the digests" }));
   expect(document.title).toBe("No such digest · Panoptes");
   expect(deletedClassesIn()).toEqual([]);
 });
@@ -552,6 +560,11 @@ test("a digest of the week shows what was kept from the owner, to be checked", a
   const kept = await screen.findByRole("region", { name: "Kept from you" });
   expect(kept).toHaveTextContent("cache volume nearly full");
   expect(kept).toHaveTextContent("runner-1 on build-1");
+  // Its heading is as large as those of the report's own parts.
+  const heading = within(kept).getByRole("heading", { level: 2 });
+  expect(winning(heading, "font-size")).toBe("17px");
+  expect(winning(heading, "letter-spacing")).toBe("-0.025em");
+  expect(winning(heading, "margin-bottom")).toBeNull();
   fireEvent.click(
     within(kept).getByRole("button", {
       name: "That was right: cache volume nearly full",
@@ -579,4 +592,23 @@ test("an earlier week's digest, and a week with nothing to check, show none", as
     expect(screen.queryByText("Reading the digest.")).toBeNull();
   });
   expect(screen.queryByRole("region", { name: "Kept from you" })).toBeNull();
+});
+
+test("each part of a day is a panel, as Today's are", async () => {
+  open(
+    digest({
+      items: [
+        item(),
+        item({ issue_id: 7, title: "Disk was full", category: "fixed" }),
+      ],
+      counts: { nas: { web: { new: 1 } } },
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  for (const name of ["Summary", "New", "Fixed", "Counts"]) {
+    const part = screen.getByRole("region", { name });
+    expect(part, name).toHaveClass("panel");
+    const heading = within(part).getAllByRole("heading", { level: 2 })[0];
+    expect(winning(heading as Element, "font-size"), name).toBe("17px");
+  }
 });

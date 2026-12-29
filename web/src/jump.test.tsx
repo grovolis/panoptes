@@ -9,7 +9,7 @@ import { expect, test, vi } from "vitest";
 
 import { JumpBox } from "./jump";
 import style from "./style.css?raw";
-import { type Reply, stubApi } from "./test-helpers";
+import { type Reply, ruleFor, stubApi, winning } from "./test-helpers";
 
 const SOURCES: Reply = {
   body: {
@@ -354,11 +354,9 @@ test("the box sits over everything, its rows are touch-sized on a touch screen a
   expect(css).toMatch(
     /\.veil \{[^}]*position: fixed;[^}]*inset: 0;[^}]*background: var\(--veil\);/,
   );
+  expect(css).toMatch(/\.palette \{[^}]*width: min\(620px, 92vw\);/);
   expect(css).toMatch(
-    /\.palette \{[^}]*width: min\(620px, 92vw\);[^}]*box-shadow: var\(--shadow\);/,
-  );
-  expect(css).toMatch(
-    /\.palette li\[aria-selected="true"\] a \{ background: var\(--bg-sunk\);/,
+    /\.palette li\[aria-selected="true"\] a \{ background: var\(--tile\);/,
   );
   expect(css).toMatch(
     /@media \(pointer: coarse\) \{[^@]*\.palette li a(,[^{]*)? \{ min-height: 44px; \}/,
@@ -368,4 +366,17 @@ test("the box sits over everything, its rows are touch-sized on a touch screen a
   );
   // The field's caret is its focus mark, since the focus never leaves it.
   expect(css).toMatch(/\.palette input:focus-visible \{ outline: none; \}/);
+});
+
+test("the box floats as glass over the veil", () => {
+  open();
+  const dialog = screen.getByRole("dialog", { name: "Jump to" });
+  expect(dialog).toHaveClass("glass");
+  // The glass's own ground, corners and shadow, with nothing of the box's over
+  // them.
+  expect(winning(dialog, "background")).toBe("var(--glass)");
+  expect(winning(dialog, "border-radius")).toBe("20px");
+  expect(winning(dialog, "box-shadow")).toBe("var(--shadow-glass)");
+  expect(ruleFor(".palette input")).toMatch(/height: 48px;/);
+  expect(ruleFor(".palette li a")).toMatch(/border-radius: 12px;/);
 });

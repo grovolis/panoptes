@@ -16,6 +16,7 @@ import {
   fill,
   healthy,
   press,
+  ruleFor,
   stubApi,
 } from "../test-helpers";
 
@@ -1515,12 +1516,12 @@ test("a refused channel stays on the step with the hub's sentence and no secret"
   ).toBeInTheDocument();
 });
 
-// A step is a ruled section in the page beside the steps, never a card: its
-// heading, what it asks, and what completes it at its foot.
-function expectRuledStep(name: string) {
+// A step is one panel under the bar of the steps: its heading, what it asks,
+// and what completes it at its foot.
+function expectPanelStep(name: string) {
   const heading = screen.getByRole("heading", { level: 2, name });
   const step = heading.closest(".wiz-step");
-  expect(step, name).not.toBeNull();
+  expect(step, name).toHaveClass("panel");
   expect(step?.parentElement).toBe(screen.getByRole("main"));
   expect(step?.parentElement).toHaveClass("wiz-main");
   expect(
@@ -1531,7 +1532,7 @@ function expectRuledStep(name: string) {
   expect(deletedClassesIn(), name).toEqual([]);
 }
 
-test("the steps stand in a column of their own beside the step, as the app's pages do", async () => {
+test("the steps stand in the bar along the top, where the app's pages do", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -1542,22 +1543,31 @@ test("the steps stand in a column of their own beside the step, as the app's pag
   render(<App />);
   await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
-  const side = screen.getByRole("banner");
-  expect(side).toHaveClass("wiz-side");
-  expect(side.parentElement).toHaveClass("gate", "wiz");
+  const bar = screen.getByRole("banner");
+  expect(bar).toHaveClass("masthead");
+  expect(bar.parentElement).toHaveClass("gate", "wiz");
+  const main = screen.getByRole("main");
   expect(
-    within(side).getByRole("heading", { level: 1, name: "Set up Panoptes" }),
+    within(main).getByRole("heading", { level: 1, name: "Set up Panoptes" }),
   ).toBeInTheDocument();
-  expect(side).toHaveTextContent(
+  expect(main).toHaveTextContent(
     "About five minutes. Panoptes only reads what it watches, and sends something only to the model and the channels you choose.",
   );
-  expect(side).toContainElement(screen.getByRole("list", { name: "Steps" }));
+  const steps = screen.getByRole("list", { name: "Steps" });
+  expect(bar).toContainElement(steps);
+  expect(ruleFor(".wiz-steps")).toMatch(/border-radius: 999px;/);
+  expect(ruleFor(".wiz-steps li.now")).toMatch(/background: var\(--ink\);/);
+  // Where only the step now has the room for its words, the others say theirs
+  // when pointed at.
+  const items = within(steps).getAllByRole("listitem");
+  expect(items[3]).not.toHaveAttribute("data-tip");
+  expect(items[4]).toHaveAttribute("data-tip", "Home Assistant");
   // The mark and the name, as the bar has them, with the disc in ink.
-  expect(side.querySelector("svg.gate-mark")).not.toHaveClass("needs");
-  expect(side.querySelector(".gate-name")).toHaveTextContent("Panoptes");
+  expect(bar.querySelector("svg.gate-mark")).not.toHaveClass("needs");
+  expect(bar.querySelector(".gate-name")).toHaveTextContent("Panoptes");
   // Nothing to navigate to until setup is finished.
   expect(screen.queryByRole("navigation")).toBeNull();
-  expect(within(side).queryByRole("link")).toBeNull();
+  expect(within(bar).queryByRole("link")).toBeNull();
   expect(document.title).toBe("Set up · Panoptes");
 });
 
@@ -1590,7 +1600,7 @@ test("a step done has a tick, the step now its number, and the phone's line says
   expect(bars?.children).toHaveLength(9);
 });
 
-test("every step is a ruled section in the narrow column, not a card", async () => {
+test("every step is one panel", async () => {
   await reachRecoveryCodes({
     "GET /api/setup/docker": { body: docker },
     "GET /api/sources": { body: { sources: [] } },
@@ -1602,29 +1612,29 @@ test("every step is a ruled section in the narrow column, not a card", async () 
     "GET /api/settings/volume/preview": { body: preview },
     [`GET ${NOTIFICATIONS}`]: { body: notifications() },
   });
-  expectRuledStep("Save your recovery codes");
+  expectPanelStep("Save your recovery codes");
   fireEvent.click(screen.getByLabelText("I have saved these codes"));
   press("Continue");
   await screen.findByRole("heading", { name: "How to set up" });
-  expectRuledStep("How to set up");
+  expectPanelStep("How to set up");
   press("Start from scratch");
   await screen.findByText("Reachable");
-  expectRuledStep("Confirm the Docker host");
+  expectPanelStep("Confirm the Docker host");
   press("Continue");
   await screen.findByRole("button", { name: "Skip for now" });
-  expectRuledStep("Add Home Assistant");
+  expectPanelStep("Add Home Assistant");
   press("Skip for now");
   await screen.findByRole("radio", { name: "Strict" });
-  expectRuledStep("Choose privacy");
+  expectPanelStep("Choose privacy");
   press("Continue");
   await screen.findByLabelText("Provider");
-  expectRuledStep("Choose a model provider");
+  expectPanelStep("Choose a model provider");
   press("Skip, run without a model");
   await screen.findByRole("radio", { name: "Frugal" });
-  expectRuledStep("Choose volume");
+  expectPanelStep("Choose volume");
   press("Continue");
   await screen.findByRole("form", { name: "Add a channel" });
-  expectRuledStep("Add a notification channel");
+  expectPanelStep("Add a notification channel");
 });
 
 test("the account step opens like sign-in: the brand head, one panel and no sidebar", async () => {
@@ -1646,7 +1656,7 @@ test("the account step opens like sign-in: the brand head, one panel and no side
   expect(brand?.querySelector(".gate-tag")).toHaveTextContent(
     "Watches your hosts and tells you only what needs you.",
   );
-  expect(card).toHaveClass("gate-panel");
+  expect(card).toHaveClass("panel", "gate-panel");
   expect(card).toContainElement(heading);
   expect(deletedClassesIn()).toEqual([]);
   expect(
@@ -1687,7 +1697,7 @@ test("a refusal on the account step is the same neutral notice", async () => {
   expect(notice).not.toHaveClass("error");
 });
 
-test("the first two steps are ruled sections too", async () => {
+test("the first two steps are panels too", async () => {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),
@@ -1701,7 +1711,7 @@ test("the first two steps are ruled sections too", async () => {
   fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   await screen.findByRole("heading", { name: "Add a second factor" });
-  expectRuledStep("Add a second factor");
+  expectPanelStep("Add a second factor");
 });
 
 test("the Docker host's reach is a state with its mark", async () => {

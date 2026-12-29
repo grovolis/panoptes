@@ -94,7 +94,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
 
   if (asked === null) {
     return (
-      <Gate title="Connect an assistant" wide>
+      <Gate title="Connect an assistant">
         <div class="gate-part">
           <p role="status" class="gate-wait">
             Reading the request.
@@ -105,7 +105,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
   }
   if (typeof asked === "string") {
     return (
-      <Gate title="Connect an assistant" wide>
+      <Gate title="Connect an assistant">
         <div class="gate-part">
           <h1>Connect an assistant</h1>
           <GateNote
@@ -123,7 +123,7 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
 
   const offered = new Set(asked.scopes);
   return (
-    <Gate title="Connect an assistant" wide>
+    <Gate title="Connect an assistant">
       <form
         aria-labelledby={heading}
         onSubmit={(event) => {
@@ -226,10 +226,11 @@ export function Connect(props: { session: { via: Via; passkey: boolean } }) {
         {confirmation.fields("Allow")}
         <GateNote message={error} />
         <div class="gate-acts">
-          <Button type="submit" primary disabled={busy}>
+          <Button type="submit" primary block disabled={busy}>
             Allow
           </Button>
           <Button
+            block
             disabled={busy}
             onClick={() => {
               answer(false);

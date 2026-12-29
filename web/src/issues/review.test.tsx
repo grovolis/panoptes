@@ -905,3 +905,18 @@ test("an Undo all the hub refuses part way puts back what it did not take back",
     "The issue changed while you looked.",
   );
 });
+
+test("a suggestion is a panel: where it is from as chips, and what it rests on in a well", async () => {
+  open([PROXY, BRIDGE]);
+  await shown("Suggestion 1 of 2");
+  const here = card();
+  expect(here).toHaveClass("panel");
+  expect(
+    Array.from(here.querySelectorAll(".iss-rv-where > .chip")).map(
+      (chip) => chip.textContent,
+    ),
+  ).toEqual(["Warning", "web-1", "caddy"]);
+  expect(here.querySelector(".iss-rv-evidence")).toHaveClass("well");
+  expect(here.querySelector(".iss-rv-well")).toHaveClass("well");
+  expect(document.querySelector(".iss-rv-side")).toHaveClass("panel");
+});

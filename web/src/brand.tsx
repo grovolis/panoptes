@@ -63,21 +63,15 @@ export function GateNote(props: {
 export function GateColumn(props: {
   version?: string | undefined;
   firstStart?: boolean;
-  // A form's few fields, a screen with more to read, or a page of settings.
-  width?: "form" | "wide" | "page";
+  // A page of settings, wider than the one panel of the other screens.
+  page?: boolean;
   needs?: boolean;
   heading?: boolean;
   children: ComponentChildren;
 }) {
   return (
     <main class="gate gate-centre">
-      <div
-        class={
-          props.width === undefined || props.width === "form"
-            ? "gate-col"
-            : `gate-col ${props.width}`
-        }
-      >
+      <div class={props.page === true ? "gate-col page" : "gate-col"}>
         <div class="gate-top">
           <Lockup
             needs={props.needs === true}
@@ -104,7 +98,6 @@ export function GateColumn(props: {
 export function Gate(props: {
   title: string;
   firstStart?: boolean;
-  wide?: boolean;
   children: ComponentChildren;
 }) {
   const health = useHealth();
@@ -113,9 +106,8 @@ export function Gate(props: {
     <GateColumn
       version={health.kind === "reported" ? health.health.version : undefined}
       firstStart={props.firstStart === true}
-      width={props.wide === true ? "wide" : "form"}
     >
-      <div class="gate-panel">{props.children}</div>
+      <div class="panel gate-panel">{props.children}</div>
     </GateColumn>
   );
 }

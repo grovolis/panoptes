@@ -82,31 +82,39 @@ const RESTORE_STEPS = [
 // Until the owner chooses how to set up, neither branch's count is known.
 const CHOOSING = [...STEPS.slice(0, 3), "How to set up"];
 
+// The steps where the frame's pages are, in the bar's pill.
 function Steps({ names, now }: { names: string[]; now: number }) {
+  return (
+    <ol class="wiz-steps" aria-label="Steps">
+      {names.map((name, index) => {
+        const n = index + 1;
+        const state = n < now ? "done" : n === now ? "now" : undefined;
+        return (
+          <li
+            key={name}
+            class={state}
+            aria-current={n === now ? "step" : undefined}
+            data-tip={n === now ? undefined : name}
+          >
+            <span class="wiz-n" aria-hidden="true">
+              {n < now ? <CheckIcon /> : String(n)}
+            </span>
+            <span class="words">
+              {name}
+              {n < now && <span class="sr"> (done)</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// The same on a phone, whose bar has no room for the pill.
+function Progress({ names, now }: { names: string[]; now: number }) {
   const total = names === CHOOSING ? "" : ` of ${String(names.length)}`;
   return (
     <>
-      <ol class="wiz-steps" aria-label="Steps">
-        {names.map((name, index) => {
-          const n = index + 1;
-          const state = n < now ? "done" : n === now ? "now" : undefined;
-          return (
-            <li
-              key={name}
-              class={state}
-              aria-current={n === now ? "step" : undefined}
-            >
-              <span class="wiz-n" aria-hidden="true">
-                {n < now ? <CheckIcon /> : String(n)}
-              </span>
-              <span>
-                {name}
-                {n < now && <span class="sr"> (done)</span>}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
       <div class="wiz-progress" aria-hidden="true">
         {names.map((name, index) => (
           <span key={name} class={index < now ? "on" : undefined} />
@@ -126,20 +134,23 @@ function SetupLayout(props: {
   children: ComponentChildren;
 }) {
   useTitle("Set up");
-  // Laid out as the app's own frame is, with the steps where its pages are:
-  // a column at the side on a wide screen, and above the step on a phone.
   return (
     <div class="gate wiz">
-      <header class="wiz-side">
+      <header class="masthead">
         <Lockup />
-        <h1>Set up Panoptes</h1>
-        <p class="wiz-about">
-          About five minutes. Panoptes only reads what it watches, and sends
-          something only to the model and the channels you choose.
-        </p>
         <Steps names={props.names} now={props.now} />
       </header>
-      <main class="wiz-main">{props.children}</main>
+      <main class="wiz-main">
+        <div class="wiz-top">
+          <h1>Set up Panoptes</h1>
+          <p class="wiz-about">
+            About five minutes. Panoptes only reads what it watches, and sends
+            something only to the model and the channels you choose.
+          </p>
+          <Progress names={props.names} now={props.now} />
+        </div>
+        {props.children}
+      </main>
     </div>
   );
 }
@@ -243,7 +254,7 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="wiz-step" aria-labelledby={id} onSubmit={submit}>
+    <form class="panel wiz-step" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Add a second factor"
@@ -306,7 +317,7 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Save your recovery codes"
@@ -402,7 +413,7 @@ function DockerHost(props: { onContinue: () => void }) {
   }
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Confirm the Docker host"
@@ -423,7 +434,7 @@ function DockerHost(props: { onContinue: () => void }) {
         )}
         {docker?.configured === true && (
           <>
-            <div class="wiz-host">
+            <div class="well wiz-host">
               <b>{docker.name}</b>
               {reachability(docker)}
               <p>
@@ -510,7 +521,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add Home Assistant"
@@ -642,7 +653,12 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form class="wiz-step" aria-labelledby={id} onSubmit={submit} noValidate>
+    <form
+      class="panel wiz-step"
+      aria-labelledby={id}
+      onSubmit={submit}
+      noValidate
+    >
       <StepHead
         id={id}
         title="Choose a model provider"
@@ -764,7 +780,7 @@ function Privacy(props: { onContinue: () => void }) {
   const id = useId();
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose privacy"
@@ -806,7 +822,7 @@ function Volume(props: { onContinue: () => void }) {
   const id = useId();
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose volume"
@@ -885,7 +901,7 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add a notification channel"

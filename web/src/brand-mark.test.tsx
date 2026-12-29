@@ -91,13 +91,13 @@ test("the column gives the hub's version only once it is known, and says a first
   expect(screen.queryByText(/^Hub/)).toBeNull();
   unmount();
   render(
-    <GateColumn version="0.1.0" firstStart width="wide">
+    <GateColumn version="0.1.0" firstStart page>
       <p>Inside</p>
     </GateColumn>,
   );
   expect(screen.getByRole("main").firstElementChild).toHaveClass(
     "gate-col",
-    "wide",
+    "page",
   );
   expect(screen.getByText(/^Hub/)).toHaveTextContent("Hub 0.1.0, first start");
 });

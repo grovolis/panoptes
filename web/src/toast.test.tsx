@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import css from "./style.css?raw";
+import { rules } from "./test-helpers";
 import { raiseToast, Toaster, useToast } from "./toast";
 
 function Trigger(props: {
@@ -194,4 +196,44 @@ test("a message with an action stays until the action is used", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(run).toHaveBeenCalledOnce();
   expect(screen.queryByText("A new version of Panoptes is ready.")).toBeNull();
+});
+
+// Every length of one property in the rules of the phone's blocks, or outside
+// any, that list exactly this selector: the last is the one that holds.
+function px(selector: string, property: string): number {
+  const found = rules(css)
+    .filter((rule) => rule.selectors.includes(selector))
+    .flatMap((rule) => {
+      const value = new RegExp(`(?:^|[\\s;])${property}:\\s*([^;]+);`).exec(
+        rule.body,
+      )?.[1];
+      const length = /(\d+)px/.exec(value ?? "")?.[1];
+      return length === undefined ? [] : [Number(length)];
+    });
+  const last = found.at(-1);
+  if (last === undefined) throw new Error(`${selector} sets no ${property}`);
+  return last;
+}
+
+test("on a phone a message stands clear of the bar of pages and of a screen's own bars", () => {
+  const over = px(":root:has(.tabbar) .toaster", "bottom");
+  expect(over).toBeGreaterThan(
+    px(".tabbar", "bottom") + px(".tabbar", "height"),
+  );
+  expect(over).toBeGreaterThan(
+    px(".actionbar", "bottom") + px(".actionbar", "height"),
+  );
+  // The bar of unsaved changes is over the bar of pages, and a message over it.
+  expect(
+    px(":root:has(.actionbar.unsaved) .toaster", "bottom"),
+  ).toBeGreaterThan(
+    px(".actionbar.unsaved", "bottom") + px(".actionbar", "height"),
+  );
+});
+
+test("in a wide window a message stands clear of the bar of unsaved changes", () => {
+  // A button of 38 px between the bar's 10 px above and below.
+  expect(px(":root:has(.unsaved) .toaster", "bottom")).toBeGreaterThan(
+    px(".unsaved", "bottom") + 58,
+  );
 });

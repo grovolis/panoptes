@@ -157,13 +157,13 @@ function Unavailable(props: { onRetry: () => void }) {
       needs={health.kind !== "loading"}
       heading
     >
-      <section class="gate-panel gate-down" aria-label="The hub">
+      <section class="panel gate-panel gate-down" aria-label="The hub">
         <p role="status">
           <State kind={HUB_KINDS[health.kind]}>{text}</State>
         </p>
-        <div class="gate-acts">
-          <Button onClick={props.onRetry}>Try again</Button>
-        </div>
+        <Button block onClick={props.onRetry}>
+          Try again
+        </Button>
       </section>
     </GateColumn>
   );
@@ -172,11 +172,12 @@ function Unavailable(props: { onRetry: () => void }) {
 function NoSuchPage() {
   useTitle("No such page");
   return (
-    <div class="lost">
+    <div class="panel lost">
       <h1>No such page</h1>
-      <p>
-        There is no page at this address. <Link href="/">Go to Today</Link>
-      </p>
+      <p>There is no page at this address.</p>
+      <Link class="btn" href="/">
+        Go to Today
+      </Link>
     </div>
   );
 }
@@ -463,7 +464,7 @@ function pageFor(
 function SetupAccount(props: { session: Session; onLeave: () => void }) {
   useTitle("Account and security");
   return (
-    <GateColumn width="page">
+    <GateColumn page>
       <div class="gate-part">
         <p>
           <Link href="/">Back to setup</Link>

@@ -56,7 +56,7 @@ export function HowToSetUp(props: {
 }) {
   const id = useId();
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="How to set up"
@@ -70,7 +70,7 @@ export function HowToSetUp(props: {
           </p>
         )}
         <div class="wiz-ways">
-          <div>
+          <div class="well">
             <Button primary onClick={props.onScratch}>
               Start from scratch
             </Button>
@@ -79,7 +79,7 @@ export function HowToSetUp(props: {
               volume and the channels.
             </p>
           </div>
-          <div>
+          <div class="well">
             <Button onClick={props.onRestore}>Restore from a file</Button>
             <p class="hint">
               Bring back the hosts, pins, rules, channels and settings from a
@@ -183,7 +183,7 @@ export function RestoreFile(props: {
 
   const ready = checked !== null && "summary" in checked;
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Restore from a file"
@@ -511,7 +511,7 @@ export function StillNeedsSecret(props: {
     needs?.filter((n) => n.kind !== "host" && !saved.has(needKey(n))).length ??
     0;
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="What still needs a secret"

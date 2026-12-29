@@ -208,11 +208,16 @@ test("the facts fall into one column on a phone", () => {
   );
 });
 
-test("the page stands alone in the wide column, with the mark's disc in ink", async () => {
+test("the page stands alone in one panel, with the mark's disc in ink", async () => {
   await openPage({ "GET /api/oauth/consent": asked() });
   const main = screen.getByRole("main");
   expect(main).toHaveClass("gate");
-  expect(main.firstElementChild).toHaveClass("gate-col", "wide");
+  expect(main.firstElementChild?.className).toBe("gate-col");
+  expect(main.querySelectorAll(".panel")).toHaveLength(1);
+  const allow = screen.getByRole("button", { name: "Allow" });
+  expect(allow.closest(".panel")).not.toBeNull();
+  expect(allow).toHaveClass("primary", "block");
+  expect(screen.getByRole("button", { name: "Deny" })).toHaveClass("block");
   expect(main.querySelector("svg.gate-mark")).not.toHaveClass("needs");
   expect(screen.queryByRole("navigation")).toBeNull();
   expect(screen.queryByRole("banner")).toBeNull();

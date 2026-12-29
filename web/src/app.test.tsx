@@ -50,7 +50,8 @@ test("the unavailable screen stands alone: the mark and the name, then one panel
   expect(screen.getByRole("heading", { level: 1, name: "Panoptes" })).toBe(
     main.querySelector(".gate-brand .gate-name"),
   );
-  const panel = said.closest(".gate-panel") as HTMLElement;
+  const panel = said.closest(".panel") as HTMLElement;
+  expect(panel).toHaveClass("gate-panel");
   expect(
     within(panel).getByRole("button", { name: "Try again" }),
   ).not.toHaveClass("primary");
@@ -283,8 +284,11 @@ test("unknown paths show No such page inside the shell", async () => {
     await screen.findByRole("heading", { level: 1, name: "No such page" }),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/There is no page at this address/).closest(".lost"),
+    screen.getByText(/There is no page at this address/).closest(".panel"),
   ).toContainElement(screen.getByRole("heading", { level: 1 }));
+  expect(
+    screen.getByRole("link", { name: "Go to Today" }).closest(".panel"),
+  ).not.toBeNull();
   expect(document.title).toBe("No such page · Panoptes");
   expect(screen.getByRole("link", { name: "Go to Today" })).toHaveAttribute(
     "href",

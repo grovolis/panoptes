@@ -9,6 +9,7 @@ import {
   fill,
   healthy,
   press,
+  ruleFor,
   stubApi,
   stubPasskeys,
 } from "../test-helpers";
@@ -160,6 +161,18 @@ test("the form is a panel in a centred column with one filled, full-width button
   expect(deletedClassesIn()).toEqual([]);
 });
 
+test("sign-in is one panel under the mark, 440 px wide", async () => {
+  await openSignIn();
+  const panel = screen
+    .getByRole("button", { name: "Sign in" })
+    .closest(".panel");
+  expect(panel).not.toBeNull();
+  expect(document.querySelectorAll(".panel")).toHaveLength(1);
+  expect(panel?.previousElementSibling).toHaveClass("gate-top");
+  expect(ruleFor(".gate-col")).toMatch(/max-width: 440px;/);
+  expect(ruleFor(".btn.block")).toMatch(/width: 100%;/);
+});
+
 test("the page has no sidebar or navigation", async () => {
   await openSignIn();
   expect(document.querySelector("header")).toBeNull();
@@ -176,7 +189,7 @@ test("it opens with the mark, the name and the tagline, then one panel holding t
   expect(brand?.querySelector(".gate-tag")).toHaveTextContent(
     "Watches your hosts and tells you only what needs you.",
   );
-  expect(card).toHaveClass("gate-panel");
+  expect(card).toHaveClass("panel", "gate-panel");
   expect(
     within(card as HTMLElement).getByRole("heading", {
       level: 1,
