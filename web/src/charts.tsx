@@ -153,6 +153,9 @@ export function Bars(props: {
   marks?: BarMark[];
   ticks?: BarTick[];
   tone?: "hot" | "red";
+  // The first bar that takes the tone: those before it are of a time when
+  // nothing was asked of the owner yet.
+  from?: number;
   width?: number;
   height?: number;
 }) {
@@ -189,7 +192,11 @@ export function Bars(props: {
         return (
           <rect
             key={at}
-            class={props.tone === undefined ? "b" : `b ${props.tone}`}
+            class={
+              props.tone === undefined || at < (props.from ?? 0)
+                ? "b"
+                : `b ${props.tone}`
+            }
             x={(at * step + 1).toFixed(1)}
             y={(base - tall).toFixed(1)}
             width={(step - 2).toFixed(1)}

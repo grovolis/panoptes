@@ -4,9 +4,10 @@ import { type Look, lookOf, Strip, type StripCell } from "../charts";
 import { clock, count, plural } from "../format";
 import { byNetwork } from "../networks";
 import { Link } from "../router";
-import { type Kind, State } from "../ui";
+import { Chip } from "../ui";
 import {
   type Change,
+  dayTicks,
   firstHour,
   H,
   hostCells,
@@ -21,6 +22,8 @@ import {
 } from "./model";
 import type { Beside } from "./reads";
 
+type Tone = "red" | "amber" | undefined;
+
 // What a host's row ends with: that it is out of reach, how many things on it
 // need the owner, why it is not read, or that it is quiet.
 export function hostTail(
@@ -28,13 +31,13 @@ export function hostTail(
   needs: Need[],
   blocks: NeedBlock[],
   now: number,
-): [Kind, string] {
+): [Tone, string] {
   if (source.state === "unreachable") {
     const need = needs.find(
       (n) => n.reason === "unreachable" && n.source.id === source.id,
     );
     return [
-      "serious",
+      "red",
       need === undefined
         ? "Out of reach"
         : `Out of reach since ${clock(need.since_ms, now)}`,
@@ -42,10 +45,10 @@ export function hostTail(
   }
   const mine = blocks.filter((block) => block.source.id === source.id).length;
   if (mine > 0)
-    return ["needs", mine === 1 ? "1 needs you" : `${count(mine)} need you`];
-  if (source.state === "attention") return ["needs", "Needs you"];
-  if (source.state === "not_read") return ["quiet", "Not read yet"];
-  return ["quiet", "Quiet"];
+    return ["amber", mine === 1 ? "Needs you" : `${count(mine)} need you`];
+  if (source.state === "attention") return ["amber", "Needs you"];
+  if (source.state === "not_read") return [undefined, "Not read yet"];
+  return [undefined, "Quiet"];
 }
 
 // The cells in words, for a reader who is given the strip's name and not its
@@ -173,8 +176,8 @@ export function HostDay(props: {
       <div class="day" aria-busy={reading ? "true" : undefined}>
         <div class="blank" />
         <div class="axis" aria-hidden="true">
-          {[0, 3, 6, 9, 12, 15, 18, 21].map((at) => (
-            <span key={at}>{clock(first + at * H, first + at * H)}</span>
+          {dayTicks(first).map((tick) => (
+            <span key={tick.at}>{tick.words}</span>
           ))}
         </div>
         <div class="blank" />
@@ -212,11 +215,11 @@ export function HostDay(props: {
         {groups.map((group) => (
           <Fragment key={group.network ?? ""}>
             {group.network !== null && (
-              <div class="network">{group.network}</div>
+              <div class="network label">{group.network}</div>
             )}
             {group.hosts.map((source) => {
               const cells = cellsOf.get(source.id) ?? [];
-              const [kind, word] = hostTail(
+              const [tone, word] = hostTail(
                 source,
                 props.needs,
                 props.blocks,
@@ -239,7 +242,7 @@ export function HostDay(props: {
                     />
                   )}
                   <div class="tail">
-                    <State kind={kind}>{word}</State>
+                    <Chip tone={tone}>{word}</Chip>
                   </div>
                 </Fragment>
               );

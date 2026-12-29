@@ -43,7 +43,7 @@ import {
 } from "./reads";
 import { Sieve } from "./sieve";
 
-// Where the stylesheet gives the funnel's drawing way to its figures.
+// Where the stylesheet gives the narrowing's drawing way to its figures.
 const PHONE = "(max-width: 820px)";
 
 // "5 hosts and 96 services, read every 5 min. Last read 22:47."
@@ -58,8 +58,8 @@ function readLine(verdict: Verdict, intervalS: number, now: number): string {
   return `${what} Last read ${clock(verdict.last_run_ms, now)}.`;
 }
 
-// The line of facts under what the verdict rests on: what else is going on,
-// or what the hub is still waiting for.
+// A line of facts: what else is going on, or what the hub is still waiting
+// for.
 function Lede(props: {
   body: DashboardBody;
   // The known problems that carry on, once they have been counted.
@@ -114,7 +114,6 @@ function staleText(loaded: Loaded, error: string | null, now: number) {
 function ColdDay(props: { phone: boolean }) {
   return (
     <>
-      <Held count={3} shape="row" />
       <Section title="The last 24 hours, host by host">
         <Held count={4} shape="row" />
       </Section>
@@ -193,7 +192,7 @@ function Section(props: {
 }) {
   const id = useId();
   return (
-    <section class="section" aria-labelledby={id}>
+    <section class="panel section" aria-labelledby={id}>
       <div class="heading">
         <h2 class="h2" id={id}>
           {props.title}
@@ -292,74 +291,78 @@ export function Today(props: {
       : Math.max(blocks.length, thingsOf(body.verdict)) - shown.length;
   const first = lanes.body?.first_hour_ms ?? firstHour(now);
   const stale = loaded === null ? null : staleText(loaded, error, now);
+  // Nothing has been read yet, and nothing has failed.
+  const cold = loaded === null && error === null;
   const reload = () => {
     void load();
   };
 
+  const lede = body !== undefined && (
+    <Lede body={body} ongoing={ongoing.body?.tabs.ongoing ?? null} now={now} />
+  );
+
   return (
     <div class="today">
-      {/* Plain boxes, not header and footer elements here or below: the
-          frame's own are the page's banner and its foot. */}
-      <div class="head">
-        <div>
-          <h1 class="verdict">
-            {body === undefined
-              ? "Today"
-              : sentence(
-                  body.verdict,
-                  stale !== null || inDoubt(body.assurance),
-                )}
-          </h1>
-          {body !== undefined &&
-            watching &&
-            body.verdict.last_run_ms !== null && (
-              <AssuranceLines
-                found={body.assurance}
-                model={body.model}
-                judged={body.pipeline.triaged}
-                told={body.pipeline.digest_items + body.pipeline.alerts}
-                old={stale !== null}
-                now={now}
-              />
-            )}
-          {body !== undefined ? (
-            <Lede
-              body={body}
-              ongoing={ongoing.body?.tabs.ongoing ?? null}
-              now={now}
-            />
-          ) : (
-            error === null && (
+      <div class="front">
+        <div class="panel told">
+          {/* Plain boxes, not header and footer elements here or below: the
+              frame's own are the page's banner and its foot. */}
+          <div class="head">
+            <div class="dated">
+              <span class="label">{`Today, ${dayName(now)}`}</span>
+              <Link class="more" href="/digests">
+                Earlier digests
+              </Link>
+            </div>
+            <h1 class="verdict">
+              {body === undefined
+                ? "Today"
+                : sentence(
+                    body.verdict,
+                    stale !== null || inDoubt(body.assurance),
+                  )}
+            </h1>
+            {body !== undefined &&
+              watching &&
+              body.verdict.last_run_ms !== null && (
+                <AssuranceLines
+                  found={body.assurance}
+                  model={body.model}
+                  judged={body.pipeline.triaged}
+                  told={body.pipeline.digest_items + body.pipeline.alerts}
+                  old={stale !== null}
+                  short={phone}
+                  now={now}
+                />
+              )}
+            {/* What else is going on waits its turn while something needs the
+                owner: the panel beside this one says it, and on a phone the
+                line under what needs them does. */}
+            {!attention && lede}
+            {body === undefined && error === null && (
               <div class="lede">
                 <Held words="Reading the hub." count={4} shape="line" />
               </div>
-            )
-          )}
-        </div>
-        <div class="tools">
-          <span class="date">{`Today, ${dayName(now)}`}</span>
-          <Link class="more" href="/digests">
-            Earlier digests
-          </Link>
-        </div>
-      </div>
+            )}
+          </div>
 
-      <Notes
-        loaded={loaded}
-        stale={stale}
-        now={now}
-        recoveryCodesLeft={props.recoveryCodesLeft}
-      />
-      {loaded === null && error !== null && (
-        <div class="failed">
-          <p role="alert">{error}</p>
-          <Button onClick={reload}>Try again</Button>
-        </div>
-      )}
-      {loaded === null && error === null && <ColdDay phone={phone} />}
-      {body !== undefined && watching && (
-        <>
-          {shown.length > 0 ? (
+          <Notes
+            loaded={loaded}
+            stale={stale}
+            now={now}
+            recoveryCodesLeft={props.recoveryCodesLeft}
+          />
+          {loaded === null && error !== null && (
+            <div class="failed">
+              <p role="alert">{error}</p>
+              <Button onClick={reload}>Try again</Button>
+            </div>
+          )}
+          {cold && <Held count={3} shape="row" class="held-needs" />}
+          {body !== undefined && watching && shown.length === 0 && (
+            <Handled handled={handled} now={now} today />
+          )}
+          {body !== undefined && watching && shown.length > 0 && (
             <section aria-label="What needs you">
               <div class="needs">
                 {shown.map((block) => (
@@ -375,6 +378,7 @@ export function Today(props: {
                       (lane) => lane.source_id === block.source.id,
                     )}
                     first={first}
+                    phone={phone}
                     now={now}
                     onChanged={reload}
                   />
@@ -388,10 +392,17 @@ export function Today(props: {
                 </p>
               )}
             </section>
-          ) : (
-            <Handled handled={handled} now={now} today />
           )}
+          {attention && phone && lede}
+        </div>
+        {(watching || cold) && (
+          <Known ongoing={ongoing} cold={cold} now={now} />
+        )}
+      </div>
 
+      {cold && <ColdDay phone={phone} />}
+      {body !== undefined && watching && (
+        <>
           <Section
             title="The last 24 hours, host by host"
             aside={
@@ -443,8 +454,7 @@ export function Today(props: {
               known={looked.known}
               now={now}
             />
-            <div>
-              <Known ongoing={ongoing} now={now} />
+            <div class="others">
               {shown.length > 0 && (
                 <Handled handled={handled} now={now} today={false} />
               )}

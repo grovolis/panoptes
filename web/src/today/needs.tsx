@@ -1,16 +1,18 @@
-import { useRef } from "preact/hooks";
+import { useId, useRef } from "preact/hooks";
 
 import { api } from "../api";
 import { Bars } from "../charts";
 import { clock, count } from "../format";
+import { BellIcon, ClockIcon, CopyIcon } from "../icons";
 import { Link } from "../router";
 import { useToast } from "../toast";
-import { Button, CopyButton, messageOf, State } from "../ui";
+import { Button, Chip, CopyButton, Emblem, messageOf, State } from "../ui";
 import {
   dayTicks,
   type IssueDetail,
   type Lane,
   type NeedBlock,
+  neededFrom,
   needMarks,
   rateNow,
 } from "./model";
@@ -62,22 +64,29 @@ const ACTIONS = {
   },
 };
 
+// The chart's own size: as wide as its place beside the words, so that its
+// ticks are set at the size of other ticks, and as a phone's screen allows.
+const BESIDE_WORDS = { width: 224, height: 160 };
+const ON_PHONE = { width: 270, height: 104 };
+
 function Chart(props: {
   block: NeedBlock;
   detail: IssueDetail | null;
   lane: Lane | undefined;
   first: number;
+  phone: boolean;
 }) {
   const { block, first } = props;
+  const size = props.phone ? ON_PHONE : BESIDE_WORDS;
   if (block.kind === "host") {
     const down = (props.lane?.marks ?? []).map((mark) =>
       mark === "down" ? 1 : 0,
     );
     if (!down.some((hour) => hour > 0)) return null;
     return (
-      <div class="beside">
+      <div class="well seen">
         <div class="cap">
-          <span>Out of reach, last 24 hours</span>
+          <span class="label">Out of reach, last 24 hours</span>
         </div>
         <Bars
           values={down}
@@ -85,8 +94,7 @@ function Chart(props: {
           tone="red"
           ticks={dayTicks(first)}
           marks={needMarks(block, props.detail, first)}
-          width={300}
-          height={118}
+          {...size}
         />
       </div>
     );
@@ -97,10 +105,12 @@ function Chart(props: {
   const total = values.reduce((sum, seen) => sum + seen, 0);
   const usual = block.usual ?? 0;
   return (
-    <div class="beside">
+    <div class="well seen">
       <div class="cap">
-        <span>Seen, last 24 hours</span>
-        {now > 0 && <span>{`${count(now)} an hour now`}</span>}
+        <span class="label">
+          {props.phone ? "Seen, last 24 hours" : "Last 24 hours"}
+        </span>
+        {now > 0 && <b>{`${count(now)} an hour now`}</b>}
       </div>
       <Bars
         values={values}
@@ -111,10 +121,10 @@ function Chart(props: {
         }
         usual={usual}
         tone={block.serious ? "red" : "hot"}
+        from={neededFrom(block, first)}
         ticks={dayTicks(first)}
         marks={needMarks(block, props.detail, first)}
-        width={300}
-        height={118}
+        {...size}
       />
     </div>
   );
@@ -139,11 +149,13 @@ export function NeedCard(props: {
   detail: IssueDetail | null;
   lane: Lane | undefined;
   first: number;
+  phone: boolean;
   now: number;
   onChanged: () => void;
 }) {
-  const { block, detail, now } = props;
+  const { block, detail, phone, now } = props;
   const toast = useToast();
+  const id = useId();
   const busy = useRef(false);
   const [kind, word] = block.state;
   const said = detail?.assessment ?? null;
@@ -181,83 +193,110 @@ export function NeedCard(props: {
       });
   }
 
+  const facts = (
+    <div class="meta">
+      <Chip tone={kind === "serious" ? "red" : "amber"}>{word}</Chip>
+      <Chip>
+        <ClockIcon />
+        {`Since ${clock(block.sinceMs, now)}`}
+      </Chip>
+      {block.alertSentMs !== null && (
+        <Chip>
+          <BellIcon />
+          {`Alert sent ${clock(block.alertSentMs, now)}`}
+        </Chip>
+      )}
+    </div>
+  );
+
   return (
-    <article class={block.serious ? "need serious" : "need"}>
-      <div>
-        <div class="meta">
-          <State kind={kind}>{word}</State>
-          <span class="sub">{block.where}</span>
-          <span class="sub">{`Since ${clock(block.sinceMs, now)}`}</span>
-          {block.alertSentMs !== null && (
-            <span class="sub">
-              {`Alert sent ${clock(block.alertSentMs, now)}`}
-            </span>
-          )}
+    <article
+      class={block.serious ? "inset need serious" : "inset need"}
+      aria-labelledby={id}
+    >
+      <div class="top">
+        <Emblem tone="amber">
+          <State kind={kind} />
+        </Emblem>
+        <div class="named">
+          <h3 id={id}>
+            <Link href={block.href}>{block.name}</Link>
+          </h3>
+          <p>{block.where}</p>
         </div>
-        <h3>
-          <Link href={block.href}>{block.name}</Link>
-        </h3>
-        <p>{summary !== "" ? summary : fallback(block)}</p>
-        {next !== "" && (
-          <p class="next">
-            <b>Next step.</b> {next}
-          </p>
-        )}
-        {block.others.length > 0 && (
-          <ul class="with">
-            <li>
-              {block.tied
-                ? "Began with it, and may stop with it:"
-                : "Began with it:"}
-            </li>
-            {block.others.map((other) => (
-              <li key={other.id}>
-                <Link class="more" href={`/issues/${String(other.id)}`}>
-                  {other.name}
-                </Link>
-                <span>{other.where}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div class="acts">
-          <Link class="btn primary" href={block.href}>
-            Open
-          </Link>
-          {block.ids.length > 0 && (
-            <>
-              <Button
-                onClick={() => {
-                  act("resolve");
-                }}
-              >
-                {things > 1 ? `Resolve all ${count(things)}` : "Resolve"}
-              </Button>
-              <Button
-                onClick={() => {
-                  act("mute");
-                }}
-              >
-                Mute for a day
-              </Button>
-            </>
-          )}
-          {block.lead?.action === "fix" && typeof details === "string" && (
-            <CopyButton
-              quiet
-              text={details}
-              label="Copy details for your agent"
-              copied="Copied the details for your agent."
-            />
-          )}
-        </div>
+        {!phone && facts}
       </div>
-      <Chart
-        block={block}
-        detail={detail}
-        lane={props.lane}
-        first={props.first}
-      />
+      <div class="body">
+        <div class="words">
+          {phone && facts}
+          <p>{summary !== "" ? summary : fallback(block)}</p>
+          {next !== "" && (
+            <div class="well next">
+              <div class="label">Next step</div>
+              <p>{next}</p>
+            </div>
+          )}
+          {block.others.length > 0 && (
+            <div>
+              <div class="label" id={`${id}-with`}>
+                {block.tied
+                  ? "Began with it, and may stop with it"
+                  : "Began with it"}
+              </div>
+              <ul class="with" aria-labelledby={`${id}-with`}>
+                {block.others.map((other) => (
+                  <li key={other.id}>
+                    <Chip href={`/issues/${String(other.id)}`}>
+                      <State kind="ongoing" />
+                      <b>{other.name}</b>
+                      {other.where}
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+        <Chart
+          block={block}
+          detail={detail}
+          lane={props.lane}
+          first={props.first}
+          phone={phone}
+        />
+      </div>
+      <div class="acts">
+        <Link class="btn primary" href={block.href}>
+          Open
+        </Link>
+        {block.ids.length > 0 && (
+          <>
+            <Button
+              onClick={() => {
+                act("resolve");
+              }}
+            >
+              {things > 1 ? `Resolve all ${count(things)}` : "Resolve"}
+            </Button>
+            <Button
+              onClick={() => {
+                act("mute");
+              }}
+            >
+              Mute for a day
+            </Button>
+          </>
+        )}
+        {block.lead?.action === "fix" && typeof details === "string" && (
+          <CopyButton
+            quiet
+            icon={<CopyIcon />}
+            text={details}
+            label="Copy details for your agent"
+            copied="Copied the details for your agent."
+          />
+        )}
+      </div>
     </article>
   );
 }

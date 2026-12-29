@@ -9,18 +9,18 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
+import { Tabs } from "./tabs";
+import { SaveBar } from "./save-bar";
 import {
   Button,
   Chip,
   Emblem,
   Held,
   RoundButton,
-  SaveBar,
   Seg,
   Select,
   SelectField,
   State,
-  Tabs,
   TextField,
 } from "./ui";
 import { ruleFor, rulesMatching, selectsOutOfSystem } from "./test-helpers";
@@ -735,4 +735,27 @@ test("every control is a 44 px target on a touch screen, on a phone too", () => 
   expect(coarse).toMatch(/\.round \{ width: 44px; height: 44px; \}/);
   // A later rule for a narrow window would win over the touch screen's.
   expect(css).not.toMatch(/[}{] \.btn \{ min-height: 40px; \}/);
+});
+
+test("a chip says that something is serious in red, and that it opens something", () => {
+  render(
+    <>
+      <Chip tone="red">Out of reach</Chip>
+      <Chip expanded controls="more" onClick={() => undefined}>
+        Watching
+      </Chip>
+      <Chip expanded={false} onClick={() => undefined}>
+        Judging
+      </Chip>
+    </>,
+  );
+  expect(screen.getByText("Out of reach").closest(".chip")).toHaveClass("red");
+  expect(ruleFor(".chip.red")).toMatch(/color: var\(--red\);/);
+  const open = screen.getByRole("button", { name: "Watching" });
+  expect(open).toHaveAttribute("aria-expanded", "true");
+  expect(open).toHaveAttribute("aria-controls", "more");
+  expect(screen.getByRole("button", { name: "Judging" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
 });

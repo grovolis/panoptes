@@ -6,14 +6,8 @@ import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
-import {
-  ErrorAlert,
-  SaveBar,
-  State,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SaveBar } from "../save-bar";
+import { ErrorAlert, State, TextField, messageOf, useAction } from "../ui";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
 import { SPEND } from "./paths";

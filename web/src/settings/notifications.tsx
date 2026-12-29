@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 
 import { api } from "../api";
-import { ErrorAlert, SaveBar, SelectField, TextField, useAction } from "../ui";
+import { SaveBar } from "../save-bar";
+import { ErrorAlert, SelectField, TextField, useAction } from "../ui";
 import {
   ChannelForm,
   ChannelList,

@@ -102,6 +102,39 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
+export const ClockIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 4.7V8l2 1.4" />
+  </Icon>
+);
+
+export const BellIcon = () => (
+  <Icon>
+    <path d="M4 10.7V7.3a4 4 0 0 1 8 0v3.4l1 1.3H3zM6.7 14h2.6" />
+  </Icon>
+);
+
+// Something of a host's was changed, and a container was.
+export const ChangeIcon = () => (
+  <Icon>
+    <path d="M8 2l6 6-6 6-6-6z" />
+  </Icon>
+);
+
+export const ContainerIcon = () => (
+  <Icon>
+    <path d="M8 2l5.3 3v6L8 14l-5.3-3V5zM2.7 5L8 8l5.3-3M8 8v6" />
+  </Icon>
+);
+
+export const CopyIcon = () => (
+  <Icon>
+    <rect x="6" y="6" width="7.5" height="7.5" rx="1.4" />
+    <path d="M3.3 10V4a1.4 1.4 0 0 1 1.4-1.4H10" />
+  </Icon>
+);
+
 export const SearchIcon = () => (
   <Icon>
     <circle cx="7" cy="7" r="4.2" />

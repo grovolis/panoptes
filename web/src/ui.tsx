@@ -1,16 +1,8 @@
 import { type ComponentChildren, type JSX, toChildArray } from "preact";
-import {
-  useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "preact/hooks";
+import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 import { PasskeyError } from "./auth/passkey-error";
-import { count } from "./format";
 import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
 import { useToast } from "./toast";
@@ -276,8 +268,11 @@ function chipParts(children: ComponentChildren): ComponentChildren[] {
 // A fact, or a choice that is on or off. With `href` it is a link, with
 // `onClick` a button, else plain words.
 export function Chip(props: {
-  tone?: "amber" | "green";
+  tone?: "amber" | "green" | "red";
   pressed?: boolean;
+  // Whether what it opens is open, for one that opens something, and its id.
+  expanded?: boolean;
+  controls?: string;
   href?: string;
   onClick?: () => void;
   // The id of what says more of a link.
@@ -299,6 +294,8 @@ export function Chip(props: {
         type="button"
         class={look}
         aria-pressed={props.pressed}
+        aria-expanded={props.expanded}
+        aria-controls={props.controls}
         onClick={props.onClick}
       >
         {parts}
@@ -351,31 +348,6 @@ export function Emblem(props: {
   );
 }
 
-// The foot of a settings form. "Changed" is against what the hub last said,
-// so the sentence turns back once a save has taken.
-export function SaveBar(props: {
-  changed: boolean;
-  busy: boolean;
-  saved: boolean;
-  label?: string;
-}) {
-  const sentence = props.changed
-    ? "You have unsaved changes."
-    : props.saved
-      ? "Saved."
-      : "Nothing has changed yet.";
-  return (
-    <div class="save-bar">
-      <Button type="submit" primary disabled={props.busy}>
-        {props.label ?? "Save changes"}
-      </Button>
-      <p role="status" aria-live="polite">
-        {sentence}
-      </p>
-    </div>
-  );
-}
-
 // What a thing asks of the owner: it needs them, it is serious or out of
 // reach, it is going on as usual, it has gone quiet, it was set aside, or it
 // is resolved or fine.
@@ -413,8 +385,9 @@ export function Held(props: {
 }
 
 // The word carries the state; the mark's shape and colour repeat it for the
-// eye, so it is hidden from assistive technology.
-export function State(props: { children: string; kind: Kind }) {
+// eye, so it is hidden from assistive technology. With no word it is the mark
+// alone, for where the word stands apart from it.
+export function State(props: { children?: string; kind: Kind }) {
   return (
     <span class={`state s-${props.kind}`}>
       <i class="mark" aria-hidden="true" />
@@ -456,107 +429,6 @@ export function Seg<T extends string>(props: {
         </button>
       ))}
     </div>
-  );
-}
-
-export type Tab = {
-  href: string;
-  label: string;
-  count?: number;
-  // The count is of what needs the owner, and is set on the amber.
-  hot?: boolean;
-};
-
-// The width of the fade at an edge of a row of tabs that goes on, as the
-// stylesheet draws it; a tab under it is not counted as in view.
-const FADE = 32;
-
-type More = "before" | "after" | "both" | undefined;
-
-// At which edge a row that scrolls sideways has more to show, followed as it
-// scrolls and as the window changes.
-function useMore(row: { current: HTMLElement | null }): {
-  edge: More;
-  measure: () => void;
-} {
-  const [edge, setEdge] = useState<More>(undefined);
-  function measure() {
-    const nav = row.current;
-    if (nav === null) return;
-    const before = nav.scrollLeft > 1;
-    const after = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
-    setEdge(
-      before && after
-        ? "both"
-        : before
-          ? "before"
-          : after
-            ? "after"
-            : undefined,
-    );
-  }
-  useLayoutEffect(measure, []);
-  useEffect(() => {
-    window.addEventListener("resize", measure);
-    return () => {
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-  return { edge, measure };
-}
-
-// The parts of a page, each at its own address, so that one can be linked to
-// and the back button moves between them.
-export function Tabs(props: { label: string; tabs: Tab[]; current: string }) {
-  const row = useRef<HTMLElement>(null);
-  const more = useMore(row);
-
-  // Moved by hand rather than with scrollIntoView, which would scroll the page
-  // up or down to the tabs as well.
-  useLayoutEffect(() => {
-    const nav = row.current;
-    if (nav === null) return;
-    const tab = nav.querySelector('[aria-current="page"]');
-    if (tab === null) return;
-    const room = nav.getBoundingClientRect();
-    const box = tab.getBoundingClientRect();
-    const end = nav.scrollWidth - nav.clientWidth;
-    const fadeBefore = nav.scrollLeft > 0 ? FADE : 0;
-    const fadeAfter = nav.scrollLeft < end ? FADE : 0;
-    if (
-      box.left >= room.left + fadeBefore &&
-      box.right <= room.right - fadeAfter
-    ) {
-      return;
-    }
-    const by = box.left + box.width / 2 - (room.left + room.width / 2);
-    nav.scrollLeft = Math.min(end, Math.max(0, nav.scrollLeft + by));
-    more.measure();
-  }, [props.current]);
-
-  return (
-    <nav
-      class="tabs"
-      aria-label={props.label}
-      ref={row}
-      data-more={more.edge}
-      onScroll={more.measure}
-    >
-      {props.tabs.map((tab) => (
-        <Link
-          key={tab.href}
-          href={tab.href}
-          aria-current={tab.href === props.current ? "page" : undefined}
-        >
-          {tab.label}
-          {tab.count !== undefined && (
-            <span class={tab.hot === true && tab.count > 0 ? "n hot" : "n"}>
-              {count(tab.count)}
-            </span>
-          )}
-        </Link>
-      ))}
-    </nav>
   );
 }
 

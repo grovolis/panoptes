@@ -403,6 +403,17 @@ test("the bars take the amber or the red when what they count needs the owner", 
   expect(css).toMatch(/svg\.bars \{[^}]*forced-color-adjust: none;/);
 });
 
+test("bars are coloured only from the hour that needed the owner, where one is given", () => {
+  const { container } = render(
+    <Bars values={[1, 2, 3, 4]} label="Seen" tone="hot" from={2} />,
+  );
+  expect(
+    [...container.querySelectorAll("rect")].map((bar) =>
+      bar.getAttribute("class"),
+    ),
+  ).toEqual(["b", "b", "b hot", "b hot"]);
+});
+
 test("bars take another size, and marks' words are text", () => {
   const hostile = "<script>alert(1)</script>";
   const { container } = render(

@@ -490,16 +490,16 @@ test("a hub that counted no ignored or known lines, or more than there were, sti
 test("the stages are drawn on a cube-root scale, so that the alerts still show", () => {
   // A band across the page: its shape is the same most days, so it takes
   // little of it.
-  expect(SIEVE_HEIGHT).toBe(44);
-  expect(sieveHeight(118_402, 118_402)).toBe(44);
-  expect(sieveHeight(118_402 / 8, 118_402)).toBeCloseTo(22);
+  expect(SIEVE_HEIGHT).toBe(34);
+  expect(sieveHeight(118_402, 118_402)).toBe(34);
+  expect(sieveHeight(118_402 / 8, 118_402)).toBeCloseTo(17);
   // Two alerts beside a hundred thousand lines are still drawn.
   expect(sieveHeight(2, 118_402)).toBe(2.5);
   expect(sieveHeight(1, 10_000_000)).toBe(2.5);
   expect(sieveHeight(0, 118_402)).toBe(0);
   expect(sieveHeight(5, 0)).toBe(0);
   // Never taller than the lines read, whatever the counts say.
-  expect(sieveHeight(200, 100)).toBe(44);
+  expect(sieveHeight(200, 100)).toBe(34);
   expect(sentShare(0, 500)).toBe(0);
   expect(sentShare(5, 0)).toBe(0);
   expect(sentShare(125, 1000)).toBe(50);
@@ -554,7 +554,15 @@ test("handled lists the windows and the alerts whose issues all resolved, newest
       window({
         id: 8,
         start_ms: NOW - 30 * MIN,
-        events: [],
+        events: [
+          {
+            kind: "container_recreated",
+            words: "runner-2 recreated",
+            source_id: 3,
+            host: "build-1",
+            at_ms: NOW - 30 * MIN,
+          },
+        ],
         settled: false,
         holds_until_ms: NOW + 20 * MIN,
         words: "runner-2 recreated on build-1",
@@ -589,6 +597,14 @@ test("handled lists the windows and the alerts whose issues all resolved, newest
     ["alert:3", "/issues/9"],
     ["window:7", "/issues?maintenance=7"],
     ["window:9", "/issues?maintenance=9"],
+  ]);
+  // What each is drawn with: a container's window apart from a host's.
+  expect(rows.map((r) => r.about)).toEqual([
+    "container",
+    "alert",
+    "alert",
+    "change",
+    "change",
   ]);
   expect(rows[0]).toMatchObject({
     time: clock(NOW - 30 * MIN, NOW),

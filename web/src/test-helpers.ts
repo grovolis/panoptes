@@ -484,6 +484,17 @@ export const DELETED_CLASSES = [
   "jump",
   "masthead-jump",
   "hub-line",
+  // Today before its panels: the head's tools, a line's chevron, the month's
+  // gauge and the funnel's posts.
+  "tools",
+  "date",
+  "turn",
+  "gauge",
+  "model-off",
+  "flow",
+  "node",
+  "gone",
+  "last",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

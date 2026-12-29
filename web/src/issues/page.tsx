@@ -11,7 +11,8 @@ import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
 import { RunContext } from "../tab";
 import { amendToast, useToast } from "../toast";
-import { Held, messageOf, Select, type Tab, Tabs, useTitle } from "../ui";
+import { type Tab, Tabs } from "../tabs";
+import { Held, messageOf, Select, useTitle } from "../ui";
 import { Act, Ask, Key, RulesWhere } from "./acts";
 import {
   address,

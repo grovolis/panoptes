@@ -22,6 +22,7 @@ import {
   healthy,
   press,
   type Reply,
+  ruleFor,
   stubApi,
 } from "../test-helpers";
 import { firstHour } from "./model";
@@ -564,7 +565,7 @@ test("what is read beside the verdict holds its place with still shapes until it
 test("the month's spend holds its place in the day's cost until it is read", async () => {
   open(dashboard(), { "GET /api/settings/spend": { hang: true } });
   await screen.findByText("Nothing needs you.");
-  expect(page().querySelector(".sieve .cost .held-month")).not.toBeNull();
+  expect(page().querySelector(".cost .held-month")).not.toBeNull();
 });
 
 test("each verdict state shows its sentence as the heading, with Today as the tab's name", async () => {
@@ -663,8 +664,8 @@ test("the hosts' 24 hours come before what was done with the day's lines, whatev
 });
 
 test("the funnel is a slim band, whose aside explains the widths only where they are drawn", async () => {
-  // Figures a size down from the headings', so the block reads as a band.
-  expect(css).toMatch(/\.today \.sieve \.part b \{[^}]*font-size: 20px;/);
+  // The figures lead their columns, over the stage's name.
+  expect(css).toMatch(/\.today \.sieve \.part b \{[^}]*font-size: 22px;/);
   open(dashboard());
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(
@@ -1138,18 +1139,30 @@ test("a quiet day says what carries on and shows what was handled where the need
     "/issues?maintenance=7",
   ]);
   expect(links[0]).toHaveTextContent(
-    `${clock(Date.now() - 3 * H)}, Alert sent: certificate expires in 3 days`,
+    `${clock(Date.now() - 3 * H)}Alert sent: certificate expires in 3 days`,
   );
   expect(links[1]).toHaveTextContent(
     "Home Assistant Core updated123 issues began and stopped with it. No alert.",
   );
-  // It leads the page, before the hosts' 24 hours and then the day's lines.
-  expect(today.nextElementSibling).toBe(
+  expect(links[0]).toHaveClass("well");
+  expect(links[0]?.querySelector(".chip")).toHaveTextContent(
+    clock(Date.now() - 3 * H),
+  );
+  // It stands under the verdict, before the hosts' 24 hours and then the
+  // day's lines.
+  expect(today.closest(".panel")).toContainElement(
+    screen.getByRole("heading", { level: 1 }),
+  );
+  const order = [
+    today,
     region("The last 24 hours, host by host"),
-  );
-  expect(today.nextElementSibling?.nextElementSibling).toBe(
     region("What Panoptes did with today's lines"),
-  );
+  ];
+  expect(
+    [...order].sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    ),
+  ).toEqual(order);
   expect(screen.queryByRole("region", { name: "What needs you" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Handled without you" })).toBe(
     null,
@@ -1187,9 +1200,6 @@ test("a quiet day on which no alert was sent draws nothing in amber or red", asy
   expect(drawing).toHaveAccessibleName(
     "Today's lines narrowing from 118,402 read to 0 alerts",
   );
-  // The last post is in the ink of the others: amber would say an alert went.
-  expect(drawing.querySelectorAll("rect.node")).toHaveLength(6);
-  expect(drawing.querySelector("rect.last")).toBeNull();
   const drawn = region("The last 24 hours, host by host");
   await vi.waitFor(() => {
     expect(
@@ -1244,7 +1254,7 @@ test("what needs the owner is a block with its state, where, since when, the ass
           { baseline_per_hour: 2 },
         ),
       ]),
-      [ONGOING]: problems([], 1),
+      [ONGOING]: problems([problem({ id: 7 })], 1),
       "GET /api/issues/42": detail({
         agent_details: "Panoptes found the problem below.",
         changes: [
@@ -1257,10 +1267,12 @@ test("what needs the owner is a block with its state, where, since when, the ass
   const inside = within(block);
   await vi.waitFor(() => {
     expect(block.querySelector(".meta")).toHaveTextContent(
-      `Urgentapp on nasSince ${clock(since)}Alert sent ${clock(alertedAt)}`,
+      `UrgentSince ${clock(since)}Alert sent ${clock(alertedAt)}`,
     );
   });
-  expect(block.querySelector(".s-needs")).toHaveTextContent("Urgent");
+  expect(inside.getByText("Urgent").closest(".chip")).toHaveClass("amber");
+  expect(block.querySelector(".emblem.amber .s-needs .mark")).not.toBeNull();
+  expect(inside.getByText("app on nas")).toBeVisible();
   expect(
     inside.getByRole("heading", { level: 3, name: "Disk nearly full" }),
   ).toBeVisible();
@@ -1273,7 +1285,7 @@ test("what needs the owner is a block with its state, where, since when, the ass
   ).toBeVisible();
   expect(inside.queryByText("The row's own summary.")).toBeNull();
   expect(block.querySelector(".next")).toHaveTextContent(
-    "Next step. Stop the second copy.",
+    "Next stepStop the second copy.",
   );
   expect(inside.getByRole("link", { name: "Open" })).toHaveAttribute(
     "href",
@@ -1285,23 +1297,27 @@ test("what needs the owner is a block with its state, where, since when, the ass
     inside.getByRole("button", { name: "Copy details for your agent" }),
   ).toBeVisible();
   expect(block.querySelector(".cap")).toHaveTextContent(
-    "Seen, last 24 hours4 an hour now",
+    "Last 24 hours4 an hour now",
   );
   const bars = inside.getByRole("img");
   expect(bars).toHaveAccessibleName(
     `Seen 12 times over the last 24 hours, by the hour, against a usual 2 an hour. Alert, ${clock(alertedAt, alertedAt)}. Update, ${clock(first + 20 * H, first + 20 * H)}`,
   );
-  expect(bars.querySelectorAll("rect.b.hot")).toHaveLength(3);
+  // Amber from the hour it began to need the owner, and the ramp before it.
+  expect(bars.querySelectorAll("rect.b")).toHaveLength(3);
+  expect(bars.querySelectorAll("rect.b.hot")).toHaveLength(2);
   expect(bars.querySelector(".usual")).not.toBeNull();
   // The hub counts seven things and one block is shown.
   expect(
     within(region("What needs you")).getByRole("link", { name: "and 6 more" }),
   ).toHaveAttribute("href", "/issues");
-  const other = await screen.findByRole("link", { name: "1 other problem" });
-  expect(other.closest(".lede")).toHaveTextContent(
-    /^1 other problem is known and carrying on as usual\.$/,
-  );
-  // Handled sits in the right-hand column while something needs the owner.
+  // What carries on has a panel of its own beside the verdict.
+  expect(
+    within(region("Carrying on as usual")).getByRole("link", {
+      name: "All 1 in Issues",
+    }),
+  ).toHaveAttribute("href", "/issues?tab=ongoing");
+  // Handled sits beside what changed while something needs the owner.
   expect(region("Handled without you").closest(".cols")).not.toBeNull();
   expect(deletedClassesIn()).toEqual([]);
 });
@@ -1374,17 +1390,20 @@ test("the issues that began with it are listed under a block, and Resolve and Mu
     "POST /api/issues/3/unmute": after(3),
   });
   const block = await screen.findByRole("article");
-  const list = await within(block).findByRole("list");
-  expect(list).toHaveTextContent(/^Began with it:/);
+  const list = await within(block).findByRole("list", {
+    name: "Began with it",
+  });
   expect(
     within(list)
       .getAllByRole("link")
       .map((link) => [link.textContent, link.getAttribute("href")]),
   ).toEqual([
-    ["issue 2", "/issues/2"],
-    ["issue 3", "/issues/3"],
+    ["issue 2db on nas", "/issues/2"],
+    ["issue 3db on nas", "/issues/3"],
   ]);
-  expect(list).toHaveTextContent("issue 2db on nas");
+  for (const link of within(list).getAllByRole("link")) {
+    expect(link).toHaveClass("chip");
+  }
 
   fireEvent.click(within(block).getByRole("button", { name: "Resolve all 3" }));
   await screen.findByText("Resolved 2.");
@@ -1441,8 +1460,8 @@ test("the issues under a block may stop with it only where evidence ties them to
     "GET /api/issues/1": detail(),
   });
   const block = await screen.findByRole("article");
-  expect(await within(block).findByRole("list")).toHaveTextContent(
-    /^Began with it, and may stop with it:/,
+  expect(await within(block).findByRole("list")).toHaveAccessibleName(
+    "Began with it, and may stop with it",
   );
 });
 
@@ -1518,9 +1537,12 @@ test("a host out of reach and a stream not read are blocks too, with the way to 
   const [host, unread] = screen.getAllByRole("article");
   if (host === undefined || unread === undefined) throw new Error("no blocks");
   expect(host).toHaveClass("serious");
-  expect(host.querySelector(".s-serious")).toHaveTextContent("Out of reach");
+  expect(within(host).getByText("Out of reach").closest(".chip")).toHaveClass(
+    "red",
+  );
+  expect(host.querySelector(".emblem .s-serious .mark")).not.toBeNull();
   expect(host.querySelector(".meta")).toHaveTextContent(
-    `Out of reachstore-1Since ${clock(down)}`,
+    `Out of reachSince ${clock(down)}`,
   );
   expect(
     within(host).getByRole("link", { name: "store-1 cannot be reached" }),
@@ -1540,7 +1562,9 @@ test("a host out of reach and a stream not read are blocks too, with the way to 
     "Out of reach, last 24 hours",
   );
 
-  expect(unread.querySelector(".s-needs")).toHaveTextContent("Not read");
+  expect(within(unread).getByText("Not read").closest(".chip")).toHaveClass(
+    "amber",
+  );
   expect(
     within(unread).getByRole("link", { name: "db on nas could not be read" }),
   ).toHaveAttribute("href", "/hosts/1");
@@ -1611,18 +1635,17 @@ test("the day's lines are a funnel of six stages, each a link, with the day's co
   expect(drawing).toHaveAccessibleName(
     "Today's lines narrowing from 118,402 read to 2 alerts",
   );
-  expect(drawing.querySelectorAll("rect.node")).toHaveLength(5);
-  expect(drawing.querySelectorAll("rect.last")).toHaveLength(1);
-  expect(drawing.querySelectorAll("path.flow")).toHaveLength(5);
+  // One band, as wide as the six columns under it.
+  expect(drawing.querySelectorAll("path")).toHaveLength(1);
+  expect(drawing.closest(".inset")).toContainElement(stages[0] ?? null);
   const foot = day.querySelector(".cost");
-  expect(foot).toHaveTextContent("The model cost $0.14 today.");
+  expect(foot).toHaveTextContent("The model cost $0.14 today");
+  expect(foot?.querySelectorAll(":scope > .chip").length).toBeGreaterThan(1);
   await vi.waitFor(() => {
     expect(foot).toHaveTextContent("This month $2.31 of a $10.00 cap");
   });
-  expect(foot?.querySelector<HTMLElement>(".gauge i")?.style.width).toBe("23%");
-  expect(foot?.querySelector(".gauge")).toHaveAttribute("aria-hidden", "true");
   expect(foot).toHaveTextContent(
-    "Only the new patterns left your network, redacted first.",
+    "Only the new patterns left your network, redacted first",
   );
 });
 
@@ -1635,23 +1658,19 @@ test("the month is told in tokens under a token cap, and without a cap says so w
   await vi.waitFor(() => {
     expect(foot()).toHaveTextContent("This month 956,070 of 2,000,000 tokens");
   });
-  expect(foot()?.querySelector<HTMLElement>(".gauge i")?.style.width).toBe(
-    "48%",
-  );
   anew();
   open(dashboard({ pipeline: { model_cost_known: false } }), {
     "GET /api/settings/spend": spend({ cap_usd: null, spent_known: false }),
   });
   await vi.waitFor(() => {
     expect(foot()).toHaveTextContent(
-      "This month cost unknown, with no cap set.",
+      "This month cost unknown, with no cap set",
     );
   });
-  expect(foot()).toHaveTextContent("The model cost cost unknown today.");
+  expect(foot()).toHaveTextContent("The model cost cost unknown today");
   expect(
     within(foot() as HTMLElement).getByRole("link", { name: "no cap" }),
   ).toHaveAttribute("href", "/settings/spending");
-  expect(foot()?.querySelector(".gauge")).toBeNull();
 });
 
 test("without a model the day says so in place of what left the network", async () => {
@@ -1677,7 +1696,7 @@ test("without a model the day says so in place of what left the network", async 
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   expect(
     within(region("What Panoptes did with today's lines")).getByText(
-      "Nothing left your network today.",
+      "Nothing left your network today",
     ),
   ).toBeVisible();
 });
@@ -1800,14 +1819,14 @@ test("the 24 hours are drawn host by host under their networks, each with its ce
     ),
   ).toEqual(["/hosts/1", "/hosts/2", "/hosts/3"]);
   expect(
-    [...grid.querySelectorAll(".tail .state")].map((el) => [
+    [...grid.querySelectorAll(".tail .chip")].map((el) => [
       el.className,
       el.textContent,
     ]),
   ).toEqual([
-    ["state s-needs", "1 needs you"],
-    ["state s-quiet", "Quiet"],
-    ["state s-serious", `Out of reach since ${clock(down)}`],
+    ["chip amber", "Needs you"],
+    ["chip", "Quiet"],
+    ["chip red", `Out of reach since ${clock(down)}`],
   ]);
   // The lines read each hour, with what was sent to the model.
   const volume = await within(grid).findByRole("img", { name: /^Lines read/ });
@@ -1870,7 +1889,7 @@ test("a quiet host and one not read yet say so at the end of their rows, and tro
   await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
   const hosts = region("The last 24 hours, host by host");
   expect(
-    [...hosts.querySelectorAll(".tail .state")].map((el) => el.textContent),
+    [...hosts.querySelectorAll(".tail .chip")].map((el) => el.textContent),
   ).toEqual(["Quiet", "Not read yet"]);
   expect(
     await within(hosts).findByText(/The hosts' trouble could not be read/),
@@ -2039,7 +2058,7 @@ test("the known problems that carry on are listed with now against usual, at mos
     name: "Carrying on as usual",
   });
   expect(
-    await within(known).findByRole("link", { name: "All 48" }),
+    await within(known).findByRole("link", { name: "All 48 in Issues" }),
   ).toHaveAttribute("href", "/issues?tab=ongoing");
   const rows = within(known).getAllByRole("listitem");
   expect(rows).toHaveLength(5);
@@ -2050,15 +2069,20 @@ test("the known problems that carry on are listed with now against usual, at mos
   }
   expect(within(first).getByRole("link")).toHaveAttribute("href", "/issues/1");
   expect(within(first).getByRole("link")).toHaveTextContent(
-    "Camera streams reconnectingapp on nas, 3 patterns. 2.6 times its usual rate.",
+    /^Camera streams reconnectingapp on nas$/,
+  );
+  // The rest is said when the row is pointed at or takes the focus.
+  expect(within(first).getByRole("link")).toHaveAttribute(
+    "data-tip",
+    "Camera streams reconnecting, app on nas, 3 patterns. 2.6 times its usual rate.",
   );
   const bullet = within(first).getByRole("img");
   expect(bullet).toHaveAccessibleName(
     "26 an hour now, usually about 10 an hour",
   );
   expect(bullet.querySelector("i")).toHaveClass("over");
-  expect(within(second).getByRole("link")).toHaveTextContent(
-    /app on nas\. Last seen /,
+  expect(within(second).getByRole("link").dataset.tip).toMatch(
+    /^ERROR two, app on nas\. Last seen /,
   );
   expect(within(second).getByRole("img")).toHaveAccessibleName(
     "0 an hour now, with no usual rate yet",
@@ -2230,15 +2254,15 @@ test("hostile text from the API renders as text", async () => {
 
 test("every link and button of the page is a 44 px target on a touch screen, and the page fits a narrow one", () => {
   const coarse = withinMedia("(pointer: coarse)");
-  expect(coarse).toMatch(/\.today \.waiting \.btn \{\s*min-height: 44px;/);
   for (const target of [
     ".today a.more",
     ".today .day .who",
     ".today .changes > li > a",
-    ".today .need .with a",
     ".today .sieve .part",
     ".today .calm a",
     ".today .known a",
+    "a.chip",
+    "button.chip",
   ]) {
     expect(coarse, target).toContain(target);
   }
@@ -2248,15 +2272,15 @@ test("every link and button of the page is a 44 px target on a touch screen, and
   expect(phone).toMatch(
     /\.today \.sieve \.parts \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/,
   );
+  // What began with it is named whole, on as many lines as that takes.
+  expect(phone).toMatch(
+    /\.today \.need \.with \.chip > :not\(\.state\) \{[^}]*white-space: normal;/,
+  );
   // A host's state stays, beside its name.
   expect(phone).toMatch(/\.today \.day \{[^}]*grid-auto-flow: row dense;/);
   expect(phone).not.toMatch(/\.today \.day[^{]*\.tail \{\s*display: none/);
   // What is drawn in shades keeps them under a forced palette.
-  for (const drawn of [
-    ".today .sieve svg",
-    ".today .day .vol",
-    ".today .gauge",
-  ]) {
+  for (const drawn of [".today .sieve svg", ".today .day .vol"]) {
     const escaped = drawn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     expect(css, drawn).toMatch(
       new RegExp(`${escaped} \\{[^}]*forced-color-adjust: none;`),
@@ -2307,4 +2331,122 @@ test("Accept takes the suggestion away at once, and a refusal brings it back and
   refused.release();
   await screen.findByText("It was decided elsewhere.");
   expect(await screen.findByText("Another")).toBeVisible();
+});
+
+test("each assurance line is a chip that opens what it rests on", async () => {
+  open(dashboard());
+  const watching = await screen.findByRole("button", { name: /Watching/ });
+  expect(watching).toHaveClass("chip");
+  expect(watching).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(watching);
+  expect(watching).toHaveAttribute("aria-expanded", "true");
+  const opened = document.getElementById(
+    watching.getAttribute("aria-controls") ?? "",
+  );
+  expect(opened).toHaveClass("well");
+  expect(within(opened as HTMLElement).getByText("nas")).toBeVisible();
+});
+
+test("a chip that says something is wrong is wrapped, never cut", () => {
+  for (const selector of [
+    ".today .assurance .chip > span",
+    ".today .cost .chip > span",
+  ]) {
+    expect(ruleFor(selector), selector).toMatch(/white-space: normal;/);
+  }
+});
+
+test("what needs the owner says its state, since when and its alert in chips", async () => {
+  pinClockAt(new Date(2026, 11, 3, 22, 47).getTime());
+  const at = (h: number, m: number) => new Date(2026, 11, 3, h, m).getTime();
+  open(
+    attention([
+      need({
+        topic: "Disk nearly full",
+        since_ms: at(19, 10),
+        alert_sent_ms: at(22, 40),
+      }),
+    ]),
+    {
+      [NEEDS]: problems([
+        problem({ topic: "Disk nearly full", alert_sent_ms: at(22, 40) }),
+      ]),
+      "GET /api/issues/42": detail(),
+    },
+  );
+  const thing = await screen.findByRole("article", {
+    name: "Disk nearly full",
+  });
+  expect(
+    within(thing)
+      .getByText(`Since ${clock(at(19, 10))}`)
+      .closest(".chip"),
+  ).not.toBeNull();
+  expect(
+    within(thing)
+      .getByText(`Alert sent ${clock(at(22, 40))}`)
+      .closest(".chip"),
+  ).not.toBeNull();
+  expect(within(thing).getByRole("link", { name: "Open" })).toBeInTheDocument();
+});
+
+test("what changed since the owner last looked is still on the page", async () => {
+  open(attention(), {
+    [NEEDS]: problems([problem()]),
+    "GET /api/issues/42": detail(),
+    "POST /api/issues/looked": { body: { since_ms: Date.now() - H } },
+  });
+  const heading = await screen.findByRole("heading", {
+    name: "Changed since you last looked",
+  });
+  expect(heading.closest("section")).toHaveClass("panel");
+});
+
+test("a hub with one host draws one row and no empty network heading", async () => {
+  open(dashboard());
+  await screen.findByRole("heading", { level: 1, name: "Nothing needs you." });
+  const hosts = region("The last 24 hours, host by host");
+  expect(
+    within(hosts).getAllByRole("link", { name: /1 service$/ }),
+  ).toHaveLength(1);
+  expect(hosts.querySelectorAll(".tail .chip")).toHaveLength(1);
+  expect(hosts.querySelector(".network")).toBeNull();
+});
+
+test("a phone is given the assurance lines short while all is well, and the other problems under what needs the owner", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 820px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open(attention(), {
+    [NEEDS]: problems([problem()]),
+    [ONGOING]: problems([], 47),
+    "GET /api/issues/42": detail(),
+  });
+  const other = await screen.findByRole("link", { name: "47 other problems" });
+  expect(other.closest(".lede")).toHaveTextContent(
+    /^47 other problems are known and carrying on as usual\.$/,
+  );
+  expect(
+    region("What needs you").compareDocumentPosition(other) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(lines().map(([, name, words]) => [name, words])).toEqual([
+    ["Watching", "1 host"],
+    ["Judging", "none waiting"],
+    ["Reaching you", expect.stringMatching(/\d\d:\d\d$/)],
+  ]);
+  anew();
+  // In trouble it says the whole of it.
+  open(dashboard({ assurance: FAILING }));
+  await screen.findByRole("heading", { level: 1, name: /^Nothing needs you/ });
+  expect(lines()[1]?.[2]).toBe(
+    "The model is not answering. 12 problems are waiting.",
+  );
+  vi.unstubAllGlobals();
 });

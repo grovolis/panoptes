@@ -1,4 +1,4 @@
-// What "Nothing needs you" rests on, in three lines that never change place:
+// What "Nothing needs you" rests on, in three chips that never change place:
 // whether the hosts are being read, what is found is judged and a message
 // would reach the owner. The hub decides how each stands; this writes the
 // words. A line is ticked only on evidence, and never on evidence the page
@@ -10,6 +10,7 @@ import { useId, useState } from "preact/hooks";
 import { clock, count, midnight, plural } from "../format";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
+import { Chip } from "../ui";
 
 export type AssuranceState = "ok" | "trouble" | "chosen";
 
@@ -195,6 +196,30 @@ export function reachingWords(found: Reaching, now: number): string {
   }
 }
 
+// What a phone has room for while a line has nothing to report; null where
+// only the whole sentence will do.
+function watchingShort(found: Watching): string | null {
+  return found.why === null &&
+    found.read_ms !== null &&
+    found.hosts.length > 0 &&
+    found.hosts.every((host) => host.why === null)
+    ? plural(found.hosts.length, "host")
+    : null;
+}
+
+function judgingShort(found: Judging): string | null {
+  if (found.why !== null) return null;
+  return found.waiting === 0
+    ? "none waiting"
+    : `${count(found.waiting)} waiting`;
+}
+
+function reachingShort(found: Reaching, now: number): string | null {
+  return found.why === null && found.sent_ms !== null
+    ? clock(found.sent_ms, now)
+    : null;
+}
+
 type Look = AssuranceState | "old";
 
 // Said to a screen reader, whose user does not see the mark.
@@ -222,25 +247,26 @@ function Line(props: {
   const id = useId();
   return (
     <li class={`a-${props.look}`}>
-      <button
-        type="button"
-        aria-expanded={open ? "true" : "false"}
-        aria-controls={open ? id : undefined}
+      <Chip
+        expanded={open}
+        controls={open ? id : undefined}
         onClick={() => {
           setOpen(!open);
         }}
       >
-        <svg viewBox="0 0 16 16" role="img" aria-label={LOOKS[props.look]}>
+        <svg
+          class="icon"
+          viewBox="0 0 16 16"
+          role="img"
+          aria-label={LOOKS[props.look]}
+        >
           <path d={MARKS[props.look]} />
         </svg>
         <b>{props.name}</b>
-        <span>{props.words}</span>
-        <svg class="turn" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M4.5 6.5L8 10l3.5-3.5" />
-        </svg>
-      </button>
+        {props.words}
+      </Chip>
       {open && (
-        <div class="more" id={id}>
+        <div class="well opened" id={id}>
           {props.children}
         </div>
       )}
@@ -280,19 +306,23 @@ export function AssuranceLines(props: {
   told: number;
   // The page cannot be refreshed, so what it says was true may not be now.
   old: boolean;
+  // On a phone a line that is well is said in a word or two.
+  short: boolean;
   now: number;
 }) {
   const { found, model, now } = props;
   const { watching, judging, reaching } = found;
   const look = (state: AssuranceState): Look =>
     props.old && state === "ok" ? "old" : state;
+  const said = (short: string | null, words: string) =>
+    props.short && short !== null ? short : words;
   const more = watching.services_unread - watching.services.length;
   return (
     <ul class="assurance" aria-label="What this rests on">
       <Line
         name="Watching"
         look={look(watching.state)}
-        words={watchingWords(watching, now)}
+        words={said(watchingShort(watching), watchingWords(watching, now))}
       >
         <dl>
           {watching.hosts.map((host) => (
@@ -321,7 +351,10 @@ export function AssuranceLines(props: {
       <Line
         name="Judging"
         look={look(judging.state)}
-        words={judgingWords(judging, props.judged, model, now)}
+        words={said(
+          judgingShort(judging),
+          judgingWords(judging, props.judged, model, now),
+        )}
       >
         <p>
           {props.judged === 0
@@ -345,7 +378,7 @@ export function AssuranceLines(props: {
       <Line
         name="Reaching you"
         look={look(reaching.state)}
-        words={reachingWords(reaching, now)}
+        words={said(reachingShort(reaching, now), reachingWords(reaching, now))}
       >
         {reaching.channels.length > 0 && (
           <dl>

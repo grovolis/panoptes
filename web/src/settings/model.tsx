@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
 import { kept, readKept } from "../kept";
+import { SaveBar } from "../save-bar";
 import {
   Button,
   ErrorAlert,
-  SaveBar,
   SelectField,
   TextField,
   messageOf,
