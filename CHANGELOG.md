@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+The web app has a new look, with its pages in a bar along the top, Timeline as one screen and one Save bar for a settings page, and two settings saved at the same moment no longer undo one another.
+
+To upgrade from 0.10, change the image in your Compose file from `ghcr.io/grovolis/panoptes:0.10` to `:0.11` and run `docker compose up -d`; `docker compose pull` alone stays within 0.10. The upgrade changes nothing in the database. An agent of 0.10.0 still speaks this hub's protocol, but update its image to `0.11.0` with the hub. `pan` refuses a hub of another minor version, so update it with the hub too.
+
 ### Changed
 
 - The web app has a new look. Every page is now made of soft white panels on a light grey ground, or dark ones on near black in the dark theme, with rounder shapes and short facts set as chips. Colour still says only what a thing asks of you: amber that it needs you, red that it is serious or out of reach, green that it is settled.
@@ -303,7 +309,8 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/grovolis/panoptes/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/grovolis/panoptes/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/grovolis/panoptes/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/grovolis/panoptes/compare/v0.7.0...v0.8.0
