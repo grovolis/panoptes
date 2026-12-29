@@ -806,6 +806,25 @@ a.hint {
   border-color: var(--amber-ink);
 }
 
+/* A search, whose glass is in the field. */
+.search-field {
+  position: relative;
+  display: block;
+}
+
+.search-field > .icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  color: var(--ink-3);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search-field > .input {
+  padding-left: 38px;
+}
+
 /* A select is the text field's box with its own chevron: the browser's arrows
    are switched off, and the box round it draws one in the text colour with
    two borders, so that a forced palette still shows it. */
@@ -3607,25 +3626,9 @@ svg.bars .mk-text {
   min-width: 0;
 }
 
-/* The search, whose glass is in the field. */
 .iss-find {
-  position: relative;
   flex: 0 1 300px;
   min-width: 0;
-}
-
-.iss-find > .icon {
-  position: absolute;
-  top: 50%;
-  left: 14px;
-  color: var(--ink-3);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.iss-find > .iss-search {
-  width: 100%;
-  padding-left: 38px;
 }
 
 /* The filters behind one button, and their choices under it, laid over the
@@ -7020,25 +7023,6 @@ textarea.iss-details {
   padding: 22px 24px 20px;
 }
 
-/* A search, whose glass is in the field. */
-.logs-field {
-  position: relative;
-  display: block;
-}
-
-.logs-field > .icon {
-  position: absolute;
-  top: 50%;
-  left: 14px;
-  color: var(--ink-3);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.logs-field > .input {
-  padding-left: 38px;
-}
-
 .logs-find {
   margin: 2px 2px 0;
 }
@@ -7470,6 +7454,22 @@ textarea.iss-details {
   vertical-align: middle;
 }
 
+/* A long issue name is read whole where the line can grow: a closed line at
+   full width is the one place it is cut. On two lines a pill's ends would cut
+   into the words. */
+.logs-what .made > .chip,
+.logline.open > .made > .chip,
+.logs-patterns .made > .chip {
+  border-radius: 14px;
+}
+
+.logs-what .made > .chip > span,
+.logline.open > .made > .chip > span,
+.logs-patterns .made > .chip > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .logs-patterns .made {
   color: var(--ink-3);
 }
@@ -7676,6 +7676,15 @@ textarea.iss-details {
     grid-column: 2;
     padding: 0 0 9px 140px;
     white-space: normal;
+  }
+
+  .logline > .made > .chip {
+    border-radius: 14px;
+  }
+
+  .logline > .made > .chip > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   /* Under its own text, which is set in. */

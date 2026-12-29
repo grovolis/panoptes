@@ -2102,10 +2102,40 @@ test("amber is only for what needs the owner, and a level has no colour", () => 
   );
 });
 
+test("a long issue name is read whole in its chip wherever the line has room to grow", () => {
+  // The shared chip cuts its words, so each of these undoes it.
+  const wraps = /white-space: normal; overflow-wrap: anywhere;/;
+  expect(
+    rule(
+      ".logs-what .made > .chip > span, .logline.open > .made > .chip > span, .logs-patterns .made > .chip > span",
+    ),
+  ).toMatch(wraps);
+  // On two lines a pill's ends would cut into the words.
+  expect(
+    rule(
+      ".logs-what .made > .chip, .logline.open > .made > .chip, .logs-patterns .made > .chip",
+    ),
+  ).toMatch(/border-radius: 14px;/);
+  const narrow = own.slice(
+    own.indexOf("@media (max-width: 1279px)"),
+    own.indexOf("@media (max-width: 1080px)"),
+  );
+  expect(narrow).toMatch(
+    /\.logline > \.made > \.chip \{ border-radius: 14px; \}/,
+  );
+  expect(narrow).toMatch(
+    /\.logline > \.made > \.chip > span \{ white-space: normal; overflow-wrap: anywhere; \}/,
+  );
+});
+
 test("the two search boxes have an edge that can be told from the page", () => {
   // They are fields as any other: the page sets their widths and no more.
   expect(style).toMatch(/\n\.input \{[^}]*border: 1px solid var\(--rim\);/);
   expect(own).not.toMatch(/\.logs-(find|search)[^{]*\{[^}]*border/);
+  // The glass in the field is the shared search field's.
+  expect(ruleFor(".search-field > .icon")).toMatch(/position: absolute;/);
+  expect(ruleFor(".search-field > .input")).toMatch(/padding-left: 38px;/);
+  expect(own).not.toMatch(/\.icon/);
 });
 
 test("the page's toggles keep their state under a forced palette and are touch-sized", () => {

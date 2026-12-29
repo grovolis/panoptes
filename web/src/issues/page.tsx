@@ -247,11 +247,11 @@ function SearchField(props: {
     };
   }, [text]);
   return (
-    <label class="iss-find">
+    <label class="search-field iss-find">
       <SearchIcon />
       <input
         ref={props.field}
-        class="input iss-search"
+        class="input"
         type="search"
         placeholder="Search issues"
         aria-label="Search issues"

@@ -505,7 +505,7 @@ function SearchField(props: {
     };
   }, [text]);
   return (
-    <span class="logs-field logs-search">
+    <span class="search-field logs-search">
       <SearchIcon />
       <input
         ref={props.field}

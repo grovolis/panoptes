@@ -174,7 +174,7 @@ export function ServiceTree(props: {
   }, [known, props.chosen]);
   return (
     <nav class="panel logs-tree" aria-label="Services" ref={tree}>
-      <span class="logs-field logs-find">
+      <span class="search-field logs-find">
         <SearchIcon />
         <input
           class="input"

@@ -570,6 +570,9 @@ export const DELETED_CLASSES = [
   "hs-wide",
   // A filter of the Logs page, before the shared chip.
   "logs-chip",
+  // The two searches with a glass, before the shared field.
+  "logs-field",
+  "iss-search",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
