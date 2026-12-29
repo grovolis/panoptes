@@ -753,9 +753,7 @@ test("what is chosen never goes back to older facts as its bar leaves the window
   fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
   await vi.waitFor(() => {
     expect(read).toBe(2);
-    expect(
-      document.querySelector('.tl-mark[aria-pressed="true"]'),
-    ).toBeNull();
+    expect(document.querySelector('.tl-mark[aria-pressed="true"]')).toBeNull();
   });
   expect(sheetNow()).toHaveTextContent("It has room again.");
   expect(sheetNow()).not.toHaveTextContent("Needs you");
