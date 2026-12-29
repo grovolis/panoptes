@@ -347,12 +347,7 @@ export function Scored() {
     <>
       <Head
         title="How well it judged"
-        note={
-          <>
-            Every alert it sent in the period, and what became of it. An alert
-            you muted, ignored or pinned down counts against it.
-          </>
-        }
+        note="Every alert it sent in the period, and what became of it. An alert you muted, ignored or pinned down counts against it."
       >
         <Seg label="Period" value={days} options={PERIODS} onChange={setDays} />
       </Head>

@@ -240,13 +240,7 @@ export function Ledger() {
     <>
       <Head
         title="What has been changed"
-        note={
-          <>
-            Every rule, fact, pin, quiet hours and routine as it stands, yours
-            and what Panoptes made by itself, the newest first, with what each
-            has done since. They are changed on their own tabs.
-          </>
-        }
+        note="Every rule, fact, pin, quiet hours and routine as it stands, yours and what Panoptes made by itself, the newest first, with what each has done since. They are changed on their own tabs."
       />
       <Panel>
         {shown.kind === "loading" && <Reading>Reading the changes.</Reading>}

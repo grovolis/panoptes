@@ -168,7 +168,7 @@ export function Dependencies(props: { onChanged?: () => void }) {
 
   return (
     <section class="tuning" aria-label="Dependencies">
-      <Head title="Dependencies" note={<>{INTRO}</>}>
+      <Head title="Dependencies" note={INTRO}>
         {data !== null && (
           <Act
             primary

@@ -167,13 +167,7 @@ export function Watches(props: { onChanged?: () => void }) {
     <section class="tuning" aria-label="Watches">
       <Head
         title="Watches"
-        note={
-          <>
-            What you asked to hear about beyond what Panoptes would tell you by
-            itself. A watch only ever tells you more: your own pin on an issue,
-            a mute and the alerts an hour still hold.
-          </>
-        }
+        note="What you asked to hear about beyond what Panoptes would tell you by itself. A watch only ever tells you more: your own pin on an issue, a mute and the alerts an hour still hold."
       />
       <Panel>
         {shown.kind === "loading" && <Reading>Reading the watches.</Reading>}

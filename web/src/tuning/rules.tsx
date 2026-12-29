@@ -465,7 +465,7 @@ export function IgnoreRules(props: {
     <section class="tuning" aria-label="Ignore rules">
       <Head
         title="Ignore rules"
-        note={<>{rulesSentence(props.today, rules ?? [], now)}</>}
+        note={rulesSentence(props.today, rules ?? [], now)}
       >
         <Act
           primary

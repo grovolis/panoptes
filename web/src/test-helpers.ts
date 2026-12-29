@@ -812,6 +812,8 @@ export function winning(element: Element, property: string): string | null {
   for (const rule of rules(plain)) {
     const value = declared.exec(rule.body)?.[1]?.trim();
     if (value === undefined) continue;
+    // A face of a font is declared like a rule and matches nothing.
+    if (rule.selectors.some((selector) => selector.startsWith("@"))) continue;
     for (const selector of rule.selectors) {
       if (selector.includes("::") || !element.matches(selector)) continue;
       const at = specificity(selector);

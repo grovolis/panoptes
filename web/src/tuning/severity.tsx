@@ -358,15 +358,7 @@ export function Severity(props: { onChanged?: () => void }) {
     <section class="tuning" aria-label="Severity">
       <Head
         title="Severity"
-        note={
-          <>
-            A pin sets how loud the issues of a stream, or one issue, are,
-            whatever the model makes of them: always alert, digest only, or
-            noise. One you set on a stream covers its container's problems too,
-            such as a crash. One Panoptes suggested or is trying out covers log
-            issues only.
-          </>
-        }
+        note="A pin sets how loud the issues of a stream, or one issue, are, whatever the model makes of them: always alert, digest only, or noise. One you set on a stream covers its container's problems too, such as a crash. One Panoptes suggested or is trying out covers log issues only."
       >
         <Act
           primary

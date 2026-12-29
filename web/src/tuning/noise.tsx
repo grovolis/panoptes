@@ -100,12 +100,7 @@ export function NoiseTable() {
     <>
       <Head
         title="Noise"
-        note={
-          <>
-            Issues first seen in the period, and what became of them. Resolved
-            untouched means resolved with no action from you.
-          </>
-        }
+        note="Issues first seen in the period, and what became of them. Resolved untouched means resolved with no action from you."
       >
         <Seg label="Period" value={days} options={PERIODS} onChange={setDays} />
       </Head>

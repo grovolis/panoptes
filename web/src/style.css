@@ -7924,6 +7924,12 @@ textarea.iss-details {
   margin-left: 12px;
 }
 
+/* The question before a quieter pin comes from the issue's page, where it is as
+   wide as what holds it. With the margins above, that would be too wide. */
+.tu-panel > .iss-ask {
+  width: auto;
+}
+
 .tu-panel > .error {
   margin-top: 8px;
   margin-bottom: 8px;
@@ -8333,15 +8339,19 @@ textarea.iss-details {
 .tu-edit,
 .tu-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   max-width: 640px;
   padding: 16px 18px;
+  overflow-wrap: anywhere;
 }
 
+.tuning .iss-ask > h3,
 .tuning .tu-confirm h3 {
   color: var(--ink);
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .tu-confirm p {

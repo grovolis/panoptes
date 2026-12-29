@@ -128,3 +128,14 @@ test("the list of parts gives way to a picker before the tables run out of room"
     /\.tuning-split \{ grid-template-columns: minmax\(0, 1fr\);/,
   );
 });
+
+test("a long unbroken title cannot widen a question or a form past its panel", () => {
+  for (const selector of [".tu-confirm", ".tu-edit", ".tu-form"]) {
+    expect(ruleFor(selector), selector).toMatch(
+      /grid-template-columns: minmax\(0, 1fr\);/,
+    );
+    // The column holds its width; the title has to break to stay in it.
+    expect(ruleFor(selector), selector).toMatch(/overflow-wrap: anywhere;/);
+  }
+  expect(ruleFor(".tuning .iss-ask > h3")).toMatch(/overflow-wrap: anywhere;/);
+});

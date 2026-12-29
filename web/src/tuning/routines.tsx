@@ -142,13 +142,7 @@ export function Routines() {
     <section class="tuning" aria-label="Routines">
       <Head
         title="Routines"
-        note={
-          <>
-            Jobs that log on a schedule. A run that does not come is told in the
-            digest or at once, as you choose. A routine is renamed or forgotten
-            from its host.
-          </>
-        }
+        note="Jobs that log on a schedule. A run that does not come is told in the digest or at once, as you choose. A routine is renamed or forgotten from its host."
       />
       <Panel>
         {shown.kind === "loading" && <Reading>Reading the routines.</Reading>}
