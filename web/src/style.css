@@ -464,6 +464,7 @@ a.brand {
   max-width: 100%;
   min-height: 28px;
   padding: 3px 11px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--bg-raise);
@@ -475,8 +476,8 @@ a.brand {
   text-decoration: none;
 }
 
-.chip-words,
-.chip > b {
+/* Its words are cut whatever element holds them; an icon or a mark is not. */
+.chip > :not(.icon, .mark) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -517,10 +518,13 @@ button.chip {
   cursor: pointer;
 }
 
-a.chip:hover,
-button.chip:hover {
-  border-color: var(--ink-3);
+a.chip:hover {
   text-decoration: none;
+}
+
+/* A pressed or a coloured one keeps the edge that says so. */
+:is(a, button).chip:not(.on, .amber, .green):hover {
+  border-color: var(--ink-3);
 }
 
 /* A button that holds only an icon. */
@@ -1471,10 +1475,6 @@ a.btn.quiet:hover {
   margin: 20px 20px 20px 0;
 }
 
-.page.split > .pane {
-  border-left: 1px solid var(--line);
-}
-
 .tabbar {
   display: none;
 }
@@ -2014,9 +2014,12 @@ svg.bars .mk-text {
   border-radius: 14px;
 }
 
-/* On the body's sunk ground a place held in the same colour would not show. */
+/* On the body's sunk ground what is sunk itself, with no edge, would not
+   show. */
 .pane-wait,
-.pane > .body .iss-wait {
+.pane > .body .iss-wait,
+.pane > .body .error,
+.pane > .body .btn.quiet:not([aria-disabled="true"]):hover {
   background: var(--bg-card);
 }
 

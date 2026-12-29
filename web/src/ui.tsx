@@ -258,8 +258,7 @@ function chipParts(children: ComponentChildren): ComponentChildren[] {
   const parts: ComponentChildren[] = [];
   let words = "";
   function close() {
-    if (words.trim() !== "")
-      parts.push(<span class="chip-words">{words}</span>);
+    if (words.trim() !== "") parts.push(<span>{words}</span>);
     words = "";
   }
   for (const child of toChildArray(children)) {

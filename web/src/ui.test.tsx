@@ -23,7 +23,7 @@ import {
   Tabs,
   TextField,
 } from "./ui";
-import { ruleFor, selectsOutOfSystem } from "./test-helpers";
+import { ruleFor, rulesMatching, selectsOutOfSystem } from "./test-helpers";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -611,10 +611,65 @@ test("a chip cuts a name too long for its line and never widens it", () => {
   const rule = ruleFor(".chip");
   expect(rule).toMatch(/max-width:\s*100%/);
   expect(rule).toMatch(/min-width:\s*0/);
-  const words = ruleFor(".chip-words");
-  expect(words).toMatch(/overflow:\s*hidden/);
-  expect(words).toMatch(/text-overflow:\s*ellipsis/);
-  expect(words).toMatch(/white-space:\s*nowrap/);
+  expect(rule).toMatch(/overflow:\s*hidden/);
+  // Whatever holds the words is what is cut, and an icon or a mark is not.
+  const name = "a-service-with-a-name-far-too-long-for-its-line";
+  const { container } = render(
+    <Chip>
+      <CheckIcon />
+      <i class="mark" />
+      Seen on
+      <b>{name}</b>
+      <span class="mono">{name}</span>
+      <code>{name}</code>
+    </Chip>,
+  );
+  const cuts = rulesMatching(/^\.chip > /).filter((r) =>
+    /text-overflow:\s*ellipsis/.test(r.body),
+  );
+  expect(cuts).toHaveLength(1);
+  expect(cuts[0]?.body).toMatch(/min-width:\s*0/);
+  expect(cuts[0]?.body).toMatch(/overflow:\s*hidden/);
+  expect(cuts[0]?.body).toMatch(/white-space:\s*nowrap/);
+  const chip = container.querySelector(".chip");
+  expect(
+    [...(chip?.children ?? [])].map((child) => [
+      child.tagName.toLowerCase(),
+      child.matches(cuts[0]?.selectors.join(", ") ?? ""),
+    ]),
+  ).toEqual([
+    ["svg", false],
+    ["i", false],
+    ["span", true],
+    ["b", true],
+    ["span", true],
+    ["code", true],
+  ]);
+});
+
+test("a pressed or a coloured chip keeps its own edge under the pointer", () => {
+  const { container } = render(
+    <>
+      <Chip href="/issues">Plain</Chip>
+      <Chip href="/issues" tone="amber">
+        Needs you
+      </Chip>
+      <Chip onClick={() => undefined} tone="green">
+        Settled
+      </Chip>
+      <Chip pressed onClick={() => undefined}>
+        Fold repeats
+      </Chip>
+    </>,
+  );
+  const hover = rulesMatching(/\.chip.*:hover$/).filter((rule) =>
+    /border-color/.test(rule.body),
+  );
+  expect(hover).toHaveLength(1);
+  const resting = (hover[0]?.selectors ?? []).join(", ").replace(/:hover/g, "");
+  expect(
+    [...container.querySelectorAll(".chip")].map((c) => c.matches(resting)),
+  ).toEqual([true, false, false, false]);
 });
 
 test("a round button is named by its label, since it holds only an icon", () => {

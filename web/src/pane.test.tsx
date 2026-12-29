@@ -10,7 +10,7 @@ import { expect, test, vi } from "vitest";
 
 import { Pane } from "./pane";
 import style from "./style.css?raw";
-import { ruleFor } from "./test-helpers";
+import { ruleFor, rulesMatching } from "./test-helpers";
 import { State } from "./ui";
 
 const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
@@ -206,11 +206,23 @@ test("the pane's head stays in view while its body scrolls within the pane", () 
 test("the pane's body is sunk to the panel's foot, and the places it holds show on it", () => {
   expect(ruleFor(".pane > .body")).toMatch(/background: var\(--bg-sunk\);/);
   expect(ruleFor(".pane > .body")).toMatch(/flex: 1 0 auto;/);
-  for (const selector of [".pane-wait", ".pane > .body .iss-wait"]) {
+  for (const selector of [
+    ".pane-wait",
+    ".pane > .body .iss-wait",
+    ".pane > .body .error",
+    '.pane > .body .btn.quiet:not([aria-disabled="true"]):hover',
+  ]) {
     expect(ruleFor(selector), selector).toMatch(
       /background: var\(--bg-card\);/,
     );
   }
+});
+
+test("the pane has no line down its side, floating or over the screen", () => {
+  const own = rulesMatching(/^\.page\.split > \.pane$/);
+  // One for each width: beside the list, over it, and over a phone's screen.
+  expect(own).toHaveLength(3);
+  for (const rule of own) expect(rule.body).not.toMatch(/border-left/);
 });
 
 test("under 1180 px the pane lies over the list, and on a phone over the whole screen", () => {
