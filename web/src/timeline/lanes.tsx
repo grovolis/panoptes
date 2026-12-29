@@ -6,6 +6,7 @@ import { kept, readKept } from "../kept";
 import { messageOf } from "../ui";
 import {
   clockOf,
+  filterOf,
   type Lane,
   type LaneGroup,
   type Mark,
@@ -73,6 +74,7 @@ export function useWindow(path: string) {
   }
 
   useEffect(() => {
+    setError(null);
     const had = kept<WindowBody>(path);
     if (had !== undefined) {
       setBody(had);
@@ -85,7 +87,9 @@ export function useWindow(path: string) {
   }, [path]);
 
   return {
-    body,
+    // Until another window is read the one before it stays, but never one read
+    // for another filter, whose marks are not what is asked for.
+    body: filterOf(of) === filterOf(path) ? body : undefined,
     error,
     read,
     drawn: body !== undefined && of === path,
@@ -123,7 +127,7 @@ function MarkButton(props: {
   room: number;
   chosen: boolean;
   inTabOrder: boolean;
-  onChoose: (mark: Mark) => void;
+  onChoose: (mark: Mark, lane: string) => void;
   onKey: (event: KeyboardEvent, lane: Lane, mark: Mark) => void;
 }) {
   const { mark, from, to } = props;
@@ -149,7 +153,7 @@ function MarkButton(props: {
       tabIndex={props.inTabOrder ? 0 : -1}
       data-mark={`${props.lane.key}|${mark.key}`}
       onClick={() => {
-        props.onChoose(mark);
+        props.onChoose(mark, props.lane.key);
       }}
       onKeyDown={(event) => {
         props.onKey(event, props.lane, mark);
@@ -164,7 +168,8 @@ export type CanvasProps = {
   to: number;
   now: number;
   chosen: Mark | null;
-  onChoose: (mark: Mark) => void;
+  // A service's mark is on its host's lane too, so which was pressed is told.
+  onChoose: (mark: Mark, lane: string) => void;
   canvas: RefObject<HTMLDivElement | null>;
   // What is said over the lanes: that they are being read, or hold nothing.
   children?: ComponentChildren;
@@ -485,7 +490,7 @@ export function Columns(
                   aria-label={labelOf(mark)}
                   aria-pressed={mark.key === props.chosen?.key}
                   onClick={() => {
-                    props.onChoose(mark);
+                    props.onChoose(mark, lane.key);
                   }}
                 />
               );

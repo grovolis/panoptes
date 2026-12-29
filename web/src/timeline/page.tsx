@@ -87,6 +87,8 @@ export function TimelinePage() {
   const canvas = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
   const next = useRef<Next | null>(null);
+  // The lane whose mark was pressed, for the focus to go back to.
+  const pressed = useRef<string | null>(null);
 
   // The view the page had before was kept on the device under this name.
   useEffect(() => {
@@ -114,6 +116,8 @@ export function TimelinePage() {
   const chosenNow = useChosen({
     choice,
     events,
+    listNow: list.read?.now ?? 0,
+    lanesNow: body?.now_ms ?? 0,
     listed: rows.length > 0,
     marks,
     listFresh: list.fresh,
@@ -162,7 +166,8 @@ export function TimelinePage() {
     const holding = windowHolding(event.at_ms, lanes, now);
     if (holding !== lanes) moveTo(holding);
   };
-  const chooseMark = (mark: Mark) => {
+  const chooseMark = (mark: Mark, lane: string | null = null) => {
+    pressed.current = lane;
     // One of those in the sheet goes with the sheet it was in.
     if (sheet.current?.contains(document.activeElement) === true)
       next.current = "sheet";
@@ -176,12 +181,17 @@ export function TimelinePage() {
   // The focus goes back to what was chosen where it was chosen, and never to
   // another row, nor nowhere.
   const close = () => {
-    const bar = canvas.current?.querySelector<HTMLElement>(
-      '.tl-mark[aria-pressed="true"]',
-    );
+    const bars = [
+      ...(canvas.current?.querySelectorAll<HTMLElement>(
+        '.tl-mark[aria-pressed="true"]',
+      ) ?? []),
+    ];
+    const bar =
+      bars.find((one) => one.dataset.mark?.split("|")[0] === pressed.current) ??
+      bars[0];
     if (phone) next.current = chosenRow === null ? "list" : { row: chosenRow };
     else if (sheet.current?.contains(document.activeElement) === true) {
-      if (chosenNow.from === "lanes" && bar) bar.focus();
+      if (chosenNow.from === "lanes" && bar !== undefined) bar.focus();
       else if (!listShown) next.current = "show";
       else next.current = chosenRow === null ? "list" : { row: chosenRow };
     }
@@ -259,25 +269,26 @@ export function TimelinePage() {
     onChoose: chooseRow,
   };
 
+  const failed = lanesRead.error !== null && (
+    <div class="tl-failed">
+      <ErrorAlert message={lanesRead.error} />
+      <Button
+        onClick={() => {
+          void lanesRead.read();
+        }}
+      >
+        Try again
+      </Button>
+    </div>
+  );
   const said =
     body === undefined ? (
-      lanesRead.error === null ? (
+      failed || (
         <Held words="Reading what was going on." count={6} shape="row" />
-      ) : (
-        <div class="tl-failed">
-          <ErrorAlert message={lanesRead.error} />
-          <Button
-            onClick={() => {
-              void lanesRead.read();
-            }}
-          >
-            Try again
-          </Button>
-        </div>
       )
     ) : (
       <>
-        <ErrorAlert message={lanesRead.error} />
+        {failed}
         {marks.length === 0 && (
           <p>Nothing happened on any host in this window.</p>
         )}

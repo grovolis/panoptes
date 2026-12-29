@@ -6,8 +6,8 @@ const H = 3_600_000;
 
 // The list tells moments and the lanes draw what lasted, so several rows can
 // be of one mark: an issue's beginning, its getting worse and its resolve.
-const OF_AN_ISSUE = ["ongoing", ...Object.keys(ISSUE_CHANGES)];
-const BEGINNINGS = ["issue_new", "issue_returned", "host_unreachable"];
+const OF_AN_ISSUE = Object.keys(ISSUE_CHANGES);
+const BEGINNINGS = ["issue_new", "issue_returned"];
 const OF_A_SERVICE = [
   "service_new",
   "service_gone",
@@ -28,13 +28,28 @@ function sameId(a: { id: number } | null, b: { id: number } | null): boolean {
   return a !== null && b !== null && a.id === b.id;
 }
 
+// Whether what is told of an issue at a time is of this time it came: the same
+// issue comes again and again, each time with a bar of its own. The hub gives
+// the bar the resolve that ended it, a while after its last line.
+function ofThisTime(row: TimelineEvent, mark: TimelineEvent): boolean {
+  if (BEGINNINGS.includes(row.kind)) return row.at_ms === mark.at_ms;
+  if (row.at_ms < mark.at_ms) return false;
+  // Not resolved as the lanes were read, so that whatever is told since is of
+  // it, unless the issue has come again.
+  if (mark.until_ms === null) return mark.spell?.latest !== false;
+  return row.kind === "issue_resolved"
+    ? row.at_ms === mark.until_ms
+    : row.at_ms <= mark.until_ms;
+}
+
 // Whether a row of the list and a mark on the lanes tell of one thing.
 export function sameThing(row: TimelineEvent, mark: TimelineEvent): boolean {
   if (OF_AN_ISSUE.includes(row.kind)) {
     // An alert's mark carries its issue too, and a silence is one.
     return (
-      (OF_AN_ISSUE.includes(mark.kind) || mark.kind === "service_silent") &&
-      sameId(row.issue, mark.issue)
+      [...BEGINNINGS, "service_silent"].includes(mark.kind) &&
+      sameId(row.issue, mark.issue) &&
+      ofThisTime(row, mark)
     );
   }
   if (OF_A_SERVICE.includes(row.kind)) {
@@ -62,43 +77,50 @@ export function sameThing(row: TimelineEvent, mark: TimelineEvent): boolean {
   }
 }
 
-// How well a mark of the same thing answers for a time: it holds it, it had
-// begun by then, or it only began later. An issue is resolved a while after
-// its last line, when it may be nearer to the next time it came.
-function fit(mark: Mark, at: number): number {
-  if (mark.start > at) return 2;
-  return at <= (mark.end ?? mark.start) ? 0 : 1;
-}
-
-// The mark a row's event is drawn as, or null when the lanes hold none.
+// The mark a row's event is drawn as, or null when the lanes hold none: of
+// several, the latest that had begun by then.
 export function markFor(row: TimelineEvent, marks: Mark[]): Mark | null {
-  const at = row.at_ms;
   return (
     marks
       .filter((mark) => sameThing(row, mark.event))
-      .sort(
-        (a, b) =>
-          fit(a, at) - fit(b, at) ||
-          Math.abs(a.start - at) - Math.abs(b.start - at),
-      )[0] ?? null
+      .sort((a, b) => b.start - a.start)[0] ?? null
   );
 }
 
 // The index of the list's event that a mark stands for, or null: its
 // beginning, or where the list no longer reaches that, the next it tells of
-// it. A later beginning is of the next time it came.
+// it.
 export function eventFor(mark: Mark, events: TimelineEvent[]): number | null {
-  let found: { index: number; event: TimelineEvent } | null = null;
+  let found: { index: number; at: number } | null = null;
   for (const [index, event] of events.entries()) {
     if (event.at_ms < mark.start || !sameThing(event, mark.event)) continue;
-    if (found === null || event.at_ms < found.event.at_ms)
-      found = { index, event };
+    if (found === null || event.at_ms < found.at)
+      found = { index, at: event.at_ms };
   }
-  if (found === null) return null;
-  const { index, event } = found;
-  return event.at_ms > mark.start && BEGINNINGS.includes(event.kind)
-    ? null
-    : index;
+  return found?.index ?? null;
+}
+
+// What was chosen as the reads now have it, or null while neither holds it.
+// It stays the thing that was chosen, an ending an ending, though the lanes
+// know its issue only by the bar it ends.
+export function asRead(
+  chosen: TimelineEvent,
+  list: { events: TimelineEvent[]; now: number },
+  lanes: { marks: Mark[]; now: number },
+): TimelineEvent | null {
+  const key = keyOf(chosen);
+  const listed = list.events.find((event) => keyOf(event) === key);
+  const mark = markFor(chosen, lanes.marks);
+  if (mark === null || (listed !== undefined && list.now >= lanes.now))
+    return listed ?? null;
+  if (keyOf(mark.event) === key) return mark.event;
+  const own = listed ?? chosen;
+  return own.issue === null || mark.event.issue === null
+    ? own
+    : {
+        ...own,
+        issue: { ...mark.event.issue, resolved_by: own.issue.resolved_by },
+      };
 }
 
 // The lanes' window moved, at the same span, so that it holds a time.

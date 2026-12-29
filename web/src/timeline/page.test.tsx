@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/preact";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 
-import { deletedClassesIn, ruleFor } from "../test-helpers";
+import { deletedClassesIn, held, ruleFor } from "../test-helpers";
 import {
   ALERT,
   BACKUP,
@@ -617,4 +617,252 @@ test("a host's long name is cut in its pill on the lanes", () => {
 
 test("the column of times is a slot of one width", () => {
   expect(ruleFor(".tl-time")).toMatch(/flex:\s*0 0 38px/);
+});
+
+// Every element the page asks to have scrolled into view.
+function scrolled(): Element[] {
+  const seen: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    seen.push(this);
+  };
+  onTestFinished(() => {
+    // jsdom has none of its own.
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+  return seen;
+}
+
+const kind = (name: string) =>
+  within(screen.getByRole("group", { name: "Kind of event" })).getByRole(
+    "button",
+    { name },
+  );
+const sheetNow = () => document.querySelector<HTMLElement>(".tl-sheet");
+
+test("an issue that came twice is chosen as the time it came, not as the other", async () => {
+  const at = NOW - 20 * 24 * H;
+  const before = event({
+    at_ms: at,
+    until_ms: at + 2 * H,
+    issue: issue(6, "Bluetooth proxy"),
+    spell: { ...SPELL, end_ms: at + H, latest: false },
+  });
+  const since = event({
+    kind: "issue_returned",
+    at_ms: NOW - 2 * H,
+    issue: issue(6, "Bluetooth proxy"),
+    spell: SPELL,
+  });
+  openTimeline(
+    {
+      "GET /api/events": listBody([since, before]),
+      [`GET ${TODAY}`]: listBody([since]),
+      [`GET ${WINDOW}`]: (call: { path: string }) => {
+        const to = Number(new URLSearchParams(call.path).get("to_ms"));
+        return windowOf(to < NOW ? [before] : [since])(call);
+      },
+    },
+    "/timeline?range=30d",
+  );
+  fireEvent.click(await rowOf(/New: Bluetooth proxy/));
+  await screen.findByRole("button", {
+    name: /^Bluetooth.*22:47/,
+    pressed: true,
+  });
+  expect(
+    within(sheetNow() as HTMLElement).getByRole("link", {
+      name: "Read the logs from 22:42",
+    }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Today" }));
+  // Only the time it came back is left, which nobody chose.
+  await screen.findByRole("button", { name: /^Bluetooth.*20:47/ });
+  await vi.waitFor(() => {
+    expect(sheetNow()).toBeNull();
+  });
+  const row = await rowOf(/Came back: Bluetooth proxy/);
+  expect(row).not.toHaveAttribute("aria-current");
+  expect(document.querySelector('.tl-mark[aria-pressed="true"]')).toBeNull();
+  fireEvent.click(row);
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(
+    within(sheetNow() as HTMLElement).getByRole("link", {
+      name: "Read the logs from 20:42",
+    }),
+  ).toBeVisible();
+});
+
+test("what is chosen is told as the reads now have it", async () => {
+  const facts = {
+    story_id: 1,
+    resolved_ms: NOW,
+    summary: "It has room again.",
+  };
+  const settled = event({
+    until_ms: NOW,
+    issue: issue(4, "Disk nearly full", facts),
+    spell: SPELL,
+  });
+  const answers = ({ path }: { path: string }) =>
+    path.includes("kind=issues") ? [settled] : EVENING;
+  openTimeline({
+    "GET /api/events": (call) => listBody(answers(call)),
+    [`GET ${WINDOW}`]: (call) => windowOf(answers(call))(call),
+  });
+  fireEvent.click(await rowOf(/New: Disk nearly full/));
+  expect(sheetNow()).toHaveTextContent("Needs you");
+  fireEvent.click(kind("Issues"));
+  await vi.waitFor(() => {
+    expect(sheetNow()).toHaveTextContent("It has room again.");
+  });
+  expect(sheetNow()).toHaveTextContent("Resolved after 3 h");
+  expect(sheetNow()).not.toHaveTextContent("Needs you");
+  expect(sheetNow()).not.toHaveTextContent("94 %");
+  // What was last known of it stays as the window moves off it.
+  fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
+  await screen.findByText(/to today 10:47$/);
+  expect(sheetNow()).toHaveTextContent("It has room again.");
+});
+
+test("an ending stays the ending that was chosen as its issue's facts change", async () => {
+  const at = NOW - 23 * H;
+  const words = (summary: string) => issue(5, "Backup slow", { summary });
+  const bar = event({
+    at_ms: at - H,
+    until_ms: at,
+    issue: words("Known since."),
+    spell: { ...SPELL, end_ms: at - MIN },
+  });
+  const ended = event({
+    kind: "issue_resolved",
+    at_ms: at,
+    issue: { ...words("Known then."), resolved_by: "owner" },
+  });
+  openTimeline(
+    {
+      "GET /api/events": listBody([ended]),
+      [`GET ${TODAY}`]: listBody([ALERT]),
+      [`GET ${WINDOW}`]: windowOf([bar]),
+    },
+    "/timeline?range=7d",
+  );
+  fireEvent.click(await rowOf(/Resolved: Backup slow/));
+  fireEvent.click(screen.getByRole("button", { name: "Today" }));
+  await rowOf(/Alert sent/);
+  await vi.waitFor(() => {
+    expect(sheetNow()).toHaveTextContent("Known since.");
+  });
+  expect(sheetNow()).toHaveTextContent("Resolved by you");
+  expect(
+    within(sheetNow() as HTMLElement).getByRole("link", {
+      name: "Read the logs from 23:42",
+    }),
+  ).toBeVisible();
+});
+
+test("lanes that cannot be read for a new filter draw nothing of the old one, and can be asked for again", async () => {
+  const refused = { status: 500, body: { detail: "The hub is busy." } };
+  let refuse = true;
+  const fetched = openTimeline({
+    "GET /api/events": ({ path }) =>
+      listBody(path.includes("kind=alerts") ? [] : EVENING),
+    [`GET ${WINDOW}`]: (call) =>
+      !call.path.includes("kind=alerts")
+        ? windowOf(EVENING)(call)
+        : refuse
+          ? refused
+          : windowOf([ALERT])(call),
+  });
+  fireEvent.click(await rowOf(/Backup running/));
+  await screen.findByRole("button", { name: /^Backup.*db-1/, pressed: true });
+  fireEvent.click(kind("Alerts"));
+  await screen.findByText("The hub is busy.");
+  await screen.findByText(/^Nothing of that kind happened/);
+  expect(document.querySelector(".tl-mark")).toBeNull();
+  expect(sheetNow()).toBeNull();
+  refuse = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("button", { name: /^Disk nearly full.*22:40/ }),
+  ).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetched.to(`GET ${WINDOW}`).at(-1)?.path).toContain("kind=alerts");
+  expect(sheetNow()).toBeNull();
+});
+
+test("a window moved to that cannot be read leaves the one before it, and can be asked for again", async () => {
+  let refuse = true;
+  openTimeline({
+    [`GET ${WINDOW}`]: (call: { path: string }) => {
+      const to = Number(new URLSearchParams(call.path).get("to_ms"));
+      return to < NOW && refuse
+        ? { status: 500, body: { detail: "The hub is busy." } }
+        : windowOf(EVENING)(call);
+    },
+  });
+  await screen.findByRole("button", { name: /^Backup running.*db-1/ });
+  fireEvent.click(screen.getByRole("button", { name: "Earlier" }));
+  await screen.findByText("The hub is busy.");
+  expect(document.querySelector(".tl-mark")).not.toBeNull();
+  refuse = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText(/to today 10:47$/);
+  expect(screen.queryByText("The hub is busy.")).toBeNull();
+});
+
+test("closing gives the focus back to the very mark that was chosen", async () => {
+  openTimeline();
+  fireEvent.click(await screen.findByRole("button", { name: /^db-1/ }));
+  const lane = within(
+    await screen.findByRole("group", { name: "backup on db-1" }),
+  );
+  const bar = lane.getByRole("button");
+  fireEvent.click(bar);
+  // Its host's lane draws it too.
+  expect(
+    document.querySelectorAll('.tl-mark[aria-pressed="true"]'),
+  ).toHaveLength(2);
+  const close = () => {
+    const button = screen.getByRole("button", { name: "Close" });
+    button.focus();
+    fireEvent.click(button);
+  };
+  close();
+  expect(bar).toHaveFocus();
+  // Gone with its host's services, it leaves the host's own.
+  fireEvent.click(bar);
+  fireEvent.click(screen.getByRole("button", { name: /^db-1/ }));
+  close();
+  expect(
+    within(screen.getByRole("group", { name: "db-1" })).getByRole("button", {
+      name: /^Backup running/,
+    }),
+  ).toHaveFocus();
+});
+
+test("a row that comes after its mark was chosen is scrolled to once, and no fold does it again", async () => {
+  const seen = scrolled();
+  const late = held(listBody(EVENING));
+  openTimeline({ "GET /api/events": late.reply });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /^Backup running.*backup on db-1/,
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(seen.some((e) => e.matches(".tl-mark"))).toBe(true);
+  });
+  expect(seen.some((e) => e.matches(".tl-event"))).toBe(false);
+  late.release();
+  const row = await rowOf(/Backup running/);
+  await vi.waitFor(() => {
+    expect(seen).toContain(row);
+  });
+  seen.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: "Fold the list" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show the list" }));
+  fireEvent.click(screen.getByRole("button", { name: /^db-1/ }));
+  await rowOf(/Backup running/);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(seen).toEqual([]);
 });

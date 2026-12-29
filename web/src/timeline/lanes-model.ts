@@ -78,6 +78,14 @@ export function windowPath(choice: Choice, lanes: Lanes, now: number): string {
   return `${WINDOW}?${query.toString()}`;
 }
 
+// What a window's path asks for beside its two ends.
+export function filterOf(path: string): string {
+  const query = new URLSearchParams(path.split("?")[1]);
+  query.delete("from_ms");
+  query.delete("to_ms");
+  return query.toString();
+}
+
 // Earlier and Later move half a window; neither goes past now or before what
 // the hub keeps.
 export function moved(

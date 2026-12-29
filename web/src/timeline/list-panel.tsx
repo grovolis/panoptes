@@ -33,6 +33,7 @@ type Read = {
   events: TimelineEvent[];
   next: string | null;
   keptSince: number;
+  now: number;
 };
 
 function readOf(body: EventsBody): Read {
@@ -40,6 +41,7 @@ function readOf(body: EventsBody): Read {
     events: body.events,
     next: body.next,
     keptSince: body.kept_since_ms,
+    now: body.now_ms,
   };
 }
 

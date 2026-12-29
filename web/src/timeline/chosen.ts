@@ -2,7 +2,7 @@ import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { firstChosen, type Mark } from "./lanes-model";
-import { eventFor, keyOf, markFor } from "./link";
+import { asRead, eventFor, keyOf, markFor } from "./link";
 import type { Choice, TimelineEvent } from "./model";
 
 // jsdom has no layout, and so nothing to scroll.
@@ -17,6 +17,9 @@ function intoView(element: Element) {
 export function useChosen(props: {
   choice: Choice;
   events: TimelineEvent[];
+  // When the hub gave each read's answer, for which of the two is newer.
+  listNow: number;
+  lanesNow: number;
   listed: boolean;
   marks: Mark[];
   // Whether each read has answered what is asked of it now.
@@ -35,12 +38,27 @@ export function useChosen(props: {
   const [from, setFrom] = useState<"list" | "lanes">("lanes");
 
   // With nothing in the list the page opens on nothing.
-  const event =
+  const chosen =
     picked === undefined
       ? props.listed
         ? (firstChosen(marks)?.event ?? null)
         : null
       : picked;
+  // Told as the reads now have it, and once it is out of both their sight, as
+  // it was last seen.
+  const seen = useRef<TimelineEvent | null>(null);
+  if (chosen === null) seen.current = null;
+  else {
+    const last = seen.current;
+    const known = last !== null && keyOf(last) === keyOf(chosen);
+    seen.current =
+      asRead(
+        known ? last : chosen,
+        { events, now: props.listNow },
+        { marks, now: props.lanesNow },
+      ) ?? (known ? last : chosen);
+  }
+  const event = seen.current;
   const mark = event === null ? null : markFor(event, marks);
   const key = event === null ? null : keyOf(event);
   const own = events.findIndex((e) => keyOf(e) === key);
@@ -51,24 +69,38 @@ export function useChosen(props: {
   // which is known once both reads have answered.
   const asked = [choice.range, choice.kind, choice.host, choice.service].join();
   const kept = useRef(asked);
+  // Until then it is not shown, unless one of them holds it already.
+  const unsure = kept.current !== asked && row === null && mark === null;
   useEffect(() => {
     if (kept.current === asked || !props.listFresh || !props.lanesFresh) return;
     kept.current = asked;
     if (pickedKey !== null && row === null && mark === null) setPicked(null);
   });
 
-  const done = useRef<{ key: string | null; placed: boolean; seen: boolean }>({
-    key: null,
-    placed: false,
-    seen: false,
-  });
+  const done = useRef<{
+    key: string | null;
+    listed: boolean;
+    placed: boolean;
+    seen: boolean;
+  }>({ key: null, listed: false, placed: false, seen: false });
   useEffect(() => {
     if (done.current.key !== pickedKey) {
-      done.current = { key: pickedKey, placed: false, seen: false };
+      done.current = {
+        key: pickedKey,
+        listed: false,
+        placed: false,
+        seen: false,
+      };
+    }
+    if (pickedKey !== null && !done.current.listed) {
+      // The list may be read after the lanes, or be folded away.
       const line = page.current?.querySelector(
         '.tl-event[aria-current="true"]',
       );
-      if (pickedKey !== null && line) intoView(line);
+      if (line) {
+        done.current.listed = true;
+        intoView(line);
+      }
     }
     if (pickedKey === null || mark === null || !props.drawn) return;
     if (!done.current.placed) {
@@ -84,12 +116,14 @@ export function useChosen(props: {
   });
 
   return {
-    event,
+    event: unsure ? null : event,
     key,
     mark,
     row,
     from,
     choose: (chosen: TimelineEvent, by: "list" | "lanes") => {
+      // Chosen out of what is asked for now.
+      kept.current = asked;
       setPicked(chosen);
       setFrom(by);
     },

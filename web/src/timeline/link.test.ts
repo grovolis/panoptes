@@ -9,7 +9,7 @@ import {
   sameThing,
   windowHolding,
 } from "./link";
-import type { TimelineEvent } from "./model";
+import type { SpellFacts, TimelineEvent } from "./model";
 
 const H = 3_600_000;
 const T0 = new Date(2026, 11, 3, 10, 0).getTime();
@@ -21,6 +21,7 @@ type Extra = Partial<{
   source: { id: number };
   stream: { id: number };
   until_ms: number | null;
+  spell: SpellFacts;
 }>;
 
 function event(kind: string, at: number, extra: Extra = {}): TimelineEvent {
@@ -226,4 +227,58 @@ test("an event is the same one in a later read, and no other", () => {
     keyOf(first),
   );
   expect(keyOf(event("issue_worse", T0, { issue }))).not.toBe(keyOf(first));
+});
+
+// An issue that came twice, as a window's read gives it: resolved a while
+// after its last line, and back since.
+function twice() {
+  const issue = { id: 7 };
+  const spell = (latest: boolean, worse_ms: number[] = []) => ({
+    end_ms: null,
+    exact: true,
+    latest,
+    worse_ms,
+  });
+  return {
+    issue,
+    first: mark(
+      event("issue_new", T0, {
+        issue,
+        until_ms: T0 + 3 * H,
+        spell: spell(false, [T0 + 2 * H]),
+      }),
+      { start: T0, end: T0 + H },
+    ),
+    second: mark(
+      event("issue_returned", T0 + 9 * H, {
+        issue,
+        spell: spell(true, [T0 + 10 * H]),
+      }),
+      { start: T0 + 9 * H, end: T0 + 12 * H },
+    ),
+  };
+}
+
+test("what is told of an issue is of the time it came then, and of no other", () => {
+  const { issue, first, second } = twice();
+  const told: [string, number, "first" | "second"][] = [
+    ["issue_new", T0, "first"],
+    ["issue_worse", T0 + 2 * H, "first"],
+    ["issue_resolved", T0 + 3 * H, "first"],
+    ["issue_returned", T0 + 9 * H, "second"],
+    ["issue_worse", T0 + 10 * H, "second"],
+    ["issue_stopped", T0 + 12 * H, "second"],
+    // Read since the lanes were, which do not know of it yet.
+    ["issue_resolved", T0 + 13 * H, "second"],
+  ];
+  for (const [kind, at, which] of told) {
+    const row = event(kind, at, { issue });
+    const [own, other] = which === "first" ? [first, second] : [second, first];
+    const said = `${kind} of the ${which}`;
+    expect(markFor(row, [second, first]), said).toBe(own);
+    expect(eventFor(own, [row]), said).toBe(0);
+    // With only the other time on the lanes, or in the list, there is none.
+    expect(markFor(row, [other]), said).toBeNull();
+    expect(eventFor(other, [row]), said).toBeNull();
+  }
 });
