@@ -9,7 +9,7 @@ import {
 
 import { Button, ErrorAlert, messageOf } from "../ui";
 
-// A part of a settings page under its own heading, with what the heading
+// A part of a settings page: a panel with its heading, and with what the heading
 // carries at its right: a state, or what a chart's figures are in.
 export function Section(props: {
   title: string;
@@ -18,7 +18,7 @@ export function Section(props: {
 }) {
   const id = useId();
   return (
-    <section class="set-section" aria-labelledby={id}>
+    <section class="panel set-section" aria-labelledby={id}>
       <header>
         <h2 id={id}>{props.title}</h2>
         {props.aside !== undefined && (

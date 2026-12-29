@@ -39,7 +39,7 @@ function changedOnly(
   );
 }
 
-// One panel's Save: it sends only the fields that differ from what the hub
+// One panel's save: it sends only the fields that differ from what the hub
 // last said, and shows the hub's sentence under each field it refused.
 function useSettingsSave(
   stored: NotificationSettings,
@@ -75,7 +75,13 @@ function useSettingsSave(
       setSaved(true);
     });
   }
-  return { errors, saved, changed, save, ...action };
+
+  function discard() {
+    setErrors({});
+    action.setError(null);
+    setSaved(false);
+  }
+  return { errors, saved, changed, save, discard, ...action };
 }
 
 // Under a panel's fields: the hub's refusal.
@@ -94,17 +100,22 @@ function SaveStatus(props: {
 
 function AlertSettings(props: {
   stored: NotificationSettings;
-  onSaved: (settings: NotificationSettings) => void;
+  onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
   const [perHour, setPerHour] = useState(String(stored.alerts_per_hour));
   const [coolDown, setCoolDown] = useState(String(stored.cool_down_minutes));
   const [baseUrl, setBaseUrl] = useState(stored.base_url ?? "");
-  const saving = useSettingsSave(stored, (settings) => {
+
+  function show(settings: NotificationSettings) {
     setPerHour(String(settings.alerts_per_hour));
     setCoolDown(String(settings.cool_down_minutes));
     setBaseUrl(settings.base_url ?? "");
-    props.onSaved(settings);
+  }
+  const saving = useSettingsSave(stored, (settings) => {
+    const { alerts_per_hour, cool_down_minutes, base_url } = settings;
+    show(settings);
+    props.onSaved({ alerts_per_hour, cool_down_minutes, base_url });
   });
   const { errors } = saving;
 
@@ -144,15 +155,15 @@ function AlertSettings(props: {
             error={errors.cool_down_minutes}
             onInput={setCoolDown}
           />
+          <TextField
+            label="Hub address"
+            value={baseUrl}
+            placeholder="https://panoptes.example.org"
+            hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
+            error={errors.base_url}
+            onInput={setBaseUrl}
+          />
         </div>
-        <TextField
-          label="Hub address"
-          value={baseUrl}
-          placeholder="https://panoptes.example.org"
-          hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
-          error={errors.base_url}
-          onInput={setBaseUrl}
-        />
         <SaveStatus
           error={saving.error}
           errors={errors}
@@ -162,7 +173,10 @@ function AlertSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
-          label="Save alert settings"
+          onDiscard={() => {
+            show(stored);
+            saving.discard();
+          }}
         />
       </form>
     </Section>
@@ -171,18 +185,23 @@ function AlertSettings(props: {
 
 function DigestSettings(props: {
   stored: NotificationSettings;
-  onSaved: (settings: NotificationSettings) => void;
+  onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
   const [time, setTime] = useState(stored.digest_time);
   const [zone, setZone] = useState(stored.digest_timezone);
   const [allClear, setAllClear] = useState(stored.all_clear);
   const zones = timezones();
-  const saving = useSettingsSave(stored, (settings) => {
+
+  function show(settings: NotificationSettings) {
     setTime(settings.digest_time);
     setZone(settings.digest_timezone);
     setAllClear(settings.all_clear);
-    props.onSaved(settings);
+  }
+  const saving = useSettingsSave(stored, (settings) => {
+    const { digest_time, digest_timezone, all_clear } = settings;
+    show(settings);
+    props.onSaved({ digest_time, digest_timezone, all_clear });
   });
   const { errors } = saving;
 
@@ -264,7 +283,10 @@ function DigestSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
-          label="Save digest settings"
+          onDiscard={() => {
+            show(stored);
+            saving.discard();
+          }}
         />
       </form>
     </Section>
@@ -288,6 +310,12 @@ export function Notifications() {
         />
       </Section>
     );
+  }
+
+  // Each form takes only its own settings from an answer, which holds them
+  // all: with both saved at once, the later answer may be the older one.
+  function onSaved(own: Partial<NotificationSettings>) {
+    channels.setSettings((was) => (was === null ? was : { ...was, ...own }));
   }
 
   async function onTest(id: number): Promise<TestOutcome> {
@@ -335,8 +363,8 @@ export function Notifications() {
           }}
         />
       </Section>
-      <AlertSettings stored={settings} onSaved={channels.setSettings} />
-      <DigestSettings stored={settings} onSaved={channels.setSettings} />
+      <AlertSettings stored={settings} onSaved={onSaved} />
+      <DigestSettings stored={settings} onSaved={onSaved} />
       <Deliveries deliveries={deliveries.deliveries} error={deliveries.error} />
     </>
   );

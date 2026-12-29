@@ -193,7 +193,12 @@ export function Watching() {
           )}
           busy={busy}
           saved={saved}
-          label="Save settings"
+          onDiscard={() => {
+            setForm(loaded);
+            setFieldErrors({});
+            setError(null);
+            setSaved(false);
+          }}
         />
       </form>
     </Section>

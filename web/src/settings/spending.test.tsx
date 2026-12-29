@@ -1,5 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { keep } from "../kept";
@@ -64,22 +64,25 @@ test("shows the month's spend and state from the hub", async () => {
   expect(
     screen.getByRole("heading", {
       level: 2,
-      name: "Cost by day, November 2026",
+      name: "This month",
     }),
   ).toBeInTheDocument();
   expect(screen.getByText("$0.0042")).toBeInTheDocument();
   expect(screen.getByText("12,345")).toBeInTheDocument();
-  expect(screen.getByText("Near a cap")).toHaveClass("state", "s-needs");
+  expect(screen.getByText("Near a cap").parentElement).toHaveClass(
+    "chip",
+    "amber",
+  );
   expect(screen.getByText("$0.0042 of $5.00")).toBeInTheDocument();
   expect(screen.getByText("12,345 of 15,000 tokens")).toBeInTheDocument();
 });
 
 test.each([
-  ["ok", "Within the caps", "s-ok"],
-  ["capped", "Cap reached", "s-needs"],
+  ["ok", "Within the caps", "green"],
+  ["capped", "Cap reached", "amber"],
 ] as const)("words the %s state", async (state, word, kind) => {
   await openSpending(spend({ cap_usd: "5", state }));
-  expect(screen.getByText(word)).toHaveClass("state", kind);
+  expect(screen.getByText(word).parentElement).toHaveClass("chip", kind);
 });
 
 test("the month's spend against its cap is the page's heading", async () => {
@@ -133,11 +136,11 @@ test("draws the month's cost by day, and says each day in words", async () => {
   expect(bars).toHaveLength(2);
   // The dearest day stands the chart's full height, however small the sums.
   const heights = bars.map((bar) => Number(bar.getAttribute("height")));
-  expect(heights[1]).toBe(128);
-  expect(heights[0]).toBeCloseTo((128 * 12) / 35, 0);
+  expect(heights[1]).toBe(64);
+  expect(heights[0]).toBeCloseTo((64 * 12) / 35, 0);
   expect(
     [...chart.querySelectorAll("text")].map((tick) => tick.textContent),
-  ).toEqual(["1 Nov", "8", "15", "22", "30 Nov"]);
+  ).toEqual(["1 Nov", "30 Nov"]);
 });
 
 test("says so when no day of the month has cost anything", async () => {
@@ -214,7 +217,7 @@ test("a spend that cannot be read is asked for again", async () => {
 
 test("says when no cap is set", async () => {
   await openSpending();
-  expect(screen.getByText("No cap set")).toHaveClass("state", "s-quiet");
+  expect(screen.getByText("No cap set").parentElement?.className).toBe("chip");
   expect(screen.queryByText(/ of \$/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("");
   expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("");
@@ -277,7 +280,7 @@ test("saves the caps, empty as none, and reads the spend again", async () => {
     ],
   });
   fill("Monthly cap in dollars", "5");
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Near a cap")).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     monthly_cap_usd: "5",
@@ -292,7 +295,7 @@ test("sends a token cap as a number", async () => {
     "PATCH /api/settings/model": { body: {} },
   });
   fill("Monthly cap in tokens", "20000");
-  press("Save changes");
+  press("Save");
   await waitFor(() => {
     expect(saveSentence()).toBe("Saved.");
   });
@@ -313,7 +316,7 @@ test("shows the hub's refusal beside the field", async () => {
     },
   });
   fill("Monthly cap in dollars", "lots");
-  press("Save changes");
+  press("Save");
   expect(
     await screen.findByText("Must be an amount of dollars."),
   ).toBeInTheDocument();
@@ -321,7 +324,7 @@ test("shows the hub's refusal beside the field", async () => {
     "Those settings are not valid.",
   );
   // Nothing was saved, so the change is still the owner's to save.
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
 });
 
 test("shows the gate's reason", async () => {
@@ -362,7 +365,7 @@ test("keeps saying the caps are saved when the spend cannot be read again", asyn
     ],
   });
   fill("Monthly cap in tokens", "20000");
-  press("Save changes");
+  press("Save");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The hub is busy.",
   );
@@ -377,15 +380,64 @@ test("the save bar says whether the caps have changed", async () => {
       { body: spend({ token_cap: 20000 }) },
     ],
   });
-  expect(saveSentence()).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Monthly cap in tokens", "20000");
-  expect(saveSentence()).toBe("You have unsaved changes.");
-  press("Save changes");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
   await waitFor(() => {
     expect(saveSentence()).toBe("Saved.");
   });
   fill("Monthly cap in dollars", "5");
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+});
+
+test("on a phone the month's bars are drawn at a phone's width", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 560px)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })),
+  );
+  await openSpending(
+    spend({
+      days: [
+        {
+          day: "2026-11-02",
+          month: "2026-11",
+          cost_usd: "0.10",
+          cost_known: true,
+          tokens: 10,
+        },
+      ],
+    }),
+  );
+  expect(screen.getByRole("img", { name: /^Cost by day/ })).toHaveAttribute(
+    "viewBox",
+    "0 0 300 86",
+  );
+});
+
+test("Discard puts the caps back", async () => {
+  await openSpending(spend({ cap_usd: "5.000000" }));
+  fill("Monthly cap in dollars", "7");
+  fill("Monthly cap in tokens", "20000");
+  press("Discard");
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("5");
+  expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("");
+  expect(saveSentence()).toBe("");
+});
+
+test("the month's figures are chips in the month's panel, the caps a panel of their own", async () => {
+  await openSpending(spend({ cap_usd: "5.000000" }));
+  const month = screen.getByRole("region", { name: "This month" });
+  expect(month).toHaveClass("panel");
+  expect(within(month).getByText("Spent this month").parentElement).toHaveClass(
+    "chip",
+  );
+  expect(screen.getByRole("region", { name: "Caps" })).toHaveClass("panel");
 });
 
 test("says when some of the month's calls have no known cost", async () => {

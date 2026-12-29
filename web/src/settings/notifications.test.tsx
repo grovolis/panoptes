@@ -11,6 +11,7 @@ import { App } from "../app";
 import { keep } from "../kept";
 import {
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
@@ -678,9 +679,9 @@ test("saves only the changed settings", async () => {
     }),
   });
   fill("Cool-down in minutes", "10");
-  press("Save alert settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     cool_down_minutes: 10,
@@ -693,9 +694,9 @@ test("saves only the changed settings", async () => {
   fireEvent.click(
     screen.getByLabelText("Send a digest on a day with nothing to report"),
   );
-  press("Save digest settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save digest settings")).toBe("Saved.");
+    expect(saveSentence("Digest")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[1]?.body).toEqual({
     digest_time: "07:30",
@@ -724,43 +725,112 @@ test("an emptied base URL is sent as none", async () => {
     ),
   ).toBeInTheDocument();
   fill("Hub address", "  ");
-  press("Save alert settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     base_url: null,
   });
 });
 
-test("saving with nothing changed sends nothing", async () => {
-  const fetched = await openPage();
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  press("Save digest settings");
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(0);
+test("with nothing changed there is nothing to save", async () => {
+  await openPage();
+  expect(saveSentence("Digest")).toBe("");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
-test("each settings form's save bar says whether it has changed", async () => {
-  await openPage(body(), {
+test("one bar speaks for both forms, and each says when it is saved", async () => {
+  const fetched = await openPage(body(), {
     "PATCH /api/settings/notifications": (call) => ({
       body: body({ settings: settings(call.body as Record<string, unknown>) }),
     }),
   });
-  expect(saveSentence("Save alert settings")).toBe("Nothing has changed yet.");
   fill("Cool-down in minutes", "10");
-  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  press("Save alert settings");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
+  });
+  expect(saveSentence("Digest")).toBe("");
+  fill("Alerts an hour", "7");
+  fill("Digest time", "07:30");
+  expect(saveSentence()).toBe("Changes in 2 forms are not saved yet");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(3);
+});
+
+const REFUSED = {
+  status: 422,
+  body: {
+    detail: "Some settings are not valid.",
+    fields: { alerts_per_hour: "Must be a whole number from 1 to 60." },
+  },
+};
+
+test("a form the hub refuses keeps the bar and its message while the other is saved", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": (call) =>
+      "digest_time" in (call.body as Record<string, unknown>)
+        ? { body: body({ settings: settings({ digest_time: "07:30" }) }) }
+        : REFUSED,
+  });
+  fill("Alerts an hour", "99");
+  fill("Digest time", "07:30");
+  press("Save");
+  expect(
+    await screen.findByText("Must be a whole number from 1 to 60."),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Changes are not saved yet");
+  });
+  expect(
+    within(screen.getByRole("region", { name: "Digest" })).getByRole("status"),
+  ).toHaveTextContent("Saved.");
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("99");
+
+  press("Discard");
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("4");
+  expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
+  expect(screen.queryByText("Must be a whole number from 1 to 60.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("two forms saved at once are both settled, whichever answer is last", async () => {
+  // The hub took the alerts first and its answer to them is the last to land,
+  // still with the digest as it was.
+  const alerts = held({
+    body: body({ settings: settings({ alerts_per_hour: 7 }) }),
+  });
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": (call) =>
+      "digest_time" in (call.body as Record<string, unknown>)
+        ? {
+            body: body({
+              settings: settings({ alerts_per_hour: 7, digest_time: "07:30" }),
+            }),
+          }
+        : alerts.reply,
   });
   fill("Alerts an hour", "7");
-  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
   fill("Digest time", "07:30");
-  expect(saveSentence("Save digest settings")).toBe(
-    "You have unsaved changes.",
-  );
+  press("Save");
+  await waitFor(() => {
+    expect(
+      within(screen.getByRole("region", { name: "Digest" })).getByRole(
+        "status",
+      ),
+    ).toHaveTextContent("Saved.");
+  });
+  alerts.release();
+  await waitFor(() => {
+    expect(saveSentence("Alerts")).toBe("Saved.");
+  });
+  expect(saveSentence("Digest")).toBe("Saved.");
+  expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
 });
 
 test("shows a refusal per field", async () => {
@@ -774,7 +844,7 @@ test("shows a refusal per field", async () => {
     },
   });
   fill("Alerts an hour", "99");
-  press("Save alert settings");
+  press("Save");
   expect(
     await screen.findByText("Must be a whole number from 1 to 60."),
   ).toBeInTheDocument();

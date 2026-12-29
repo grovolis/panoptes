@@ -87,7 +87,14 @@ test.each([
   [false, true, "Saved."],
   [true, true, "You have unsaved changes."],
 ])("a save bar changed %s and saved %s says %s", (changed, saved, sentence) => {
-  render(<SaveBar changed={changed} busy={false} saved={saved} />);
+  render(
+    <SaveBar
+      changed={changed}
+      busy={false}
+      saved={saved}
+      onDiscard={() => undefined}
+    />,
+  );
   expect(screen.getByRole("status")).toHaveTextContent(sentence);
   expect(screen.getByRole("button", { name: "Save changes" })).toHaveAttribute(
     "type",
@@ -96,7 +103,15 @@ test.each([
 });
 
 test("a save bar takes its own label and is held while busy", () => {
-  render(<SaveBar changed busy saved={false} label="Save values" />);
+  render(
+    <SaveBar
+      changed
+      busy
+      saved={false}
+      label="Save values"
+      onDiscard={() => undefined}
+    />,
+  );
   expect(screen.getByRole("button", { name: "Save values" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -107,7 +122,12 @@ test("a save bar's button is the one filled button of its form", () => {
   const { container } = render(
     <form>
       <Button>Replace key</Button>
-      <SaveBar changed={false} busy={false} saved={false} />
+      <SaveBar
+        changed={false}
+        busy={false}
+        saved={false}
+        onDiscard={() => undefined}
+      />
     </form>,
   );
   const filled = container.querySelectorAll("form .btn.primary");

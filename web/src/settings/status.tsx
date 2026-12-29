@@ -1,11 +1,10 @@
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useId, useState } from "preact/hooks";
 
 import { kept, readKept } from "../kept";
 import { clock, count, lasting } from "../format";
 import { useHealth } from "../health";
-import { Link } from "../router";
 import { RunContext } from "../tab";
-import { Held, type Kind, State, messageOf } from "../ui";
+import { Chip, Emblem, Held, State, messageOf } from "../ui";
 import { PAGES } from "./index";
 import { DOCTOR, RUNS } from "./paths";
 import { SettingsHead } from "./layout";
@@ -27,21 +26,8 @@ type Shown =
   | { kind: "failed"; message: string }
   | { kind: "shown"; doctor: Doctor };
 
-const KINDS: Record<Check["status"], Kind> = {
-  ok: "ok",
-  warn: "needs",
-  fail: "serious",
-};
-
-// Said in words beside the mark, whose colour alone must not carry it; a
-// check that is fine says so only to a screen reader.
-const WORDS: Record<Check["status"], string> = {
-  ok: "Fine.",
-  warn: "Warning.",
-  fail: "Failed.",
-};
-
-const ORDER: Check["status"][] = ["fail", "warn", "ok"];
+// What comes first of the checks that ask something of the owner.
+const ORDER: Check["status"][] = ["fail", "warn"];
 
 const HOSTS = { title: "Hosts", href: "/hosts" };
 
@@ -112,20 +98,49 @@ export function verdict(checks: Check[]): string {
     : `The hub is healthy, with ${count(warned)} warnings.`;
 }
 
-function CheckRow(props: { check: Check }) {
+// A check that warns or failed: what it is, what the hub found, what to do
+// about it and the page that mends it.
+function Problem(props: { check: Check }) {
+  const { check } = props;
+  const id = useId();
+  const page = pageOf(check);
+  const failed = check.status === "fail";
+  const tone = failed ? "red" : "amber";
+  return (
+    <article class={`panel set-problem ${tone}`} aria-labelledby={id}>
+      <header>
+        <Emblem tone={tone}>
+          <State kind={failed ? "serious" : "needs"} />
+        </Emblem>
+        <div>
+          <h2 id={id}>{capital(check.name)}</h2>
+          <p>{check.summary}</p>
+        </div>
+        <Chip tone={tone}>{failed ? "Failed" : "Warning"}</Chip>
+      </header>
+      {(check.fix !== null || page !== undefined) && (
+        <div class="set-mend">
+          {check.fix !== null && (
+            <div class="well">
+              <p class="label">What to do</p>
+              <p>{check.fix}</p>
+            </div>
+          )}
+          {page !== undefined && <Chip href={page.href}>{page.title}</Chip>}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function Passed(props: { check: Check }) {
   const { check } = props;
   const page = pageOf(check);
   return (
     <li>
-      <State kind={KINDS[check.status]}>{capital(check.name)}</State>
-      <p>
-        <b class={check.status === "ok" ? "set-sr" : "set-flag"}>
-          {WORDS[check.status]}
-        </b>
-        <span>{check.summary}</span>
-        {check.fix !== null && <span class="set-fix">{check.fix}</span>}
-      </p>
-      {page !== undefined && <Link href={page.href}>{page.title}</Link>}
+      <State kind="ok">{capital(check.name)}</State>
+      <p>{check.summary}</p>
+      {page !== undefined && <Chip href={page.href}>{page.title}</Chip>}
     </li>
   );
 }
@@ -173,7 +188,7 @@ function useFocus(): number {
   return focused;
 }
 
-// Is the hub itself healthy: the doctor's checks, what failed first. Read on
+// Is the hub itself healthy: what failed, the warnings, then what passed. Read on
 // arrival, after each of the hub's reads and when the window comes back into
 // focus; a failed read keeps what was shown.
 export function Status() {
@@ -220,7 +235,7 @@ export function Status() {
             words="Reading the hub's checks."
             count={6}
             shape="row"
-            class="set-held"
+            class="panel set-held"
           />
         ) : (
           <Waiting
@@ -237,9 +252,10 @@ export function Status() {
   }
 
   const { doctor } = shown;
-  const checks = ORDER.flatMap((status) =>
+  const problems = ORDER.flatMap((status) =>
     doctor.checks.filter((check) => check.status === status),
   );
+  const passed = doctor.checks.filter((check) => check.status === "ok");
   const facts = [
     health.kind === "reported" ? `Version ${health.health.version}.` : null,
     run === undefined
@@ -255,12 +271,17 @@ export function Status() {
       <SettingsHead title="Settings" heading={verdict(doctor.checks)}>
         {facts.join(" ")}
       </SettingsHead>
-      <ul class="set-doctor" aria-label="Checks">
-        {checks.map((check, at) => (
-          // The doctor's names can repeat, as two hosts of one name would.
-          <CheckRow key={`${String(at)}-${check.name}`} check={check} />
-        ))}
-      </ul>
+      {/* The doctor's names can repeat, as two hosts of one name would. */}
+      {problems.map((check, at) => (
+        <Problem key={`${String(at)}-${check.name}`} check={check} />
+      ))}
+      {passed.length > 0 && (
+        <ul class="panel set-passed" aria-label="Checks that passed">
+          {passed.map((check, at) => (
+            <Passed key={`${String(at)}-${check.name}`} check={check} />
+          ))}
+        </ul>
+      )}
       <p class="set-note">
         The same checks as <code>panoptes doctor</code>.
       </p>

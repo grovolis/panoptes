@@ -846,6 +846,9 @@ export function ModelProviders() {
   const [keys, setKeys] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
+  // How often the form was put back. A typed key is only ever in its field, so
+  // the fields are drawn anew to empty them.
+  const [discards, setDiscards] = useState(0);
   const { busy, error, setError, run } = useAction();
   const triageKey = useRef<(() => Promise<boolean>) | null>(null);
   const digestKey = useRef<(() => Promise<boolean>) | null>(null);
@@ -967,7 +970,7 @@ export function ModelProviders() {
     if (triageShowsIt) return null;
     return (
       <KeyField
-        key={preset.id}
+        key={`${preset.id} ${String(discards)}`}
         preset={preset}
         keySet={keys[preset.id] ?? false}
         model={
@@ -1054,20 +1057,22 @@ export function ModelProviders() {
               setForm({ ...form, about_setup });
             }}
           />
-          <TextField
-            label="Request time-out, in seconds"
-            type="number"
-            inputmode="numeric"
-            min={5}
-            max={300}
-            step={1}
-            value={form.timeout_seconds}
-            hint="Default 60. From 5 to 300."
-            error={errors.timeout_seconds}
-            onInput={(timeout_seconds) => {
-              setForm({ ...form, timeout_seconds });
-            }}
-          />
+          <div class="set-fields">
+            <TextField
+              label="Request time-out, in seconds"
+              type="number"
+              inputmode="numeric"
+              min={5}
+              max={300}
+              step={1}
+              value={form.timeout_seconds}
+              hint="Default 60. From 5 to 300."
+              error={errors.timeout_seconds}
+              onInput={(timeout_seconds) => {
+                setForm({ ...form, timeout_seconds });
+              }}
+            />
+          </div>
           <CheckField
             label="Keep request bodies"
             hint="Stores each request as it was sent, redacted, for checking. Nothing prunes them yet, so turn it off when done."
@@ -1101,6 +1106,13 @@ export function ModelProviders() {
           }
           busy={busy || keySending}
           saved={done}
+          onDiscard={() => {
+            setForm(formOf(saved));
+            setErrors({});
+            setError(null);
+            setDone(false);
+            setDiscards((n) => n + 1);
+          }}
         />
       </div>
     </form>

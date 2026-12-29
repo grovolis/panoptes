@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 
 import { ApiError } from "../api";
 import { MiniBar, Scroll, Section, Tag, Waiting, useRead } from "./parts";
+import { ruleFor } from "../test-helpers";
 
 test("a section is a region named by its heading, with what the heading carries beside it", () => {
   render(
@@ -12,10 +13,16 @@ test("a section is a region named by its heading, with what the heading carries 
     </Section>,
   );
   const region = screen.getByRole("region", { name: "Caps" });
+  expect(region).toHaveClass("panel");
   expect(region).toHaveTextContent("CapsWithin the capsThe form");
   expect(
     screen.getByRole("heading", { level: 2, name: "Caps" }),
   ).toBeInTheDocument();
+});
+
+test("a part's heading is a panel's, and its fields stand in columns", () => {
+  expect(ruleFor(".set-section > header h2")).toMatch(/font-size:\s*17px;/);
+  expect(ruleFor(".set-fields")).toMatch(/minmax\(min\(260px, 100%\), 1fr\)/);
 });
 
 test("waiting says what is read, then why it could not be with a way to ask again", () => {

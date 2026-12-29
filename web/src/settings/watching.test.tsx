@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/preact";
+import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -76,7 +76,7 @@ test("watching form shows bounds and field errors from a 422", async () => {
     "Longest wait, in hours without an event, before an issue is resolved",
     "5000",
   );
-  press("Save settings");
+  press("Save");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Some settings are not valid.",
@@ -102,9 +102,9 @@ test("a saved change is confirmed and its errors are cleared", async () => {
     },
   });
   fireSelect("Lowest log level to look at", "40");
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(screen.getByLabelText("Lowest log level to look at")).toHaveValue(
     "40",
@@ -118,20 +118,44 @@ test("the save bar says whether anything has changed", async () => {
       body: { ...pipeline, values: { ...pipeline.values, min_level: 40 } },
     },
   });
-  expect(saveSentence("Save settings")).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fireSelect("Lowest log level to look at", "40");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
+    expect(saveSentence()).toBe("Changes are not saved yet");
   });
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   fill(
     "Longest wait, in hours without an event, before an issue is resolved",
     "48",
   );
-  expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+});
+
+test("Discard puts the settings back and takes a refusal with it", async () => {
+  await openWatching({
+    "PATCH /api/settings/pipeline": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { min_level: "Must be a level." },
+      },
+    },
+  });
+  const field = screen.getByLabelText<HTMLSelectElement>(
+    "Lowest log level to look at",
+  );
+  const was = field.value;
+  fireSelect("Lowest log level to look at", "40");
+  press("Save");
+  await screen.findByText("Must be a level.");
+  press("Discard");
+  expect(field.value).toBe(was);
+  expect(screen.queryByText("Must be a level.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saveSentence()).toBe("");
 });
 
 test("an empty field is sent as missing so that the server names it", async () => {
@@ -147,7 +171,7 @@ test("an empty field is sent as missing so that the server names it", async () =
     },
   });
   fill("Fewest events before an issue can get worse", "");
-  press("Save settings");
+  press("Save");
   expect(
     await screen.findByText("Must be a whole number from 1 to 1000."),
   ).toBeInTheDocument();
@@ -232,13 +256,14 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
   expect(
     screen.getByText(/The settings a volume preset sets are on/),
   ).toBeInTheDocument();
-  press("Save settings");
+  fireSelect("Lowest log level to look at", "40");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 24,
-    min_level: 30,
+    min_level: 40,
     escalation_min_count: 5,
   });
 });
@@ -278,9 +303,9 @@ test("Home Assistant's settings are shown, the label as text", async () => {
   ).toBeInTheDocument();
 
   fill("Home Assistant label of devices expected to be offline", "away");
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 24,
@@ -292,10 +317,7 @@ test("Home Assistant's settings are shown, the label as text", async () => {
 });
 
 function fireSelect(label: string, value: string) {
-  const select = screen.getByLabelText(label);
-  (select as HTMLSelectElement).value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-  select.dispatchEvent(new Event("input", { bubbles: true }));
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
 test("draws the settings this session last read while it reads again", async () => {

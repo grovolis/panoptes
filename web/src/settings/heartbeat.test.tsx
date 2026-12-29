@@ -37,7 +37,7 @@ test("saves the address and empties the field", async () => {
   });
   const input = await screen.findByLabelText("Heartbeat address");
   fireEvent.input(input, { target: { value: ADDRESS } });
-  press("Save address");
+  press("Save");
   await screen.findByText("Address set");
   const put = api.to("PUT /api/settings/heartbeat");
   expect(put).toHaveLength(1);
@@ -58,12 +58,25 @@ test("the field is empty as soon as the request goes, even when it is refused", 
   const input =
     await screen.findByLabelText<HTMLInputElement>("Heartbeat address");
   fireEvent.input(input, { target: { value: ADDRESS } });
-  press("Save address");
+  press("Save");
   expect(
     await screen.findByText("The address must be an http or https address."),
   ).toBeInTheDocument();
   expect(input.value).toBe("");
   expect(document.body.textContent).not.toContain("test-heartbeat-not-real");
+});
+
+test("Discard empties the field and sends nothing", async () => {
+  const api = await openPage({
+    "GET /api/settings/heartbeat": { body: stored({ url_set: false }) },
+  });
+  const input =
+    await screen.findByLabelText<HTMLInputElement>("Heartbeat address");
+  fireEvent.input(input, { target: { value: ADDRESS } });
+  press("Discard");
+  expect(input.value).toBe("");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(api.to("PUT /api/settings/heartbeat")).toHaveLength(0);
 });
 
 test("shows the refusal sentence", async () => {
@@ -77,7 +90,7 @@ test("shows the refusal sentence", async () => {
   fireEvent.input(await screen.findByLabelText("Heartbeat address"), {
     target: { value: "nonsense" },
   });
-  press("Save address");
+  press("Save");
   expect(
     await screen.findByText("That is not an address Panoptes can ping."),
   ).toBeInTheDocument();
@@ -118,7 +131,7 @@ test("replacing the address sends the new one", async () => {
   fireEvent.input(await screen.findByLabelText("Heartbeat address"), {
     target: { value: ADDRESS },
   });
-  press("Save address");
+  press("Save");
   await screen.findByText("Address set");
   expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
     url: ADDRESS,

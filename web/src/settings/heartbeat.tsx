@@ -206,7 +206,11 @@ function AddressForm(props: {
           changed={typed}
           busy={busy}
           saved={false}
-          label="Save address"
+          onDiscard={() => {
+            take(field);
+            setTyped(false);
+            setError(null);
+          }}
         />
         {props.replacing && (
           <div class="set-acts">

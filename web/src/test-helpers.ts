@@ -249,17 +249,25 @@ export function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
-// The sentence of the save bar whose button has this label, failing the test
-// when the button is not in one or its form has another filled button.
-export function saveSentence(label = "Save changes"): string {
-  const button = screen.getByRole("button", { name: label });
-  const bar = button.closest<HTMLElement>(".save-bar");
-  if (bar === null) throw new Error(`${label} is not in a save bar`);
-  const form = bar.closest("form");
-  if (form?.querySelectorAll(".btn.primary").length !== 1) {
-    throw new Error(`${label} is not the one filled button of its form`);
+// What a settings page says of its forms: the bar's sentence while anything is
+// not saved, failing the test when there is more than one Save, and else what a
+// form's own line says, "Saved." or nothing. `part` names the section of the
+// form, on a page with several.
+export function saveSentence(part?: string): string {
+  const bar = screen.queryByRole("region", { name: "Unsaved changes" });
+  if (bar !== null) {
+    screen.getByRole("button", { name: "Save" });
+    return within(bar).getByText(/not saved yet$/).textContent;
   }
-  return within(bar).getByRole("status").textContent;
+  const place =
+    part === undefined
+      ? document.body
+      : screen.getByRole("region", { name: part });
+  const lines = place.querySelectorAll(".save-said");
+  if (lines.length !== 1) {
+    throw new Error(`${String(lines.length)} forms say whether they are saved`);
+  }
+  return lines[0]?.textContent ?? "";
 }
 
 // The classes whose rules the redesign deleted; no element may carry one.
@@ -580,6 +588,10 @@ export const DELETED_CLASSES = [
   "tu-whole",
   "tu-kv",
   "tu-tag",
+  // Settings before its panels: the checks as one list of rows.
+  "set-doctor",
+  "set-flag",
+  "set-fix",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

@@ -439,7 +439,14 @@ function CustomValues(props: {
           changed={Object.keys(changes).length > 0}
           busy={busy}
           saved={saved}
-          label="Save values"
+          onDiscard={() => {
+            setForm(asText(pipeline.values, PRESET_SETTINGS));
+            setFirstSightings(pipeline.values[FIRST_SIGHTINGS] === true);
+            setFieldErrors({});
+            setError(null);
+            setSaved(false);
+            setRestart("");
+          }}
         />
       </form>
     </Section>
