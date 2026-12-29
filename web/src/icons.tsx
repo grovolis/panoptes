@@ -26,9 +26,27 @@ export const ChevronRightIcon = () => (
   </Icon>
 );
 
+export const ChevronDownIcon = () => (
+  <Icon>
+    <path d="M3.5 6L8 10.5 12.5 6" />
+  </Icon>
+);
+
 export const CheckIcon = () => (
   <Icon>
     <path d="M3 8.5l3 3 7-7" />
+  </Icon>
+);
+
+export const CloseIcon = () => (
+  <Icon>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+);
+
+export const FoldIcon = () => (
+  <Icon>
+    <path d="M4.7 4L8 7.3 11.3 4M4.7 8.7L8 12l3.3-3.3" />
   </Icon>
 );
 
@@ -90,9 +108,88 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
+export const ClockIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 4.7V8l2 1.4" />
+  </Icon>
+);
+
+export const BellIcon = () => (
+  <Icon>
+    <path d="M4 10.7V7.3a4 4 0 0 1 8 0v3.4l1 1.3H3zM6.7 14h2.6" />
+  </Icon>
+);
+
+// Something of a host's was changed, and a container was.
+export const ChangeIcon = () => (
+  <Icon>
+    <path d="M8 2l6 6-6 6-6-6z" />
+  </Icon>
+);
+
+export const ContainerIcon = () => (
+  <Icon>
+    <path d="M8 2l5.3 3v6L8 14l-5.3-3V5zM2.7 5L8 8l5.3-3M8 8v6" />
+  </Icon>
+);
+
+export const CopyIcon = () => (
+  <Icon>
+    <rect x="6" y="6" width="7.5" height="7.5" rx="1.4" />
+    <path d="M3.3 10V4a1.4 1.4 0 0 1 1.4-1.4H10" />
+  </Icon>
+);
+
 export const SearchIcon = () => (
   <Icon>
     <circle cx="7" cy="7" r="4.2" />
     <path d="m10.2 10.2 3.3 3.3" />
+  </Icon>
+);
+
+export const PreviousIcon = () => (
+  <Icon>
+    <path d="M10 3.5L5.5 8 10 12.5" />
+  </Icon>
+);
+
+export const ZoomOutIcon = () => (
+  <Icon>
+    <path d="M3.5 8h9" />
+  </Icon>
+);
+
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M8 3.5v9M3.5 8h9" />
+  </Icon>
+);
+
+// Beside ZoomOutIcon, on the timeline's lanes.
+export const ZoomInIcon = PlusIcon;
+
+export const FilterIcon = () => (
+  <Icon>
+    <path d="M2.7 2.7h10.6l-4 5.3v4l-2.6-1.3V8z" />
+  </Icon>
+);
+
+export const MoreIcon = () => (
+  <Icon>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4" />
+  </Icon>
+);
+
+export const AskIcon = () => (
+  <Icon>
+    <path d="M2.7 2.7h10.6V10H6l-3.3 2.7z" />
+  </Icon>
+);
+
+// Which way a column is sorted.
+export const SortIcon = (props: { up: boolean }) => (
+  <Icon>
+    <path d={props.up ? "M8 13V3M4 7l4-4 4 4" : "M8 3v10M4 9l4 4 4-4"} />
   </Icon>
 );

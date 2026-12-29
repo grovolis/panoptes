@@ -104,28 +104,6 @@ function shortDay(ms: number): string {
   return (DAYS[new Date(ms).getDay()] ?? "").slice(0, 3);
 }
 
-export type AxisLabel = { words: string; span: number };
-
-// The words over the strips' column: each covers `span` cells.
-export function axisOf(period: Period, spans: Span[]): AxisLabel[] {
-  const every = period === "24h" ? 6 : period === "7d" ? 4 : 10;
-  const found: AxisLabel[] = [];
-  for (let k = 0; k < spans.length; k += every) {
-    const start = spans[k]?.start ?? 0;
-    const at = new Date(start);
-    found.push({
-      span: every,
-      words:
-        period === "24h"
-          ? time(start)
-          : period === "7d"
-            ? shortDay(start)
-            : `${String(at.getDate())} ${(MONTHS[at.getMonth()] ?? "").slice(0, 3)}`,
-    });
-  }
-  return found;
-}
-
 // When a cell was, as its tooltip begins.
 export function when(period: Period, span: Span, now: number): string {
   if (period === "24h") return clock(span.start, now);

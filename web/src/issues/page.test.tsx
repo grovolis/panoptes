@@ -15,6 +15,7 @@ import {
   held,
   pickerSources,
   pinClock,
+  ruleFor,
   signedInRoutes,
   stubApi,
   type Call,
@@ -420,7 +421,7 @@ test("the frame's count is the hub's count of things, read again when the list's
   });
   await listed();
   await waitFor(() => {
-    expect(document.querySelector(".nav .n.hot")).toHaveTextContent("1");
+    expect(document.querySelector(".pillnav .n.hot")).toHaveTextContent("1");
   });
   expect(fetched.to("GET /api/attention")).toHaveLength(1);
   // The same count read again asks nothing of the frame.
@@ -433,7 +434,7 @@ test("the frame's count is the hub's count of things, read again when the list's
     expect(fetched.to("GET /api/attention")).toHaveLength(2);
   });
   await waitFor(() => {
-    expect(document.querySelector(".nav .n.hot")).toBeNull();
+    expect(document.querySelector(".pillnav .n.hot")).toBeNull();
   });
 });
 
@@ -488,7 +489,7 @@ test("a row is the problem's name and place, its state, since when, its rate, it
   const billing = rowOf("Upstream timeouts to the billing API");
   expect(billing).toHaveTextContent("worker on web-1");
   expect(billing).toHaveTextContent("Ongoing");
-  expect(billing).toHaveTextContent("9 dayslast now");
+  expect(billing).toHaveTextContent("For 9 dayslast now");
   expect(billing).toHaveTextContent("6 an hourusually 5");
   expect(
     within(billing).getByRole("img", {
@@ -510,10 +511,18 @@ test("a row is the problem's name and place, its state, since when, its rate, it
   ).toBeInTheDocument();
 });
 
+// A choice behind the Filters button, which is pressed first.
+function choice(name: string): HTMLElement {
+  if (screen.queryByRole("group", { name: "Filters" }) === null) {
+    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+  }
+  return screen.getByRole("combobox", { name });
+}
+
 function heads(): string[] {
   return screen
     .getAllByRole("columnheader")
-    .map((head) => head.textContent.replace(/[↑↓]/g, "").trim());
+    .map((head) => head.textContent.trim());
 }
 
 test("the last column holds what can be done to a row, and is left out where no row has anything", async () => {
@@ -705,13 +714,13 @@ test("the search and the filters are kept in the address and sent to the hub", a
   await waitFor(() => {
     expect(window.location.search).toBe("?tab=ongoing&q=jobs");
   });
-  fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
+  fireEvent.change(choice("Type"), {
     target: { value: "error" },
   });
-  fireEvent.change(screen.getByRole("combobox", { name: "Host" }), {
+  fireEvent.change(choice("Host"), {
     target: { value: "1" },
   });
-  fireEvent.change(screen.getByRole("combobox", { name: "Severity" }), {
+  fireEvent.change(choice("Severity"), {
     target: { value: "digest" },
   });
   await waitFor(() => {
@@ -768,7 +777,7 @@ test("a column's head sorts by it and again the other way, and the choice beside
     });
   });
   expect(head()).toHaveAttribute("aria-sort", "ascending");
-  fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+  fireEvent.change(choice("Sort by"), {
     target: { value: "host" },
   });
   await waitFor(() => {
@@ -791,17 +800,17 @@ test("the table shows fifty rows a page, with Previous and Next, kept in the add
   await listed("Many 0");
   expect(names()).toHaveLength(50);
   expect(screen.getByText("Rows 1 to 50 of 120.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Previous" })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: "Previous rows" })).toHaveAttribute(
     "aria-disabled",
     "true",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next rows" }));
   await listed("Many 50");
   expect(window.location.search).toBe("?tab=ongoing&page=2");
   expect(problemReads(fetched).at(-1)).toMatchObject({ offset: "50" });
   expect(screen.getByText("Rows 51 to 100 of 120.")).toBeInTheDocument();
   // Another order is another table, read from its first page.
-  fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+  fireEvent.change(choice("Sort by"), {
     target: { value: "seen" },
   });
   await waitFor(() => {
@@ -1093,7 +1102,7 @@ test("beside a pane where the bar would wrap, its rarer actions wait behind More
   vi.stubGlobal(
     "matchMedia",
     vi.fn((asked: string) => ({
-      matches: asked === "(max-width: 1359px)",
+      matches: asked === "(max-width: 1410px)",
       media: asked,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -1128,7 +1137,7 @@ test("beside a pane where the bar would wrap, selecting all that match is said i
   vi.stubGlobal(
     "matchMedia",
     vi.fn((asked: string) => ({
-      matches: asked === "(max-width: 1359px)",
+      matches: asked === "(max-width: 1410px)",
       media: asked,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -1724,7 +1733,7 @@ test("text from logs and the model is shown as text", async () => {
       name: "Mute for a day",
     }),
   ).toHaveAttribute("title", "<i>because</i>");
-  expect(document.querySelector(".issues :is(img, u, s, td b)")).toBeNull();
+  expect(document.querySelector(".issues :is(img, u, s, .iss-t b)")).toBeNull();
 });
 
 test("the page carries no class of the pages before it", async () => {
@@ -1732,7 +1741,7 @@ test("the page carries no class of the pages before it", async () => {
   await listed("Failed jobs");
   expect(deletedClassesIn(document)).toEqual([]);
   const old =
-    /^(il|it|wh|lrow|lopen|lfold|review)-|^(btn|menu|confirm|panel|surface|muted|page-head)$/;
+    /^(il|it|wh|lrow|lopen|lfold|review)-|^(menu|confirm|surface|muted|page-head)$/;
   const carried = [...document.querySelectorAll(".issues [class]")].flatMap(
     (el) => [...el.classList].filter((name) => old.test(name)),
   );
@@ -1806,7 +1815,7 @@ test("a group's row draws its pane at once, and starts the group, its lead and i
     name: "Failed jobs",
   });
   const aside = heading.closest("aside") as HTMLElement;
-  expect(aside.querySelector(".state")).not.toBeNull();
+  expect(aside.querySelector("header .state")).not.toBeNull();
   expect(aside.querySelectorAll(".iss-wait").length).toBeGreaterThan(0);
   expect(document.title).toBe("Failed jobs · Panoptes");
   const began = () =>
@@ -1937,7 +1946,7 @@ test("a row of several opens its group's pane beside the list, whose issues each
   expect(rowOf("Failed jobs")).toHaveClass("sel");
   // One issue of the group says so, and the way back counts what is left.
   const back = await screen.findByRole("link", {
-    name: /Failed jobs · 1 of 4 resolved/,
+    name: /Failed jobs 1 of 4 resolved/,
   });
   expect(back).toHaveAttribute(
     "href",
@@ -2022,6 +2031,7 @@ test("the group's buttons and keys act on what is left of the group, and its iss
   expect(
     screen.getByRole("button", { name: /^Mute all 3 for a day/ }),
   ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
   expect(
     screen.getByRole("button", { name: "Ignore these patterns…" }),
   ).toBeInTheDocument();
@@ -2047,6 +2057,32 @@ test("the group's buttons and keys act on what is left of the group, and its iss
       "POST /api/issues/32/resolve",
     ]);
   });
+});
+
+test("a group whose rarer actions would be none has no More", async () => {
+  const held = [JOBS, JOBS_2].map((issue) => ({
+    ...issue,
+    kind: "observation",
+    stream: null,
+    muted: true,
+  }));
+  open("/issues/3?tab=aside&as=group", {
+    "GET /api/issues/3/group": {
+      body: {
+        source: { id: 1, name: "web-1" },
+        topic: "Failed jobs",
+        began_ms: Date.now() - 3 * H,
+        open: 2,
+        resolved: 0,
+        members: held.map((issue) => member(issue)),
+      },
+    },
+    "GET /api/issues/3": detail(held[0] as Body),
+  });
+  expect(
+    await screen.findByRole("button", { name: "Unmute all" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
 test("E over a group's pane resolves what is left of the group, as its button says", async () => {
@@ -2189,6 +2225,42 @@ test("on a phone the state sits under the name where the tab's rows can differ",
   );
 });
 
+test.each([
+  ["laid over the list", "(max-width: 1180px)"],
+  ["over the whole screen", "(max-width: 820px)"],
+])(
+  "a pane %s takes the focus, and gives it back to its row",
+  async (_, narrowest) => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((asked: string) => ({
+        matches: asked === "(max-width: 1180px)" || asked === narrowest,
+        media: asked,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    open("/issues?tab=ongoing", {
+      "GET /api/issues/2": detail(BILLING),
+    });
+    const name = "Upstream timeouts to the billing API";
+    await listed(name);
+    const link = () =>
+      within(rowOf(name)).getByRole("link", { name: new RegExp(name) });
+    link().focus();
+    fireEvent.click(link());
+    await screen.findByRole("heading", { level: 2, name });
+    expect(document.querySelector(".pane")).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => {
+      expect(document.querySelector(".pane")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(link()).toHaveFocus();
+    });
+  },
+);
+
 test("on a phone an issue's address is its pane alone, and Close goes to the list, read then", async () => {
   phone();
   const fetched = open("/issues/2?tab=ongoing", {
@@ -2246,29 +2318,7 @@ test("a list read ahead is drawn at once when the page opens", async () => {
   expect(await listed()).toBeInTheDocument();
 });
 
-// A window that matches only the queries given, as the stylesheet's widths
-// would have it.
-function windowMatching(...queries: string[]) {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn((asked: string) => ({
-      matches: queries.includes(asked),
-      media: asked,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    })),
-  );
-}
-
-test("with room the search and every filter sit in one line, and no Filters button", async () => {
-  open("/issues?tab=ongoing");
-  await listed("Failed jobs");
-  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
-});
-
-test("where one line has no room the filters fold into one button that opens the same choices", async () => {
-  windowMatching("(max-width: 1111px)");
+test("the filters are one button that counts those set and opens every choice", async () => {
   const fetched = open("/issues?tab=ongoing&severity=digest");
   await listed("Failed jobs");
   expect(
@@ -2301,7 +2351,6 @@ test("where one line has no room the filters fold into one button that opens the
 });
 
 test("Escape closes the filters and gives the focus back to their button, and goes no further", async () => {
-  windowMatching("(max-width: 1111px)", "(max-width: 1611px)");
   open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
   await screen.findByRole("heading", {
     level: 2,
@@ -2325,39 +2374,12 @@ test("Escape closes the filters and gives the focus back to their button, and go
 });
 
 test("a press outside the filters closes them", async () => {
-  windowMatching("(max-width: 1111px)");
   open("/issues?tab=ongoing");
   await listed("Failed jobs");
   fireEvent.click(screen.getByRole("button", { name: "Filters" }));
   expect(screen.getByRole("group", { name: "Filters" })).toBeInTheDocument();
   fireEvent.pointerDown(document.body);
   expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
-});
-
-test("beside a pane the filters fold where the narrowed list has no room for them, and stay out with the list alone", async () => {
-  windowMatching("(max-width: 1611px)");
-  open("/issues?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
-  fireEvent.click(await listed("Upstream timeouts to the billing API"));
-  await screen.findByRole("heading", {
-    level: 2,
-    name: "Upstream timeouts to the billing API",
-  });
-  expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
-  await waitFor(() => {
-    expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
-  });
-});
-
-test("laid over the list, the pane leaves the filters as the list alone has them", async () => {
-  windowMatching("(max-width: 1611px)", "(max-width: 1180px)");
-  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
-  await screen.findByRole("heading", {
-    level: 2,
-    name: "Upstream timeouts to the billing API",
-  });
-  expect(screen.getByRole("combobox", { name: "Host" })).toBeInTheDocument();
 });
 
 test("a row's name and where it is are cut to one line, the whole of each in its title", async () => {
@@ -2565,4 +2587,84 @@ test("the pane's head shows what its button did at once, before the hub answers"
   });
   expect(screen.queryByRole("link", { name: BILLING_NAME })).toBeNull();
   resolve.release();
+});
+
+test("the tabs are a set of choices, each still its own address", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const ongoing = within(tabsNav()).getByRole("link", { name: /^Ongoing/ });
+  expect(ongoing).toHaveAttribute("aria-current", "page");
+  expect(
+    within(tabsNav()).getByRole("link", { name: /^Needs you/ }),
+  ).toHaveAttribute("href", "/issues?tab=needs");
+});
+
+test("a row is chosen for a bulk action through its emblem, which then shows a tick", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const jobs = rowOf("Failed jobs");
+  const emblem = jobs.querySelector("label.emblem") as HTMLElement;
+  expect(emblem).toHaveClass("small");
+  expect(emblem.querySelector(".state .mark")).not.toBeNull();
+  fireEvent.click(emblem);
+  expect(within(jobs).getByRole("checkbox")).toBeChecked();
+  // The row was ticked, not opened.
+  expect(screen.queryByRole("complementary")).toBeNull();
+  // Out of sight, the box still takes the focus.
+  expect(ruleFor(".iss-emblem > input")).toMatch(/opacity: 0;/);
+  expect(ruleFor(".iss-emblem:has(> input:checked)")).toMatch(
+    /background: var\(--ink\);/,
+  );
+});
+
+test("the list is a panel that holds the table and its paging, and the chosen row has a ring", async () => {
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await listed("Upstream timeouts to the billing API");
+  const panel = screen.getByRole("table").closest(".panel") as HTMLElement;
+  expect(panel.querySelector(".iss-paging")).not.toBeNull();
+  expect(panel.querySelector(".iss-keys")).toBeNull();
+  expect(rowOf("Upstream timeouts to the billing API")).toHaveClass("sel");
+  expect(ruleFor(".issues tr.sel td")).toMatch(
+    /border-color: var\(--line-2\);/,
+  );
+  expect(ruleFor(".issues tr.sel td")).toMatch(/background: var\(--select\);/);
+});
+
+test("since when is a chip, in words that fit a time and a number of days", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  expect(
+    rowOf("Upstream timeouts to the billing API").querySelector(
+      ".iss-since .chip",
+    ),
+  ).toHaveTextContent(/^For 9 days$/);
+  expect(
+    rowOf("Failed jobs").querySelector(".iss-since .chip"),
+  ).toHaveTextContent(/^Since \d\d:\d\d$/);
+});
+
+test("the head of the column sorted by shows which way as a drawing, never as a letter", async () => {
+  open("/issues?tab=ongoing");
+  await listed("Failed jobs");
+  const head = () => screen.getByRole("columnheader", { name: "Issue" });
+  expect(head().querySelector("svg")).toBeNull();
+  fireEvent.click(within(head()).getByRole("button"));
+  await waitFor(() => {
+    expect(head()).toHaveAttribute("aria-sort", "ascending");
+  });
+  expect(head().querySelector("svg")).not.toBeNull();
+  expect(head().textContent).toBe("Issue");
+});
+
+test("the search and the filters stand over the list and its pane, so that opening one moves neither", async () => {
+  open("/issues/2?tab=ongoing", { "GET /api/issues/2": detail(BILLING) });
+  await listed("Upstream timeouts to the billing API");
+  const head = document.querySelector(".issues > .iss-head") as HTMLElement;
+  expect(
+    within(head).getByRole("searchbox", { name: "Search issues" }),
+  ).toBeInTheDocument();
+  expect(head).toContainElement(tabsNav());
+  const filters = within(head).getByRole("button", { name: "Filters" });
+  expect(filters.querySelector("svg")).not.toBeNull();
+  expect(ruleFor(".issues > .iss-head")).toMatch(/grid-column: 1 \/ -1;/);
 });

@@ -1,8 +1,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
-import { deletedClassesIn } from "../test-helpers";
+import { deletedClassesIn, pickerSources } from "../test-helpers";
 import { noiseSentence, type SourceNoise } from "./noise";
+import { TABS } from "./tabs";
 import { openAt, summary } from "./test-kit";
 
 function noise(overrides: Partial<SourceNoise> = {}): SourceNoise {
@@ -241,4 +242,73 @@ test("counts that cannot be read leave the list without them", async () => {
   await Promise.resolve();
   expect(tabs.querySelector(".n")).toBeNull();
   expect(screen.queryByText("No counts.")).toBeNull();
+});
+
+// Each part with nothing to list yet, and the words it then says.
+const EMPTY = {
+  "GET /api/watches": { body: { watches: [] } },
+  "GET /api/tuning/severity": {
+    body: { streams: [], issues: [], issues_total: 0 },
+  },
+  "GET /api/ignore-rules": { body: { rules: [] } },
+  "GET /api/tuning/routines": { body: { from_ms: 0, now_ms: 0, hosts: [] } },
+  "GET /api/dependencies": {
+    body: {
+      dependencies: [],
+      hosts: [
+        { id: 1, name: "nas" },
+        { id: 2, name: "edge-1" },
+      ],
+    },
+  },
+  "GET /api/sources": pickerSources(),
+};
+
+const SAYS: Record<keyof typeof TABS, string> = {
+  suggestions: "Nothing to decide.",
+  learning: "Nothing to check this week.",
+  watches: "No watches yet.",
+  severity: "Nothing is pinned.",
+  rules: "No ignore rules yet.",
+  "quiet-hours": "No quiet hours yet.",
+  facts: "No facts yet.",
+  routines: "No routines yet.",
+  dependencies: "No dependencies yet.",
+};
+
+const NAMES = Object.keys(TABS) as (keyof typeof TABS)[];
+
+test.each(NAMES)("the part %s stands in a panel", async (name) => {
+  openAt(TABS[name].href, EMPTY);
+  const words = await screen.findByText(SAYS[name]);
+  const held = words.closest<HTMLElement>(".panel");
+  expect(held).not.toBeNull();
+  expect(words.closest(".tuning-main")).toContainElement(held);
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test.each(
+  NAMES.filter((name) => name !== "suggestions" && name !== "learning"),
+)("the part %s is headed by its own name, over its panel", async (name) => {
+  openAt(TABS[name].href, EMPTY);
+  await screen.findByText(SAYS[name]);
+  const heading = screen.getByRole("heading", {
+    level: 2,
+    name: TABS[name].label,
+  });
+  expect(heading.closest(".panel")).toBeNull();
+});
+
+test.each([
+  ["rules", "Add a rule"],
+  ["severity", "Pin a stream"],
+  ["facts", "Add a fact"],
+  ["dependencies", "Add a dependency"],
+] as const)("the form of %s is inset in its panel", async (name, opens) => {
+  openAt(TABS[name].href, EMPTY);
+  await screen.findByText(SAYS[name]);
+  fireEvent.click(screen.getByRole("button", { name: opens }));
+  const form = screen.getByRole("form", { name: opens });
+  expect(form).toHaveClass("inset");
+  expect(form.parentElement).toHaveClass("panel");
 });

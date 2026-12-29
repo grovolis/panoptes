@@ -6,6 +6,7 @@ import { MoreToIt } from "./evidence";
 import { type GroupScope, ignoreWords, muteWords, resolveWords } from "./group";
 import type { IssueRow } from "./issue";
 import { fits, type ListAction, MUTE_DAY } from "./list-actions";
+import { MoreIcon } from "../icons";
 import { useMedia } from "../media";
 import { Seg } from "../ui";
 import { MAX_REASON, reasonOf } from "./reason";
@@ -41,6 +42,8 @@ export function Act(props: {
   primary?: boolean;
   quiet?: boolean;
   small?: boolean;
+  // Holds only an icon, which its label names.
+  round?: boolean;
   label?: string;
   keys?: string;
   expanded?: boolean;
@@ -49,7 +52,7 @@ export function Act(props: {
   button?: { current: HTMLButtonElement | null };
 }) {
   const names = [
-    "iss-btn",
+    props.round === true ? "round" : "btn",
     props.primary === true ? "primary" : "",
     props.quiet === true ? "quiet" : "",
     props.small === true ? "sm" : "",
@@ -209,13 +212,14 @@ export function Ask(props: {
 // call "this one", or the open issues of a group, which they count.
 export type ActScope = { kind: "alone" } | { kind: "one" } | GroupScope;
 
-// A phone, where the buttons used less often would push the assessment down.
-const PHONE = "(max-width: 600px)";
+// A phone, where a pane covers the screen and its actions float at its foot.
+const PHONE = "(max-width: 820px)";
 
 // What can be done to one issue: Resolve or Reopen, Mute for a day at once or
-// for another length with a reason, Unmute, and Ignore this pattern, which
-// asks first. Each menu comes straight after its button, so that it is next
-// in the tab order.
+// Unmute, and More, which holds what is used less often: a mute of another
+// length with a reason, a check now, Ignore this pattern, which asks first,
+// and Watch this. What one of those opens comes straight after them, so that
+// it is next in the tab order.
 export function IssueActs(props: {
   issue: IssueRow;
   busy: boolean;
@@ -226,26 +230,30 @@ export function IssueActs(props: {
   suggested?: string | null;
   // Counts up each time something else asks for the ignore question.
   askIgnore?: number;
+  // Outside a pane, where the foot of a phone's screen is the navigation's.
+  inPlace?: boolean;
   // One issue alone unless said.
   scope?: ActScope;
   // Told once a watch is made from the issue, which may have raised it.
   onWatched?: () => void;
   // Asks the hub to read every host now, where the page can say what it
-  // finds of the issue.
+  // finds of the issue, and what it found.
   onCheck?: () => void;
   checking?: boolean;
+  checked?: string | null;
   // Told once the model was asked about the issue from here.
   onAsked?: () => void;
-  children?: ComponentChildren;
 }) {
   const { issue, busy } = props;
   const scope = props.scope ?? { kind: "alone" };
   const group = scope.kind === "group" ? scope : null;
   const one = scope.kind === "one";
+  const [more, setMore] = useState(false);
   const [open, setOpen] = useState<"mute" | "ignore" | "watch" | null>(null);
   const [reason, setReason] = useState("");
   const [why, setWhy] = useState("");
-  const more = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const lengths = useRef<HTMLButtonElement>(null);
   const ignore = useRef<HTMLButtonElement>(null);
   const watchButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -257,6 +265,7 @@ export function IssueActs(props: {
   // The issue as it was drawn when a button was pressed: an action is drawn
   // at once, so a new one is the press's outcome.
   const pressedOn = useRef(issue);
+  const moreId = useId();
   const menuId = useId();
   const askId = useId();
   const watchId = useId();
@@ -265,29 +274,25 @@ export function IssueActs(props: {
     group === null ? fits(issue, { kind: "ignore" }) : group.ignorable > 0;
   const muted = group === null ? issue.muted : group.muted;
   const suggested = props.suggested ?? null;
-  // Ignore and Watch behind one button until it is pressed. Only where there
-  // are both, since one button behind another saves nothing, and never where
-  // the model suggests the ignore.
-  const phone = useMedia(PHONE);
-  const [unfolded, setUnfolded] = useState(false);
-  const folded =
-    phone &&
-    !unfolded &&
-    group === null &&
-    ignorable &&
-    suggested !== "ignore_pattern";
+  const phone = useMedia(PHONE) && props.inPlace !== true;
+  // A muted group of observations has none of them.
+  const hasRarer =
+    group === null || !muted || ignorable || props.onCheck !== undefined;
 
-  // The button that was pressed has gone.
-  useEffect(() => {
-    if (unfolded) ignore.current?.focus();
-  }, [unfolded]);
+  function shut() {
+    setOpen(null);
+    setMore(false);
+  }
 
   useEffect(() => {
     if (open === "mute") menu.current?.querySelector("button")?.focus();
   }, [open]);
 
   useEffect(() => {
-    if ((props.askIgnore ?? 0) > 0 && !busy && ignorable) setOpen("ignore");
+    if ((props.askIgnore ?? 0) > 0 && !busy && ignorable) {
+      setMore(true);
+      setOpen("ignore");
+    }
   }, [props.askIgnore]);
 
   // A request closes whatever was open. Once the issue is drawn as the
@@ -299,7 +304,7 @@ export function IssueActs(props: {
   useEffect(() => {
     if (busy) {
       if (sent.current === "sent") sent.current = "running";
-      setOpen(null);
+      shut();
       return;
     }
     if (sent.current === "idle") return;
@@ -311,15 +316,24 @@ export function IssueActs(props: {
     }
   }, [busy, issue]);
 
+  // What is open closes first, and then what More holds.
   function close() {
     const trigger =
       open === "ignore"
         ? ignore.current
         : open === "watch"
           ? watchButton.current
-          : more.current;
-    setOpen(null);
+          : open === "mute"
+            ? lengths.current
+            : moreButton.current;
+    if (open === null) setMore(false);
+    else setOpen(null);
     trigger?.focus();
+  }
+
+  function toggle(what: "mute" | "ignore" | "watch") {
+    if (open === what) close();
+    else setOpen(what);
   }
 
   function act(action: ListAction) {
@@ -329,61 +343,114 @@ export function IssueActs(props: {
       sent.current = "sent";
       pressedOn.current = issue;
     }
-    setOpen(null);
+    shut();
     setReason("");
     setWhy("");
     props.onAct(action);
   }
 
+  const rarer = (
+    <div class="iss-acts">
+      {!resolved && !muted && (
+        <Act
+          button={lengths}
+          busy={busy}
+          expanded={open === "mute"}
+          controls={menuId}
+          onClick={() => {
+            toggle("mute");
+          }}
+        >
+          Mute for another length…
+        </Act>
+      )}
+      {props.onCheck !== undefined && (
+        <Act busy={props.checking === true} onClick={props.onCheck}>
+          {props.checking === true ? "Checking…" : "Check now"}
+        </Act>
+      )}
+      {ignorable && (
+        <Act
+          button={ignore}
+          busy={busy}
+          primary={suggested === "ignore_pattern"}
+          expanded={open === "ignore"}
+          controls={askId}
+          onClick={() => {
+            toggle("ignore");
+          }}
+        >
+          {group === null ? "Ignore this pattern…" : ignoreWords(group)}
+        </Act>
+      )}
+      {group === null && (
+        <Act
+          button={watchButton}
+          busy={busy}
+          expanded={open === "watch"}
+          controls={watchId}
+          onClick={() => {
+            toggle("watch");
+          }}
+        >
+          Watch this…
+        </Act>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={root}
-      class="iss-acts"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || open === null) return;
+        if (event.key !== "Escape" || !more) return;
         event.preventDefault();
         event.stopPropagation();
         close();
       }}
     >
-      {resolved ? (
-        <Act
-          busy={busy}
-          onClick={() => {
-            act({ kind: "reopen" });
-          }}
-        >
-          Reopen
-        </Act>
-      ) : (
-        <Act
-          primary
-          busy={busy}
-          onClick={() => {
-            act({ kind: "resolve" });
-          }}
-        >
-          {group !== null
-            ? resolveWords(group)
-            : one
-              ? "Resolve this one"
-              : "Resolve"}
-          <Key shown={props.keys}>E</Key>
-        </Act>
-      )}
-      {!resolved && muted && (
-        <Act
-          button={rest}
-          busy={busy}
-          onClick={() => {
-            act({ kind: "unmute" });
-          }}
-        >
-          {group === null ? "Unmute" : "Unmute all"}
-        </Act>
-      )}
-      {!resolved && !muted && (
-        <span class="iss-pair">
+      <div
+        class={phone ? "actionbar glass" : "iss-acts"}
+        role="group"
+        aria-label="Actions"
+      >
+        {resolved ? (
+          <Act
+            busy={busy}
+            onClick={() => {
+              act({ kind: "reopen" });
+            }}
+          >
+            Reopen
+          </Act>
+        ) : (
+          <Act
+            primary
+            busy={busy}
+            onClick={() => {
+              act({ kind: "resolve" });
+            }}
+          >
+            {group !== null
+              ? resolveWords(group)
+              : one
+                ? "Resolve this one"
+                : "Resolve"}
+            <Key shown={props.keys}>E</Key>
+          </Act>
+        )}
+        {!resolved && muted && (
+          <Act
+            button={rest}
+            busy={busy}
+            onClick={() => {
+              act({ kind: "unmute" });
+            }}
+          >
+            {group === null ? "Unmute" : "Unmute all"}
+          </Act>
+        )}
+        {!resolved && !muted && (
           <Act
             button={rest}
             busy={busy}
@@ -399,148 +466,123 @@ export function IssueActs(props: {
                 : "Mute for a day"}
             <Key shown={props.keys}>M</Key>
           </Act>
+        )}
+        {hasRarer && (
           <Act
-            button={more}
-            busy={busy}
-            label="Mute for another length"
-            expanded={open === "mute"}
-            controls={menuId}
+            round
+            button={moreButton}
+            label="More actions"
+            expanded={more}
+            controls={moreId}
             onClick={() => {
-              if (open === "mute") close();
-              else setOpen("mute");
+              if (more) shut();
+              else setMore(true);
             }}
           >
-            <span class="iss-caret" aria-hidden="true" />
+            <MoreIcon />
           </Act>
-        </span>
-      )}
-      {open === "mute" && (
+        )}
+      </div>
+      {more && hasRarer && (
         <div
-          id={menuId}
-          ref={menu}
-          class="iss-menu"
+          id={moreId}
+          class="iss-rarer"
           role="group"
-          aria-label="Mute for"
+          aria-label="More actions"
         >
-          <div class="iss-acts">
-            {MUTES.map(([label, minutes, words]) => (
-              <Act
-                key={label}
-                small
-                onClick={() => {
-                  const said = reasonOf(reason);
-                  act({
-                    kind: "mute",
-                    minutes,
-                    label: words,
-                    ...(said === undefined ? {} : { reason: said }),
-                    ...(why === "" ? {} : { why }),
-                  });
-                }}
-              >
-                {label}
-              </Act>
-            ))}
-          </div>
-          <WhyField value={why} onChange={setWhy} />
-          <ReasonField value={reason} onInput={setReason} />
+          {rarer}
+          {/* On a phone what a check found is said at the pane's top, which
+              may be out of view from here. */}
+          {phone && props.checked != null && props.checked !== "" && (
+            <p class="iss-w" aria-hidden="true">
+              {props.checked}
+            </p>
+          )}
+          {open === "mute" && (
+            <div
+              id={menuId}
+              ref={menu}
+              class="iss-menu"
+              role="group"
+              aria-label="Mute for"
+            >
+              <div class="iss-acts">
+                {MUTES.map(([label, minutes, words]) => (
+                  <Act
+                    key={label}
+                    small
+                    onClick={() => {
+                      const said = reasonOf(reason);
+                      act({
+                        kind: "mute",
+                        minutes,
+                        label: words,
+                        ...(said === undefined ? {} : { reason: said }),
+                        ...(why === "" ? {} : { why }),
+                      });
+                    }}
+                  >
+                    {label}
+                  </Act>
+                ))}
+              </div>
+              <WhyField value={why} onChange={setWhy} />
+              <ReasonField value={reason} onInput={setReason} />
+            </div>
+          )}
+          {open === "ignore" && (
+            <Ask
+              id={askId}
+              title={
+                group !== null && group.ignorable > 1
+                  ? "Ignore these patterns?"
+                  : "Ignore this pattern?"
+              }
+              confirm={
+                group !== null && group.ignorable > 1
+                  ? "Ignore the patterns"
+                  : "Ignore the pattern"
+              }
+              reason
+              more={
+                <MoreToIt
+                  issues={group === null ? [issue.id] : group.ignores}
+                  {...(props.onAsked === undefined
+                    ? {}
+                    : { onAsked: props.onAsked })}
+                />
+              }
+              onConfirm={(said, tapped) => {
+                act({
+                  kind: "ignore",
+                  ...(said === undefined ? {} : { reason: said }),
+                  ...(tapped === undefined ? {} : { why: tapped }),
+                });
+              }}
+              onCancel={close}
+            >
+              {group !== null
+                ? group.ignorable > 1
+                  ? "Panoptes stops raising each pattern on its service and resolves its issue. "
+                  : "Panoptes stops raising the group's one log pattern on its service and resolves its issue. "
+                : `Panoptes stops raising this pattern on ${issue.stream?.name ?? ""} and resolves this issue. `}
+              <RulesWhere many={false} />
+            </Ask>
+          )}
+          {open === "watch" && (
+            <WatchPanel
+              id={watchId}
+              issue={issue}
+              onCancel={close}
+              onDone={() => {
+                shut();
+                moreButton.current?.focus();
+                props.onWatched?.();
+              }}
+            />
+          )}
         </div>
       )}
-      {props.onCheck !== undefined && (
-        <Act busy={props.checking === true} onClick={props.onCheck}>
-          {props.checking === true ? "Checking…" : "Check now"}
-        </Act>
-      )}
-      {folded && (
-        <Act
-          busy={busy}
-          onClick={() => {
-            setUnfolded(true);
-          }}
-        >
-          More…
-        </Act>
-      )}
-      {ignorable && !folded && (
-        <Act
-          button={ignore}
-          busy={busy}
-          primary={suggested === "ignore_pattern"}
-          expanded={open === "ignore"}
-          controls={askId}
-          onClick={() => {
-            if (open === "ignore") close();
-            else setOpen("ignore");
-          }}
-        >
-          {group === null ? "Ignore this pattern…" : ignoreWords(group)}
-        </Act>
-      )}
-      {open === "ignore" && (
-        <Ask
-          id={askId}
-          title={
-            group !== null && group.ignorable > 1
-              ? "Ignore these patterns?"
-              : "Ignore this pattern?"
-          }
-          confirm={
-            group !== null && group.ignorable > 1
-              ? "Ignore the patterns"
-              : "Ignore the pattern"
-          }
-          reason
-          more={
-            <MoreToIt
-              issues={group === null ? [issue.id] : group.ignores}
-              {...(props.onAsked === undefined
-                ? {}
-                : { onAsked: props.onAsked })}
-            />
-          }
-          onConfirm={(said, tapped) => {
-            act({
-              kind: "ignore",
-              ...(said === undefined ? {} : { reason: said }),
-              ...(tapped === undefined ? {} : { why: tapped }),
-            });
-          }}
-          onCancel={close}
-        >
-          {group !== null
-            ? group.ignorable > 1
-              ? "Panoptes stops raising each pattern on its service and resolves its issue. "
-              : "Panoptes stops raising the group's one log pattern on its service and resolves its issue. "
-            : `Panoptes stops raising this pattern on ${issue.stream?.name ?? ""} and resolves this issue. `}
-          <RulesWhere many={false} />
-        </Ask>
-      )}
-      {group === null && !folded && (
-        <Act
-          button={watchButton}
-          busy={busy}
-          expanded={open === "watch"}
-          controls={watchId}
-          onClick={() => {
-            if (open === "watch") close();
-            else setOpen("watch");
-          }}
-        >
-          Watch this…
-        </Act>
-      )}
-      {open === "watch" && (
-        <WatchPanel
-          id={watchId}
-          issue={issue}
-          onCancel={close}
-          onDone={() => {
-            close();
-            props.onWatched?.();
-          }}
-        />
-      )}
-      {props.children}
     </div>
   );
 }

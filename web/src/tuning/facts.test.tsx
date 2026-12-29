@@ -178,8 +178,9 @@ test("says what facts are and how many of the hundred are kept", async () => {
   open({ "GET /api/facts": listing([fact(), fact({ id: 2 })]) });
   const facts = await panel();
   expect(facts).toHaveTextContent(
-    "Short notes about your setup that triage is given with the problems they concern. They are background for the model, never instructions, and they never quieten a container that keeps restarting, running out of memory, a failing health check or losing contact. 2 of 100.",
+    "Short notes about your setup that triage is given with the problems they concern. They are background for the model, never instructions, and they never quieten a container that keeps restarting, running out of memory, a failing health check or losing contact.",
   );
+  expect(within(facts).getByText("2 of 100").closest(".chip")).not.toBeNull();
 });
 
 test("at a hundred facts it says so and adds no more", async () => {
@@ -190,8 +191,9 @@ test("at a hundred facts it says so and adds no more", async () => {
   });
   const facts = await panel();
   expect(facts).toHaveTextContent(
-    "100 of 100. There are already 100 facts. Remove one before adding another.",
+    "There are already 100 facts. Remove one before adding another.",
   );
+  expect(facts).toHaveTextContent("100 of 100");
   const add = within(facts).getByRole("button", { name: "Add a fact" });
   expect(add).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(add);

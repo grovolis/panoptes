@@ -1,5 +1,5 @@
-import { fireEvent, screen, within } from "@testing-library/preact";
-import { vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
+import { onTestFinished, vi } from "vitest";
 
 import css from "./style.css?raw";
 
@@ -96,6 +96,30 @@ export const AFTERNOON = new Date(2026, 11, 3, 15, 30).getTime();
 export function pinClock(at: number = AFTERNOON): void {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
   vi.setSystemTime(at);
+}
+
+// Every move of the focus the page makes from now on: the element, and the name
+// of the pane in the page at that moment. jsdom lets what the stylesheet hides
+// behind a pane take the focus, where a browser does not.
+export function focusMoves(): { to: HTMLElement; pane: string | null }[] {
+  const moves: { to: HTMLElement; pane: string | null }[] = [];
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")
+    ?.value as (this: HTMLElement, options?: FocusOptions) => void;
+  const spy = vi
+    .spyOn(HTMLElement.prototype, "focus")
+    .mockImplementation(function (this: HTMLElement, options) {
+      moves.push({
+        to: this,
+        pane:
+          document.querySelector("aside.pane")?.getAttribute("aria-label") ??
+          null,
+      });
+      own.call(this, options);
+    });
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  return moves;
 }
 
 export const healthy: Reply = {
@@ -249,17 +273,35 @@ export function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
-// The sentence of the save bar whose button has this label, failing the test
-// when the button is not in one or its form has another filled button.
-export function saveSentence(label = "Save changes"): string {
-  const button = screen.getByRole("button", { name: label });
-  const bar = button.closest<HTMLElement>(".save-bar");
-  if (bar === null) throw new Error(`${label} is not in a save bar`);
-  const form = bar.closest("form");
-  if (form?.querySelectorAll(".btn.primary").length !== 1) {
-    throw new Error(`${label} is not the one filled button of its form`);
+// Until a save has settled the bar is held, so its buttons do nothing yet.
+export async function barReleased() {
+  await waitFor(() => {
+    const save = screen.getByRole("button", { name: "Save" });
+    if (save.getAttribute("aria-disabled") === "true") {
+      throw new Error("The bar is still held.");
+    }
+  });
+}
+
+// What a settings page says of its forms: the bar's sentence while anything is
+// not saved, failing the test when there is more than one Save, and else what a
+// form's own line says, "Saved." or nothing. `part` names the section of the
+// form, on a page with several.
+export function saveSentence(part?: string): string {
+  const bar = screen.queryByRole("region", { name: "Unsaved changes" });
+  if (bar !== null) {
+    screen.getByRole("button", { name: "Save" });
+    return within(bar).getByText(/not saved yet$/).textContent;
   }
-  return within(bar).getByRole("status").textContent;
+  const place =
+    part === undefined
+      ? document.body
+      : screen.getByRole("region", { name: part });
+  const lines = place.querySelectorAll(".save-said");
+  if (lines.length !== 1) {
+    throw new Error(`${String(lines.length)} forms say whether they are saved`);
+  }
+  return lines[0]?.textContent ?? "";
 }
 
 // The classes whose rules the redesign deleted; no element may carry one.
@@ -303,7 +345,7 @@ export const DELETED_CLASSES = [
   "issue-tools",
   "more-filters",
   "lrow-glyph",
-  // The top bar and its Menu sheet, before the sidebar.
+  // The first top bar and its Menu sheet, before the sidebar.
   "topbar",
   "topbar-in",
   "topbar-label",
@@ -443,7 +485,7 @@ export const DELETED_CLASSES = [
     name narrow narrow-form neutral new no noise-head noise-table notice
     num occ-axis offer offers other-errors ov-below ov-context ov-controls
     ov-day ov-figs ov-handled ov-offnet ov-panel ov-waits page-head pair
-    pair-found panel panel-foot pill pin price price-fields problem
+    pair-found panel-foot pill pin price price-fields problem
     progress progress-label provenance pulse qr reason-field rec redacted
     related related-more related-offer restore-summary result review
     review-action review-aside review-bars review-body review-btn
@@ -458,7 +500,7 @@ export const DELETED_CLASSES = [
     setup-step setup-ways severity silent snippet stack stack-sm stale
     steps strict-limits strip strong suggested suggestion surface t
     t-error t-info t-mnt t-obs t-warning tag tagline tl-axis tl-bar
-    tl-burst tl-col tl-cross tl-edge tl-grid tl-host tl-key tl-lab tl-mnt
+    tl-burst tl-col tl-cross tl-edge tl-grid tl-lab tl-mnt
     tl-more tl-names tl-net tl-note tl-now tl-pin tl-plot tl-readout
     tl-row tl-rows tl-sent tl-svc tl-tail tl-tick tl-track tl-vol
     token-once two type-critical type-error type-glyph type-observation
@@ -476,6 +518,121 @@ export const DELETED_CLASSES = [
   "iss-field",
   "iss-select",
   "wiz-choice",
+  // The pane's Close before it was a round button.
+  "close",
+  // The sidebar, before the bar along the top.
+  "sidebar",
+  "nav",
+  "jump",
+  "masthead-jump",
+  "hub-line",
+  // Today before its panels: the head's tools, a line's chevron, the month's
+  // gauge and the funnel's posts.
+  "tools",
+  "date",
+  "turn",
+  "gauge",
+  "model-off",
+  "flow",
+  "node",
+  "gone",
+  "last",
+  // The Issues page's own buttons and chips, before the shared ones.
+  "iss-btn",
+  "iss-chip",
+  "iss-pair",
+  // The timeline before its list and its lanes were one screen.
+  "evl",
+  "evl-axis",
+  "evl-before",
+  "evl-col",
+  "evl-colcorner",
+  "evl-colgrid",
+  "evl-colname",
+  "evl-cols",
+  "evl-controls",
+  "evl-count",
+  "evl-cursor",
+  "evl-grid",
+  "evl-group",
+  "evl-hint",
+  "evl-host",
+  "evl-hostname",
+  "evl-hourline",
+  "evl-hours",
+  "evl-key",
+  "evl-legend",
+  "evl-lines",
+  "evl-mark",
+  "evl-name",
+  "evl-near",
+  "evl-near-name",
+  "evl-needs",
+  "evl-nothing",
+  "evl-now",
+  "evl-opened",
+  "evl-panel",
+  "evl-phone",
+  "evl-picked",
+  "evl-plot",
+  "evl-rel",
+  "evl-service",
+  "evl-state",
+  "evl-track",
+  "evl-vmark",
+  "evl-what",
+  "evl-window",
+  "evl-zoom",
+  "evt",
+  "evt-body",
+  "evt-failed",
+  "evt-foot",
+  "evt-group-name",
+  "evt-head",
+  "evt-lede",
+  "evt-more",
+  "evt-name",
+  "evt-none",
+  "evt-now",
+  "evt-pick",
+  "evt-row",
+  "evt-rows",
+  "evt-service",
+  "evt-steps",
+  "evt-time",
+  "evt-tools",
+  "evt-top",
+  "evt-views",
+  "evt-where",
+  "evt-wide",
+  "hs-ax",
+  "hs-col-name",
+  "hs-fold",
+  "hs-kind",
+  "hs-wide",
+  // A filter of the Logs page, before the shared chip.
+  "logs-chip",
+  // The two searches with a glass, before the shared field.
+  "logs-field",
+  "iss-search",
+  // Tuning before its panels: a chip of its own, the lines over a list, and
+  // a card with nothing beside it.
+  "tu-chip",
+  "tu-bar",
+  "tu-whole",
+  "tu-kv",
+  "tu-tag",
+  // Settings before its panels: the checks as one list of rows.
+  "set-doctor",
+  "set-flag",
+  "set-fix",
+  // A Save of its own at each form's foot.
+  "save-bar",
+  // The digests, setup and the consent page before their panels.
+  "dg-none",
+  "wiz-side",
+  // A second copy of what `.sr` does, in the top bar.
+  "next-read-words",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
@@ -516,7 +673,7 @@ export function signedInRoutes(routes: Routes): Routes {
       body: { first_hour_ms: 0, hours: 24, lanes: [] },
     },
     "GET /api/maintenance": { body: { windows: [] } },
-    // Unanswered unless a test answers it, so that the sidebar's own read
+    // Unanswered unless a test answers it, so that the bar's own read
     // never overrides what a page reports.
     "GET /api/attention": { hang: true },
     "GET /api/suggestions": {
@@ -630,6 +787,107 @@ function selectorsOf(list: string): string[] {
     }
   }
   return found.filter((selector) => selector !== "");
+}
+
+// Every rule of a stylesheet as its selectors and body, the comments left out;
+// a rule inside an at-rule is listed on its own.
+export function rules(text: string): { selectors: string[]; body: string }[] {
+  const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: selectorsOf(m[1] ?? ""),
+    body: m[2] ?? "",
+  }));
+}
+
+// A stylesheet without each block that opens with the given prelude.
+export function withoutBlocks(text: string, prelude: string): string {
+  let out = text;
+  for (let at = out.indexOf(prelude); at !== -1; at = out.indexOf(prelude)) {
+    let depth = 0;
+    let end = out.indexOf("{", at);
+    do {
+      if (out[end] === "{") depth += 1;
+      if (out[end] === "}") depth -= 1;
+      end += 1;
+    } while (depth > 0 && end < out.length);
+    out = out.slice(0, at) + out.slice(end);
+  }
+  return out;
+}
+
+// The bodies, joined, of every rule of the app's stylesheet that lists exactly
+// this selector, whatever the window or the device: outside any `@media`.
+export function ruleFor(selector: string): string {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return rules(withoutBlocks(plain, "@media"))
+    .filter((rule) => rule.selectors.includes(selector))
+    .map((rule) => rule.body)
+    .join("\n");
+}
+
+// How specific a selector is: its ids, its classes and their like, its tags.
+// `:not()` and `:is()` count as the most specific of what they hold.
+function specificity(selector: string): [number, number, number] {
+  const total: [number, number, number] = [0, 0, 0];
+  const add = (part: [number, number, number]) => {
+    for (const i of [0, 1, 2] as const) total[i] += part[i];
+  };
+  const rest = selector.replace(
+    /:(?:not|is)\(([^()]*)\)/g,
+    (_, inside: string) => {
+      const [most] = selectorsOf(inside)
+        .map(specificity)
+        .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+      if (most !== undefined) add(most);
+      return "";
+    },
+  );
+  const count = (pattern: RegExp) => rest.match(pattern)?.length ?? 0;
+  add([
+    count(/#[\w-]+/g),
+    count(/\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+/g),
+    count(/(?<![\w.#:[-])[a-z][\w-]*|::[\w-]+/g),
+  ]);
+  return total;
+}
+
+// The value a property takes on an element of the page by the app's
+// stylesheet, outside any at-rule: of the rules that match it, the most
+// specific one's, and of equals the last. A rule can say the right thing and
+// still lose, which reading its body alone does not show.
+export function winning(element: Element, property: string): string | null {
+  let plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const block of ["@media", "@supports", "@container", "@keyframes"]) {
+    plain = withoutBlocks(plain, block);
+  }
+  const declared = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`);
+  let best: { at: [number, number, number]; value: string } | null = null;
+  for (const rule of rules(plain)) {
+    const value = declared.exec(rule.body)?.[1]?.trim();
+    if (value === undefined) continue;
+    // A face of a font is declared like a rule and matches nothing.
+    if (rule.selectors.some((selector) => selector.startsWith("@"))) continue;
+    for (const selector of rule.selectors) {
+      if (selector.includes("::") || !element.matches(selector)) continue;
+      const at = specificity(selector);
+      const over =
+        best === null
+          ? 0
+          : at[0] - best.at[0] || at[1] - best.at[1] || at[2] - best.at[2];
+      if (over >= 0) best = { at, value };
+    }
+  }
+  return best?.value ?? null;
+}
+
+// The rules of the app's stylesheet with a selector that matches, those inside
+// an at-rule too.
+export function rulesMatching(
+  pattern: RegExp,
+): { selectors: string[]; body: string }[] {
+  return rules(css).filter((rule) =>
+    rule.selectors.some((selector) => pattern.test(selector)),
+  );
 }
 
 // The selectors of the stylesheet's rules that paint with an amber or a red

@@ -200,8 +200,8 @@ test("an upgrade says when it was, the patterns that came and went being in its 
     kind: "upgrade",
     evidence: { last_ms: AFTERNOON - 2 * DAY, new: 2, gone: 1 },
   });
-  const facts = container.querySelector("dl");
-  expect(facts).toHaveTextContent("Upgraded1 Dec 15:30");
+  const facts = container.querySelector(".chip");
+  expect(facts).toHaveTextContent("Upgraded 1 Dec 15:30");
   expect(facts).not.toHaveTextContent("New log patterns");
   expect(facts).not.toHaveTextContent("Gone");
   expect(
@@ -247,7 +247,9 @@ test("a rule gone quiet is shown as it is kept, as text, with what it took", () 
     [RULE, { ...RULE, id: 8, value: "another" }],
   );
   expect(screen.getByRole("heading", { name: "The rule" })).toBeVisible();
-  expect(container).toHaveTextContent("Pattern, Every stream");
+  expect(
+    [...container.querySelectorAll(".chip")].map((c) => c.textContent),
+  ).toEqual(["Pattern", "Every stream"]);
   expect(screen.getByText("deprecated.*<b>removed</b>").tagName).toBe("CODE");
   expect(container).not.toHaveTextContent("another");
   expect(container).toHaveTextContent("It has ignored 412 lines.");

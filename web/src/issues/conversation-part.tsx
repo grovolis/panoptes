@@ -121,7 +121,7 @@ function OfferCard(props: {
   return (
     <div class="chat-offer" role="group" aria-label="Offered">
       <h4>
-        <span class="iss-chip">Offered</span>
+        <span class="chip">Offered</span>
         {offer.kind === "fact" ? "Add this fact?" : `${label}?`}
       </h4>
       {offer.kind === "fact" && (

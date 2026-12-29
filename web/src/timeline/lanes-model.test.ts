@@ -5,15 +5,14 @@ import {
   boundsOf,
   changeBefore,
   firstChosen,
-  keepView,
   lanesFrom,
   lanesOf,
   marksOf,
   moved,
   pageAddress,
-  spanWords,
+  shownLanes,
+  spanParts,
   ticksOf,
-  viewOf,
   windowPath,
   windowWords,
   zoomed,
@@ -74,25 +73,32 @@ test("the address holds the span and, off now, the end", () => {
     span: 24,
     to: null,
   });
-  expect(
-    pageAddress("/timeline?host=1", "lanes", { span: 168, to: 1799 }),
-  ).toBe("/timeline?host=1&view=lanes&span=168&to=1799");
-  expect(pageAddress("/timeline", "lanes", { span: 24, to: null })).toBe(
-    "/timeline?view=lanes",
+  expect(pageAddress("/timeline?host=1", { span: 168, to: 1799 })).toBe(
+    "/timeline?host=1&span=168&to=1799",
   );
-  expect(pageAddress("/timeline?range=7d", "list", { span: 6, to: 1 })).toBe(
-    "/timeline?range=7d",
-  );
+  expect(pageAddress("/timeline", { span: 24, to: null })).toBe("/timeline");
 });
 
-test("without a word in the address, the view last chosen here is shown", () => {
-  const plain = new URLSearchParams("");
-  expect(viewOf(plain)).toBe("list");
-  keepView("lanes");
-  expect(viewOf(plain)).toBe("lanes");
-  expect(viewOf(new URLSearchParams("view=list"))).toBe("list");
-  keepView("list");
-  expect(viewOf(plain)).toBe("list");
+test("beside a longer list the lanes show the most the hub gives, unless told", () => {
+  for (const range of ["7d", "30d", "all"]) {
+    const query = `range=${range}`;
+    const week = { span: 168, to: null } as const;
+    expect(lanesOf(new URLSearchParams(query))).toEqual(week);
+    expect(pageAddress(`/timeline?${query}`, week)).toBe(`/timeline?${query}`);
+    // A day chosen there is said, since it is not what silence means.
+    const day = { span: 24, to: null } as const;
+    const address = pageAddress(`/timeline?${query}`, day);
+    expect(address).toBe(`/timeline?${query}&span=24`);
+    expect(lanesOf(new URLSearchParams(address.split("?")[1]))).toEqual(day);
+  }
+});
+
+test("a phone shows a day of the lanes, whatever a wide window chose", () => {
+  expect(shownLanes({ span: 168, to: 5 }, true)).toEqual({ span: 24, to: 5 });
+  expect(shownLanes({ span: 168, to: 5 }, false)).toEqual({
+    span: 168,
+    to: 5,
+  });
 });
 
 test("a window that follows now is read to the minute", () => {
@@ -226,7 +232,7 @@ test("the time across the top suits the span and names each day", () => {
   ]);
   const day = ticksOf(NOW - DAY, NOW, NOW).map((t) => t.words);
   expect(day).toEqual([
-    "00:00",
+    "Today",
     "03:00",
     "06:00",
     "09:00",
@@ -297,7 +303,7 @@ test("what else was going on around a mark, nearest first", () => {
     "Since Tuesday 00:47",
   ]);
   expect(firstChosen(marks)).toBe(disk);
-  expect(spanWords(disk, NOW)).toBe("Since today 19:47, 3 h so far.");
+  expect(spanParts(disk, NOW)).toEqual(["Since today 19:47", "3 h so far"]);
   const earlier = marksOf(
     [
       event({
@@ -312,7 +318,31 @@ test("what else was going on around a mark, nearest first", () => {
     NOW,
   )[0];
   if (earlier === undefined) throw new Error("no mark");
-  expect(spanWords(earlier, NOW)).toBe(
-    "From today 19:47. Last seen between 19:47 and 20:47.",
-  );
+  expect(spanParts(earlier, NOW)).toEqual([
+    "From today 19:47",
+    "Last seen between 19:47 and 20:47",
+  ]);
+});
+
+test("a span that ends on another day names the day", () => {
+  const over = (exact: boolean) => {
+    const mark = marksOf(
+      [
+        event({
+          at_ms: new Date(2026, 11, 1, 8, 0).getTime(),
+          spell: {
+            end_ms: new Date(2026, 11, 2, 13, 0).getTime(),
+            exact,
+            latest: false,
+            worse_ms: [],
+          },
+        }),
+      ],
+      NOW,
+    )[0];
+    if (mark === undefined) throw new Error("no mark");
+    return spanParts(mark, NOW)[exact ? 0 : 1];
+  };
+  expect(over(true)).toBe("Tuesday 08:00 to yesterday 13:00");
+  expect(over(false)).toBe("Last seen between yesterday 12:00 and 13:00");
 });

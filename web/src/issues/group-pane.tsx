@@ -28,6 +28,7 @@ import {
   total,
 } from "./group";
 import type { IssueDetail, IssueRow } from "./issue";
+import { emblemOf } from "./issue-pane";
 import { severityWord } from "./issue";
 import { type ListAction, MUTE_DAY } from "./list-actions";
 import { drawnOver } from "./pending";
@@ -185,8 +186,9 @@ export function GroupPane(props: {
         label="The chosen group"
         title={seed?.topic ?? "Group"}
         onClose={props.onClose}
+        {...(seed === null ? {} : emblemOf(seed))}
         state={kind === null ? undefined : <State kind={kind}>{word}</State>}
-        head={<div class="iss-wait iss-wait-head" aria-hidden="true" />}
+        lead={<div class="iss-wait iss-wait-head" aria-hidden="true" />}
       >
         {group === null && failure !== null ? (
           <>
@@ -228,12 +230,15 @@ export function GroupPane(props: {
       label="The chosen group"
       title={group.topic}
       onClose={props.onClose}
+      {...(first === undefined ? {} : emblemOf(first))}
       state={<State kind={kind}>{word}</State>}
-      head={
+      where={
+        <p class="iss-w">
+          {`A group of ${plural(total(group), "issue")} from ${placeWords(group)}, which the model named as one problem.`}
+        </p>
+      }
+      lead={
         <>
-          <p class="iss-w">
-            {`A group of ${plural(total(group), "issue")} from ${placeWords(group)}, which the model named as one problem.`}
-          </p>
           <Progress group={group} />
           {done ? (
             <div class="grp-done" role="status">
@@ -278,7 +283,7 @@ export function GroupPane(props: {
           <h3 id="grp-members">In this group</h3>
           <span>{doneWords(group)}</span>
         </div>
-        <ul class="grp-list">
+        <ul class="inset grp-list">
           {group.members.map((member) => (
             <MemberRow
               key={member.id}
@@ -520,14 +525,14 @@ function Assessment(props: {
         </Link>
         . Each issue keeps its own, on its own page.
       </p>
-      <dl class="iss-assess">
+      <dl class="inset iss-assess">
         {parts
           .filter(
             (part): part is [string, string] =>
               part[1] !== null && part[1] !== "",
           )
           .map(([term, words]) => (
-            <div key={term}>
+            <div key={term} class={term === "Next step" ? "well" : undefined}>
               <dt>{term}</dt>
               <dd>{words}</dd>
             </div>

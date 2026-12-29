@@ -9,6 +9,7 @@ import {
   prefetch,
   readAhead,
   readKept,
+  written,
 } from "./kept";
 import { pinClock, stubApi } from "./test-helpers";
 
@@ -214,4 +215,25 @@ test("a read ahead begun before a forgetting keeps nothing, and is not joined", 
   expect(await page).toEqual({ n: 2 });
   expect(fetched.to("GET /api/things")).toHaveLength(2);
   expect(kept("/api/things")).toEqual({ n: 2 });
+});
+
+test("what a write made old is let go, and a read it overtook is made again", async () => {
+  let land: () => void = () => undefined;
+  const after = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const fetched = stubApi({
+    "GET /api/things": [{ body: { n: 1 }, after }, { body: { n: 2 } }],
+    "GET /api/other": { body: { n: 9 } },
+  });
+  keep("/api/things", { n: 0 });
+  await readKept("/api/other");
+  const reading = readKept("/api/things");
+  written("/api/things");
+  expect(kept("/api/things")).toBeUndefined();
+  expect(kept("/api/other")).toEqual({ n: 9 });
+  land();
+  expect(await reading).toEqual({ n: 2 });
+  expect(kept("/api/things")).toEqual({ n: 2 });
+  expect(fetched.to("GET /api/things")).toHaveLength(2);
 });

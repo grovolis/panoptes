@@ -1,26 +1,28 @@
 import { expect, test } from "vitest";
 
-import { isReading, nextReadLabel, ringProgress } from "./run";
+import { isReading, timeToRead, ringProgress } from "./run";
 
 const t = { lastMs: 0, nextMs: 300_000, intervalS: 300 };
 
 test("counts down to the next read", () => {
-  expect(nextReadLabel(t, 108_000)).toBe("Next read in 3:12");
+  expect(timeToRead(t, 108_000)).toBe("3:12");
 });
 
 test("rounds a part second up, so that the count never shows 0:00", () => {
-  expect(nextReadLabel(t, 299_500)).toBe("Next read in 0:01");
+  expect(timeToRead(t, 299_500)).toBe("0:01");
 });
 
 test("says it is reading once the time has passed", () => {
-  expect(nextReadLabel(t, 300_000)).toBe("Reading your hosts");
-  expect(nextReadLabel(t, 301_000)).toBe("Reading your hosts");
+  expect(isReading(t, 299_999)).toBe(false);
+  expect(isReading(t, 300_000)).toBe(true);
+  expect(isReading(t, 301_000)).toBe(true);
+  expect(timeToRead(t, 300_000)).toBeNull();
 });
 
 test("says nothing before a run is known", () => {
-  expect(nextReadLabel(null, 5)).toBeNull();
+  expect(timeToRead(null, 5)).toBeNull();
   expect(
-    nextReadLabel({ lastMs: null, nextMs: null, intervalS: 300 }, 5),
+    timeToRead({ lastMs: null, nextMs: null, intervalS: 300 }, 5),
   ).toBeNull();
 });
 
@@ -42,9 +44,9 @@ test("takes the interval from the two runs when the setting is not known", () =>
 
 test("says nothing and empties the ring once the timing is more than an interval old", () => {
   // Due at 300 s with a 300 s interval, so stale from 600 s on.
-  expect(nextReadLabel(t, 600_000)).toBe("Reading your hosts");
+  expect(isReading(t, 600_000)).toBe(true);
   expect(ringProgress(t, 600_000)).toBe(1);
-  expect(nextReadLabel(t, 600_001)).toBeNull();
+  expect(timeToRead(t, 600_001)).toBeNull();
   expect(ringProgress(t, 600_001)).toBe(0);
   expect(isReading(t, 600_001)).toBe(false);
 });

@@ -2,7 +2,8 @@ import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, sourceLabel } from "../format";
-import { ErrorAlert, Select, messageOf } from "../ui";
+import { Select } from "../fields";
+import { ErrorAlert, messageOf } from "../ui";
 import { Scroll } from "./parts";
 
 type SourceNoise = {

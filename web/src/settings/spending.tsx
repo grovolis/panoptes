@@ -1,22 +1,23 @@
 import { useState } from "preact/hooks";
 
-import { ApiError, api } from "../api";
-import { kept, readKept } from "../kept";
+import { ApiError } from "../api";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
 import { Bars, type BarTick } from "../charts";
 import { count, usd } from "../format";
+import { useMedia } from "../media";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
-import {
-  ErrorAlert,
-  SaveBar,
-  State,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SaveBar } from "../save-bar";
+import { TextField } from "../fields";
+import { CheckIcon } from "../icons";
+import { Chip, ErrorAlert, messageOf, useAction } from "../ui";
+import { inTimeOrStop } from "../unsaved";
+import { changeInTime, unsettledIn } from "./change";
+import { useDraft } from "./draft";
 import { SettingsHead } from "./layout";
 import { Scroll, Section, Waiting, useRead } from "./parts";
-import { SPEND } from "./paths";
+import { MODEL, SPEND } from "./paths";
 
 type SpendState = "ok" | "warning" | "capped";
 
@@ -116,6 +117,7 @@ function projection(spend: Spend, now: number): string | null {
 // cost anything, since a screen reader is given them and not the drawing.
 function CostByDay(props: { spend: Spend }) {
   const { spend } = props;
+  const narrow = useMedia("(max-width: 560px)");
   const [start, end] = monthSpan(spend.month);
   const length = Math.round((end - start) / DAY_MS);
   const short = (MONTHS[new Date(start).getUTCMonth()] ?? "").slice(0, 3);
@@ -133,12 +135,9 @@ function CostByDay(props: { spend: Spend }) {
   if (!(most > 0)) {
     return <p class="set-note">No day of this month has cost anything yet.</p>;
   }
-  const ticks: BarTick[] = [0, 7, 14, 21, length - 1].map((at) => ({
+  const ticks: BarTick[] = [0, length - 1].map((at) => ({
     at,
-    words:
-      at === 0 || at === length - 1
-        ? `${String(at + 1)} ${short}`
-        : String(at + 1),
+    words: `${String(at + 1)} ${short}`,
   }));
   return (
     <Bars
@@ -146,8 +145,10 @@ function CostByDay(props: { spend: Spend }) {
       // height however small the sums are; the words give the dollars.
       values={values.map((value) => (value / most) * 100)}
       ticks={ticks}
-      width={760}
-      height={150}
+      // The drawing is scaled to its place, its words with it, so on a phone
+      // it is drawn near the width it is shown at.
+      width={narrow ? 300 : 760}
+      height={86}
       label={`Cost by day in ${monthName(spend.month)}: ${said.join(", ")}`}
     />
   );
@@ -186,12 +187,17 @@ function EarlierMonths(props: { months: MonthSpend[] }) {
 
 function SpendState(props: { spend: Spend }) {
   const { spend } = props;
-  if (spend.state === "capped") return <State kind="needs">Cap reached</State>;
-  if (spend.state === "warning") return <State kind="needs">Near a cap</State>;
+  if (spend.state === "capped") return <Chip tone="amber">Cap reached</Chip>;
+  if (spend.state === "warning") return <Chip tone="amber">Near a cap</Chip>;
   if (spend.cap_usd === null && spend.token_cap === null) {
-    return <State kind="quiet">No cap set</State>;
+    return <Chip>No cap set</Chip>;
   }
-  return <State kind="ok">Within the caps</State>;
+  return (
+    <Chip tone="green">
+      <CheckIcon />
+      Within the caps
+    </Chip>
+  );
 }
 
 // Drawn only: the hub decides the state, this shows how far along the cap is.
@@ -230,29 +236,31 @@ function tokenBody(text: string): number | string | null {
   return /^\d+$/.test(typed) ? Number(typed) : typed;
 }
 
+// The caps by the hub's names.
+const CAPS = { dollars: "monthly_cap_usd", tokens: "monthly_token_cap" };
+
 export function Spending() {
   const [spend, setSpend] = useState<Spend | null>(null);
-  const [dollars, setDollars] = useState("");
-  const [tokens, setTokens] = useState("");
+  const draft = useDraft<{ dollars: string; tokens: string }>((name) =>
+    unsettledIn(SPEND).has(CAPS[name]),
+  );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // The caps as the hub last took them, which the fields are compared with.
   const [stored, setStored] = useState({ dollars: "", tokens: "" });
+  const { dollars, tokens } = draft.over(stored);
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
 
   function show(body: Spend) {
-    const caps = {
+    setSpend(body);
+    setStored({
       dollars: capText(body.cap_usd),
       tokens: body.token_cap === null ? "" : String(body.token_cap),
-    };
-    setSpend(body);
-    setStored(caps);
-    setDollars(caps.dollars);
-    setTokens(caps.tokens);
+    });
   }
 
   const first = useRead(
-    () => readKept<Spend>(SPEND),
+    (signal) => readWithin<Spend>(SPEND, signal),
     show,
     () => kept<Spend>(SPEND),
   );
@@ -272,18 +280,26 @@ export function Spending() {
     );
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setFieldErrors({});
     const typed = dollars.trim();
     const sent = { dollars, tokens };
-    void run(async () => {
+    // Only what the owner changed, so that the other cap is not put back to
+    // what this page last read of it.
+    const body = {
+      ...(dollars === stored.dollars
+        ? {}
+        : { monthly_cap_usd: typed === "" ? null : typed }),
+      ...(tokens === stored.tokens
+        ? {}
+        : { monthly_token_cap: tokenBody(tokens) }),
+    };
+    await run(async () => {
       try {
-        await api("PATCH", "/api/settings/model", {
-          monthly_cap_usd: typed === "" ? null : typed,
-          monthly_token_cap: tokenBody(tokens),
-        });
+        // Nothing is left to send when the hub was found to have it already.
+        if (Object.keys(body).length > 0)
+          await changeInTime("PATCH", MODEL, body);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
           setFieldErrors(refused.fields);
@@ -292,10 +308,11 @@ export function Spending() {
         return;
       }
       setStored(sent);
+      draft.settle(sent);
       setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
-        show(await readKept<Spend>(SPEND));
+        show(await inTimeOrStop((signal) => readWithin<Spend>(SPEND, signal)));
       } catch (failed) {
         setError(messageOf(failed));
       }
@@ -308,22 +325,21 @@ export function Spending() {
       <SettingsHead title="Spending" heading={headline(spend)}>
         {projection(spend, Date.now()) ?? STANDING}
       </SettingsHead>
-      <Section
-        title={`Cost by day, ${monthName(spend.month)}`}
-        aside={<SpendState spend={spend} />}
-      >
+      <Section title="This month" aside={<SpendState spend={spend} />}>
         <div class="set-stack">
-          <CostByDay spend={spend} />
-          <dl class="set-figures">
-            <div>
-              <dt>Spent this month</dt>
-              <dd>{spentText(spend.spent_usd, spend.spent_known)}</dd>
-            </div>
-            <div>
-              <dt>Tokens this month</dt>
-              <dd>{count(spend.tokens)}</dd>
-            </div>
-          </dl>
+          <div class="set-figures">
+            <Chip>
+              Spent this month
+              <b>{spentText(spend.spent_usd, spend.spent_known)}</b>
+            </Chip>
+            <Chip>
+              Tokens this month
+              <b>{count(spend.tokens)}</b>
+            </Chip>
+          </div>
+          <div class="inset set-chart">
+            <CostByDay spend={spend} />
+          </div>
           {spend.cap_usd !== null && (
             <Meter
               used={Number(spend.spent_usd)}
@@ -344,7 +360,7 @@ export function Spending() {
         </div>
       </Section>
       <Section title="Caps">
-        <form class="set-form" onSubmit={submit} noValidate>
+        <form class="set-form" noValidate>
           <p class="set-words">
             Leave a cap empty for none. Once either is reached, Panoptes runs
             without the model until the month ends or the cap is raised.
@@ -362,7 +378,9 @@ export function Spending() {
               value={dollars}
               hint="From 0.01 to 100000, in US dollars over the calendar month (UTC)."
               error={fieldErrors.monthly_cap_usd}
-              onInput={setDollars}
+              onInput={(dollars) => {
+                draft.edit({ dollars }, stored);
+              }}
             />
             <TextField
               label="Monthly cap in tokens"
@@ -370,7 +388,9 @@ export function Spending() {
               value={tokens}
               hint="From 1000 to 10000000000."
               error={fieldErrors.monthly_token_cap}
-              onInput={setTokens}
+              onInput={(tokens) => {
+                draft.edit({ tokens }, stored);
+              }}
             />
           </div>
           <p class="set-note">
@@ -383,6 +403,13 @@ export function Spending() {
             changed={dollars !== stored.dollars || tokens !== stored.tokens}
             busy={busy}
             saved={saved}
+            onSave={save}
+            onDiscard={() => {
+              draft.discard();
+              setFieldErrors({});
+              setError(null);
+              setSaved(false);
+            }}
           />
         </form>
       </Section>

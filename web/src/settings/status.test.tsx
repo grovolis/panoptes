@@ -79,10 +79,10 @@ function routes(checks: Reply | Reply[], extra: Record<string, Reply> = {}) {
   });
 }
 
-function rows(): HTMLElement[] {
-  return within(screen.getByRole("list", { name: "Checks" })).getAllByRole(
-    "listitem",
-  );
+function passed(): HTMLElement[] {
+  return within(
+    screen.getByRole("list", { name: "Checks that passed" }),
+  ).getAllByRole("listitem");
 }
 
 test("a healthy hub says so, with its version, its last pass and every check", async () => {
@@ -102,17 +102,22 @@ test("a healthy hub says so, with its version, its last pass and every check", a
       ),
     ).toBeInTheDocument();
   });
-  expect(rows().map((row) => row.textContent)).toEqual([
-    "Data directoryFine.User 10001 can write to /data.",
-    "DatabaseFine.At schema revision 0031.",
-    "Source nasFine.12 streams listed.Hosts",
-    "Model triage and digestFine.Anthropic answered with its models.Model providers",
-    "Channel PhoneFine.Its address can be used. Nothing was sent.Notifications",
-    "HeartbeatFine.Not set.Heartbeat",
+  expect(passed().map((row) => row.textContent)).toEqual([
+    "Data directoryUser 10001 can write to /data.",
+    "DatabaseAt schema revision 0031.",
+    "Source nas12 streams listed.Hosts",
+    "Model triage and digestAnthropic answered with its models.Model providers",
+    "Channel PhoneIts address can be used. Nothing was sent.Notifications",
+    "HeartbeatNot set.Heartbeat",
   ]);
-  for (const row of rows()) {
+  for (const row of passed()) {
     expect(row.querySelector(".state")).toHaveClass("s-ok");
   }
+  expect(screen.queryByRole("article")).toBeNull();
+  // Where a check is settled is a chip at the end of its row.
+  const link = within(passed()[2] as HTMLElement).getByRole("link");
+  expect(link).toHaveClass("chip");
+  expect(link).toHaveAttribute("href", "/hosts");
   expect(screen.getByText("panoptes doctor")).toBeInTheDocument();
   const nav = screen.getByRole("navigation", { name: "Settings" });
   expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(
@@ -153,35 +158,62 @@ test("what failed comes first, then the warnings, each with its fix and its page
     level: 1,
     name: "One check failed: source store-1.",
   });
-  expect(rows().map((row) => row.querySelector(".state")?.textContent)).toEqual(
-    ["Source store-1", "Backups", "Model triage", "Database", "Heartbeat"],
-  );
-  const [failed, backups, model, database] = rows() as [
-    HTMLElement,
-    HTMLElement,
-    HTMLElement,
-    HTMLElement,
-  ];
-  expect(failed.querySelector(".state")).toHaveClass("s-serious");
-  expect(within(failed).getByText("Failed.")).toBeVisible();
+  const problems = screen.getAllByRole("article");
   expect(
-    within(failed).getByText(
-      "Open it on the Hosts page to test it or change how it is reached.",
-    ),
-  ).toBeInTheDocument();
+    problems.map((one) => within(one).getByRole("heading").textContent),
+  ).toEqual(["Source store-1", "Backups", "Model triage"]);
+  expect(
+    passed().map((row) => row.querySelector(".state")?.textContent),
+  ).toEqual(["Database", "Heartbeat"]);
+
+  const failed = screen.getByRole("article", { name: "Source store-1" });
+  expect(within(failed).getByText("Failed").parentElement).toHaveClass(
+    "chip",
+    "red",
+  );
+  expect(failed.querySelector(".emblem .state")).toHaveClass("s-serious");
   expect(within(failed).getByRole("link", { name: "Hosts" })).toHaveAttribute(
     "href",
     "/hosts",
   );
-  expect(backups.querySelector(".state")).toHaveClass("s-needs");
-  expect(within(backups).getByText("Warning.")).toBeVisible();
-  expect(within(backups).queryByRole("link")).not.toBeInTheDocument();
-  // The fix names the page that mends it, which is not the check's own.
-  expect(within(model).getByRole("link", { name: "Spending" })).toHaveAttribute(
-    "href",
-    "/settings/spending",
+
+  const backups = screen.getByRole("article", { name: "Backups" });
+  expect(within(backups).getByText("Warning").parentElement).toHaveClass(
+    "chip",
+    "amber",
   );
-  expect(within(database).queryByRole("link")).not.toBeInTheDocument();
+  expect(backups.querySelector(".emblem .state")).toHaveClass("s-needs");
+  expect(
+    within(backups).getByText(
+      "No nightly copy yet; 0 nightly and 1 before an upgrade.",
+    ),
+  ).toBeInTheDocument();
+  expect(within(backups).getByText("What to do").parentElement).toHaveClass(
+    "well",
+  );
+  expect(
+    within(backups).getByText("What to do").parentElement,
+  ).toHaveTextContent("Look in the hub's log for why the copy failed.");
+  expect(within(backups).queryByRole("link")).not.toBeInTheDocument();
+
+  // The fix names the page that mends it, which is not the check's own.
+  const model = screen.getByRole("article", { name: "Model triage" });
+  const spending = within(model).getByRole("link", { name: "Spending" });
+  expect(spending).toHaveAttribute("href", "/settings/spending");
+  expect(spending).toHaveClass("chip");
+  expect(
+    within(passed()[0] as HTMLElement).queryByRole("link"),
+  ).not.toBeInTheDocument();
+});
+
+test("a problem with nothing to do about it has no body, and with none passed there is no list", async () => {
+  stubApi(routes(doctor([check("backups", "warn", "It is late.")])));
+  render(<Status />);
+  const only = await screen.findByRole("article", { name: "Backups" });
+  expect(only).toHaveTextContent("BackupsIt is late.Warning");
+  expect(within(only).queryByText("What to do")).toBeNull();
+  expect(only.children).toHaveLength(1);
+  expect(screen.queryByRole("list")).toBeNull();
 });
 
 test("the heading counts the failures and names the first of them", async () => {
@@ -271,9 +303,9 @@ test("text from the hub and its hosts is shown as text", async () => {
   );
   render(<Status />);
   await screen.findByText("<i>It broke</i>");
-  const [row] = rows() as [HTMLElement];
-  expect(row.querySelector("b:not(.set-flag), i:not(.mark), u")).toBeNull();
-  expect(row).toHaveTextContent("Source <b>nas</b>");
+  const problem = screen.getByRole("article", { name: "Source <b>nas</b>" });
+  expect(problem.querySelector("b, i:not(.mark), u")).toBeNull();
+  expect(within(problem).getByText("<u>x</u>")).toBeInTheDocument();
 });
 
 test("while the checks are read the page says so", () => {

@@ -11,7 +11,8 @@ import {
   whole,
 } from "../settings/channels";
 import { FactorField, takeFactor } from "../settings/factor";
-import { Button, CopyButton, ErrorAlert, TextField, useAction } from "../ui";
+import { TextField } from "../fields";
+import { Button, CopyButton, ErrorAlert, useAction } from "../ui";
 import { ActButton, Box, NetworkBox, NetworkField } from "./frame";
 import { type HostContext, HostPane } from "./host-pane";
 import type { Source } from "./sources";

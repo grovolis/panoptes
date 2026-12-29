@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { count, plural } from "../format";
 import { messageOf, Seg } from "../ui";
-import { Failed, Reading, Table } from "./parts";
+import { Failed, Head, Panel, Reading, Table } from "./parts";
 
 export type SourceNoise = {
   source_id: number;
@@ -98,51 +98,52 @@ export function NoiseTable() {
 
   return (
     <>
-      <div class="tu-bar">
-        <p>
-          Issues first seen in the period, and what became of them. Resolved
-          untouched means resolved with no action from you.
-        </p>
+      <Head
+        title="Noise"
+        note="Issues first seen in the period, and what became of them. Resolved untouched means resolved with no action from you."
+      >
         <Seg label="Period" value={days} options={PERIODS} onChange={setDays} />
-      </div>
-      {shown.kind === "loading" && <Reading>Reading the figures.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            setAsked((n) => n + 1);
-          }}
-        />
-      )}
-      {shown.kind === "shown" &&
-        (shown.sources.length === 0 ? (
-          <p class="tu-note">No host is watched yet.</p>
-        ) : (
-          <Table label="Noise">
-            <thead>
-              <tr>
-                <th scope="col">Host</th>
-                {COLUMNS.map(([key, label]) => (
-                  <th key={key} scope="col" class="tu-num">
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.sources.map((source) => (
-                <tr key={source.source_id}>
-                  <th scope="row">{source.name}</th>
-                  {COLUMNS.map(([key]) => (
-                    <td key={key} class="tu-num">
-                      {count(source[key] as number)}
-                    </td>
+      </Head>
+      <Panel>
+        {shown.kind === "loading" && <Reading>Reading the figures.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              setAsked((n) => n + 1);
+            }}
+          />
+        )}
+        {shown.kind === "shown" &&
+          (shown.sources.length === 0 ? (
+            <p class="tu-note">No host is watched yet.</p>
+          ) : (
+            <Table label="Noise">
+              <thead>
+                <tr>
+                  <th scope="col">Host</th>
+                  {COLUMNS.map(([key, label]) => (
+                    <th key={key} scope="col" class="tu-num">
+                      {label}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-        ))}
+              </thead>
+              <tbody>
+                {shown.sources.map((source) => (
+                  <tr key={source.source_id}>
+                    <th scope="row">{source.name}</th>
+                    {COLUMNS.map(([key]) => (
+                      <td key={key} class="tu-num">
+                        {count(source[key] as number)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ))}
+      </Panel>
     </>
   );
 }

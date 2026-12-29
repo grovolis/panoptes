@@ -35,6 +35,9 @@ import {
   StillNeedsSecret,
 } from "./restore";
 import { StepHead } from "./step-head";
+import { Stopped, useStopped } from "../unsaved";
+import { changeInTime } from "../settings/change";
+import { TextField } from "../fields";
 import {
   Button,
   CopyButton,
@@ -42,7 +45,6 @@ import {
   type Kind,
   PASSWORDS_DIFFER,
   State,
-  TextField,
   messageOf,
   useAction,
   useTitle,
@@ -82,31 +84,41 @@ const RESTORE_STEPS = [
 // Until the owner chooses how to set up, neither branch's count is known.
 const CHOOSING = [...STEPS.slice(0, 3), "How to set up"];
 
+// The steps where the frame's pages are, in the bar's pill. Only the step now
+// has the room for its name. The others give theirs to a pointer and a screen
+// reader alone: there is nothing to do on them, so the keyboard does not stop.
 function Steps({ names, now }: { names: string[]; now: number }) {
+  return (
+    <ol class="wiz-steps" aria-label="Steps">
+      {names.map((name, index) => {
+        const n = index + 1;
+        const state = n < now ? "done" : n === now ? "now" : undefined;
+        return (
+          <li
+            key={name}
+            class={state}
+            aria-current={n === now ? "step" : undefined}
+            data-tip={n === now ? undefined : name}
+          >
+            <span class="wiz-n" aria-hidden="true">
+              {n < now ? <CheckIcon /> : String(n)}
+            </span>
+            <span class={n === now ? undefined : "sr"}>
+              {name}
+              {n < now && <span class="sr"> (done)</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// The same on a phone, whose bar has no room for the pill.
+function Progress({ names, now }: { names: string[]; now: number }) {
   const total = names === CHOOSING ? "" : ` of ${String(names.length)}`;
   return (
     <>
-      <ol class="wiz-steps" aria-label="Steps">
-        {names.map((name, index) => {
-          const n = index + 1;
-          const state = n < now ? "done" : n === now ? "now" : undefined;
-          return (
-            <li
-              key={name}
-              class={state}
-              aria-current={n === now ? "step" : undefined}
-            >
-              <span class="wiz-n" aria-hidden="true">
-                {n < now ? <CheckIcon /> : String(n)}
-              </span>
-              <span>
-                {name}
-                {n < now && <span class="sr"> (done)</span>}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
       <div class="wiz-progress" aria-hidden="true">
         {names.map((name, index) => (
           <span key={name} class={index < now ? "on" : undefined} />
@@ -126,20 +138,23 @@ function SetupLayout(props: {
   children: ComponentChildren;
 }) {
   useTitle("Set up");
-  // Laid out as the app's own frame is, with the steps where its pages are:
-  // a column at the side on a wide screen, and above the step on a phone.
   return (
     <div class="gate wiz">
-      <header class="wiz-side">
+      <header class="masthead">
         <Lockup />
-        <h1>Set up Panoptes</h1>
-        <p class="wiz-about">
-          About five minutes. Panoptes only reads what it watches, and sends
-          something only to the model and the channels you choose.
-        </p>
         <Steps names={props.names} now={props.now} />
       </header>
-      <main class="wiz-main">{props.children}</main>
+      <main class="wiz-main">
+        <div class="wiz-top">
+          <h1>Set up Panoptes</h1>
+          <p class="wiz-about">
+            About five minutes. Panoptes only reads what it watches, and sends
+            something only to the model and the channels you choose.
+          </p>
+          <Progress names={props.names} now={props.now} />
+        </div>
+        {props.children}
+      </main>
     </div>
   );
 }
@@ -243,7 +258,7 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="wiz-step" aria-labelledby={id} onSubmit={submit}>
+    <form class="panel wiz-step" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Add a second factor"
@@ -306,7 +321,7 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Save your recovery codes"
@@ -402,7 +417,7 @@ function DockerHost(props: { onContinue: () => void }) {
   }
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Confirm the Docker host"
@@ -423,7 +438,7 @@ function DockerHost(props: { onContinue: () => void }) {
         )}
         {docker?.configured === true && (
           <>
-            <div class="wiz-host">
+            <div class="well wiz-host">
               <b>{docker.name}</b>
               {reachability(docker)}
               <p>
@@ -510,7 +525,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add Home Assistant"
@@ -571,6 +586,7 @@ function ModelProvider(props: { onContinue: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
   const id = useId();
+  const stopped = useStopped();
   const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
   // A key typed and not yet saved lets the step go on: Continue saves it
   // first. One refused, its field empty again, does not.
@@ -606,8 +622,10 @@ function ModelProvider(props: { onContinue: () => void }) {
   // A preset with no model of its own needs one named, or the hub would run
   // without the model.
   const modelShown = preset !== undefined && preset.triage_model === null;
-  // A key on its way decides whether the step can go on; wait for it.
+  // A key on its way decides whether the step can go on; wait for it. A key's
+  // own save or removal may be what stopped the page, and this step did not ask it.
   const blocked =
+    stopped ||
     presets === null ||
     keyStatus === "sending" ||
     (preset !== undefined &&
@@ -629,7 +647,7 @@ function ModelProvider(props: { onContinue: () => void }) {
     void run(async () => {
       if (!(await savePendingKeys([pendingKey]))) return;
       try {
-        await api("PATCH", "/api/settings/model", { triage, digest });
+        await changeInTime("PATCH", "/api/settings/model", { triage, digest });
         props.onContinue();
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -642,7 +660,12 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form class="wiz-step" aria-labelledby={id} onSubmit={submit} noValidate>
+    <form
+      class="panel wiz-step"
+      aria-labelledby={id}
+      onSubmit={submit}
+      noValidate
+    >
       <StepHead
         id={id}
         title="Choose a model provider"
@@ -727,12 +750,13 @@ function ModelProvider(props: { onContinue: () => void }) {
         )}
         <ErrorAlert message={loadError} />
         <ErrorAlert message={error} />
+        <Stopped />
       </div>
       <footer>
         <span class="wiz-aside">
           Without a model, hard rules still alert and every issue is listed.
         </span>
-        <Button disabled={busy} onClick={props.onContinue}>
+        <Button disabled={busy || stopped} onClick={props.onContinue}>
           Skip, run without a model
         </Button>
         <Button type="submit" primary disabled={busy || blocked}>
@@ -762,9 +786,10 @@ function Privacy(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { privacy } = v;
   const id = useId();
+  const stopped = useStopped();
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose privacy"
@@ -790,9 +815,14 @@ function Privacy(props: { onContinue: () => void }) {
           </>
         )}
         <ErrorAlert message={v.loadError} />
+        <Stopped />
       </div>
       <footer>
-        <Button primary disabled={v.protecting.busy} onClick={props.onContinue}>
+        <Button
+          primary
+          disabled={v.protecting.busy || stopped}
+          onClick={props.onContinue}
+        >
           Continue
         </Button>
       </footer>
@@ -804,9 +834,10 @@ function Volume(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { volume, preview } = v;
   const id = useId();
+  const stopped = useStopped();
 
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose volume"
@@ -845,9 +876,14 @@ function Volume(props: { onContinue: () => void }) {
           </>
         )}
         <ErrorAlert message={v.loadError} />
+        <Stopped />
       </div>
       <footer>
-        <Button primary disabled={v.choosing.busy} onClick={props.onContinue}>
+        <Button
+          primary
+          disabled={v.choosing.busy || stopped}
+          onClick={props.onContinue}
+        >
           Continue
         </Button>
       </footer>
@@ -885,7 +921,7 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="wiz-step" aria-labelledby={id}>
+    <section class="panel wiz-step" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add a notification channel"

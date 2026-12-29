@@ -5,8 +5,19 @@ import { api, ApiError } from "../api";
 import { clock, count, dateOf, plural } from "../format";
 import { Weigh, type Weighed } from "../issues/evidence";
 import { StreamOptions, useSources } from "../streams";
-import { Button, ErrorAlert, Select, State, TextField, useAction } from "../ui";
-import { Act, Confirm, daysAgo, Empty, Failed, Reading, Table } from "./parts";
+import { Select, TextField } from "../fields";
+import { Button, Chip, ErrorAlert, State, useAction } from "../ui";
+import {
+  Act,
+  Confirm,
+  daysAgo,
+  Empty,
+  Failed,
+  Head,
+  Panel,
+  Reading,
+  Table,
+} from "./parts";
 import { useRead } from "./read";
 import { describe, kindWords, Matches, type Rule, ruleWhere } from "./rule";
 
@@ -139,7 +150,7 @@ function Rules(props: {
           <Fragment key={rule.id}>
             <tr data-rule={rule.id}>
               <td class="tu-wide">
-                <span class="tu-tag">{kindWords(rule)}</span>
+                <Chip>{kindWords(rule)}</Chip>
                 <span class="tu-what">
                   <Matches rule={rule} />
                 </span>
@@ -163,12 +174,13 @@ function Rules(props: {
                   </span>
                 </div>
               </td>
-              <td class="tu-quiet tu-nowrap">
+              <td class="tu-quiet">
                 <LastMatched rule={rule} now={props.now} />
               </td>
               <td class="tu-quiet">{rule.note}</td>
               <td class="tu-do">
                 <Act
+                  small
                   label={`Remove the rule ${describe(rule)}`}
                   expanded={asking === rule.id}
                   at={(el) => {
@@ -300,7 +312,7 @@ function AddRule(props: {
   const streamError = errors.stream;
   return (
     <form
-      class="tu-form"
+      class="inset tu-form"
       aria-label="Add a rule"
       noValidate
       onSubmit={(event) => {
@@ -451,8 +463,10 @@ export function IgnoreRules(props: {
 
   return (
     <section class="tuning" aria-label="Ignore rules">
-      <div class="tu-bar">
-        <p>{rulesSentence(props.today, rules ?? [], now)}</p>
+      <Head
+        title="Ignore rules"
+        note={rulesSentence(props.today, rules ?? [], now)}
+      >
         <Act
           primary
           expanded={adding}
@@ -465,46 +479,48 @@ export function IgnoreRules(props: {
         >
           Add a rule
         </Act>
-      </div>
-      <p role="status" aria-live="polite" class="tu-result">
-        {result}
-      </p>
-      {adding && (
-        <AddRule
-          onAdded={(resolved) => {
-            setResult(
-              resolved === 0
-                ? "Added."
-                : `Added. It resolved ${plural(resolved, "open issue")}.`,
-            );
-            focusAfter.current = "add";
-            setAdding(false);
-            void load("live");
-            props.onChanged?.();
-          }}
-          onCancel={() => {
-            focusAfter.current = "add";
-            setAdding(false);
-          }}
-        />
-      )}
-      {shown.kind === "loading" && <Reading>Reading the rules.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            void load();
-          }}
-        />
-      )}
-      {rules !== null &&
-        (rules.length === 0 ? (
-          <Empty title="No ignore rules yet." at={empty}>
-            Add one here, or ignore a pattern from its issue.
-          </Empty>
-        ) : (
-          <Rules rules={rules} now={now} onDeleted={deleted} />
-        ))}
+      </Head>
+      <Panel>
+        <p role="status" aria-live="polite" class="tu-result">
+          {result}
+        </p>
+        {adding && (
+          <AddRule
+            onAdded={(resolved) => {
+              setResult(
+                resolved === 0
+                  ? "Added."
+                  : `Added. It resolved ${plural(resolved, "open issue")}.`,
+              );
+              focusAfter.current = "add";
+              setAdding(false);
+              void load("live");
+              props.onChanged?.();
+            }}
+            onCancel={() => {
+              focusAfter.current = "add";
+              setAdding(false);
+            }}
+          />
+        )}
+        {shown.kind === "loading" && <Reading>Reading the rules.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              void load();
+            }}
+          />
+        )}
+        {rules !== null &&
+          (rules.length === 0 ? (
+            <Empty title="No ignore rules yet." at={empty}>
+              Add one here, or ignore a pattern from its issue.
+            </Empty>
+          ) : (
+            <Rules rules={rules} now={now} onDeleted={deleted} />
+          ))}
+      </Panel>
     </section>
   );
 }

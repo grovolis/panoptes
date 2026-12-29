@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { kept, readKept } from "../kept";
+import { readWithin } from "../limit";
 import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
@@ -219,7 +220,7 @@ export function Diagnostics() {
     namesOf(kept(PRESETS)),
   );
   const first = useRead(
-    () => readKept<DiagnosticsBody>(DIAGNOSTICS),
+    (signal) => readWithin<DiagnosticsBody>(DIAGNOSTICS, signal),
     setFound,
     () => kept<DiagnosticsBody>(DIAGNOSTICS),
   );

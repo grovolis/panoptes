@@ -139,6 +139,19 @@ function Head(props: {
   );
 }
 
+function Missing() {
+  useTitle("No such digest");
+  return (
+    <div class="panel lost">
+      <h1>No such digest</h1>
+      <p>There is no digest at this address.</p>
+      <Link class="btn" href="/digests">
+        Go to the digests
+      </Link>
+    </div>
+  );
+}
+
 function Said(props: { title: string; text: string }) {
   return (
     <>
@@ -227,7 +240,7 @@ function ItemRow(props: { item: Item }) {
 function Category(props: { title: string; items: Item[] }) {
   const heading = useId();
   return (
-    <section aria-labelledby={heading}>
+    <section class="panel dg-panel" aria-labelledby={heading}>
       <h2>
         {/* The count stays out of the section's name. */}
         <span id={heading}>{props.title}</span>
@@ -269,7 +282,7 @@ function CountsTable(props: { counts: Counts; left: Left }) {
     })),
   );
   return (
-    <section aria-labelledby={heading}>
+    <section class="panel dg-panel" aria-labelledby={heading}>
       <h2 id={heading}>Counts</h2>
       {/* Six columns do not fit a phone, so the table scrolls in a box of its
           own, which the keyboard reaches. */}
@@ -327,20 +340,20 @@ function Loaded(props: { digest: DigestBody }) {
       </Head>
       <div class="dg-report">
         {digest.summary !== null && (
-          <section class="dg-prose" aria-label="Summary">
+          <section class="panel dg-panel dg-prose" aria-label="Summary">
             <Said title="What broke" text={digest.summary.broke} />
             <Said title="Still broken" text={digest.summary.still_broken} />
             <Said title="Can wait" text={digest.summary.can_wait} />
           </section>
         )}
         {digest.reason_sentence !== null && (
-          <section class="dg-prose" aria-labelledby={reason}>
+          <section class="panel dg-panel dg-prose" aria-labelledby={reason}>
             <h2 id={reason}>Written without the model</h2>
             <p>{digest.reason_sentence}</p>
           </section>
         )}
         {digest.kind === "all_clear" && (
-          <section class="dg-prose" aria-label="All clear">
+          <section class="panel dg-panel dg-prose" aria-label="All clear">
             <p>Nothing to report for this period.</p>
             {!hasCounts && <LeftOut left={digest} />}
           </section>
@@ -392,27 +405,22 @@ export function Digest(props: { id: string }) {
       body = (
         <>
           <Head title="Digest" />
-          <p role="status" class="dg-wait">
-            Reading the digest.
-          </p>
+          <div class="panel dg-panel">
+            <p role="status" class="dg-wait">
+              Reading the digest.
+            </p>
+          </div>
         </>
       );
       break;
     case "missing":
-      body = (
-        <Head title="No such digest">
-          <p class="dg-lede">
-            There is no digest at this address.{" "}
-            <Link href="/digests">Go to the digests</Link>
-          </p>
-        </Head>
-      );
+      body = <Missing />;
       break;
     case "failed":
       body = (
         <>
           <Head title="Digest" />
-          <div class="dg-failed">
+          <div class="panel dg-panel dg-failed">
             <ErrorAlert message={shown.message} />
             <Button
               onClick={() => {

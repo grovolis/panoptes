@@ -1,12 +1,20 @@
-import { render, screen, waitFor } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
+  barReleased,
   authState,
   fill,
   healthy,
+  held,
   press,
   saveSentence,
   selectsOutOfSystem,
@@ -76,7 +84,7 @@ test("watching form shows bounds and field errors from a 422", async () => {
     "Longest wait, in hours without an event, before an issue is resolved",
     "5000",
   );
-  press("Save settings");
+  press("Save");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Some settings are not valid.",
@@ -87,8 +95,6 @@ test("watching form shows bounds and field errors from a 422", async () => {
   expect(interval.getAttribute("aria-describedby")).toContain(message.id);
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 5000,
-    min_level: 30,
-    escalation_min_count: 5,
   });
 });
 
@@ -102,9 +108,9 @@ test("a saved change is confirmed and its errors are cleared", async () => {
     },
   });
   fireSelect("Lowest log level to look at", "40");
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(screen.getByLabelText("Lowest log level to look at")).toHaveValue(
     "40",
@@ -118,20 +124,45 @@ test("the save bar says whether anything has changed", async () => {
       body: { ...pipeline, values: { ...pipeline.values, min_level: 40 } },
     },
   });
-  expect(saveSentence("Save settings")).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fireSelect("Lowest log level to look at", "40");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
+    expect(saveSentence()).toBe("Changes are not saved yet");
   });
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   fill(
     "Longest wait, in hours without an event, before an issue is resolved",
     "48",
   );
-  expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+});
+
+test("Discard puts the settings back and takes a refusal with it", async () => {
+  await openWatching({
+    "PATCH /api/settings/pipeline": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { min_level: "Must be a level." },
+      },
+    },
+  });
+  const field = screen.getByLabelText<HTMLSelectElement>(
+    "Lowest log level to look at",
+  );
+  const was = field.value;
+  fireSelect("Lowest log level to look at", "40");
+  press("Save");
+  await screen.findByText("Must be a level.");
+  await barReleased();
+  press("Discard");
+  expect(field.value).toBe(was);
+  expect(screen.queryByText("Must be a level.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saveSentence()).toBe("");
 });
 
 test("an empty field is sent as missing so that the server names it", async () => {
@@ -147,18 +178,13 @@ test("an empty field is sent as missing so that the server names it", async () =
     },
   });
   fill("Fewest events before an issue can get worse", "");
-  press("Save settings");
+  press("Save");
   expect(
     await screen.findByText("Must be a whole number from 1 to 1000."),
   ).toBeInTheDocument();
-  expect(
-    (
-      fetched.to("PATCH /api/settings/pipeline")[0]?.body as Record<
-        string,
-        unknown
-      >
-    ).escalation_min_count,
-  ).toBeNull();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    escalation_min_count: null,
+  });
 });
 
 test("the days a gone container is remembered are set after the keeping periods", async () => {
@@ -232,14 +258,13 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
   expect(
     screen.getByText(/The settings a volume preset sets are on/),
   ).toBeInTheDocument();
-  press("Save settings");
+  fireSelect("Lowest log level to look at", "40");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
-    resolve_after_hours: 24,
-    min_level: 30,
-    escalation_min_count: 5,
+    min_level: 40,
   });
 });
 
@@ -278,27 +303,85 @@ test("Home Assistant's settings are shown, the label as text", async () => {
   ).toBeInTheDocument();
 
   fill("Home Assistant label of devices expected to be offline", "away");
-  press("Save settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save settings")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
-    resolve_after_hours: 24,
-    min_level: 30,
-    escalation_min_count: 5,
-    first_read_entries: 500,
     ha_expected_offline_label: "away",
   });
 });
 
 function fireSelect(label: string, value: string) {
-  const select = screen.getByLabelText(label);
-  (select as HTMLSelectElement).value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-  select.dispatchEvent(new Event("input", { bubbles: true }));
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
 test("draws the settings this session last read while it reads again", async () => {
   keep("/api/settings/pipeline", pipeline);
   await openWatching({ "GET /api/settings/pipeline": { hang: true } });
+});
+
+const HOURS =
+  "Longest wait, in hours without an event, before an issue is resolved";
+
+test("settings nobody touched follow the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/pipeline", pipeline);
+  const fresh = {
+    ...pipeline,
+    values: { ...pipeline.values, resolve_after_hours: 48, min_level: 40 },
+  };
+  const late = held({ body: fresh });
+  await openWatching({ "GET /api/settings/pipeline": late.reply });
+  fill(HOURS, "12");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Lowest log level to look at")).toHaveValue(
+      "40",
+    );
+  });
+  expect(screen.getByLabelText(HOURS)).toHaveValue(12);
+  press("Discard");
+  expect(screen.getByLabelText(HOURS)).toHaveValue(48);
+});
+
+test("a save lets go of the answers it made old", async () => {
+  await openWatching({
+    "PATCH /api/settings/pipeline": { body: pipeline },
+  });
+  keep("/api/settings/volume", { preset: "balanced" });
+  fill(HOURS, "12");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(kept("/api/settings/pipeline")).toBeUndefined();
+  expect(kept("/api/settings/volume")).toBeUndefined();
+});
+
+test("a setting the hub is found to have by its turn is not sent again", async () => {
+  const after = {
+    ...pipeline,
+    values: { ...pipeline.values, resolve_after_hours: 12 },
+  };
+  const first = held({ body: after });
+  const fetched = await openWatching({
+    "PATCH /api/settings/pipeline": first.reply,
+    "GET /api/settings/pipeline": [
+      { body: pipeline },
+      { body: pipeline },
+      { body: after },
+    ],
+  });
+  fill(HOURS, "12");
+  press("Save");
+  cleanup();
+  render(<App />);
+  await screen.findByLabelText(HOURS);
+  fill(HOURS, "12");
+  press("Save");
+  first.release();
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/pipeline")).toHaveLength(1);
 });

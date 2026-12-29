@@ -1,4 +1,4 @@
-// What "Nothing needs you" rests on, in three lines that never change place:
+// What "Nothing needs you" rests on, in three chips that never change place:
 // whether the hosts are being read, what is found is judged and a message
 // would reach the owner. The hub decides how each stands; this writes the
 // words. A line is ticked only on evidence, and never on evidence the page
@@ -10,6 +10,7 @@ import { useId, useState } from "preact/hooks";
 import { clock, count, midnight, plural } from "../format";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
+import { Chip } from "../ui";
 
 export type AssuranceState = "ok" | "trouble" | "chosen";
 
@@ -195,6 +196,30 @@ export function reachingWords(found: Reaching, now: number): string {
   }
 }
 
+// What a phone has room for while a line has nothing to report; null where
+// only the whole sentence will do.
+function watchingShort(found: Watching): string | null {
+  return found.why === null &&
+    found.read_ms !== null &&
+    found.hosts.length > 0 &&
+    found.hosts.every((host) => host.why === null)
+    ? plural(found.hosts.length, "host")
+    : null;
+}
+
+function judgingShort(found: Judging): string | null {
+  if (found.why !== null) return null;
+  return found.waiting === 0
+    ? "none waiting"
+    : `${count(found.waiting)} waiting`;
+}
+
+function reachingShort(found: Reaching, now: number): string | null {
+  return found.why === null && found.sent_ms !== null
+    ? clock(found.sent_ms, now)
+    : null;
+}
+
 type Look = AssuranceState | "old";
 
 // Said to a screen reader, whose user does not see the mark.
@@ -212,39 +237,51 @@ const MARKS: Record<Look, string> = {
   old: "M3.5 8h9",
 };
 
-function Line(props: {
+type Line = {
   name: string;
   look: Look;
   words: string;
-  children: ComponentChildren;
-}) {
-  const [open, setOpen] = useState(false);
+  more: ComponentChildren;
+};
+
+// The chips, then what the open one rests on: one place for all three, after
+// them as it is drawn, so that reading and the keyboard go down the page.
+function Lines(props: { lines: Line[] }) {
+  const [open, setOpen] = useState<string | null>(null);
   const id = useId();
+  const shown = props.lines.find((line) => line.name === open);
   return (
-    <li class={`a-${props.look}`}>
-      <button
-        type="button"
-        aria-expanded={open ? "true" : "false"}
-        aria-controls={open ? id : undefined}
-        onClick={() => {
-          setOpen(!open);
-        }}
-      >
-        <svg viewBox="0 0 16 16" role="img" aria-label={LOOKS[props.look]}>
-          <path d={MARKS[props.look]} />
-        </svg>
-        <b>{props.name}</b>
-        <span>{props.words}</span>
-        <svg class="turn" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M4.5 6.5L8 10l3.5-3.5" />
-        </svg>
-      </button>
-      {open && (
-        <div class="more" id={id}>
-          {props.children}
+    <>
+      <ul class="assurance" aria-label="What this rests on">
+        {props.lines.map(({ name, look, words }) => (
+          <li key={name} class={`a-${look}`}>
+            <Chip
+              expanded={name === open}
+              controls={name === open ? id : undefined}
+              onClick={() => {
+                setOpen(name === open ? null : name);
+              }}
+            >
+              <svg
+                class="icon"
+                viewBox="0 0 16 16"
+                role="img"
+                aria-label={LOOKS[look]}
+              >
+                <path d={MARKS[look]} />
+              </svg>
+              <b>{name}</b>
+              {words}
+            </Chip>
+          </li>
+        ))}
+      </ul>
+      {shown !== undefined && (
+        <div class="well opened" id={id} role="region" aria-label={shown.name}>
+          {shown.more}
         </div>
       )}
-    </li>
+    </>
   );
 }
 
@@ -280,91 +317,109 @@ export function AssuranceLines(props: {
   told: number;
   // The page cannot be refreshed, so what it says was true may not be now.
   old: boolean;
+  // On a phone a line that is well is said in a word or two.
+  short: boolean;
   now: number;
 }) {
   const { found, model, now } = props;
   const { watching, judging, reaching } = found;
   const look = (state: AssuranceState): Look =>
     props.old && state === "ok" ? "old" : state;
+  const said = (short: string | null, words: string) =>
+    props.short && short !== null ? short : words;
   const more = watching.services_unread - watching.services.length;
-  return (
-    <ul class="assurance" aria-label="What this rests on">
-      <Line
-        name="Watching"
-        look={look(watching.state)}
-        words={watchingWords(watching, now)}
-      >
-        <dl>
-          {watching.hosts.map((host) => (
-            <div key={host.id}>
-              <dt>{host.name}</dt>
-              <dd>{hostLine(host, now)}</dd>
-            </div>
-          ))}
-          {watching.services.map((service) => (
-            <div key={`service-${String(service.id)}`}>
-              <dt>{`${service.name} on ${service.source}`}</dt>
-              <dd>Could not be read</dd>
-            </div>
-          ))}
-        </dl>
-        {more > 0 && (
-          <p>{`${plural(more, "more service")} could not be read.`}</p>
-        )}
-        {watching.ignored > 0 && (
-          <p>{`${plural(watching.ignored, "service")} ${watching.ignored === 1 ? "is" : "are"} set to be ignored.`}</p>
-        )}
-        <p>
-          <Link href="/hosts">Hosts</Link>
-        </p>
-      </Line>
-      <Line
-        name="Judging"
-        look={look(judging.state)}
-        words={judgingWords(judging, props.judged, model, now)}
-      >
-        <p>
-          {props.judged === 0
-            ? "Nothing judged yet today."
-            : `Of ${count(props.judged)} judged today, ${count(props.told)} ${props.told === 1 ? "was" : "were"} worth telling you.`}
-          {judging.oldest_ms !== null &&
-            ` ${waits(judging.waiting)}, the oldest since ${clock(judging.oldest_ms, now)}.`}
-          {model.model !== null && ` The model is ${model.model}.`}
-        </p>
-        {judging.state === "ok" && judging.waiting === 0 && (
-          <p>
-            This says that everything found was judged, not that every judgement
-            was right.
-          </p>
-        )}
-        <p>
-          <Link href="/issues?tab=ongoing">What it judged can wait</Link>
-          <Link href="/settings/model">Model providers</Link>
-        </p>
-      </Line>
-      <Line
-        name="Reaching you"
-        look={look(reaching.state)}
-        words={reachingWords(reaching, now)}
-      >
-        {reaching.channels.length > 0 && (
+  const lines: Line[] = [
+    {
+      name: "Watching",
+      look: look(watching.state),
+      words: said(watchingShort(watching), watchingWords(watching, now)),
+      more: (
+        <>
+          {" "}
           <dl>
-            {reaching.channels.map((channel) => (
-              <div key={channel.id}>
-                <dt>{channel.name}</dt>
-                <dd>{channelLine(channel, now)}</dd>
+            {watching.hosts.map((host) => (
+              <div key={host.id}>
+                <dt>{host.name}</dt>
+                <dd>{hostLine(host, now)}</dd>
+              </div>
+            ))}
+            {watching.services.map((service) => (
+              <div key={`service-${String(service.id)}`}>
+                <dt>{`${service.name} on ${service.source}`}</dt>
+                <dd>Could not be read</dd>
               </div>
             ))}
           </dl>
-        )}
-        <p>
-          Sent means that the channel took the message, not that a device showed
-          it.
-        </p>
-        <p>
-          <Link href="/settings/notifications">Notifications</Link>
-        </p>
-      </Line>
-    </ul>
-  );
+          {more > 0 && (
+            <p>{`${plural(more, "more service")} could not be read.`}</p>
+          )}
+          {watching.ignored > 0 && (
+            <p>{`${plural(watching.ignored, "service")} ${watching.ignored === 1 ? "is" : "are"} set to be ignored.`}</p>
+          )}
+          <p>
+            <Link href="/hosts">Hosts</Link>
+          </p>
+        </>
+      ),
+    },
+    {
+      name: "Judging",
+      look: look(judging.state),
+      words: said(
+        judgingShort(judging),
+        judgingWords(judging, props.judged, model, now),
+      ),
+      more: (
+        <>
+          {" "}
+          <p>
+            {props.judged === 0
+              ? "Nothing judged yet today."
+              : `Of ${count(props.judged)} judged today, ${count(props.told)} ${props.told === 1 ? "was" : "were"} worth telling you.`}
+            {judging.oldest_ms !== null &&
+              ` ${waits(judging.waiting)}, the oldest since ${clock(judging.oldest_ms, now)}.`}
+            {model.model !== null && ` The model is ${model.model}.`}
+          </p>
+          {judging.state === "ok" && judging.waiting === 0 && (
+            <p>
+              This says that everything found was judged, not that every
+              judgement was right.
+            </p>
+          )}
+          <p>
+            <Link href="/issues?tab=ongoing">What it judged can wait</Link>
+            <Link href="/settings/model">Model providers</Link>
+          </p>
+        </>
+      ),
+    },
+    {
+      name: "Reaching you",
+      look: look(reaching.state),
+      words: said(reachingShort(reaching, now), reachingWords(reaching, now)),
+      more: (
+        <>
+          {" "}
+          {reaching.channels.length > 0 && (
+            <dl>
+              {reaching.channels.map((channel) => (
+                <div key={channel.id}>
+                  <dt>{channel.name}</dt>
+                  <dd>{channelLine(channel, now)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          <p>
+            Sent means that the channel took the message, not that a device
+            showed it.
+          </p>
+          <p>
+            <Link href="/settings/notifications">Notifications</Link>
+          </p>
+        </>
+      ),
+    },
+  ];
+  return <Lines lines={lines} />;
 }

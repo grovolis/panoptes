@@ -27,13 +27,14 @@ export function isReading(t: RunTiming | null, now: number): boolean {
   return t !== null && t.nextMs !== null && now >= t.nextMs && !isStale(t, now);
 }
 
-export function nextReadLabel(t: RunTiming | null, now: number): string | null {
-  if (t === null || t.nextMs === null || isStale(t, now)) return null;
-  if (isReading(t, now)) return "Reading your hosts";
+// The minutes and seconds left before the next read, or null while the hub
+// reads and where there is no next read to count down to.
+export function timeToRead(t: RunTiming | null, now: number): string | null {
+  if (t === null || t.nextMs === null || now >= t.nextMs) return null;
   // Rounded up so that the count never shows 0:00 before the read begins.
   const left = Math.ceil((t.nextMs - now) / 1000);
   const seconds = String(left % 60).padStart(2, "0");
-  return `Next read in ${String(Math.floor(left / 60))}:${seconds}`;
+  return `${String(Math.floor(left / 60))}:${seconds}`;
 }
 
 // The share of the interval gone, from 0 to 1.

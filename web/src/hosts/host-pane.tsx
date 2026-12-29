@@ -4,7 +4,7 @@ import { Strip } from "../charts";
 import { clock, count, longDate } from "../format";
 import { Pane } from "../pane";
 import { Link } from "../router";
-import { State } from "../ui";
+import { HostsIcon } from "../icons";
 import { PartsWaiting, Together, useLanded } from "../together";
 import {
   reachCells,
@@ -14,7 +14,7 @@ import {
   troubleWords,
   type Update,
 } from "./cells";
-import { kindLine } from "./frame";
+import { kindLine, OpenCount, Part, Rate, StateChip } from "./frame";
 import { changeWords, type HostChange, type HostState, reachOf } from "./model";
 import { type Read, useRead } from "./reads";
 import { Routines } from "./routines-panel";
@@ -79,20 +79,18 @@ function Reach(props: { name: string; context: HostContext }) {
   useLanded(reach.body !== null || reach.failed);
   if (reach.body === null) {
     return (
-      <section>
-        <h3>In reach, last 7 days</h3>
+      <Part title="In reach, last 7 days">
         <p class="hs-note">
           {reach.failed
             ? "Its reach could not be read."
             : "Reading the last 7 days."}
         </p>
-      </section>
+      </Part>
     );
   }
   const said = reachOf(reach.body, now);
   return (
-    <section>
-      <h3>In reach, last 7 days</h3>
+    <Part title="In reach, last 7 days">
       <Strip
         thin
         cells={reachCells(
@@ -104,7 +102,7 @@ function Reach(props: { name: string; context: HostContext }) {
         label={`${props.name}: ${said.words}${said.maintenance ? ", with maintenance" : ""}.`}
       />
       <p class="hs-note">{`${said.words}.`}</p>
-    </section>
+    </Part>
   );
 }
 
@@ -125,8 +123,7 @@ function Trouble(props: { context: HostContext }) {
         href: context.issuesHref,
       });
   return (
-    <section>
-      <h3>Trouble, last 24 hours</h3>
+    <Part title="Trouble, last 24 hours">
       {cells === null ? (
         <p class="hs-note">The last 24 hours could not be read.</p>
       ) : (
@@ -141,7 +138,7 @@ function Trouble(props: { context: HostContext }) {
           </p>
         </>
       )}
-    </section>
+    </Part>
   );
 }
 
@@ -156,8 +153,7 @@ function Facts(props: { source: Source; context: HostContext }) {
   const there = view.streams.filter((s) => !s.gone);
   const silent = there.filter((s) => s.state === "silent").length;
   return (
-    <section>
-      <h3>Facts</h3>
+    <Part title="Facts">
       <dl class="hs-kv">
         <dt>Last read</dt>
         <dd>
@@ -181,7 +177,7 @@ function Facts(props: { source: Source; context: HostContext }) {
         <dt>First read</dt>
         <dd>{firstRead(props.source.first_read_ms, now)}</dd>
       </dl>
-    </section>
+    </Part>
   );
 }
 
@@ -192,8 +188,7 @@ function Changed(props: { source: number; now: number; refresh: unknown }) {
   );
   useLanded(changes.body !== null || changes.failed);
   return (
-    <section>
-      <h3>What changed here this week</h3>
+    <Part title="What changed here this week">
       {changes.failed && <p class="hs-note">What changed could not be read.</p>}
       {changes.body !== null &&
         (changes.body.changes.length === 0 ? (
@@ -218,7 +213,7 @@ function Changed(props: { source: number; now: number; refresh: unknown }) {
             })}
           </ul>
         ))}
-    </section>
+    </Part>
   );
 }
 
@@ -239,7 +234,7 @@ export function HostPane(props: {
   connBoxes?: ComponentChildren;
 }) {
   const { source, context } = props;
-  const { now } = context;
+  const { now, view } = context;
   const waiting = props.waiting === true;
   return (
     <Pane
@@ -247,10 +242,21 @@ export function HostPane(props: {
       label="The chosen host"
       title={source.name}
       onClose={context.onClose}
-      state={<State kind={context.state.kind}>{stateWords(context)}</State>}
-      head={
+      emblem={<HostsIcon />}
+      where={<p class="hs-sub">{where(source, view)}</p>}
+      lead={
         <>
-          <p class="hs-sub">{where(source, context.view)}</p>
+          <div class="hs-chips">
+            <StateChip kind={context.state.kind} word={stateWords(context)} />
+            {view !== undefined && (
+              <Rate
+                n={context.state.kind === "serious" ? 0 : view.events_per_hour}
+              />
+            )}
+            {view !== undefined && view.open_issues > 0 && (
+              <OpenCount n={view.open_issues} />
+            )}
+          </div>
           {source.error !== null && (
             <p
               class={
@@ -260,7 +266,7 @@ export function HostPane(props: {
               {source.error}
             </p>
           )}
-          <div class="acts">
+          <div class="hs-acts">
             {props.acts}
             <Link
               class="btn"
@@ -269,16 +275,15 @@ export function HostPane(props: {
               This host's history
             </Link>
           </div>
+          <div class="hs-boxes">{props.boxes}</div>
         </>
       }
     >
-      <div class="hs-boxes">{props.boxes}</div>
       <Together subject={String(source.id)} waiting={<PartsWaiting />}>
         {waiting ? (
-          <section>
-            <h3>Services</h3>
+          <Part title="Services">
             <p class="hs-note">Nothing is read until the host is paired.</p>
-          </section>
+          </Part>
         ) : (
           <>
             <Reach name={source.name} context={context} />
@@ -288,14 +293,13 @@ export function HostPane(props: {
             <Routines source={source.id} now={now} refresh={context.refresh} />
           </>
         )}
-        <section>
-          <h3>{props.connTitle}</h3>
+        <Part title={props.connTitle}>
           <div class="hs-conn">{props.conn}</div>
           {props.connActs !== undefined && (
             <div class="hs-acts">{props.connActs}</div>
           )}
           <div class="hs-boxes">{props.connBoxes}</div>
-        </section>
+        </Part>
       </Together>
     </Pane>
   );

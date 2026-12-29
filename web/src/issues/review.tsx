@@ -7,7 +7,7 @@ import { clock, count, longDate } from "../format";
 import { patternParts } from "../pattern";
 import { Link, navigate, useQuery } from "../router";
 import { useSources } from "../streams";
-import { messageOf, useTitle } from "../ui";
+import { Chip, messageOf, useTitle } from "../ui";
 import { IssueActs, Key } from "./acts";
 import { address, filterParams, filtersOf } from "./address";
 import { type IssueDetail, type IssueRow, linesOf, Redacted } from "./issue";
@@ -560,12 +560,12 @@ export function ReviewPage() {
       <>
         {head}
         <div class="iss-rv">
-          <section class="iss-rv-card">
+          <section class="panel iss-rv-card">
             <div class="iss-rv-done">
               <h2>Nothing to review.</h2>
               <p>No open issue under these filters has a suggestion waiting.</p>
               <div>
-                <Link href={listHref} class="iss-btn primary">
+                <Link href={listHref} class="btn primary">
                   Back to Issues
                 </Link>
               </div>
@@ -587,7 +587,7 @@ export function ReviewPage() {
     <>
       {head}
       <div class="iss-rv">
-        <section class="iss-rv-card" aria-labelledby={positionId}>
+        <section class="panel iss-rv-card" aria-labelledby={positionId}>
           <div class="iss-rv-head">
             <span
               id={positionId}
@@ -618,37 +618,40 @@ export function ReviewPage() {
           {current !== undefined ? (
             <>
               <div class="iss-rv-body">
-                <div class="iss-rv-intro">
-                  <div class="iss-rv-where">
-                    <span>{kindText(current)}</span>{" "}
-                    <b>{current.source.name}</b>{" "}
-                    <span>
-                      {current.stream?.name ??
-                        (kinds.get(current.source.id) === "home_assistant"
-                          ? "The whole instance"
-                          : "The whole host")}
-                    </span>
+                <div class="iss-rv-words">
+                  <div class="iss-rv-intro">
+                    <div class="iss-rv-where">
+                      <Chip>{kindText(current)}</Chip>{" "}
+                      <Chip>{current.source.name}</Chip>{" "}
+                      <Chip>
+                        {current.stream?.name ??
+                          (kinds.get(current.source.id) === "home_assistant"
+                            ? "The whole instance"
+                            : "The whole host")}
+                      </Chip>
+                    </div>{" "}
+                    <h2 class="iss-rv-title">
+                      <Title issue={current} />
+                    </h2>{" "}
+                    {current.summary !== null && current.summary !== "" && (
+                      <p class="iss-rv-prose">{current.summary}</p>
+                    )}
                   </div>{" "}
-                  <h2 class="iss-rv-title">
-                    <Title issue={current} />
-                  </h2>{" "}
-                  {current.summary !== null && current.summary !== "" && (
-                    <p class="iss-rv-prose">{current.summary}</p>
-                  )}
+                  <div class="well iss-rv-well">
+                    <span>Panoptes suggests</span>{" "}
+                    <span class="iss-rv-action">{actionLabel(current)}</span>{" "}
+                    {current.action_reason !== null &&
+                      current.action_reason !== undefined &&
+                      current.action_reason !== "" && (
+                        <p>{current.action_reason}</p>
+                      )}{" "}
+                    <p class="iss-rv-effect">
+                      {effectWords(current.action ?? "", current, now)}
+                    </p>
+                  </div>
+                  <Refusal message={error} />
                 </div>{" "}
-                <div class="iss-rv-well">
-                  <span>Panoptes suggests</span>{" "}
-                  <span class="iss-rv-action">{actionLabel(current)}</span>{" "}
-                  {current.action_reason !== null &&
-                    current.action_reason !== undefined &&
-                    current.action_reason !== "" && (
-                      <p>{current.action_reason}</p>
-                    )}{" "}
-                  <p class="iss-rv-effect">
-                    {effectWords(current.action ?? "", current, now)}
-                  </p>
-                </div>{" "}
-                <div class="iss-rv-evidence">
+                <div class="well iss-rv-evidence">
                   <div class="iss-rv-day">
                     <span>Last 24 hours</span>{" "}
                     <Strip
@@ -662,12 +665,11 @@ export function ReviewPage() {
                   </div>{" "}
                   <Lines issue={current} detail={detail} now={now} />
                 </div>
-                <Refusal message={error} />
               </div>
               <div class="iss-rv-foot">
                 <button
                   type="button"
-                  class="iss-btn primary"
+                  class="btn primary"
                   aria-keyshortcuts={keysOn ? "Enter" : undefined}
                   onClick={accept}
                 >
@@ -676,7 +678,7 @@ export function ReviewPage() {
                 </button>{" "}
                 <button
                   type="button"
-                  class="iss-btn"
+                  class="btn"
                   aria-keyshortcuts={keysOn ? "S" : undefined}
                   onClick={skip}
                 >
@@ -684,7 +686,7 @@ export function ReviewPage() {
                 </button>{" "}
                 <button
                   type="button"
-                  class="iss-btn quiet"
+                  class="btn quiet"
                   aria-expanded={other ? "true" : "false"}
                   onClick={() => {
                     setOther(!other);
@@ -708,6 +710,7 @@ export function ReviewPage() {
                     issue={current}
                     busy={false}
                     keys={false}
+                    inPlace
                     onAct={(action) => {
                       apply(at, current, action, "other");
                     }}
@@ -725,10 +728,10 @@ export function ReviewPage() {
                 row.
               </p>
               <div>
-                <Link href={listHref} class="iss-btn primary">
+                <Link href={listHref} class="btn primary">
                   Back to Issues
                 </Link>{" "}
-                <button type="button" class="iss-btn" onClick={undoAll}>
+                <button type="button" class="btn" onClick={undoAll}>
                   Undo all
                 </button>
               </div>
@@ -737,7 +740,7 @@ export function ReviewPage() {
           )}
         </section>
         <aside class="iss-rv-aside">
-          <section class="iss-rv-side" aria-labelledby={sideId}>
+          <section class="panel iss-rv-side" aria-labelledby={sideId}>
             <h2 id={sideId}>In this review</h2>
             {items.map((item, i) => {
               const o = outcomes.get(i);
@@ -768,7 +771,7 @@ export function ReviewPage() {
             })}
           </section>
           {keysOn && (
-            <p class="iss-keys">
+            <p class="label iss-keys">
               <span>
                 <span class="key">Enter</span> accept
               </span>{" "}

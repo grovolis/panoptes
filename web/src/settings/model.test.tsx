@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,10 +9,12 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
 import {
+  barReleased,
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
@@ -213,7 +216,7 @@ test("saves only what changed", async () => {
     },
   });
   fill("Model", "x");
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { model: "x" },
@@ -224,18 +227,18 @@ test("the save bar says whether anything has changed", async () => {
   await openModel({
     "PATCH /api/settings/model": { body: settings({ timeout_seconds: 90 }) },
   });
-  expect(saveSentence()).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Request time-out, in seconds", "90");
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
   fill("Request time-out, in seconds", "60");
-  expect(saveSentence()).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Request time-out, in seconds", "90");
-  press("Save changes");
+  press("Save");
   await waitFor(() => {
     expect(saveSentence()).toBe("Saved.");
   });
   fill("Request time-out, in seconds", "95");
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
 });
 
 test("a key typed and not saved is an unsaved change", async () => {
@@ -243,10 +246,26 @@ test("a key typed and not saved is an unsaved change", async () => {
     {},
     settings({ triage: job({ preset: "anthropic", key_set: false }) }),
   );
-  expect(saveSentence()).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Key", KEY);
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
   expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("Discard puts the form back and empties a typed key", async () => {
+  const fetched = await openModel(
+    {},
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Request time-out, in seconds", "90");
+  fireEvent.click(screen.getByLabelText("Keep request bodies"));
+  press("Discard");
+  expect(screen.getByLabelText("Key")).toHaveValue("");
+  expect(screen.getByLabelText("Request time-out, in seconds")).toHaveValue(60);
+  expect(screen.getByLabelText("Keep request bodies")).not.toBeChecked();
+  expect(saveSentence()).toBe("");
+  expect(fetched.calls.filter((c) => c.method !== "GET")).toEqual([]);
 });
 
 test("a stored key is a row with Replace key and Remove key", async () => {
@@ -271,7 +290,7 @@ test("saves the shared request settings", async () => {
   });
   fill("Request time-out, in seconds", "90");
   fireEvent.click(screen.getByLabelText("Keep request bodies"));
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     timeout_seconds: 90,
@@ -290,7 +309,7 @@ test("sends a new preset alone", async () => {
   choose(triage.getByLabelText("Provider"), "openai");
   // The hub starts the job again from the new preset, and so does the form.
   expect(triage.getByLabelText("Model")).toHaveValue("");
-  press("Save changes");
+  press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "openai" },
@@ -314,14 +333,14 @@ test("saves digest effort and longest answer", async () => {
   expect(digest.getByText("Only Anthropic uses this.")).toBeInTheDocument();
   expect(digest.getByLabelText("Longest answer, in tokens")).toHaveValue(2048);
   choose(effort, "high");
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   // Only what changed goes.
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     digest_effort: "high",
   });
   fill("Longest answer, in tokens", "4096");
-  press("Save changes");
+  press("Save");
   await vi.waitFor(() => {
     expect(fetched.to("PATCH /api/settings/model")).toHaveLength(2);
   });
@@ -342,7 +361,7 @@ test("refuses a longest answer out of bounds with the hub's sentence", async () 
     },
   });
   fill("Longest answer, in tokens", "100000");
-  press("Save changes");
+  press("Save");
   const message = await screen.findByText(sentence);
   const field = panel("Digest").getByLabelText("Longest answer, in tokens");
   expect(field).toHaveAttribute("aria-invalid", "true");
@@ -367,7 +386,7 @@ test("a preset that needs an address sends it with the preset", async () => {
   choose(triage.getByLabelText("Provider"), "azure");
   fill("Address", "https://resource.example.org");
   fill("Model", "deployment-name");
-  press("Save changes");
+  press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: {
@@ -394,7 +413,7 @@ test("shows a field's refusal under it", async () => {
   const triage = panel("Triage");
   choose(triage.getByLabelText("Provider"), "azure");
   fill("Model", "deployment-name");
-  press("Save changes");
+  press("Save");
   const message = await screen.findByText(
     "Needed for this preset, which has no address of its own.",
   );
@@ -477,13 +496,13 @@ test("a refused key still counts as not saved, and Save with its field empty sav
     },
     settings({ triage: job({ preset: "anthropic", key_set: false }) }),
   );
-  expect(saveSentence()).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Key", KEY);
   press("Save key");
   await screen.findByText(KEY_REASON);
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
   fill("Request time-out, in seconds", "30");
-  press("Save changes");
+  press("Save");
   await waitFor(() => {
     expect(saveSentence()).toBe("Saved.");
   });
@@ -517,7 +536,7 @@ test("a key typed again after a refusal is sent by Save before the rest", async 
   await screen.findByText(KEY_REASON);
   fill("Key", KEY);
   fill("Request time-out, in seconds", "30");
-  press("Save changes");
+  press("Save");
   await waitFor(() => {
     expect(saveSentence()).toBe("Saved.");
   });
@@ -544,7 +563,7 @@ test("Save waits while a key is on its way to the hub", async () => {
   fill("Key", KEY);
   fill("Request time-out, in seconds", "30");
   press("Save key");
-  const save = screen.getByRole("button", { name: "Save changes" });
+  const save = screen.getByRole("button", { name: "Save" });
   await waitFor(() => {
     expect(save).toHaveAttribute("aria-disabled", "true");
   });
@@ -610,7 +629,7 @@ test("switching preset shows that preset's key state", async () => {
   choose(triage.getByLabelText("Provider"), "openai");
   // Until the change is saved the key shown would be another preset's.
   expect(triage.queryByText("A key is stored.")).not.toBeInTheDocument();
-  press("Save changes");
+  press("Save");
   await screen.findByText("Saved.");
   expect(triage.getByRole("button", { name: "Save key" })).toBeInTheDocument();
 });
@@ -646,7 +665,7 @@ test("says when the model has no known price", async () => {
   ).toBeInTheDocument();
   fireEvent.input(triage.getByLabelText("Input"), { target: { value: "2" } });
   fireEvent.input(triage.getByLabelText("Output"), { target: { value: "8" } });
-  press("Save changes");
+  press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: {
@@ -731,7 +750,7 @@ test("a refusal for a field the page does not show is listed with the error", as
     },
   });
   fill("Model", "x");
-  press("Save changes");
+  press("Save");
   expect(
     await screen.findByText("triage: Must be an object."),
   ).toBeInTheDocument();
@@ -791,14 +810,14 @@ test("a preset with no default model needs one before it is saved", async () => 
   expect(
     triage.getByText("This preset has no default model, so enter one."),
   ).toBeInTheDocument();
-  press("Save changes");
+  press("Save");
   expect(
     await triage.findByText("Enter the model's name."),
   ).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
   fill("Model", "local-model");
-  press("Save changes");
+  press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "ollama", model: "local-model" },
@@ -830,7 +849,7 @@ test("Save saves a key typed but not yet saved, before the settings", async () =
   );
   fill("Key", KEY);
   fill("Model", "x");
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   const order = fetched.calls
     .map((c) => `${c.method} ${c.path}`)
@@ -863,7 +882,7 @@ test("a refused key typed before Save stops the settings being saved", async () 
   );
   fill("Key", KEY);
   fill("Model", "x");
-  press("Save changes");
+  press("Save");
   expect(
     await screen.findByText(
       "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
@@ -900,7 +919,7 @@ test("a new address says the key goes, and a key typed with it is sent after it"
   ).toBeInTheDocument();
   press("Replace key");
   fill("Key", KEY);
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   const order = fetched.calls
     .map((c) => `${c.method} ${c.path}`)
@@ -933,7 +952,7 @@ test("a key typed with a new address is sent after it even when none was stored"
     screen.queryByText(/Saving the new address removes the stored key/),
   ).toBeNull();
   fill("Key", KEY);
-  press("Save changes");
+  press("Save");
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   const order = fetched.calls
     .map((c) => `${c.method} ${c.path}`)
@@ -1058,4 +1077,118 @@ test("a result goes when the model it was for changes", async () => {
     target: { value: "other-model" },
   });
   expect(screen.queryByText(TESTED.sentence)).not.toBeInTheDocument();
+});
+
+test("what nobody touched follows the hub's fresh answer, within a job too, and an edit is left", async () => {
+  keep("/api/settings/presets", { presets });
+  keep("/api/settings/model", settings());
+  const late = held({
+    body: settings({
+      timeout_seconds: 90,
+      about_setup: "A rack in the cellar",
+      triage: job({
+        preset: "anthropic",
+        key_set: true,
+        capability: "json_object",
+      }),
+    }),
+  });
+  const fetched = await openModel({
+    "GET /api/settings/model": late.reply,
+    "PATCH /api/settings/model": { body: settings() },
+  });
+  fill("About my setup", "Two hosts");
+  fireEvent.input(panel("Triage").getByLabelText("Model"), {
+    target: { value: "other-model" },
+  });
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Request time-out, in seconds")).toHaveValue(
+      90,
+    );
+  });
+  expect(screen.getByLabelText("About my setup")).toHaveValue("Two hosts");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  // Neither the time-out nor the rest of the job, which the hub alone changed.
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    about_setup: "Two hosts",
+    triage: { model: "other-model" },
+  });
+  expect(kept("/api/settings/model")).toBeUndefined();
+});
+
+test("a key the hub never answers is not told as refused or saved, and nothing goes after it", async () => {
+  const fetched = await openModel(
+    { "PUT /api/settings/model/keys/anthropic": { hang: true } },
+    settings({ triage: job({ preset: "anthropic" }) }),
+  );
+  vi.useFakeTimers();
+  fill("Key", "not-a-real-key");
+  fill("About my setup", "Two hosts.");
+  press("Save");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_001);
+  });
+  expect(screen.getAllByRole("alert").map((said) => said.textContent)).toEqual([
+    "The hub did not answer, so a change may not be saved. Reload to see what the hub has.",
+  ]);
+  expect(saveSentence()).toBe("");
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("a model typed back while its save is on its way is still to be saved", async () => {
+  const at = (model: string) =>
+    settings({ triage: job({ preset: "anthropic", model, key_set: true }) });
+  const late = held({ body: at("new-model") });
+  const fetched = await openModel(
+    { "PATCH /api/settings/model": [late.reply, { body: at("old-model") }] },
+    at("old-model"),
+  );
+  const field = panel("Triage").getByLabelText("Model");
+  fireEvent.input(field, { target: { value: "new-model" } });
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  });
+  fireEvent.input(field, { target: { value: "old-model" } });
+  late.release();
+  await barReleased();
+  expect(field).toHaveValue("old-model");
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
+      triage: { model: "old-model" },
+    });
+  });
+});
+
+test("a provider put back while its change is on its way is still to be saved", async () => {
+  const was = settings({
+    triage: job({ preset: "anthropic", model: "small-model", key_set: true }),
+  });
+  const late = held({ body: settings({ triage: job({ preset: "groq" }) }) });
+  const fetched = await openModel(
+    { "PATCH /api/settings/model": [late.reply, { body: was }] },
+    was,
+  );
+  const provider = panel("Triage").getByLabelText("Provider");
+  fireEvent.change(provider, { target: { value: "groq" } });
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(1);
+  });
+  fireEvent.change(provider, { target: { value: "anthropic" } });
+  late.release();
+  await barReleased();
+  expect(provider).toHaveValue("anthropic");
+  press("Save");
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
+      triage: { preset: "anthropic", model: "small-model" },
+    });
+  });
 });

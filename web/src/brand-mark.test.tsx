@@ -35,7 +35,7 @@ test("the mark is hidden from assistive technology and keeps the kit's proportio
   expect(bodiesOf(".gate-mark")).toMatch(/height:\s*auto;/);
 });
 
-test("it is the kit's whole log-eye, as the sidebar draws it: the eye and its disc", () => {
+test("it is the kit's whole log-eye, as the bar draws it: the eye and its disc", () => {
   const svg = mark();
   const paths = svg.querySelectorAll("path");
   expect(paths).toHaveLength(1);
@@ -91,13 +91,13 @@ test("the column gives the hub's version only once it is known, and says a first
   expect(screen.queryByText(/^Hub/)).toBeNull();
   unmount();
   render(
-    <GateColumn version="0.1.0" firstStart width="wide">
+    <GateColumn version="0.1.0" firstStart page>
       <p>Inside</p>
     </GateColumn>,
   );
   expect(screen.getByRole("main").firstElementChild).toHaveClass(
     "gate-col",
-    "wide",
+    "page",
   );
   expect(screen.getByText(/^Hub/)).toHaveTextContent("Hub 0.1.0, first start");
 });

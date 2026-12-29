@@ -6,8 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The web app has a new look. Every page is now made of soft white panels on a light grey ground, or dark ones on near black in the dark theme, with rounder shapes and short facts set as chips. Colour still says only what a thing asks of you: amber that it needs you, red that it is serious or out of reach, green that it is settled.
+- A bar along the top takes the place of the sidebar, so a page has more of the window's width. It holds the pages, the time to the next read, the box that jumps (⌘K or Ctrl+K still opens it) and Settings. On a phone the same five pages as before are in a bar that floats along the bottom.
+- Timeline is one screen in place of its List and Lanes views. Every host is on one clock, with the list floating over it: choose something in the list and its bar is marked, or choose a bar and its row is, and what it was opens at the foot with what else was going on. The list folds away when you want the width. Old links to either view still work.
+- Hosts has a panel for each host, which folds. The one that needs you starts open.
+- A settings page has one Save bar, however many forms are on it. It appears once you change something and saves everything you changed, or puts it all back. Tuning's forms still save where they are.
+- On an issue, **Check now**, **Ignore**, **Watch this…** and the other lengths of mute are behind **More**, and the filters of Issues are behind the **Filters** button. On Today, one of the three lines under the verdict is open at a time.
+- The type is Poppins, in place of Red Hat Display and Red Hat Text. Log lines stay in Red Hat Mono.
+
 ### Fixed
 
+- A settings page opened again soon after a change no longer starts from the setting before it, and a field you have not touched follows what the hub has.
+- A settings page no longer waits for ever on a hub that does not answer. After 30 seconds it says that a change may not be saved. From then until you press **Reload**, which shows what the hub has, no settings page offers Save, and no change still waiting to be saved is sent. The setup wizard does the same. A settings page that waits for a change made on an earlier one says so.
 - Two settings saved at the same moment, in two tabs or by a page and a program, no longer undo one another, nor get past a check together: a notification channel keeps at least one use, and two hosts cannot be made to depend on each other. A ping that ends after you changed or removed the heartbeat address is no longer counted against the new one.
 
 ## [0.10.0] - 2026-12-25

@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Gate, GateNote } from "../brand";
 import { SecretField, take } from "../settings/channels";
-import { Button, TextField, useAction } from "../ui";
+import { TextField } from "../fields";
+import { Button, useAction } from "../ui";
 import { get, passkeysWork } from "./webauthn";
 
 type SignedIn = { csrf: string; recovery_codes_left: number };

@@ -113,7 +113,7 @@ export function FixPart(props: {
         />
       </label>
       <div class="iss-acts">
-        <button type="submit" class="iss-btn sm">
+        <button type="submit" class="btn sm">
           Keep note
         </button>
         {writing && (

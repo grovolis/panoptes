@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,6 +10,7 @@ import { expect, test, vi } from "vitest";
 
 import { Pane } from "./pane";
 import style from "./style.css?raw";
+import { ruleFor, rulesMatching } from "./test-helpers";
 import { State } from "./ui";
 
 const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
@@ -28,7 +30,7 @@ function renderPane(onClose: () => void = () => undefined) {
       label="The chosen issue"
       title="Disk nearly full"
       state={<State kind="needs">New</State>}
-      head={<p>db-1. First seen at 19:10.</p>}
+      where={<p>db-1. First seen at 19:10.</p>}
       onClose={onClose}
     >
       <section>
@@ -61,10 +63,14 @@ test("the pane is a named region: a head with the state, Close and the title, th
   expect(
     within(head).getByRole("heading", { level: 2, name: "Disk nearly full" }),
   ).toHaveClass("title");
-  expect(within(head).getByText("db-1. First seen at 19:10.")).toBeVisible();
-  // The state and Close share the first line, the state first.
+  // Where it is stands under the title, in the same block.
+  expect(
+    within(head).getByRole("heading", { level: 2 }).nextElementSibling,
+  ).toBe(within(head).getByText("db-1. First seen at 19:10."));
+  // The state and the title at the left, Close at the right of the same row.
   const bar = head.querySelector(".pane-bar");
-  expect(bar?.firstElementChild).toHaveClass("state");
+  expect(bar?.firstElementChild).toHaveClass("pane-name");
+  expect(bar?.firstElementChild?.firstElementChild).toHaveClass("state");
   expect(bar?.lastElementChild).toBe(
     within(head).getByRole("button", { name: "Close" }),
   );
@@ -74,16 +80,78 @@ test("the pane is a named region: a head with the state, Close and the title, th
   ).toBeInTheDocument();
 });
 
-test("Close is a button that names its key without reading it out", () => {
+test("Close is a round button that names its key without reading it out", () => {
   const onClose = vi.fn();
   renderPane(onClose);
   const close = screen.getByRole("button", { name: "Close" });
   expect(close).toHaveAttribute("type", "button");
   expect(close).toHaveAttribute("aria-keyshortcuts", "Escape");
-  expect(close.querySelector(".key")).toHaveTextContent("Esc");
-  expect(close.querySelector(".key")).toHaveAttribute("aria-hidden", "true");
+  expect(close).toHaveClass("round");
   fireEvent.click(close);
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("the pane's head starts with its emblem where it is given one", () => {
+  const { container } = render(
+    <Pane
+      label="The chosen issue"
+      title="Disk nearly full"
+      emblem={<State kind="needs">New</State>}
+      onClose={() => undefined}
+    >
+      <p>Body</p>
+    </Pane>,
+  );
+  const first = container.querySelector(".pane-bar")?.firstElementChild;
+  expect(first).toHaveClass("emblem");
+  expect(first?.querySelector(".mark")).not.toBeNull();
+  cleanup();
+  renderPane();
+  expect(document.querySelector(".emblem")).toBeNull();
+});
+
+test("the emblem takes the amber or the red of what it is of only where it is told to", () => {
+  const pane = (tone?: "amber" | "red") => (
+    <Pane
+      label="The chosen issue"
+      title="Disk nearly full"
+      emblem={<State kind="needs" />}
+      emblemTone={tone}
+      onClose={() => undefined}
+    >
+      <p>Body</p>
+    </Pane>
+  );
+  const view = render(pane("amber"));
+  expect(view.container.querySelector(".emblem")).toHaveClass("amber");
+  view.rerender(pane("red"));
+  expect(view.container.querySelector(".emblem")).toHaveClass("red");
+  expect(view.container.querySelector(".emblem")).not.toHaveClass("amber");
+  view.rerender(pane());
+  expect(view.container.querySelector(".emblem")).not.toHaveClass("amber");
+});
+
+test("what leads the body scrolls with it, and stays as it was when the body is laid out anew", () => {
+  const pane = (holds: string) => (
+    <Pane
+      label="The chosen issue"
+      title="Disk"
+      holds={holds}
+      lead={<button type="button">Resolve</button>}
+      onClose={() => undefined}
+    >
+      <p>{holds}</p>
+    </Pane>
+  );
+  const view = render(pane("waiting"));
+  const button = screen.getByRole("button", { name: "Resolve" });
+  expect(button.closest("header")).toBeNull();
+  expect(button.closest(".pane-lead")?.nextElementSibling).toHaveClass("body");
+  view.rerender(pane("drawn"));
+  expect(screen.getByRole("button", { name: "Resolve" })).toBe(button);
+  expect(ruleFor(".pane > .pane-lead")).toMatch(
+    /background: var\(--bg-sunk\);/,
+  );
 });
 
 test("Escape closes the pane, from wherever the focus is", () => {
@@ -156,21 +224,54 @@ test("the pane's head stays in view while its body scrolls within the pane", () 
     /\.pane > header\.top \{[^}]*position: sticky;[^}]*top: 0;[^}]*background: var\(--bg\);/,
   );
   expect(css).toMatch(
-    /\.page\.split \{[^}]*grid-template-columns: minmax\(0, 1fr\) 500px;[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: 100vh;/,
+    /\.page\.split \{[^}]*grid-template-columns: minmax\(0, 1fr\) 500px;[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: calc\(100vh - 64px/,
   );
   expect(css).toMatch(/\.page\.split > \.list \{[^}]*overflow: auto;/);
 });
 
-test("under 1180 px the pane lies over the list, and on a phone over the whole screen", () => {
+test("beside the list the pane has no ground of its own, only its parts have", () => {
+  expect(css).toMatch(
+    /@media \(min-width: 1181px\) \{ \.pane \{ background: transparent; \} \}/,
+  );
+  for (const part of ["> header.top", "> .pane-lead", "> .body"]) {
+    expect(ruleFor(`.pane ${part}`), part).toMatch(/background: var\(--bg/);
+  }
+});
+
+test("the pane's body is sunk to the panel's foot, and the places it holds show on it", () => {
+  expect(ruleFor(".pane > .body")).toMatch(/background: var\(--bg-sunk\);/);
+  expect(ruleFor(".pane > .body")).toMatch(/flex: 1 0 auto;/);
+  for (const selector of [
+    ".pane-wait",
+    ".pane > .body .iss-wait",
+    ".pane > .body .error",
+    '.pane > .body .btn.quiet:not([aria-disabled="true"]):hover',
+  ]) {
+    expect(ruleFor(selector), selector).toMatch(
+      /background: var\(--bg-card\);/,
+    );
+  }
+});
+
+test("the pane has no line down its side, floating or over the screen", () => {
+  const own = rulesMatching(/^\.page\.split > \.pane$/);
+  // One for each width: beside the list, over it, and over a phone's screen.
+  expect(own).toHaveLength(3);
+  for (const rule of own) expect(rule.body).not.toMatch(/border-left/);
+});
+
+test("under 1180 px the pane lies over the list and under the bar, and on a phone over the whole screen", () => {
   const narrow = withinMedia("(max-width: 1180px)");
   expect(narrow).toMatch(
     /\.page\.split \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto; height: auto; \}/,
   );
   expect(narrow).toMatch(
-    /\.page\.split > \.pane \{[^}]*position: fixed;[^}]*inset: 0 0 0 auto;[^}]*width: min\(520px, 100vw\);/,
+    /\.page\.split > \.pane \{[^}]*position: fixed;[^}]*inset: calc\(64px \+ env\(safe-area-inset-top, 0px\)\) 0 0 auto;[^}]*width: min\(520px, 100vw\);/,
   );
   const phone = withinMedia("(max-width: 820px)");
-  expect(phone).toMatch(/\.page\.split > \.pane \{[^}]*width: 100vw;/);
+  expect(phone).toMatch(
+    /\.page\.split > \.pane \{[^}]*inset: 0;[^}]*width: 100vw;/,
+  );
   // Above the phone's bar, which it covers.
   const z = (text: string, selector: string) =>
     Number(
@@ -183,7 +284,7 @@ test("under 1180 px the pane lies over the list, and on a phone over the whole s
 
 test("Close is a 44 px target on a touch screen", () => {
   expect(withinMedia("(pointer: coarse)")).toMatch(
-    /\.pane \.close \{ min-height: 44px; \}/,
+    /\.round \{ width: 44px; height: 44px; \}/,
   );
 });
 
@@ -200,7 +301,7 @@ test("the pane takes the focus without a ring of its own, and the first Tab from
   );
   expect(tabbable[0]).toBe(screen.getByRole("button", { name: /Close/ }));
   // Close keeps the ring every control draws.
-  expect(css).not.toMatch(/\.close[^{}]*\{[^}]*outline/);
+  expect(css).not.toMatch(/\.round[^{}]*\{[^}]*outline/);
   expect(css).toMatch(/:focus-visible \{ outline: 2px solid var\(--focus\);/);
 });
 

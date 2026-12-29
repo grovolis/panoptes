@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   held,
@@ -428,10 +428,14 @@ test("Do something else shows Resolve, Mute and Ignore under the foot", async ()
     within(under)
       .getAllByRole("button")
       .map((b) => b.textContent),
+  ).toEqual(["Resolve", "Mute for a day", ""]);
+  fireEvent.click(within(under).getByRole("button", { name: "More actions" }));
+  expect(
+    within(within(under).getByRole("group", { name: "More actions" }))
+      .getAllByRole("button")
+      .map((b) => b.textContent),
   ).toEqual([
-    "Resolve",
-    "Mute for a day",
-    "",
+    "Mute for another length…",
     "Ignore this pattern…",
     "Watch this…",
   ]);
@@ -440,6 +444,26 @@ test("Do something else shows Resolve, Mute and Ignore under the foot", async ()
   expect(posts(fetched)).toEqual(["POST /api/issues/3/resolve"]);
   expect(sideRows()[0]).toContain("Resolved");
   expect(card().querySelector(".iss-rv-else")).toBeNull();
+});
+
+test("on a phone too, what else can be done stays under the foot, never in a bar over the navigation", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((asked: string) => ({
+      matches: asked === "(max-width: 820px)",
+      media: asked,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  open([PROXY, BRIDGE]);
+  await shown("Suggestion 1 of 2");
+  press("Do something else…");
+  const under = card().querySelector(".iss-rv-else") as HTMLElement;
+  expect(
+    within(under).getByRole("button", { name: "Resolve" }),
+  ).toBeInTheDocument();
+  expect(under.querySelector(".actionbar")).toBeNull();
 });
 
 test("the side list says Reviewing now, Up next, Accepted and Skipped", async () => {
@@ -716,7 +740,8 @@ test("no key acts while a modal dialog or a menu or confirm is open", async () =
   key("Escape");
   modal.remove();
   press("Do something else…");
-  press("Mute for another length");
+  press("More actions");
+  press("Mute for another length…");
   expect(card().querySelector(".iss-menu")).not.toBeNull();
   key("Enter");
   key("s");
@@ -879,4 +904,19 @@ test("an Undo all the hub refuses part way puts back what it did not take back",
   expect(within(card()).getByRole("alert")).toHaveTextContent(
     "The issue changed while you looked.",
   );
+});
+
+test("a suggestion is a panel: where it is from as chips, and what it rests on in a well", async () => {
+  open([PROXY, BRIDGE]);
+  await shown("Suggestion 1 of 2");
+  const here = card();
+  expect(here).toHaveClass("panel");
+  expect(
+    Array.from(here.querySelectorAll(".iss-rv-where > .chip")).map(
+      (chip) => chip.textContent,
+    ),
+  ).toEqual(["Warning", "web-1", "caddy"]);
+  expect(here.querySelector(".iss-rv-evidence")).toHaveClass("well");
+  expect(here.querySelector(".iss-rv-well")).toHaveClass("well");
+  expect(document.querySelector(".iss-rv-side")).toHaveClass("panel");
 });

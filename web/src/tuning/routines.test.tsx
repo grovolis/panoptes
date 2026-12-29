@@ -221,7 +221,7 @@ test("those offered and not yet accepted are listed, each to decide under Sugges
   const shown = await panel();
   expect(
     within(shown).getByRole("heading", {
-      level: 2,
+      level: 3,
       name: "Offered, not yet accepted",
     }),
   ).toBeVisible();

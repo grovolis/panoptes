@@ -24,16 +24,19 @@ test("an issue's pane reads its issue first, and a group's pane its group", () =
   expect(firstReadsOf("/settings/spending")).toEqual(["/api/settings/spend"]);
 });
 
-test("the timeline reads its first page as its address chooses, and the hosts", async () => {
+test("the timeline reads its list and its lanes as its address chooses, and the hosts", async () => {
   const [ahead] = firstReadsOf("/timeline?kind=alerts&host=3");
   if (typeof ahead !== "object")
     throw new Error("the timeline's reads load its code");
   const reads = await ahead.from();
-  expect(reads).toHaveLength(2);
+  expect(reads).toHaveLength(3);
   expect(reads[0]).toMatch(
     /^\/api\/events\?since_ms=\d+&kind=alerts&source_id=3$/,
   );
-  expect(reads[1]).toBe("/api/sources");
+  expect(reads[1]).toMatch(
+    /^\/api\/events\/window\?from_ms=\d+&to_ms=\d+&kind=alerts&source_id=3$/,
+  );
+  expect(reads[2]).toBe("/api/sources");
 });
 
 test("a page the table does not know, or another site's, is read by no one", () => {
@@ -88,7 +91,7 @@ test("a page opened while its read ahead is out sends no second read", async () 
   expect(fetched.to("GET /api/settings/spend")).toHaveLength(1);
 });
 
-test("a sidebar link reached by the keyboard reads its page ahead", async () => {
+test("a link of the bar reached by the keyboard reads its page ahead", async () => {
   const fetched = stubApi(
     signedInRoutes({
       "GET /api/sources/streams": { body: { sources: [] } },
@@ -100,7 +103,7 @@ test("a sidebar link reached by the keyboard reads its page ahead", async () => 
   window.history.replaceState(null, "", "/settings");
   render(<App />);
   const [nav] = await screen.findAllByRole("navigation", { name: "Pages" });
-  if (nav === undefined) throw new Error("no sidebar");
+  if (nav === undefined) throw new Error("no bar of pages");
   fireEvent.focus(within(nav).getByRole("link", { name: /Logs/ }));
   await vi.waitFor(() => {
     expect(kept("/api/sources/streams?rates=1")).toEqual({ sources: [] });

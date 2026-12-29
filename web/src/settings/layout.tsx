@@ -3,10 +3,11 @@ import type { ComponentChildren } from "preact";
 import { usePath } from "../router";
 import { type Places, SidePages } from "../side";
 import { useTitle } from "../ui";
+import { UnsavedProvider } from "../unsaved";
 import { GROUPS, PAGES, STATUS, pagesOf } from "./index";
 
-// The width under which the frame gives up its sidebar, and this page its
-// list with it.
+// The width under which the frame is a phone's, and this page's list a
+// picker.
 const PHONE = "(max-width: 820px)";
 
 const PLACES: Places[] = [
@@ -56,7 +57,7 @@ export function SettingsLayout(props: {
         {props.head !== false && (
           <SettingsHead title={props.title}>{page?.sentence}</SettingsHead>
         )}
-        {props.children}
+        <UnsavedProvider>{props.children}</UnsavedProvider>
       </div>
     </div>
   );

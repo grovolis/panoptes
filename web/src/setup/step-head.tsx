@@ -1,4 +1,4 @@
-// A div, not a header: the wizard's one banner is the column of its steps.
+// A div, not a header: the wizard's one banner is the bar of its steps.
 export function StepHead(props: { id: string; title: string; lead?: string }) {
   return (
     <div class="wiz-head">

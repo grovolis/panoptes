@@ -1,475 +1,461 @@
-import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
-import { longDate } from "../format";
-import { kept, readKept } from "../kept";
-import { useMedia } from "../media";
-import { Link, navigate, useQuery } from "../router";
+import { ChevronRightIcon } from "../icons";
+import { matches, useMedia } from "../media";
+import { navigate, useQuery } from "../router";
+import { Button, ErrorAlert, Held, RoundButton, useTitle } from "../ui";
+import { useChosen } from "./chosen";
+import { Columns, KeyList, LanesCanvas, useWindow } from "./lanes";
 import {
-  Button,
-  ErrorAlert,
-  Held,
-  messageOf,
-  Seg,
-  Select,
-  State,
-  useTitle,
-} from "../ui";
+  boundsOf,
+  type Lanes,
+  lanesFrom,
+  lanesOf,
+  type Mark,
+  marksOf,
+  pageAddress,
+  shownLanes,
+  windowPath,
+  windowWords,
+} from "./lanes-model";
+import { lanesForRange, windowHolding } from "./link";
+import {
+  EventList,
+  listedOf,
+  ListPanel,
+  type ListProps,
+  useEvents,
+} from "./list-panel";
 import {
   addressOf,
   type Choice,
   choiceOf,
-  type EventRow,
   eventRow,
   eventsPath,
-  type EventsBody,
-  groupOf,
-  headingOf,
-  KINDS,
-  type KindChoice,
-  ledeOf,
-  type Range,
-  RANGES,
-  type TimelineEvent,
 } from "./model";
-import { LanesView } from "./lanes";
-import {
-  keepView,
-  type Lanes,
-  lanesOf,
-  pageAddress,
-  type View,
-  viewOf,
-  VIEWS,
-  windowPath,
-} from "./lanes-model";
-import { RowBody } from "./row";
+import { PhoneSheet, Sheet } from "./sheet";
+import { HostChoice, HOSTS_READ, Kinds, Move, useHosts } from "./tools";
 
-// The hosts the owner can choose between, as the Hosts page lists them.
-export const HOSTS_READ = "/api/sources";
+// The widths the stylesheet lays the page out by: under the first the lanes
+// stand upright, and under the second the list lies over them.
+const PHONE = "(max-width: 820px)";
+const OVER = "(max-width: 1180px)";
 
-type Host = { id: number; name: string; enabled: boolean };
-
-// The first page of the timeline as the address chooses it, for reading the
-// page ahead of the click that opens it.
+// The page's reads as the address chooses them, for reading it ahead of the
+// click that opens it.
 export function timelineFirstReads(query: URLSearchParams): string[] {
   const choice = choiceOf(query);
   const now = Date.now();
   return [
-    viewOf(query) === "lanes"
-      ? windowPath(choice, lanesOf(query), now)
-      : eventsPath(choice, now),
+    eventsPath(choice, now),
+    windowPath(choice, shownLanes(lanesOf(query), matches(PHONE)), now),
     HOSTS_READ,
   ];
 }
 
-type Read = {
-  events: TimelineEvent[];
-  next: string | null;
-  keptSince: number | null;
-};
-
-function useEvents(choice: Choice) {
-  const path = eventsPath(choice, Date.now());
-  const [had] = useState(() => kept<EventsBody>(path));
-  const [read, setRead] = useState<Read | null>(
-    had === undefined
-      ? null
-      : { events: had.events, next: had.next, keptSince: had.kept_since_ms },
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const live = useRef(0);
-
-  async function first() {
-    const mine = ++live.current;
-    setBusy(true);
-    try {
-      const found = await readKept<EventsBody>(path);
-      if (mine !== live.current) return;
-      setRead({
-        events: found.events,
-        next: found.next,
-        keptSince: found.kept_since_ms,
-      });
-      setError(null);
-    } catch (failed) {
-      if (mine === live.current) setError(messageOf(failed));
-    } finally {
-      if (mine === live.current) setBusy(false);
-    }
-  }
-
-  async function earlier() {
-    if (read?.next === null || read === null) return;
-    const mine = live.current;
-    setBusy(true);
-    try {
-      // Only the first page is kept: an earlier one is read on the owner's ask.
-      const found = await api<EventsBody>(
-        "GET",
-        eventsPath(choice, Date.now(), read.next),
-      );
-      if (mine !== live.current) return;
-      setRead({
-        events: [...read.events, ...found.events],
-        next: found.next,
-        keptSince: found.kept_since_ms,
-      });
-      setError(null);
-    } catch (failed) {
-      if (mine === live.current) setError(messageOf(failed));
-    } finally {
-      if (mine === live.current) setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    const fresh = kept<EventsBody>(path);
-    setRead(
-      fresh === undefined
-        ? null
-        : {
-            events: fresh.events,
-            next: fresh.next,
-            keptSince: fresh.kept_since_ms,
-          },
-    );
-    void first();
-    return () => {
-      live.current += 1;
-    };
-  }, [path]);
-
-  return { read, error, busy, first, earlier };
+function toggled(open: ReadonlySet<number>, host: number): Set<number> {
+  const next = new Set(open);
+  if (!next.delete(host)) next.add(host);
+  return next;
 }
 
-function useHosts(): Host[] {
-  const [hosts, setHosts] = useState<Host[]>(
-    () => kept<{ sources: Host[] }>(HOSTS_READ)?.sources ?? [],
-  );
-  useEffect(() => {
-    let live = true;
-    readKept<{ sources: Host[] }>(HOSTS_READ).then(
-      (found) => {
-        if (live) setHosts(found.sources);
-      },
-      () => {
-        // The choice of host is offered from what is known; the list reads
-        // without it.
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return hosts;
-}
-
-function Row(props: { row: EventRow; together: boolean }) {
-  const { row } = props;
-  const [open, setOpen] = useState(false);
-  const time = new Date(row.atMs);
-  const hhmm = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
-  return (
-    <li class={open ? "evt-row open" : "evt-row"}>
-      <span class="evt-time">{hhmm}</span>
-      <div class="evt-body">
-        <button
-          type="button"
-          class="evt-head"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open);
-          }}
-        >
-          <State kind={row.kind}>{row.word}</State>
-          <span class="evt-name">{row.name}</span>
-          {row.where !== null && <span class="evt-where">{row.where}</span>}
-          {(row.now !== null || props.together) && (
-            <span class={row.nowNeeds ? "evt-now needs" : "evt-now"}>
-              {[row.now, props.together ? "Began together" : null]
-                .filter((words) => words !== null)
-                .join(". ")}
-            </span>
-          )}
-        </button>
-        {open && (
-          <div class="evt-more">
-            <RowBody row={row} />
-          </div>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function Groups(props: { rows: EventRow[]; now: number }) {
-  // A story's members that began in one millisecond say so in place.
-  const counted = new Map<string, number>();
-  for (const row of props.rows) {
-    if (row.storyId === null) continue;
-    const key = `${String(row.storyId)}:${String(row.atMs)}`;
-    counted.set(key, (counted.get(key) ?? 0) + 1);
-  }
-  const groups: { name: string; rows: EventRow[] }[] = [];
-  for (const row of props.rows) {
-    const name = groupOf(row.atMs, props.now);
-    const last = groups.at(-1);
-    if (last?.name === name) last.rows.push(row);
-    else groups.push({ name, rows: [row] });
-  }
-  return (
-    <>
-      {groups.map((group) => (
-        <section key={group.name} class="evt-group" aria-label={group.name}>
-          <h2 class="evt-group-name">{group.name}</h2>
-          <ol class="evt-rows">
-            {group.rows.map((row) => (
-              <Row
-                key={row.key}
-                row={row}
-                together={
-                  row.storyId !== null &&
-                  (counted.get(`${String(row.storyId)}:${String(row.atMs)}`) ??
-                    0) > 1
-                }
-              />
-            ))}
-          </ol>
-        </section>
-      ))}
-    </>
-  );
-}
-
-function Filters(props: {
-  choice: Choice;
-  hosts: Host[];
-  serviceName: string | null;
-  choose: (change: Partial<Choice>) => void;
-  serviceless: string;
-}) {
-  const { choice } = props;
-  return (
-    <div class="evt-tools">
-      <Seg<KindChoice>
-        label="Kind of event"
-        value={choice.kind}
-        options={KINDS}
-        onChange={(kind) => {
-          props.choose({ kind });
-        }}
-      />
-      <label class="evt-pick">
-        Host
-        <Select
-          value={choice.host === null ? "" : String(choice.host)}
-          onChange={(event) => {
-            const value = (event.target as HTMLSelectElement).value;
-            props.choose({
-              host: value === "" ? null : Number(value),
-              service: null,
-            });
-          }}
-        >
-          <option value="">All hosts</option>
-          {props.hosts
-            .filter((host) => host.enabled || host.id === choice.host)
-            .map((host) => (
-              <option key={host.id} value={String(host.id)}>
-                {host.name}
-              </option>
-            ))}
-        </Select>
-      </label>
-      {props.serviceName !== null && (
-        <p class="evt-service">
-          {`Only ${props.serviceName}. `}
-          <Link href={props.serviceless}>Show the whole host</Link>
-        </p>
-      )}
-    </div>
-  );
-}
-
-function ListView(props: {
-  choice: Choice;
-  hosts: Host[];
-  switcher: JSX.Element;
-  choose: (change: Partial<Choice>) => void;
-  addressOf: (choice: Choice) => string;
-}) {
-  const { choice } = props;
-  const { read, error, busy, first, earlier } = useEvents(choice);
-  const now = Date.now();
-  const heading = headingOf(choice.range, now);
-  const rows =
-    read?.events.flatMap((event, at) => {
-      const row = eventRow(event, at);
-      return row === null ? [] : [row];
-    }) ?? [];
-  const filtered = choice.host !== null || choice.kind !== "all";
-  const serviceName =
-    choice.service === null
-      ? null
-      : (read?.events.find((e) => e.stream?.id === choice.service)?.stream
-          ?.name ?? "one service");
-
-  return (
-    <div class="evt">
-      <header class="evt-top">
-        <div>
-          <h1>{heading}</h1>
-          <p class="evt-lede">
-            {read === null
-              ? "\u00a0"
-              : rows.length === 0
-                ? "Nothing to list yet."
-                : ledeOf(rows, read.next !== null, choice.range)}
-          </p>
-        </div>
-        <div class="evt-views">
-          {props.switcher}
-          <Seg<Range>
-            label="How far back"
-            value={choice.range}
-            options={RANGES}
-            onChange={(range) => {
-              props.choose({ range });
-            }}
-          />
-        </div>
-      </header>
-      <Filters
-        choice={choice}
-        hosts={props.hosts}
-        serviceName={serviceName}
-        choose={props.choose}
-        serviceless={props.addressOf({ ...choice, service: null })}
-      />
-      {read === null ? (
-        error === null ? (
-          <Held words="Reading what happened." count={8} shape="row" />
-        ) : (
-          <div class="evt-failed">
-            <ErrorAlert message={error} />
-            <Button
-              onClick={() => {
-                void first();
-              }}
-            >
-              Try again
-            </Button>
-          </div>
-        )
-      ) : rows.length === 0 ? (
-        <p class="evt-none">
-          {filtered
-            ? "Nothing of that kind happened there in this time."
-            : choice.range === "today"
-              ? "Nothing has happened today."
-              : "Nothing happened in this time."}
-        </p>
-      ) : (
-        <>
-          <Groups rows={rows} now={now} />
-          <div class="evt-foot">
-            <ErrorAlert message={error} />
-            {read.next !== null ? (
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  void earlier();
-                }}
-              >
-                Earlier
-              </Button>
-            ) : (
-              read.keptSince !== null &&
-              choice.range !== "today" &&
-              choice.range !== "7d" && (
-                <p class="sub">{`Panoptes keeps what happened since ${longDate(read.keptSince, now)}.`}</p>
-              )
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
+// What the focus goes to once what held it has gone from the page.
+type Next = "sheet" | "list" | "show" | { row: number };
 
 export function TimelinePage() {
   const query = useQuery();
   const choice = choiceOf(query);
-  const view = viewOf(query);
-  const lanes = lanesOf(query);
+  const asked = lanesOf(query);
+  const phone = useMedia(PHONE);
+  const over = useMedia(OVER);
+  const lanes = shownLanes(asked, phone);
+  const now = Date.now();
   const hosts = useHosts();
-  const phone = useMedia("(max-width: 820px)");
+  const list = useEvents(choice);
+  const lanesRead = useWindow(windowPath(choice, lanes, now));
   useTitle("Timeline");
 
-  const address = (
-    next: Choice,
-    nextView: View = view,
-    nextLanes: Lanes = lanes,
-  ) => pageAddress(addressOf(next), nextView, nextLanes);
+  // Null while the window's width decides.
+  const [listOpen, setListOpen] = useState<boolean | null>(null);
+  const [folded, setFolded] = useState(false);
+  const [key, setKey] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<number>>(
+    () => new Set(choice.host === null ? [] : [choice.host]),
+  );
+  const [phoneOpen, setPhoneOpen] = useState<number | null>(choice.host);
+  const page = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const next = useRef<Next | null>(null);
+  // The lane whose mark was pressed, for the focus to go back to.
+  const pressed = useRef<string | null>(null);
+
+  // The view the page had before was kept on the device under this name.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("panoptes.timeline");
+    } catch {
+      // A browser that keeps nothing kept no view.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (choice.host === null) return;
+    const host = choice.host;
+    setOpen((was) => new Set([...was, host]));
+  }, [choice.host]);
+
+  const { body } = lanesRead;
+  const [from, to] =
+    body === undefined ? boundsOf(lanes, now) : [body.from_ms, body.to_ms];
+  const keptSince = body?.kept_since_ms ?? 0;
+  const marks = body === undefined ? [] : marksOf(body.events, now);
+  const events = list.read?.events ?? [];
+  const rows = listedOf(events);
+
+  const chosenNow = useChosen({
+    choice,
+    events,
+    listNow: list.read?.now ?? 0,
+    lanesNow: body?.now_ms ?? 0,
+    listed: rows.length > 0,
+    marks,
+    listFresh: list.fresh,
+    lanesFresh: lanesRead.fresh,
+    drawn: lanesRead.drawn,
+    page,
+    // A silence is drawn on its service's lane alone, and on a phone a host's
+    // services stand in place of the hosts.
+    onPlace: ({ host, tone, stream }) => {
+      if (tone === "silent") {
+        setOpen((was) => new Set([...was, host]));
+        setPhoneOpen(host);
+      } else if (stream === null) setPhoneOpen(null);
+      else setPhoneOpen((was) => (was === host ? was : null));
+    },
+  });
+  const { event, key: eventKey, mark, row: chosenRow } = chosenNow;
+  const row = event === null ? null : eventRow(event, 0);
+
+  const listShown = !phone && (listOpen ?? !over);
+  const withList = listShown && !over;
+
+  const address = (nextChoice: Choice, nextLanes: Lanes) =>
+    pageAddress(addressOf(nextChoice), nextLanes);
   const choose = (change: Partial<Choice>) => {
-    navigate(address({ ...choice, ...change }), { replace: true });
+    navigate(address({ ...choice, ...change }, asked), { replace: true });
   };
-  const switcher = (
-    <Seg<View>
-      label="Show as"
-      value={view}
-      options={VIEWS}
-      onChange={(next) => {
-        keepView(next);
-        navigate(address(choice, next), { replace: true });
-      }}
+  const moveTo = (moved: Lanes) => {
+    // A phone moves the day it shows, and leaves the span a wide window has.
+    navigate(
+      address(choice, phone ? { span: asked.span, to: moved.to } : moved),
+      { replace: true },
+    );
+  };
+
+  // Chosen in the list: the lanes are moved to it where they do not hold it.
+  const chooseRow = (index: number) => {
+    const event = events[index];
+    if (event === undefined) return;
+    chosenNow.choose(event, "list");
+    setFolded(false);
+    if (phone || over) {
+      setListOpen(null);
+      next.current = "sheet";
+    }
+    const holding = windowHolding(event.at_ms, lanes, now);
+    if (holding !== lanes) moveTo(holding);
+  };
+  const chooseMark = (mark: Mark, lane: string | null = null) => {
+    pressed.current = lane;
+    // One of those in the sheet goes with the sheet it was in.
+    if (sheet.current?.contains(document.activeElement) === true)
+      next.current = "sheet";
+    chosenNow.choose(mark.event, "lanes");
+    setFolded(false);
+  };
+  const closeKey = () => {
+    setKey(false);
+    next.current = "list";
+  };
+  // The focus goes back to what was chosen where it was chosen, and never to
+  // another row, nor nowhere.
+  const close = () => {
+    const bars = [
+      ...(canvas.current?.querySelectorAll<HTMLElement>(
+        '.tl-mark[aria-pressed="true"]',
+      ) ?? []),
+    ];
+    const bar =
+      bars.find((one) => one.dataset.mark?.split("|")[0] === pressed.current) ??
+      bars[0];
+    if (phone) next.current = chosenRow === null ? "list" : { row: chosenRow };
+    else if (sheet.current?.contains(document.activeElement) === true) {
+      if (chosenNow.from === "lanes" && bar !== undefined) bar.focus();
+      else if (!listShown) next.current = "show";
+      else next.current = chosenRow === null ? "list" : { row: chosenRow };
+    }
+    setKey(false);
+    chosenNow.drop();
+  };
+  const showList = (shown: boolean) => {
+    next.current = shown ? "list" : "show";
+    setListOpen(shown);
+  };
+
+  useLayoutEffect(() => {
+    const to = next.current;
+    if (to === null) return;
+    next.current = null;
+    const within = page.current;
+    const found =
+      to === "sheet"
+        ? sheet.current
+        : to === "show"
+          ? within?.querySelector<HTMLElement>(".tl-show button")
+          : to === "list"
+            ? within?.querySelector<HTMLElement>('[aria-label="What happened"]')
+            : within?.querySelector<HTMLElement>(
+                `[data-row="${String(to.row)}"]`,
+              );
+    found?.focus();
+  });
+
+  // Set once, and calls whatever the page drew last.
+  const escape = useRef<(() => void) | null>(null);
+  escape.current =
+    listShown && over
+      ? () => {
+          showList(false);
+        }
+      : event !== null
+        ? close
+        : phone && key
+          ? closeKey
+          : null;
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (escape.current === null) return;
+      if (document.querySelector('[aria-modal="true"]') !== null) return;
+      event.preventDefault();
+      escape.current();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  const serviceName =
+    choice.service === null
+      ? null
+      : ([...events, ...(body?.events ?? [])].find(
+          (e) => e.stream?.id === choice.service,
+        )?.stream?.name ?? "one service");
+  const listProps: ListProps = {
+    choice,
+    list,
+    rows,
+    now,
+    chosen: chosenRow,
+    serviceName,
+    serviceless: address({ ...choice, service: null }, asked),
+    onRange: (range) => {
+      navigate(address({ ...choice, range }, lanesForRange(range)), {
+        replace: true,
+      });
+    },
+    onChoose: chooseRow,
+  };
+
+  const failed = lanesRead.error !== null && (
+    <div class="tl-failed">
+      <ErrorAlert message={lanesRead.error} />
+      <Button
+        onClick={() => {
+          void lanesRead.read();
+        }}
+      >
+        Try again
+      </Button>
+    </div>
+  );
+  const said =
+    body === undefined ? (
+      failed || (
+        <Held words="Reading what was going on." count={6} shape="row" />
+      )
+    ) : (
+      <>
+        {failed}
+        {marks.length === 0 && (
+          <p>Nothing happened on any host in this window.</p>
+        )}
+        {body.cut && (
+          <p>
+            {phone
+              ? "Not everything is drawn in this window. The list has the rest."
+              : "Not everything is drawn in this window. Zoom in, or read the list."}
+          </p>
+        )}
+      </>
+    );
+  const drawing = {
+    groups:
+      body === undefined
+        ? []
+        : lanesFrom(
+            body.hosts,
+            marks,
+            phone ? new Set(phoneOpen === null ? [] : [phoneOpen]) : open,
+          ),
+    from,
+    to,
+    now,
+    chosen: mark,
+    onChoose: chooseMark,
+    canvas,
+    children: <div class="tl-says">{said}</div>,
+  };
+  const move = (
+    <Move
+      lanes={lanes}
+      from={from}
+      keptSince={keptSince}
+      now={now}
+      around={event?.at_ms ?? null}
+      zoom={!phone}
+      onMove={moveTo}
     />
   );
+  const chosen =
+    event === null || row === null || eventKey === null
+      ? null
+      : {
+          event,
+          row,
+          mark,
+          marks,
+          // What was going on around it is known only where the window that
+          // was read holds it.
+          from:
+            body !== undefined &&
+            event.at_ms >= from &&
+            event.at_ms <= (lanes.to === null ? now : to)
+              ? from
+              : null,
+          now,
+          onChoose: chooseMark,
+          onClose: close,
+          sheet,
+        };
 
-  if (view === "list") {
+  if (phone) {
     return (
-      <ListView
-        choice={choice}
-        hosts={hosts}
-        switcher={switcher}
-        choose={choose}
-        addressOf={(next) => address(next)}
-      />
+      <div class="tl" ref={page}>
+        <h1 class="sr">Every host on one clock</h1>
+        <Kinds choice={choice} choose={choose} />
+        <div class="tl-tools">
+          <HostChoice choice={choice} hosts={hosts} choose={choose} />
+          <p class="tl-window">{windowWords(from, to, now)}</p>
+          {move}
+        </div>
+        <Columns {...drawing} opened={phoneOpen} onOpen={setPhoneOpen} />
+        {chosen !== null ? (
+          <PhoneSheet key={eventKey} {...chosen} />
+        ) : key ? (
+          <section
+            class="tl-sheet glass"
+            aria-label="Key"
+            tabIndex={-1}
+            ref={sheet}
+          >
+            <h2 class="label">Key</h2>
+            <div class="tl-key">
+              <KeyList marks={marks} />
+            </div>
+            <div class="tl-foot">
+              <Button onClick={closeKey}>Back to the list</Button>
+            </div>
+          </section>
+        ) : (
+          <section
+            class="tl-sheet glass"
+            aria-label="What happened"
+            tabIndex={-1}
+          >
+            <EventList {...listProps}>
+              {marks.length > 0 && (
+                <Button
+                  onClick={() => {
+                    setKey(true);
+                    next.current = "sheet";
+                  }}
+                >
+                  Key
+                </Button>
+              )}
+            </EventList>
+          </section>
+        )}
+      </div>
     );
   }
+
   return (
-    <div class="evt evt-wide">
-      <header class="evt-top">
-        <div>
-          <h1>Every host on one clock</h1>
-          <p class="evt-lede">
-            {phone
-              ? "Newest at the top. Tap anything to see what else was going on."
-              : "A bar is something that lasted, a mark something that happened once. Choose anything to see what else was going on around it."}
-          </p>
-        </div>
-        <div class="evt-views">{switcher}</div>
-      </header>
-      <LanesView
-        choice={choice}
-        lanes={lanes}
-        now={Date.now()}
-        filters={(serviceName) => (
-          <Filters
-            choice={choice}
-            hosts={hosts}
-            serviceName={serviceName}
-            choose={choose}
-            serviceless={address({ ...choice, service: null })}
-          />
-        )}
-        onLanes={(next) => {
-          navigate(address(choice, "lanes", next), { replace: true });
+    <div class={withList ? "tl with-list" : "tl"} ref={page}>
+      {listShown ? (
+        <ListPanel
+          {...listProps}
+          onFold={() => {
+            showList(false);
+          }}
+        />
+      ) : (
+        <>
+          <h1 class="sr">Every host on one clock</h1>
+          <div class="tl-show">
+            <RoundButton
+              glass
+              label="Show the list"
+              onClick={() => {
+                showList(true);
+              }}
+            >
+              <ChevronRightIcon />
+            </RoundButton>
+          </div>
+        </>
+      )}
+      <div class="tl-tools">
+        <Kinds choice={choice} choose={choose} />
+        <HostChoice choice={choice} hosts={hosts} choose={choose} />
+      </div>
+      {move}
+      <LanesCanvas
+        {...drawing}
+        withList={withList}
+        open={open}
+        onOpen={(host) => {
+          setOpen(toggled(open, host));
         }}
       />
+      {chosen !== null && (
+        <Sheet
+          {...chosen}
+          folded={folded}
+          onFold={() => {
+            setFolded(!folded);
+          }}
+        />
+      )}
+      {marks.length > 0 && (
+        <section class="tl-key glass" aria-label="Key">
+          <h2 class="label">Key</h2>
+          <KeyList marks={marks} />
+        </section>
+      )}
     </div>
   );
 }

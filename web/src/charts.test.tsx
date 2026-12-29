@@ -5,9 +5,10 @@ import {
   screen,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { Bars, Bullet, shade, Strip, type StripCell } from "./charts";
+import { Link } from "./router";
 import style from "./style.css?raw";
 import { Tips } from "./tip";
 
@@ -403,6 +404,17 @@ test("the bars take the amber or the red when what they count needs the owner", 
   expect(css).toMatch(/svg\.bars \{[^}]*forced-color-adjust: none;/);
 });
 
+test("bars are coloured only from the hour that needed the owner, where one is given", () => {
+  const { container } = render(
+    <Bars values={[1, 2, 3, 4]} label="Seen" tone="hot" from={2} />,
+  );
+  expect(
+    [...container.querySelectorAll("rect")].map((bar) =>
+      bar.getAttribute("class"),
+    ),
+  ).toEqual(["b", "b", "b hot", "b hot"]);
+});
+
 test("bars take another size, and marks' words are text", () => {
   const hostile = "<script>alert(1)</script>";
   const { container } = render(
@@ -530,10 +542,31 @@ test("the words are gone with whatever showed them", async () => {
   expect(tip()).toBeNull();
 });
 
+test("the tooltip goes when the page changes under it, as after a tap on a link", async () => {
+  render(
+    <>
+      <Tips />
+      <Link href="/hosts" data-tip="Hosts">
+        Hosts
+      </Link>
+    </>,
+  );
+  const link = screen.getByRole("link", { name: "Hosts" });
+  fireEvent.mouseOver(link);
+  expect(tip()).toHaveTextContent("Hosts");
+  fireEvent.click(link);
+  await vi.waitFor(() => {
+    expect(tip()).toBeNull();
+  });
+  // And it is still shown on the page after.
+  fireEvent.mouseOver(link);
+  expect(tip()).toHaveTextContent("Hosts");
+});
+
 test("the tooltip never takes the pointer and stays readable when forced", () => {
   expect(css).toMatch(/\.tip \{[^}]*pointer-events: none;/);
   expect(css).toMatch(
-    /\.tip \{[^}]*background: var\(--ink\);[^}]*color: var\(--bg\);/,
+    /\.tip \{[^}]*background: var\(--ink\);[^}]*color: var\(--on-ink\);/,
   );
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.tip \{ border: 1px solid CanvasText; \}/,

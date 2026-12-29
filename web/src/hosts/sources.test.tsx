@@ -9,7 +9,14 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
-import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  fill,
+  focusMoves,
+  press,
+  signedInRoutes,
+  stubApi,
+  winning,
+} from "../test-helpers";
 
 const TOKEN = "test-ha-token-not-real";
 const OTHER_TOKEN = "test-ha-token-other-not-real";
@@ -64,7 +71,7 @@ async function openPage(sources: unknown[], extra: Routes = {}) {
 
 function row(name: string): HTMLElement {
   const found = [
-    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
   ].find((item) => item.querySelector(".hs-name")?.textContent === name);
   if (found === undefined) throw new Error(`no host for ${name}`);
   return found;
@@ -89,11 +96,10 @@ async function manage(name: string): Promise<HTMLElement> {
 // The networks in their order, each with the hosts under it.
 function byNetwork(): [string, string[]][] {
   const found: [string, string[]][] = [];
-  for (const tr of document.querySelectorAll(".hs-matrix tbody tr")) {
-    if (tr.classList.contains("hs-network")) {
-      found.push([tr.textContent, []]);
-    } else if (tr.classList.contains("hs-host")) {
-      found.at(-1)?.[1].push(tr.querySelector(".hs-name")?.textContent ?? "");
+  for (const of of document.querySelectorAll(".hs-network, .hs-host")) {
+    if (of.classList.contains("hs-network")) found.push([of.textContent, []]);
+    else {
+      found.at(-1)?.[1].push(of.querySelector(".hs-name")?.textContent ?? "");
     }
   }
   return found;
@@ -120,10 +126,9 @@ function passed() {
 test("lists both sources with their states and never a token", async () => {
   await openPage([docker(), home({ state: "unreachable", error: "Down." })]);
   expect(within(row("nas")).getByText("Quiet")).toHaveClass("s-quiet");
-  expect(within(row("Home Assistant")).getByText("Out of reach")).toHaveClass(
-    "state",
-    "s-serious",
-  );
+  expect(
+    within(row("Home Assistant")).getByText("Out of reach").closest(".chip"),
+  ).toHaveClass("red");
   const local = await manage("nas");
   expect(within(local).getByText("Docker, on the hub.")).toBeInTheDocument();
   const ha = await manage("Home Assistant");
@@ -154,7 +159,7 @@ test("the local Docker host can be turned off but not removed, renamed or tested
   const names = within(local)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"))
-    .filter((label) => label !== null);
+    .filter((label) => label !== null && label !== "Close");
   expect(names).toEqual(["Move nas to another network", "Stop watching nas"]);
   expect(
     within(local)
@@ -581,8 +586,13 @@ test("removes Home Assistant after asking, and offers to add it again", async ()
   expect(
     screen.getByText(/every issue found in them are deleted/),
   ).toBeVisible();
+  const moves = focusMoves();
   press("Remove the host");
-  expect(await screen.findByText("Home Assistant is removed.")).toBeVisible();
+  const said = await screen.findByText("Home Assistant is removed.");
+  expect(said).toBeVisible();
+  // The line takes the focus once the pane that covers it on a phone is gone.
+  expect(moves).toEqual([{ to: said, pane: null }]);
+  expect(said).toHaveFocus();
   expect(fetched.to("DELETE /api/sources/2")).toHaveLength(1);
   expect(screen.queryByText(URL_)).toBeNull();
   // Nothing is chosen any more, and Home Assistant can be added again.
@@ -679,10 +689,17 @@ test("lists a Docker host with the other hosts and offers to add one", async () 
   expect(screen.getByLabelText("Host name")).toHaveFocus();
   // While a host is added, no row is the chosen one.
   expect(row("Home Assistant")).not.toHaveClass("hs-sel");
+  const moves = focusMoves();
   fireEvent.click(within(pane()).getByRole("button", { name: /^Close/ }));
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
   // The host chosen before is shown again, and the keyboard is back on the
-  // button that offered to add one.
+  // button that offered to add one, once the form's pane is gone.
+  expect(moves).toEqual([
+    {
+      to: screen.getByRole("button", { name: "Add a host" }),
+      pane: "The chosen host",
+    },
+  ]);
   expect(row("Home Assistant")).toHaveClass("hs-sel");
   expect(screen.getByRole("button", { name: "Add a host" })).toHaveFocus();
 });
@@ -759,14 +776,12 @@ test("lists the hosts by network with their words", async () => {
       name: "backup-1 is out of reach.",
     }),
   ).toBeInTheDocument();
-  expect(within(row("web-1")).getByText("Needs you")).toHaveClass(
-    "state",
-    "s-needs",
-  );
-  expect(within(row("backup-1")).getByText("Out of reach")).toHaveClass(
-    "state",
-    "s-serious",
-  );
+  expect(
+    within(row("web-1")).getByText("Needs you").closest(".chip"),
+  ).toHaveClass("amber");
+  expect(
+    within(row("backup-1")).getByText("Out of reach").closest(".chip"),
+  ).toHaveClass("red");
   await manage("ha-frontdesk");
   expect(window.location.pathname).toBe("/hosts/2");
   expect(row("ha-frontdesk")).toHaveClass("hs-sel");
@@ -817,6 +832,26 @@ test("change network", async () => {
       ["No network", ["nas"]],
     ]);
   });
+});
+
+test("what is told while the pane stays open takes the focus each time, the same words again too", async () => {
+  await openPage([docker({ network: "Office" })], {
+    "PATCH /api/sources/1": { body: docker({ network: "Office" }) },
+  });
+  const moves = focusMoves();
+  for (const time of [1, 2]) {
+    await manage("nas");
+    press("Move nas to another network");
+    fill("Network", "Office");
+    moves.length = 0;
+    press("Save network");
+    await waitFor(() => {
+      const said = screen.getByText("The network of nas is saved.");
+      expect(moves.at(-1)?.to, String(time)).toBe(said);
+      expect(said).toHaveFocus();
+    });
+    expect(pane()).toBeInTheDocument();
+  }
 });
 
 test("Escape closes the box that is open, and the pane only once none is", async () => {
@@ -930,20 +965,23 @@ test("a long name ends in an ellipsis and a long network wraps", async () => {
   expect(rule(".hs-name")).toContain("text-overflow: ellipsis;");
   expect(rule(".hs-name")).toContain("min-width: 0;");
   expect(rule(".hs-name")).toContain("white-space: nowrap;");
-  expect(rule(".hs-network th")).toContain("overflow-wrap: anywhere;");
-  expect(rule(".hs .pane h2.title")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".hs-network")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".pane h2.title")).toContain("overflow-wrap: anywhere;");
   expect(rule(".hs-conn")).toContain("overflow-wrap: anywhere;");
   await openPage([docker({ name: "n".repeat(60), network: "w".repeat(60) })]);
-  expect(document.querySelector(".hs-network th")).toHaveTextContent(
+  expect(document.querySelector(".hs-network")).toHaveTextContent(
     "w".repeat(60),
   );
 });
 
-test("a long host name keeps to one line and carries its whole self as a title", async () => {
+test("a long host name wraps to be read whole, and carries itself as a title", async () => {
   const name = "production-database-replica-in-the-far-cupboard-01";
   await openPage([docker({ name })]);
   expect(within(row(name)).getByRole("link", { name })).toHaveAttribute(
     "title",
     name,
   );
+  const link = within(row(name)).getByRole("link", { name });
+  expect(winning(link, "white-space")).toBe("normal");
+  expect(winning(link, "overflow-wrap")).toBe("anywhere");
 });

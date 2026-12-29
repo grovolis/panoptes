@@ -107,7 +107,7 @@ async def _tour(page: Page, base: str, rec: Recorder) -> None:
     await settle(page)
     # The disk's issue, with what began with it and the model's assessment.
     await rec.hold(3.4)
-    await _glide(page, "nav.nav a[href='/hosts']")
+    await _glide(page, "nav.pillnav a[href='/hosts']")
     await settle(page)
     await rec.hold(1.0)
     # Its host's database, with what it logged and its open issues.

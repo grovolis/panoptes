@@ -12,6 +12,7 @@ import css from "../style.css?raw";
 import {
   deletedClassesIn,
   fill,
+  focusMoves,
   press,
   signedInRoutes,
   pickerSources,
@@ -110,7 +111,7 @@ function listOf(sources: unknown[]) {
 
 function row(name: string): HTMLElement {
   const found = [
-    ...document.querySelectorAll<HTMLElement>(".hs-matrix tr[data-row]"),
+    ...document.querySelectorAll<HTMLElement>(".hs-matrix [data-row]"),
   ].find((item) => item.querySelector(".hs-name")?.textContent === name);
   if (found === undefined) throw new Error(`no host for ${name}`);
   return found;
@@ -192,8 +193,11 @@ test("adds a host in two steps, in order, and pins the fingerprint it was shown"
   expect(fetched.to("POST /api/sources/hosts/5/pin")).toHaveLength(0);
 
   expect(deletedClassesIn()).toEqual([]);
+  const moves = focusMoves();
   press("It matches, add");
-  expect(await screen.findByText("media-box is added.")).toBeInTheDocument();
+  const told = await screen.findByText("media-box is added.");
+  // Once the form's pane is gone, and the new host's is in its place.
+  expect(moves).toEqual([{ to: told, pane: "The chosen host" }]);
   expect(fetched.to("POST /api/sources/hosts/5/pin")[0]?.body).toEqual({
     fingerprint: FINGERPRINT,
   });
@@ -275,13 +279,15 @@ test("closing the pane at the snippet says that the host waits, as Cancel does",
   fill("Host name", "media-box");
   press("Add host");
   await screen.findByLabelText("Compose snippet");
+  const moves = focusMoves();
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(holdsToken()).toBe(false);
-  expect(
-    await screen.findByText(
-      "media-box waits for pairing. Continue pairing from its pane when its agent runs.",
-    ),
-  ).toBeInTheDocument();
+  const said = await screen.findByText(
+    "media-box waits for pairing. Continue pairing from its pane when its agent runs.",
+  );
+  // The line takes the focus once the pane that covers it on a phone is gone.
+  expect(moves).toEqual([{ to: said, pane: null }]);
+  expect(said).toHaveFocus();
   expect(screen.queryByRole("form", { name: "Add host" })).toBeNull();
   // Before anything is saved, closing says nothing.
   openAddHost();
@@ -545,7 +551,7 @@ test("a paired host shows where it is and who it is, and never offers its snippe
   const names = within(host)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"))
-    .filter((label) => label !== null);
+    .filter((label) => label !== null && label !== "Close");
   expect(names).toEqual([
     "Move media-box to another network",
     "Stop watching media-box",
@@ -668,8 +674,11 @@ test("revoking warns that the streams and issues go, and is never a plain remova
   expect(
     within(host).getByText(/its streams and every issue found in them/i),
   ).toBeInTheDocument();
+  const moves = focusMoves();
   press("Revoke the host");
-  expect(await screen.findByText("media-box is revoked.")).toBeInTheDocument();
+  const said = await screen.findByText("media-box is revoked.");
+  // The line takes the focus once the pane that covers it on a phone is gone.
+  expect(moves).toEqual([{ to: said, pane: null }]);
   expect(screen.queryByText(NOT_TOLD)).toBeNull();
   expect(fetched.to("POST /api/sources/hosts/5/revoke")).toHaveLength(1);
   expect(fetched.to("DELETE /api/sources/5")).toHaveLength(0);

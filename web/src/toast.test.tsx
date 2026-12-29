@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import css from "./style.css?raw";
+import { rules, withoutBlocks } from "./test-helpers";
 import { raiseToast, Toaster, useToast } from "./toast";
 
 function Trigger(props: {
@@ -194,4 +196,54 @@ test("a message with an action stays until the action is used", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(run).toHaveBeenCalledOnce();
   expect(screen.queryByText("A new version of Panoptes is ready.")).toBeNull();
+});
+
+// The rules outside any block, and after them those of the phone's blocks, which
+// is what a phone's window has.
+const WIDE = withoutBlocks(css.replace(/\/\*[\s\S]*?\*\//g, ""), "@media");
+const PHONE = [
+  WIDE,
+  ...[...css.matchAll(/@media \(max-width: 820px\) \{([\s\S]*?)\n\}/g)].map(
+    (block) => block[1] ?? "",
+  ),
+].join("\n");
+
+// One length of the rules that list exactly this selector: the last is the
+// one that holds.
+function px(selector: string, property: string, from = PHONE): number {
+  const found = rules(from)
+    .filter((rule) => rule.selectors.includes(selector))
+    .flatMap((rule) => {
+      const value = new RegExp(`(?:^|[\\s;])${property}:\\s*([^;]+);`).exec(
+        rule.body,
+      )?.[1];
+      const length = /(\d+)px/.exec(value ?? "")?.[1];
+      return length === undefined ? [] : [Number(length)];
+    });
+  const last = found.at(-1);
+  if (last === undefined) throw new Error(`${selector} sets no ${property}`);
+  return last;
+}
+
+test("on a phone a message stands clear of the bar of pages and of a screen's own bars", () => {
+  const over = px(":root:has(.tabbar) .toaster", "bottom");
+  expect(over).toBeGreaterThan(
+    px(".tabbar", "bottom") + px(".tabbar", "height"),
+  );
+  expect(over).toBeGreaterThan(
+    px(".actionbar", "bottom") + px(".actionbar", "height"),
+  );
+  // The bar of unsaved changes is over the bar of pages, and a message over it.
+  expect(
+    px(":root:has(.actionbar.unsaved) .toaster", "bottom"),
+  ).toBeGreaterThan(
+    px(".actionbar.unsaved", "bottom") + px(".actionbar", "height"),
+  );
+});
+
+test("in a wide window a message stands clear of the bar of unsaved changes", () => {
+  // A button of 38 px between the bar's 10 px above and below.
+  expect(px(":root:has(.unsaved) .toaster", "bottom", WIDE)).toBeGreaterThan(
+    px(".unsaved", "bottom", WIDE) + 58,
+  );
 });

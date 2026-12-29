@@ -1,23 +1,35 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
+import { CloseIcon } from "./icons";
 import { matches } from "./media";
+import { Emblem, RoundButton } from "./ui";
 
 // The width under which the stylesheet lays the pane over the list.
 const OVER = "(max-width: 1180px)";
 
 // The right-hand pane of a split view: one issue, host or service, beside the
-// list it was chosen in. Its head (the state, Close, the title and whatever
-// the page puts under it) stays in view while the body scrolls. Escape closes
-// it, unless something nearer took the key or a dialog is open over it.
+// list it was chosen in. Its head (the emblem, the state, the title with what
+// stands over and under it, and Close) stays in view while the body scrolls.
+// Escape closes it, unless something nearer took the key or a dialog is open
+// over it.
 export function Pane(props: {
   label: string;
   title: string;
   onClose: () => void;
+  // An icon, or the mark of the state when the pane is of something that needs
+  // the owner.
+  emblem?: ComponentChildren;
+  emblemTone?: "amber" | "red";
   state?: ComponentChildren;
   // Over the title, such as the way back to what the pane was opened from.
   above?: ComponentChildren;
-  head?: ComponentChildren;
+  // Under the title, such as where the thing is.
+  where?: ComponentChildren;
+  // First on the body's ground, such as the actions: it scrolls away with the
+  // body, but is never laid out anew with it, so that what is open or holds
+  // the focus there stays.
+  lead?: ComponentChildren;
   // What the body holds, such as the places it waits in or what landed in
   // them: each is laid out anew, so that what replaces the places is not
   // taken for the places moving.
@@ -50,26 +62,24 @@ export function Pane(props: {
   }, []);
 
   return (
-    <aside class="pane" aria-label={props.label} tabIndex={-1} ref={pane}>
+    <aside class="panel pane" aria-label={props.label} tabIndex={-1} ref={pane}>
       <header class="top">
         <div class="pane-bar">
-          {props.state ?? <span />}
-          <button
-            type="button"
-            class="close"
-            aria-keyshortcuts="Escape"
-            onClick={props.onClose}
-          >
-            Close{" "}
-            <span class="key" aria-hidden="true">
-              Esc
-            </span>
-          </button>
+          {props.emblem !== undefined && (
+            <Emblem tone={props.emblemTone}>{props.emblem}</Emblem>
+          )}
+          <div class="pane-name">
+            {props.state}
+            {props.above}
+            <h2 class="title">{props.title}</h2>
+            {props.where}
+          </div>
+          <RoundButton label="Close" keys="Escape" onClick={props.onClose}>
+            <CloseIcon />
+          </RoundButton>
         </div>
-        {props.above}
-        <h2 class="title">{props.title}</h2>
-        {props.head}
       </header>
+      {props.lead !== undefined && <div class="pane-lead">{props.lead}</div>}
       <div class="body" key={props.holds}>
         {props.children}
       </div>

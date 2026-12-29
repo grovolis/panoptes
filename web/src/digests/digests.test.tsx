@@ -54,6 +54,7 @@ test("digests list shows kinds as words", async () => {
   await screen.findByRole("heading", { level: 1, name: "Digests" });
   expect(document.title).toBe("Digests · Panoptes");
   const table = await screen.findByRole("table");
+  expect(table.closest(".panel")).not.toBeNull();
   expect(
     within(table)
       .getAllByRole("columnheader")
@@ -135,9 +136,8 @@ test("a short first page has nothing older", async () => {
 
 test("says when no digest has been made", async () => {
   open({ "GET /api/digests": { body: { digests: [] } } });
-  expect(
-    await screen.findByText("No digest has been made yet."),
-  ).toBeInTheDocument();
+  const none = await screen.findByText("No digest has been made yet.");
+  expect(none.closest(".panel")).not.toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
   expect(deletedClassesIn()).toEqual([]);
 });

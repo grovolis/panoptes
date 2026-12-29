@@ -1,16 +1,14 @@
 import { useState } from "preact/hooks";
 
-import { ApiError, api } from "../api";
-import { kept, readKept } from "../kept";
+import { ApiError } from "../api";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
 import { Link } from "../router";
-import {
-  ErrorAlert,
-  SaveBar,
-  SelectField,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { SaveBar } from "../save-bar";
+import { SelectField, TextField } from "../fields";
+import { ErrorAlert, messageOf, useAction } from "../ui";
+import { changeInTime, unsettledIn } from "./change";
+import { useDraft } from "./draft";
 import {
   DECIMAL,
   LEVEL_FIELDS,
@@ -66,16 +64,15 @@ function shownNames(pipeline: Pipeline): string[] {
 
 export function Watching() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const [form, setForm] = useState<Record<string, string>>({});
+  const draft = useDraft<Record<string, string>>((name) =>
+    unsettledIn(PIPELINE).has(name),
+  );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
   const first = useRead(
-    () => readKept<Pipeline>(PIPELINE),
-    (loaded) => {
-      setPipeline(loaded);
-      setForm(asText(loaded.values, shownNames(loaded)));
-    },
+    (signal) => readWithin<Pipeline>(PIPELINE, signal),
+    setPipeline,
     () => kept<Pipeline>(PIPELINE),
   );
 
@@ -93,26 +90,29 @@ export function Watching() {
 
   const lengths = pipeline.lengths ?? {};
   const loaded = asText(pipeline.values, shownNames(pipeline));
+  const form = draft.over(loaded);
+  // Only these are sent, so that a setting nobody touched here is not put back
+  // to what this page last read of it.
+  const changed = Object.keys(form).filter(
+    (name) => form[name] !== loaded[name],
+  );
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setFieldErrors({});
-    void run(async () => {
+    await run(async () => {
       const body = Object.fromEntries(
-        Object.keys(form).map((name) => [
+        changed.map((name) => [
           name,
           name in lengths ? (form[name] ?? "") : asNumber(form[name] ?? ""),
         ]),
       );
       try {
-        const answer = await api<Pipeline>(
-          "PATCH",
-          "/api/settings/pipeline",
-          body,
-        );
-        setPipeline(answer);
-        setForm(asText(answer.values, shownNames(answer)));
+        // Nothing is left to send when the hub was found to have it already.
+        if (changed.length > 0) {
+          setPipeline(await changeInTime<Pipeline>("PATCH", PIPELINE, body));
+        }
+        draft.settle(form);
         setSaved(true);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -126,7 +126,7 @@ export function Watching() {
   return (
     <Section title="Reading and issues">
       {/* The hub's sentence for a value out of range is the one to show, under its field, not the browser's bubble. */}
-      <form class="set-form" onSubmit={submit} noValidate>
+      <form class="set-form" noValidate>
         <p class="set-words">
           How Panoptes reads and when a problem becomes an issue. Each setting
           shows the range it accepts and its default.
@@ -147,7 +147,7 @@ export function Watching() {
                   hint={textHintOf(pipeline.defaults[name], length)}
                   error={fieldErrors[name]}
                   onInput={(value) => {
-                    setForm({ ...form, [name]: value });
+                    draft.edit({ [name]: value }, loaded);
                   }}
                 />
               );
@@ -169,7 +169,7 @@ export function Watching() {
                 error={fieldErrors[name]}
                 hint={hint}
                 onChange={(value) => {
-                  setForm({ ...form, [name]: value });
+                  draft.edit({ [name]: value }, loaded);
                 }}
               />
             ) : (
@@ -185,7 +185,7 @@ export function Watching() {
                 hint={hint}
                 error={fieldErrors[name]}
                 onInput={(value) => {
-                  setForm({ ...form, [name]: value });
+                  draft.edit({ [name]: value }, loaded);
                 }}
               />
             );
@@ -193,12 +193,16 @@ export function Watching() {
         </div>
         <ErrorAlert message={error} />
         <SaveBar
-          changed={Object.keys(form).some(
-            (name) => form[name] !== loaded[name],
-          )}
+          changed={changed.length > 0}
           busy={busy}
           saved={saved}
-          label="Save settings"
+          onSave={save}
+          onDiscard={() => {
+            draft.discard();
+            setFieldErrors({});
+            setError(null);
+            setSaved(false);
+          }}
         />
       </form>
     </Section>

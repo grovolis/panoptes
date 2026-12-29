@@ -42,6 +42,6 @@
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     }
   ],
-  "theme_color": "#0f0f10",
-  "background_color": "#0f0f10"
+  "theme_color": "#161618",
+  "background_color": "#0c0c0e"
 }

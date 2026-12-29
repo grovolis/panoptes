@@ -1,15 +1,18 @@
+import type { JSX } from "preact";
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { Bullet, Strip } from "../charts";
 import { clock, count, plural, rate } from "../format";
+import { BellIcon, ChangeIcon, ContainerIcon } from "../icons";
 import { Link } from "../router";
 import { amendToast, useToast } from "../toast";
-import { Button, Held, messageOf, State } from "../ui";
+import { Button, Chip, Held, messageOf, State } from "../ui";
 import {
   type Change,
   changeRow,
   type HandledBody,
+  type HandledRow,
   handledRows,
   issueName,
   type Problem,
@@ -25,8 +28,15 @@ import type { Beside } from "./reads";
 const NOT_READ =
   "This could not be read. It is read again with the hub's next read.";
 
+const ABOUT: Record<HandledRow["about"], () => JSX.Element> = {
+  alert: BellIcon,
+  container: ContainerIcon,
+  change: ChangeIcon,
+};
+
 // What was dealt with without the owner. On a day with nothing needing them
-// it stands where the needs would; otherwise it sits in the right column.
+// it stands under the verdict, where the needs would; otherwise it is a panel
+// of its own beside what changed.
 export function Handled(props: {
   handled: Beside<HandledBody>;
   now: number;
@@ -37,34 +47,42 @@ export function Handled(props: {
   const rows = body === null ? [] : handledRows(body, props.now);
   return (
     <section
-      class={props.today ? "section first" : "section"}
+      class={props.today ? "handled" : "panel section"}
       aria-labelledby={id}
     >
-      <div class="heading">
-        <h2 class="h2" id={id}>
-          {props.today ? "Handled without you today" : "Handled without you"}
+      {props.today ? (
+        <h2 class="label" id={id}>
+          Handled without you today
         </h2>
-      </div>
+      ) : (
+        <div class="heading">
+          <h2 class="h2" id={id}>
+            Handled without you
+          </h2>
+        </div>
+      )}
       {body === null && !failed ? (
-        <Held
-          words="Reading what was handled."
-          count={2}
-          shape="row"
-          class="calm"
-        />
+        <Held words="Reading what was handled." count={2} shape="row" />
       ) : rows.length > 0 ? (
         <ul class="calm">
-          {rows.map((row) => (
-            <li key={row.key}>
-              <Link href={row.href}>
-                <b>{`${row.time}, ${row.title}`}</b>
-                <span class="sub">{row.note}</span>
-              </Link>
-            </li>
-          ))}
+          {rows.map((row) => {
+            const About = ABOUT[row.about];
+            return (
+              <li key={row.key}>
+                <Link class="well" href={row.href}>
+                  <Chip>
+                    <About />
+                    {row.time}
+                  </Chip>
+                  <b>{row.title}</b>
+                  <span class="sub">{row.note}</span>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       ) : (
-        <p class="calm none sub">
+        <p class="sub">
           {body === null
             ? NOT_READ
             : "Nothing has had to be handled in the last 24 hours: no maintenance, and no alert that resolved by itself."}
@@ -99,7 +117,7 @@ export function Changes(props: {
   const shown = all ? rows : rows.slice(0, FIRST_CHANGES);
   const folded = rows.length - shown.length;
   return (
-    <section class="section" aria-labelledby={id}>
+    <section class="panel section" aria-labelledby={id}>
       <div class="heading">
         <h2 class="h2" id={id}>
           {props.since === null
@@ -160,11 +178,12 @@ export function Changes(props: {
 // The most ongoing problems listed, with the way to them all.
 export const MAX_KNOWN = 5;
 
+// How a known problem goes, in words: how many patterns it takes, and its rate
+// against its usual one or when it was last seen.
 function knownWords(problem: Problem, now: number): string {
-  const where = whereOf(problem.lead.source, problem.lead.stream);
   const patterns =
-    problem.members > 1 ? `, ${count(problem.members)} patterns` : "";
-  return `${where}${patterns}. ${trendWords(problem, now)}.`;
+    problem.members > 1 ? `${count(problem.members)} patterns. ` : "";
+  return `${patterns}${trendWords(problem, now)}.`;
 }
 
 // Now against usual for what is counted; for a condition that holds or does
@@ -199,6 +218,8 @@ function KnownChart(props: { problem: Problem }) {
 
 export function Known(props: {
   ongoing: Beside<{ problems: Problem[]; tabs: Record<string, number> }>;
+  // The page itself is still being read, which it says once for all of it.
+  cold: boolean;
   now: number;
 }) {
   const id = useId();
@@ -206,37 +227,62 @@ export function Known(props: {
   const total = body?.tabs.ongoing ?? 0;
   const problems = (body?.problems ?? []).slice(0, MAX_KNOWN);
   return (
-    <section class="section" aria-labelledby={id}>
+    <section class="panel section carrying" aria-labelledby={id}>
       <div class="heading">
         <h2 class="h2" id={id}>
           Carrying on as usual
         </h2>
         {total > 0 && (
-          <Link class="more" href="/issues?tab=ongoing">
-            {`All ${count(total)}`}
-          </Link>
+          <Chip href="/issues?tab=ongoing">
+            <b>{count(total)}</b>
+            {total === 1 ? "problem" : "problems"}
+          </Chip>
         )}
       </div>
       {body === null ? (
         failed ? (
           <p class="sub">{NOT_READ}</p>
         ) : (
-          <Held words="Reading the known problems." count={3} shape="row" />
+          <Held
+            words={props.cold ? undefined : "Reading the known problems."}
+            count={5}
+            shape="row"
+          />
         )
       ) : problems.length === 0 ? (
         <p class="sub">No known problem is going on.</p>
       ) : (
-        <ul class="known">
-          {problems.map((problem) => (
-            <li key={problem.lead.id}>
-              <Link href={`/issues/${String(problem.lead.id)}`}>
-                <b>{issueName(problem.lead)}</b>
-                <span class="sub">{knownWords(problem, props.now)}</span>
-              </Link>
-              <KnownChart problem={problem} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <p class="sub">
+            Each bar is its rate now. The tick is its usual rate.
+          </p>
+          <ul class="known">
+            {problems.map((problem) => {
+              const name = issueName(problem.lead);
+              const where = whereOf(problem.lead.source, problem.lead.stream);
+              const words = knownWords(problem, props.now);
+              return (
+                <li key={problem.lead.id}>
+                  <State kind="ongoing" />
+                  <Link
+                    href={`/issues/${String(problem.lead.id)}`}
+                    data-tip={`${name}, ${where}. ${words}`}
+                  >
+                    <b>{name}</b>
+                    <span class="sub">{where}</span>
+                    <span class="sub sr trend">{words}</span>
+                  </Link>
+                  <KnownChart problem={problem} />
+                </li>
+              );
+            })}
+          </ul>
+          <p class="foot">
+            <Link class="more" href="/issues?tab=ongoing">
+              {`All ${count(total)} in Issues`}
+            </Link>
+          </p>
+        </>
       )}
     </section>
   );
@@ -334,7 +380,7 @@ export function Waiting(props: {
   }
 
   return (
-    <section class="section waiting" aria-labelledby={id}>
+    <section class="panel section waiting" aria-labelledby={id}>
       <div class="heading">
         <h2 class="h2" id={id}>
           A suggestion is waiting

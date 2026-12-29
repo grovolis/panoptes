@@ -1,7 +1,13 @@
 import { lasting } from "../format";
 import { byNetwork } from "../networks";
 import type { Ref } from "../today/model";
-import { type Choice, midnightOf, type TimelineEvent, weekday } from "./model";
+import {
+  type Choice,
+  midnightOf,
+  type Range,
+  type TimelineEvent,
+  weekday,
+} from "./model";
 
 export const WINDOW = "/api/events/window";
 
@@ -25,27 +31,31 @@ export type WindowBody = {
 export const SPANS = [1, 3, 6, 12, 24, 72, 168] as const;
 export type Span = (typeof SPANS)[number];
 
-export const PRESETS: readonly (readonly ["24" | "168", string])[] = [
-  ["24", "24 hours"],
-  ["168", "7 days"],
-];
-
 // What the lanes show, as the address holds it: how long a window and, once
 // moved off now, when it ends.
 export type Lanes = { span: Span; to: number | null };
+
+// How long a window is where the address says nothing: a day beside today's
+// list, and beside a longer one the most the hub gives at once.
+function usualSpan(range: string | null): Span {
+  const longer: Range[] = ["7d", "30d", "all"];
+  return (longer as (string | null)[]).includes(range) ? 168 : 24;
+}
 
 export function lanesOf(query: URLSearchParams): Lanes {
   const span = Number(query.get("span"));
   const to = query.get("to");
   return {
-    span: (SPANS as readonly number[]).includes(span) ? (span as Span) : 24,
+    span: (SPANS as readonly number[]).includes(span)
+      ? (span as Span)
+      : usualSpan(query.get("range")),
     to: to !== null && /^\d{1,15}$/.test(to) ? Number(to) : null,
   };
 }
 
-export function lanesQuery(lanes: Lanes, query: URLSearchParams): void {
-  if (lanes.span !== 24) query.set("span", String(lanes.span));
-  if (lanes.to !== null) query.set("to", String(lanes.to));
+// A phone shows a day at a time; the address keeps what a wide window chose.
+export function shownLanes(lanes: Lanes, phone: boolean): Lanes {
+  return phone ? { span: 24, to: lanes.to } : lanes;
 }
 
 // The window's two ends. One that follows now is taken to the minute, so that
@@ -66,6 +76,14 @@ export function windowPath(choice: Choice, lanes: Lanes, now: number): string {
   if (choice.host !== null) query.set("source_id", String(choice.host));
   if (choice.service !== null) query.set("stream_id", String(choice.service));
   return `${WINDOW}?${query.toString()}`;
+}
+
+// What a window's path asks for beside its two ends.
+export function filterOf(path: string): string {
+  const query = new URLSearchParams(path.split("?")[1]);
+  query.delete("from_ms");
+  query.delete("to_ms");
+  return query.toString();
 }
 
 // Earlier and Later move half a window; neither goes past now or before what
@@ -321,7 +339,7 @@ const STEPS: [number, number][] = [
 ];
 
 // Where the time is written across the top: a step that suits the span, on
-// the local clock; a window of days names each day at its midnight.
+// the local clock; a window of a day or more names each day at its midnight.
 export function ticksOf(from: number, to: number, now: number): Tick[] {
   const span = to - from;
   const step = STEPS.find(([most]) => span <= most)?.[1] ?? DAY;
@@ -346,7 +364,7 @@ export function ticksOf(from: number, to: number, now: number): Tick[] {
     ticks.push({
       at: ms,
       words:
-        span > 24 * H && midnight
+        span >= 24 * H && midnight
           ? capital(dayWords(ms, now, true))
           : clockOf(ms),
     });
@@ -364,9 +382,13 @@ const MOST_AROUND = 8;
 
 export type Around = { mark: Mark; words: string };
 
-// What else was going on when a mark began: what began within half an hour
+// What was chosen, as what else was going on is found from it: its key is no
+// mark's where the lanes do not draw it.
+export type Moment = Pick<Mark, "key" | "host" | "start">;
+
+// What else was going on when something began: what began within half an hour
 // of it, or was going on through its start, nearest first.
-export function aroundOf(chosen: Mark, marks: Mark[], now: number): Around[] {
+export function aroundOf(chosen: Moment, marks: Mark[], now: number): Around[] {
   return marks
     .filter(
       (mark) =>
@@ -398,8 +420,8 @@ export function aroundOf(chosen: Mark, marks: Mark[], now: number): Around[] {
 
 const CHANGES: Tone[] = ["upd", "maint", "new", "gone", "down"];
 
-// The last change to what a host runs before a mark, within the window.
-export function changeBefore(chosen: Mark, marks: Mark[]): Mark | null {
+// The last change to what a host runs before a moment, within the window.
+export function changeBefore(chosen: Moment, marks: Mark[]): Mark | null {
   return (
     marks
       .filter(
@@ -413,14 +435,20 @@ export function changeBefore(chosen: Mark, marks: Mark[]): Mark | null {
   );
 }
 
-// How long it lasted, as the panel says it under the name.
-export function spanWords(mark: Mark, now: number): string {
+// When it was and how long it lasted, a chip for each on its sheet.
+export function spanParts(mark: Mark, now: number): string[] {
   const { event } = mark;
   const spell = event.spell ?? null;
-  if (mark.end === null) return `At ${whenOf(mark.start, now)}.`;
+  if (mark.end === null) return [`At ${whenOf(mark.start, now)}`];
+  // The clock alone would say that it ended the day it began.
+  const until = (ms: number) =>
+    midnightOf(ms) === midnightOf(mark.start) ? clockOf(ms) : whenOf(ms, now);
   if (spell !== null && spell.end_ms !== null && !spell.exact) {
     const hour = spell.end_ms - H;
-    return `From ${whenOf(mark.start, now)}. Last seen between ${clockOf(hour)} and ${clockOf(spell.end_ms)}.`;
+    return [
+      `From ${whenOf(mark.start, now)}`,
+      `Last seen between ${until(hour)} and ${clockOf(spell.end_ms)}`,
+    ];
   }
   const going =
     mark.tone === "needs" ||
@@ -431,8 +459,14 @@ export function spanWords(mark: Mark, now: number): string {
       mark.tone === "spike") &&
       (spell?.end_ms ?? event.until_ms) === null);
   if (going)
-    return `Since ${whenOf(mark.start, now)}, ${lasting(mark.start, now)} so far.`;
-  return `${capital(whenOf(mark.start, now))} to ${clockOf(mark.end)}, ${lasting(mark.start, mark.end)}.`;
+    return [
+      `Since ${whenOf(mark.start, now)}`,
+      `${lasting(mark.start, now)} so far`,
+    ];
+  return [
+    `${capital(whenOf(mark.start, now))} to ${until(mark.end)}`,
+    lasting(mark.start, mark.end),
+  ];
 }
 
 // The newest mark that still needs the owner, which the page opens on.
@@ -444,47 +478,14 @@ export function firstChosen(marks: Mark[]): Mark | null {
   );
 }
 
-export type View = "list" | "lanes";
-
-export const VIEWS: readonly (readonly [View, string])[] = [
-  ["list", "List"],
-  ["lanes", "Lanes"],
-];
-
-const VIEW_KEY = "panoptes.timeline";
-
-// The view the address asks for, else the one last chosen on this device.
-export function viewOf(query: URLSearchParams): View {
-  const asked = query.get("view");
-  if (asked === "lanes" || asked === "list") return asked;
-  try {
-    return window.localStorage.getItem(VIEW_KEY) === "lanes" ? "lanes" : "list";
-  } catch {
-    return "list";
-  }
-}
-
-export function keepView(view: View): void {
-  try {
-    if (view === "list") window.localStorage.removeItem(VIEW_KEY);
-    else window.localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // A browser that keeps nothing opens the list each time.
-  }
-}
-
-// The page's address with the window added to the list's choice when the
-// lanes are shown. The list needs no word for itself: switching to it is kept
-// on this device.
-export function pageAddress(base: string, view: View, lanes: Lanes): string {
-  const [path, asked = ""] = base.split("?");
+// The page's address: the list's choice, with the lanes' window where it is
+// not the usual one beside that list.
+export function pageAddress(base: string, lanes: Lanes): string {
+  const [path = "/timeline", asked = ""] = base.split("?");
   const query = new URLSearchParams(asked);
-  if (view === "lanes") {
-    query.set("view", "lanes");
-    lanesQuery(lanes, query);
-  }
+  if (lanes.span !== usualSpan(query.get("range")))
+    query.set("span", String(lanes.span));
+  if (lanes.to !== null) query.set("to", String(lanes.to));
   const search = query.toString();
-  return search === ""
-    ? (path ?? "/timeline")
-    : `${path ?? "/timeline"}?${search}`;
+  return search === "" ? path : `${path}?${search}`;
 }

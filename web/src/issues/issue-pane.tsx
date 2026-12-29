@@ -9,8 +9,16 @@ import {
 } from "preact/hooks";
 
 import { api, ApiError } from "../api";
-import { type BarMark, Bars, Strip, type StripCell } from "../charts";
+import { type BarMark, Strip, type StripCell } from "../charts";
 import { clock, count, dateOf, lasting, plural, rate, times } from "../format";
+import {
+  AskIcon,
+  BellIcon,
+  ClockIcon,
+  ContainerIcon,
+  LogsIcon,
+  PreviousIcon,
+} from "../icons";
 import { afterWords, maintenanceHref } from "../maintenance";
 import { ModelLine } from "../model-status";
 import { Pane } from "../pane";
@@ -18,7 +26,8 @@ import { useTogether } from "../together";
 import { Link } from "../router";
 import { statusWord } from "../states";
 import { useToast } from "../toast";
-import { messageOf, Select, State } from "../ui";
+import { Select } from "../fields";
+import { Chip, messageOf, State } from "../ui";
 import { Act, IssueActs, Key, WHY_SAID } from "./acts";
 import { useCheck } from "./check";
 import { conversationPath, type Subject } from "./conversation";
@@ -62,6 +71,7 @@ import {
   issueName,
   placeOf,
   stateOf,
+  tabOf,
 } from "./words";
 
 const H = 3_600_000;
@@ -320,29 +330,93 @@ function Refusal(props: { message: string | null }) {
   );
 }
 
-// What else is true of the issue, each a short fact under its first line.
+// Since when, and how often. A row has no first logged line, which its
+// issue's read then adds. An observation's count is of the times it began,
+// never of the passes that found it.
+function seenFacts(
+  issue: IssueRow & { first_logged_ms?: number | null },
+): [string, string] {
+  const logged = issue.first_logged_ms ?? null;
+  const first =
+    issue.kind !== "observation" &&
+    logged !== null &&
+    logged < issue.first_seen_ms - LOGGED_EARLIER_MS
+      ? `First logged ${clock(logged)}`
+      : `First seen ${clock(issue.first_seen_ms)}`;
+  return [
+    first,
+    issue.kind === "observation"
+      ? `${plural(issue.count, "episode")} in all`
+      : issue.count === 1
+        ? "Seen once"
+        : `${count(issue.count)} times since`,
+  ];
+}
+
+type Fact = { words: string; icon?: ComponentChildren };
+
+// The issue's state and what else is true of it, each a short fact.
 function Facts(props: { issue: IssueRow }) {
   const { issue } = props;
+  const [kind, word] = stateOf(issue);
+  const [first, often] = seenFacts(issue);
+  const words = (
+    said: string | false | null,
+    icon?: ComponentChildren,
+  ): Fact[] => (said === false || said === null ? [] : [{ words: said, icon }]);
   const facts = [
-    issue.hard_rule ? "Serious" : null,
-    issue.muted ? mutedWord(issue) : null,
-    issue.pin !== null ? `Pinned to ${pinName(issue.pin)}` : null,
-    issue.flapping ? "Keeps coming back" : null,
-    issue.alert_sent_ms !== null
-      ? `Alert sent ${clock(issue.alert_sent_ms)}`
-      : null,
-    issue.baseline ? "There when Panoptes started" : null,
-  ].filter((fact): fact is string => fact !== null);
-  if (facts.length === 0) return null;
+    ...words(kindText(issue)),
+    ...words(first, <ClockIcon />),
+    ...words(often),
+    ...words(issue.hard_rule && kind !== "serious" && "Serious"),
+    ...words(issue.muted && mutedWord(issue)),
+    ...words(issue.pin !== null && `Pinned to ${pinName(issue.pin)}`),
+    ...words(issue.flapping && "Keeps coming back"),
+    ...words(
+      issue.alert_sent_ms !== null &&
+        `Alert sent ${clock(issue.alert_sent_ms)}`,
+      <BellIcon />,
+    ),
+    ...words(issue.baseline && "There when Panoptes started"),
+  ];
   return (
     <ul class="iss-facts">
+      <li>
+        <Chip
+          tone={
+            kind === "needs" ? "amber" : kind === "serious" ? "red" : undefined
+          }
+        >
+          <State kind={kind}>{word}</State>
+        </Chip>
+      </li>
       {facts.map((fact) => (
-        <li key={fact} class="iss-chip">
-          {fact}
+        <li key={fact.words}>
+          <Chip>
+            {fact.icon}
+            {fact.words}
+          </Chip>
         </li>
       ))}
     </ul>
   );
+}
+
+// What the pane's emblem holds: the mark of what needs the owner, on its
+// amber, or of what is serious, on its red, and otherwise what the issue is
+// of, a log or the thing itself.
+export function emblemOf(issue: IssueRow): {
+  emblem: ComponentChildren;
+  emblemTone?: "amber" | "red";
+} {
+  const [kind] = stateOf(issue);
+  if (kind === "needs" || kind === "serious") {
+    return {
+      emblem: <State kind={kind} />,
+      emblemTone: kind === "serious" ? "red" : "amber",
+    };
+  }
+  return { emblem: issue.kind === "log" ? <LogsIcon /> : <ContainerIcon /> };
 }
 
 // How often an observation began in a period and how long it held, so that
@@ -358,26 +432,6 @@ function episodeWords(found: Episodes): string {
   ];
   if (found.ongoing) words.push("going on now");
   return words.join(", ");
-}
-
-// A row has no first logged line, which its issue's read then adds.
-function firstLine(
-  issue: IssueRow & { first_logged_ms?: number | null },
-): string {
-  const logged = issue.first_logged_ms ?? null;
-  const backlog =
-    logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
-      ? logged
-      : null;
-  // An observation's count is of the times it began, never of the passes
-  // that found it.
-  const seen =
-    issue.kind === "observation"
-      ? `First seen ${clock(issue.first_seen_ms)}, ${plural(issue.count, "episode")} in all.`
-      : backlog === null
-        ? `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`
-        : `First logged ${clock(backlog)}, seen ${times(issue.count)} since.`;
-  return `${placeOf(issue)}. ${kindText(issue)}. ${seen}`;
 }
 
 // The places of the sections the issue's read fills, as tall as they mostly
@@ -461,37 +515,55 @@ function Together(props: {
         <b>{story.title}.</b> {why !== "" && <span class="iss-w">{why}</span>}
       </p>
       <ul class="iss-members">
-        {members.map((member) => (
-          <li key={member.id}>
-            <IssueLink
-              id={member.id}
-              href={props.hrefOf(member.id)}
-              current={member.id === props.issue.id}
+        {members.map((member) => {
+          const [kind, word] = stateOf(member);
+          const needs = tabOf(member) === "needs";
+          return (
+            <li
+              key={member.id}
+              class={
+                kind === "serious" ? "serious" : needs ? "needs" : undefined
+              }
             >
-              <span class="iss-t">{issueName(member)}</span>
-              <span class="iss-w">
-                {`${placeOf(member)}, since ${dayClock(member.first_seen_ms, now)}`}
-              </span>
-            </IssueLink>
-            {member === lead && story.cause_by && (
-              <p class="iss-w">{CAUSE_WORDS[story.cause_by]}</p>
-            )}
-            <Strip
-              thin
-              cells={dayCells(
-                {
-                  last_day: member.last_day ?? [],
-                  present: member.present ?? null,
-                  baseline_per_hour: member.baseline_per_hour ?? null,
-                },
-                now,
-                // Amber for as long as it was seen, while it needs the owner.
-                member.bucket === "needs" ? 0 : null,
-              ).slice(12)}
-              label={`${issueName(member)}, last 12 hours`}
-            />
-          </li>
-        ))}
+              <State kind={kind} />
+              <IssueLink
+                id={member.id}
+                href={props.hrefOf(member.id)}
+                current={member.id === props.issue.id}
+              >
+                <span class="iss-t">{issueName(member)}</span>
+                <span class="iss-w">
+                  {`${placeOf(member)}, since ${dayClock(member.first_seen_ms, now)}`}
+                </span>
+              </IssueLink>
+              <Strip
+                thin
+                cells={dayCells(
+                  {
+                    last_day: member.last_day ?? [],
+                    present: member.present ?? null,
+                    baseline_per_hour: member.baseline_per_hour ?? null,
+                  },
+                  now,
+                  // Amber for as long as it was seen, while it needs the
+                  // owner.
+                  needs ? 0 : null,
+                ).slice(12)}
+                label={`${issueName(member)}, last 12 hours`}
+              />
+              {kind === "serious" ? (
+                <Chip tone="red">{word}</Chip>
+              ) : (
+                <Chip tone={needs ? "amber" : undefined}>
+                  {needs ? "Needs you" : word}
+                </Chip>
+              )}
+              {member === lead && story.cause_by && (
+                <p class="iss-w">{CAUSE_WORDS[story.cause_by]}</p>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {members.length > 1 && (
         <div class="iss-acts">
@@ -529,7 +601,6 @@ function AssessLine(props: {
   assessing: boolean;
   error: string | null;
   onAssess: () => void;
-  onAsk: () => void;
 }) {
   const { model } = props.issue;
   const able = canAssess(model);
@@ -547,9 +618,6 @@ function AssessLine(props: {
           onClick={props.onAssess}
         >
           {label}
-        </Act>
-        <Act small onClick={props.onAsk}>
-          Ask about this
         </Act>
       </div>
       {!able && model?.state === "dry_run" && (
@@ -573,7 +641,6 @@ function AssessmentPart(props: {
   assessing: boolean;
   error: string | null;
   onAssess: () => void;
-  onAsk: () => void;
   onSuggested: () => void;
 }) {
   const { issue } = props;
@@ -586,7 +653,6 @@ function AssessmentPart(props: {
       assessing={props.assessing}
       error={props.error}
       onAssess={props.onAssess}
-      onAsk={props.onAsk}
     />
   );
   if (props.assessing) {
@@ -629,7 +695,7 @@ function AssessmentPart(props: {
           It changed since this assessment, which the next run will make again.
         </p>
       )}
-      <dl class="iss-assess">
+      <dl class="inset iss-assess">
         {said(summary) && (
           <div>
             <dt>What happened</dt>
@@ -643,7 +709,7 @@ function AssessmentPart(props: {
           </div>
         )}
         {said(next) && (
-          <div>
+          <div class="well">
             <dt>Next step</dt>
             <dd>
               <strong>{next}</strong>
@@ -652,9 +718,9 @@ function AssessmentPart(props: {
         )}
       </dl>
       {suggested !== null && (
-        <div class="iss-suggest">
+        <div class="inset iss-suggest">
           <p>
-            <span class="iss-chip">Panoptes suggests</span>{" "}
+            <span class="iss-w">Panoptes suggests</span>{" "}
             {suggested.run === "copy" ? (
               <b>{suggested.label}</b>
             ) : (
@@ -752,6 +818,50 @@ function monthCells(month: MonthHours, now: number): StripCell[] {
   });
 }
 
+// A count in the width of a column: whole to 999, then in thousands.
+export function columnCount(n: number): string {
+  if (n < 1_000) return String(n);
+  const thousands = n / 1_000;
+  return `${thousands < 9.95 ? thousands.toFixed(1).replace(/\.0$/, "") : count(Math.round(thousands))}k`;
+}
+
+// The day as twelve columns of two hours, each with its hour, its bar and
+// its count, so that the figures are read without pointing at anything.
+function Columns(props: {
+  hours: { hour_ms: number; count: number }[];
+  label: string;
+  tone: "hot" | "red" | undefined;
+}) {
+  const pairs = Array.from(
+    { length: Math.ceil(props.hours.length / 2) },
+    (_, at) => props.hours.slice(at * 2, at * 2 + 2),
+  ).map((pair) => ({
+    from: pair[0]?.hour_ms ?? 0,
+    seen: pair.reduce((sum, hour) => sum + hour.count, 0),
+  }));
+  const most = Math.max(...pairs.map((pair) => pair.seen));
+  return (
+    <div class="inset iss-hours" role="img" aria-label={props.label}>
+      {pairs.map((pair) => (
+        <span key={pair.from} class={pair.seen > 0 ? "seen" : undefined}>
+          <span class="hour">{hhmm(pair.from).slice(0, 2)}</span>
+          <i
+            class={pair.seen > 0 ? props.tone : undefined}
+            style={
+              pair.seen > 0
+                ? {
+                    height: `${String(Math.max(4, Math.round((34 * pair.seen) / most)))}px`,
+                  }
+                : undefined
+            }
+          />
+          <b>{columnCount(pair.seen)}</b>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function Activity(props: {
   issue: IssueDetail;
   now: number;
@@ -762,16 +872,11 @@ function Activity(props: {
   const usual = issue.baseline_per_hour;
   const last = counts.at(-1) ?? 0;
   const total = counts.reduce((sum, n) => sum + n, 0);
-  const marks = marksOf(issue);
+  const first = issue.hours[0]?.hour_ms ?? 0;
+  const marks = marksOf(issue).map(
+    (mark) => `${mark.words} in the hour from ${hhmm(first + mark.at * H)}.`,
+  );
   const [kind] = stateOf(issue);
-  const first = issue.hours[0]?.hour_ms;
-  const ticks =
-    first === undefined
-      ? []
-      : [0, 6, 12, 18, counts.length - 1].map((at) => ({
-          at,
-          words: at === counts.length - 1 ? "now" : hhmm(first + at * H),
-        }));
   // An observation is a condition that held or did not, hour by hour.
   const held =
     issue.kind !== "log" && issue.present != null
@@ -780,32 +885,28 @@ function Activity(props: {
   const cells = month === null ? null : monthCells(month, now);
   const days = cells?.filter((cell) => cell.level !== undefined).length ?? 0;
   return (
-    <Section title="Activity, last 24 hours">
+    <Section title="Seen, last 24 hours">
       {issue.kind === "log" && counts.length > 0 && (
         <>
-          <Bars
-            values={counts}
-            label={`Seen by the hour over the last 24 hours: ${count(total)} in all, ${count(last)} in the last hour`}
-            usual={usual ?? 0}
-            marks={marks}
-            ticks={ticks}
+          <Columns
+            hours={issue.hours}
+            label={`Seen over the last 24 hours, by two hours: ${count(total)} in all, ${count(last)} in the last hour`}
             tone={
               kind === "serious" ? "red" : kind === "needs" ? "hot" : undefined
             }
-            width={452}
-            height={150}
           />
-          <p class="iss-w">
+          <p class="iss-w iss-under">
             {usual === null
               ? `${count(last)} in the last hour. No usual rate is known yet.`
-              : `${count(last)} in the last hour, against a usual ${rate(usual)} (the dashed line).`}
-            {marks.length > 0 &&
-              " Changes, alerts and what you did are marked on the hour they happened."}
+              : `${count(last)} in the last hour, against a usual ${rate(usual)}.`}
+            {marks.length > 0 && ` ${marks.join(" ")}`}
           </p>
         </>
       )}
       {held !== null && (
-        <Strip cells={dayCells(held, now, null)} label={dayWords(held)} />
+        <div class="inset iss-held-day">
+          <Strip cells={dayCells(held, now, null)} label={dayWords(held)} />
+        </div>
       )}
       {cells !== null && (
         <div class="iss-month">
@@ -1378,7 +1479,7 @@ function Spiking(props: { issue: IssueDetail }) {
           {spike.top.map((grew, index) => (
             <li key={String(index)}>
               <span>
-                {`${count(grew.count)} · ${grew.times_usual === null ? "new" : `${count(grew.times_usual)} times its usual`}`}
+                {`${count(grew.count)}, ${grew.times_usual === null ? "new" : `${count(grew.times_usual)} times its usual`}`}
               </span>
               <div>
                 <p class="iss-mono">
@@ -1431,7 +1532,7 @@ function Linked(props: { issue: IssueDetail }) {
         {changes.map((change, index) => (
           <li key={`${String(change.at_ms)}-${String(index)}`}>
             <span>
-              {`${forMinutes(Math.round(change.before_ms / 60_000))} before · `}
+              {`${forMinutes(Math.round(change.before_ms / 60_000))} before, `}
               {linkedWhere(change)}
             </span>
             <div>
@@ -1763,8 +1864,8 @@ export function IssuePane(props: {
           props.onGroup?.(issueId);
         }}
       >
-        <span aria-hidden="true">←</span> {group.topic}{" "}
-        <span class="iss-w">{`· ${doneWords(group)}`}</span>
+        <PreviousIcon /> {group.topic}{" "}
+        <span class="iss-w">{doneWords(group)}</span>
       </Link>
     );
   }
@@ -1773,7 +1874,6 @@ export function IssuePane(props: {
     // The row's head, or its place, with the places of what the issue's
     // reads fill, so that nothing moves as they land.
     const head = seed ?? issue;
-    const [seedKind, seedWord] = head === null ? [null, null] : stateOf(head);
     // Until its group is read, whether the issue is one of a group is told
     // by others sharing its topic, so that the way back has its place, and
     // the title its words, before the group lands.
@@ -1783,19 +1883,6 @@ export function IssuePane(props: {
         groupPath !== null &&
         groupRead.failed === null &&
         (head.related > 0 || (props.problem?.members ?? 0) > 1));
-    // The way to the surrounding logs, or its place where a pattern of a
-    // service will have lines kept.
-    const logsAt = issue === null ? null : surrounding(issue);
-    const waitingLogs =
-      logsAt !== null ? (
-        <Link class="iss-more" href={logsAt}>
-          Surrounding logs
-        </Link>
-      ) : issue === null && head?.kind === "log" && head.stream !== null ? (
-        <span class="iss-more" aria-hidden="true">
-          Surrounding logs
-        </span>
-      ) : null;
     return (
       <Pane
         key={id}
@@ -1807,22 +1894,18 @@ export function IssuePane(props: {
             back(head?.id ?? Number(id))
           ) : grouped && head !== null ? (
             <span class="grp-back" aria-hidden="true">
-              <span>←</span> {head.topic}
+              <PreviousIcon /> {head.topic}
             </span>
           ) : undefined
         }
         onClose={props.onClose}
-        state={
-          seedKind === null ? undefined : (
-            <State kind={seedKind}>{seedWord}</State>
-          )
-        }
-        head={
+        {...(head === null ? {} : emblemOf(head))}
+        where={head === null ? undefined : <p class="iss-w">{placeOf(head)}</p>}
+        lead={
           head === null ? (
             <div class="iss-wait iss-wait-head" aria-hidden="true" />
           ) : (
             <>
-              <p class="iss-w">{firstLine(head)}</p>
               <Facts issue={head} />
               <IssueActs
                 issue={head}
@@ -1839,9 +1922,8 @@ export function IssuePane(props: {
                 }}
                 onCheck={check}
                 checking={checking}
-              >
-                {waitingLogs}
-              </IssueActs>
+                checked={said}
+              />
               {checked}
             </>
           )
@@ -1867,7 +1949,6 @@ export function IssuePane(props: {
     );
   }
 
-  const [kind, word] = stateOf(issue);
   const logs = surrounding(issue);
   const busy = props.busy;
   const suggested = suggestionOf(issue.assessment?.action ?? null);
@@ -1962,11 +2043,11 @@ export function IssuePane(props: {
       // One of a group shares its name, so it goes by its own pattern.
       title={group === null ? issueName(issue) : issue.title}
       onClose={props.onClose}
-      state={<State kind={kind}>{word}</State>}
+      {...emblemOf(issue)}
       above={back(issue.id)}
-      head={
+      where={<p class="iss-w">{placeOf(issue)}</p>}
+      lead={
         <>
-          <p class="iss-w">{firstLine(issue)}</p>
           <Facts issue={issue} />
           <IssueActs
             issue={issue}
@@ -1983,14 +2064,9 @@ export function IssuePane(props: {
             }}
             onCheck={check}
             checking={checking}
+            checked={said}
             onAsked={asked}
-          >
-            {logs !== null && (
-              <Link class="iss-more" href={logs}>
-                Surrounding logs
-              </Link>
-            )}
-          </IssueActs>
+          />
           {checked}
         </>
       }
@@ -2020,12 +2096,9 @@ export function IssuePane(props: {
         assessing={assessing === issue.id}
         error={refusal}
         onAssess={assess}
-        onAsk={() => {
-          setTalkAbout("issue");
-          setTalk((n) => n + 1);
-        }}
         onSuggested={takeSuggestion}
       />
+      <Activity issue={issue} now={props.now} month={month} />
       {story !== null && shownMembers(story).length > 1 && (
         <Together
           issue={issue}
@@ -2040,6 +2113,25 @@ export function IssuePane(props: {
           }}
         />
       )}
+      <div class="iss-dashes">
+        <button
+          type="button"
+          class="iss-dash"
+          onClick={() => {
+            setTalkAbout("issue");
+            setTalk((n) => n + 1);
+          }}
+        >
+          <AskIcon />
+          Ask about this
+        </button>
+        {logs !== null && (
+          <Link class="iss-dash" href={logs}>
+            <LogsIcon />
+            Surrounding logs
+          </Link>
+        )}
+      </div>
       {issue.maintenance != null && (
         <p class="iss-note">
           {`${afterWords(issue.maintenance)}.`}{" "}
@@ -2060,7 +2152,6 @@ export function IssuePane(props: {
         onOffer={props.onOffer}
         again={askedHere}
       />
-      <Activity issue={issue} now={props.now} month={month} />
       <Linked issue={issue} />
       <Spiking issue={issue} />
       {group === null && (

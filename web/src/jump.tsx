@@ -202,7 +202,7 @@ export function JumpBox(props: { onClose: () => void }) {
       }}
     >
       <div
-        class="palette"
+        class="palette glass"
         role="dialog"
         aria-modal="true"
         aria-label="Jump to"

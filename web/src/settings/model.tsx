@@ -1,17 +1,15 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { kept, readKept } from "../kept";
-import {
-  Button,
-  ErrorAlert,
-  SaveBar,
-  SelectField,
-  TextField,
-  messageOf,
-  useAction,
-} from "../ui";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
+import { SaveBar } from "../save-bar";
+import { SelectField, TextField } from "../fields";
+import { Button, ErrorAlert, messageOf, useAction } from "../ui";
+import { inTurn } from "../unsaved";
+import { changeInTime, unsettledIn } from "./change";
 import { SecretField, take } from "./channels";
+import { useDraft } from "./draft";
 import { Section, Tag, Waiting, useRead } from "./parts";
 import { MODEL, PRESETS } from "./paths";
 
@@ -429,6 +427,9 @@ export function KeyField(props: {
   model?: string | null;
 }) {
   const field = useRef<HTMLInputElement>(null);
+  // The field itself, which still holds the key when the page is left before
+  // its turn to be saved comes.
+  const held = useRef<HTMLInputElement | null>(null);
   const [typed, setTyped] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -485,13 +486,13 @@ export function KeyField(props: {
 
   async function send(): Promise<boolean> {
     // Out of the field before the request goes, whatever comes back.
-    const sent = take(field);
+    const sent = take(held);
     setTyped(false);
     onStatus?.("sending");
     setRefusal(undefined);
     setError(null);
     try {
-      const answer = await api<{ key_set: boolean }>("PUT", path, {
+      const answer = await changeInTime<{ key_set: boolean }>("PUT", path, {
         key: sent,
         ...(props.address == null ? {} : { base_url: props.address }),
       });
@@ -550,13 +551,15 @@ export function KeyField(props: {
   function save() {
     if (busy) return;
     void run(async () => {
-      await send();
+      await inTurn(send);
     });
   }
 
   function remove() {
     void run(async () => {
-      const answer = await api<{ key_set: boolean }>("DELETE", path);
+      const answer = await inTurn(() =>
+        changeInTime<{ key_set: boolean }>("DELETE", path),
+      );
       setConfirming(false);
       props.onChanged(answer.key_set);
     });
@@ -640,6 +643,7 @@ export function KeyField(props: {
         inputRef={field}
         error={refusal}
         onEdit={() => {
+          held.current = field.current;
           noteTyped((field.current?.value ?? "") !== "");
         }}
       />
@@ -665,15 +669,15 @@ export function KeyField(props: {
   );
 }
 
-type Form = {
-  triage: JobValue;
-  digest: JobValue;
+// What the form holds beside the two jobs.
+type Shared = {
   about_setup: string;
   timeout_seconds: string;
   keep_request_bodies: boolean;
   digest_effort: Effort;
   digest_max_tokens: string;
 };
+type Form = Shared & { triage: JobValue; digest: JobValue };
 
 function jobValue(job: JobValue): JobValue {
   return {
@@ -685,10 +689,8 @@ function jobValue(job: JobValue): JobValue {
   };
 }
 
-function formOf(settings: ModelSettings): Form {
+function sharedOf(settings: ModelSettings): Shared {
   return {
-    triage: jobValue(settings.triage),
-    digest: jobValue(settings.digest),
     about_setup: settings.about_setup,
     timeout_seconds: String(settings.timeout_seconds),
     keep_request_bodies: settings.keep_request_bodies,
@@ -848,10 +850,18 @@ function CheckField(props: {
 export function ModelProviders() {
   const [presets, setPresets] = useState<Preset[] | null>(null);
   const [saved, setSaved] = useState<ModelSettings | null>(null);
-  const [form, setForm] = useState<Form | null>(null);
+  const unsettled = (name: string) => unsettledIn(MODEL).has(name);
+  const shared = useDraft<Shared>(unsettled);
+  const jobs = {
+    triage: useDraft<JobValue>(() => unsettled("triage")),
+    digest: useDraft<JobValue>(() => unsettled("digest")),
+  };
   const [keys, setKeys] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
+  // How often the form was put back. A typed key is only ever in its field, so
+  // the fields are drawn anew to empty them.
+  const [discards, setDiscards] = useState(0);
   const { busy, error, setError, run } = useAction();
   const triageKey = useRef<(() => Promise<boolean>) | null>(null);
   const digestKey = useRef<(() => Promise<boolean>) | null>(null);
@@ -862,15 +872,14 @@ export function ModelProviders() {
   const keySending =
     triageKeyStatus === "sending" || digestKeyStatus === "sending";
   const first = useRead(
-    () =>
+    (signal) =>
       Promise.all([
-        readKept<{ presets: Preset[] }>(PRESETS),
-        readKept<ModelSettings>(MODEL),
+        readWithin<{ presets: Preset[] }>(PRESETS, signal),
+        readWithin<ModelSettings>(MODEL, signal),
       ]),
     ([listed, loaded]) => {
       setPresets(listed.presets);
       setSaved(loaded);
-      setForm(formOf(loaded));
       setKeys(keysOf(loaded));
     },
     () => {
@@ -882,7 +891,7 @@ export function ModelProviders() {
     },
   );
 
-  if (presets === null || saved === null || form === null) {
+  if (presets === null || saved === null) {
     return (
       <Section title="Triage">
         <Waiting
@@ -894,19 +903,33 @@ export function ModelProviders() {
     );
   }
 
+  const stored = sharedOf(saved);
+  const form: Form = {
+    ...shared.over(stored),
+    triage: jobs.triage.over(jobValue(saved.triage)),
+    digest: jobs.digest.over(jobValue(saved.digest)),
+  };
+
   function setJob(job: Job, next: JobValue) {
-    if (form === null || saved === null) return;
-    // Back on the saved preset, its saved fields come back with it.
-    const restored =
-      next.preset !== form[job].preset && next.preset === saved[job].preset
-        ? jobValue(saved[job])
-        : next;
-    setForm({ ...form, [job]: restored });
+    if (saved === null) return;
+    const kept = jobValue(saved[job]);
+    // On another preset the job is the owner's whole, and none of the saved
+    // one's fields stand in it.
+    if (next.preset !== kept.preset) jobs[job].edit(next, {});
+    // Back on the saved preset, its saved fields come back with it, as edits
+    // while the hub is being given another.
+    else if (next.preset !== form[job].preset) {
+      if (unsettled(job)) jobs[job].edit(kept, {});
+      else jobs[job].discard();
+    } else jobs[job].edit(next, kept);
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
-    if (form === null || saved === null || presets === null) return;
+  function setShared(change: Partial<Shared>) {
+    shared.edit(change, stored);
+  }
+
+  async function save() {
+    if (saved === null || presets === null) return;
     // A key on its way decides whether the rest goes; wait for it.
     if (keySending) return;
     setDone(false);
@@ -920,7 +943,7 @@ export function ModelProviders() {
     // The hub forgets a key when its job moves to a new address, so a key typed
     // with the new address is sent after it, for that address.
     const moving = addressMoves(saved, form);
-    void run(async () => {
+    await run(async () => {
       if (!moving && !(await savePendingKeys([triageKey, digestKey]))) {
         setError(KEY_NOT_SAVED);
         return;
@@ -929,9 +952,11 @@ export function ModelProviders() {
         const answer =
           Object.keys(body).length === 0
             ? saved
-            : await api<ModelSettings>("PATCH", "/api/settings/model", body);
+            : await changeInTime<ModelSettings>("PATCH", MODEL, body);
         setSaved(answer);
-        setForm(formOf(answer));
+        shared.settle(form);
+        jobs.triage.settle(form.triage);
+        jobs.digest.settle(form.digest);
         setKeys((was) => ({ ...was, ...keysOf(answer) }));
         if (moving && !(await savePendingKeys([triageKey, digestKey]))) {
           setError(KEY_NOT_SAVED);
@@ -954,7 +979,7 @@ export function ModelProviders() {
   // The key goes with the saved preset: until a new one is saved, the key
   // shown would belong to another provider.
   function keyFor(job: Job) {
-    if (form === null || saved === null || presets === null) return null;
+    if (saved === null || presets === null) return null;
     const chosen = form[job].preset;
     const preset = presets.find((p) => p.id === chosen);
     if (preset === undefined) return null;
@@ -973,7 +998,7 @@ export function ModelProviders() {
     if (triageShowsIt) return null;
     return (
       <KeyField
-        key={preset.id}
+        key={`${preset.id} ${String(discards)}`}
         preset={preset}
         keySet={keys[preset.id] ?? false}
         model={
@@ -994,7 +1019,7 @@ export function ModelProviders() {
   }
 
   return (
-    <form class="set-sections" onSubmit={submit} noValidate>
+    <form class="set-sections" noValidate>
       <Section title="Triage">
         <div class="set-form">
           <JobFields
@@ -1031,7 +1056,7 @@ export function ModelProviders() {
               hint="Only Anthropic uses this."
               error={errors.digest_effort}
               onChange={(effort) => {
-                setForm({ ...form, digest_effort: effort as Effort });
+                setShared({ digest_effort: effort as Effort });
               }}
             />
             <TextField
@@ -1045,7 +1070,7 @@ export function ModelProviders() {
               hint="Default 2048. From 512 to 8192."
               error={errors.digest_max_tokens}
               onInput={(digest_max_tokens) => {
-                setForm({ ...form, digest_max_tokens });
+                setShared({ digest_max_tokens });
               }}
             />
           </div>
@@ -1057,30 +1082,32 @@ export function ModelProviders() {
             value={form.about_setup}
             error={errors.about_setup}
             onInput={(about_setup) => {
-              setForm({ ...form, about_setup });
+              setShared({ about_setup });
             }}
           />
-          <TextField
-            label="Request time-out, in seconds"
-            type="number"
-            inputmode="numeric"
-            min={5}
-            max={300}
-            step={1}
-            value={form.timeout_seconds}
-            hint="Default 60. From 5 to 300."
-            error={errors.timeout_seconds}
-            onInput={(timeout_seconds) => {
-              setForm({ ...form, timeout_seconds });
-            }}
-          />
+          <div class="set-fields">
+            <TextField
+              label="Request time-out, in seconds"
+              type="number"
+              inputmode="numeric"
+              min={5}
+              max={300}
+              step={1}
+              value={form.timeout_seconds}
+              hint="Default 60. From 5 to 300."
+              error={errors.timeout_seconds}
+              onInput={(timeout_seconds) => {
+                setShared({ timeout_seconds });
+              }}
+            />
+          </div>
           <CheckField
             label="Keep request bodies"
             hint="Stores each request as it was sent, redacted, for checking. Nothing prunes them yet, so turn it off when done."
             checked={form.keep_request_bodies}
             error={errors.keep_request_bodies}
             onChange={(keep_request_bodies) => {
-              setForm({ ...form, keep_request_bodies });
+              setShared({ keep_request_bodies });
             }}
           />
         </div>
@@ -1107,6 +1134,16 @@ export function ModelProviders() {
           }
           busy={busy || keySending}
           saved={done}
+          onSave={save}
+          onDiscard={() => {
+            shared.discard();
+            jobs.triage.discard();
+            jobs.digest.discard();
+            setErrors({});
+            setError(null);
+            setDone(false);
+            setDiscards((n) => n + 1);
+          }}
         />
       </div>
     </form>

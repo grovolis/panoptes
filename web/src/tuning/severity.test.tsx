@@ -7,6 +7,7 @@ import {
   press,
   selectsOutOfSystem,
   type Reply,
+  winning,
 } from "../test-helpers";
 import { HOUR, openAt, summary, toast } from "./test-kit";
 
@@ -83,7 +84,7 @@ test("lists the pinned streams with who set each pin, and the issues with a pin 
   });
   await panel();
   expect(
-    screen.getByRole("heading", { level: 2, name: "Streams" }),
+    screen.getByRole("heading", { level: 3, name: "Streams" }),
   ).toBeVisible();
   const [app, mqtt] = within(table("Pinned streams"))
     .getAllByRole("row")
@@ -110,7 +111,7 @@ test("lists the pinned streams with who set each pin, and the issues with a pin 
 
   expect(
     screen.getByRole("heading", {
-      level: 2,
+      level: 3,
       name: "Issues with a pin of their own",
     }),
   ).toBeVisible();
@@ -220,6 +221,28 @@ test("an issue's own pin is changed and removed here too", async () => {
   expect(
     screen.queryByRole("heading", { name: "Issues with a pin of their own" }),
   ).toBeNull();
+});
+
+test("the question before a quieter pin stands inside the panel, and is set as a question", async () => {
+  open({ "GET /api/tuning/severity": pins() });
+  await panel();
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "Issues of app on nas" }),
+    { target: { value: "ignore" } },
+  );
+  const question = await screen.findByRole("group", {
+    name: "Pin everything on app on nas to Noise?",
+  });
+  expect(question.parentElement).toHaveClass("tu-panel");
+  // Its own full width and the panel's margins would add up to more than the
+  // panel is wide.
+  expect(winning(question, "margin-left")).toBe("12px");
+  expect(winning(question, "margin-right")).toBe("12px");
+  expect(winning(question, "width")).toBe("auto");
+  const heading = within(question).getByRole("heading", { level: 3 });
+  expect(winning(heading, "color")).toBe("var(--ink)");
+  expect(winning(heading, "font-size")).toBe("15px");
+  expect(winning(heading, "font-weight")).toBe("600");
 });
 
 test("a choice made while another change is on its way is put back, and the select keeps the focus", async () => {

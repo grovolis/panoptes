@@ -1,5 +1,5 @@
 import { count } from "../format";
-import { Select } from "../ui";
+import { Select } from "../fields";
 
 export type Cap = "needs" | "error" | "warning";
 export type Hour = {
@@ -54,7 +54,7 @@ export function HourBars(props: {
 }) {
   const most = Math.max(1, ...props.hours.map((h) => h.events));
   return (
-    <div class="logs-chart">
+    <div class="inset logs-chart">
       <div class="logs-hours" role="group" aria-label="Lines each hour">
         {props.hours.map((hour) => {
           const height =

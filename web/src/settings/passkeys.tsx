@@ -2,10 +2,12 @@ import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
-import { kept, readKept } from "../kept";
+import { kept } from "../kept";
+import { readWithin } from "../limit";
 import { create, get, passkeysWork } from "../auth/webauthn";
 import { clock } from "../format";
-import { Button, ErrorAlert, TextField, useAction } from "../ui";
+import { TextField } from "../fields";
+import { Button, ErrorAlert, useAction } from "../ui";
 import { ConfirmBox, RowButton, SecretField, take } from "./channels";
 import { CODE_LABEL, FactorField, takeFactor } from "./factor";
 import { Section, Waiting, useRead } from "./parts";
@@ -397,7 +399,7 @@ export function PasskeysPanel(props: { proxy: boolean }) {
   }, [removals]);
 
   const first = useRead(
-    () => readKept<Listed>(PASSKEYS),
+    (signal) => readWithin<Listed>(PASSKEYS, signal),
     setListed,
     () => kept<Listed>(PASSKEYS),
   );

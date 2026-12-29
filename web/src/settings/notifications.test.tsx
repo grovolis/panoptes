@@ -1,4 +1,6 @@
 import {
+  act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -10,13 +12,16 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import { keep } from "../kept";
 import {
+  barReleased,
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
   selectsOutOfSystem,
   stubApi,
 } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 const PASSWORD = "not-a-real-password";
 const USER_KEY = "test-user-not-real";
@@ -678,9 +683,9 @@ test("saves only the changed settings", async () => {
     }),
   });
   fill("Cool-down in minutes", "10");
-  press("Save alert settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     cool_down_minutes: 10,
@@ -693,9 +698,9 @@ test("saves only the changed settings", async () => {
   fireEvent.click(
     screen.getByLabelText("Send a digest on a day with nothing to report"),
   );
-  press("Save digest settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save digest settings")).toBe("Saved.");
+    expect(saveSentence("Digest")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[1]?.body).toEqual({
     digest_time: "07:30",
@@ -724,43 +729,210 @@ test("an emptied base URL is sent as none", async () => {
     ),
   ).toBeInTheDocument();
   fill("Hub address", "  ");
-  press("Save alert settings");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     base_url: null,
   });
 });
 
-test("saving with nothing changed sends nothing", async () => {
-  const fetched = await openPage();
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  press("Save digest settings");
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(0);
+test("with nothing changed there is nothing to save", async () => {
+  await openPage();
+  expect(saveSentence("Digest")).toBe("");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
-test("each settings form's save bar says whether it has changed", async () => {
-  await openPage(body(), {
+test("one bar speaks for both forms, and each says when it is saved", async () => {
+  const fetched = await openPage(body(), {
     "PATCH /api/settings/notifications": (call) => ({
       body: body({ settings: settings(call.body as Record<string, unknown>) }),
     }),
   });
-  expect(saveSentence("Save alert settings")).toBe("Nothing has changed yet.");
   fill("Cool-down in minutes", "10");
-  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
-  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
-  press("Save alert settings");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save alert settings")).toBe("Saved.");
+    expect(saveSentence("Alerts")).toBe("Saved.");
   });
+  expect(saveSentence("Digest")).toBe("");
   fill("Alerts an hour", "7");
-  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
   fill("Digest time", "07:30");
-  expect(saveSentence("Save digest settings")).toBe(
-    "You have unsaved changes.",
+  expect(saveSentence()).toBe("Changes in 2 forms are not saved yet");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(3);
+});
+
+const REFUSED = {
+  status: 422,
+  body: {
+    detail: "Some settings are not valid.",
+    fields: { alerts_per_hour: "Must be a whole number from 1 to 60." },
+  },
+};
+
+test("a form the hub refuses keeps the bar and its message while the other is saved", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": (call) =>
+      "digest_time" in (call.body as Record<string, unknown>)
+        ? { body: body({ settings: settings({ digest_time: "07:30" }) }) }
+        : REFUSED,
+  });
+  fill("Alerts an hour", "99");
+  fill("Digest time", "07:30");
+  press("Save");
+  expect(
+    await screen.findByText("Must be a whole number from 1 to 60."),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Changes are not saved yet");
+  });
+  expect(
+    within(screen.getByRole("region", { name: "Digest" })).getByRole("status"),
+  ).toHaveTextContent("Saved.");
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("99");
+
+  await barReleased();
+  press("Discard");
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("4");
+  expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
+  expect(screen.queryByText("Must be a whole number from 1 to 60.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+// Both forms' settings are parts of one row of the hub's, and the page sends
+// its changes one at a time, in the order they were asked.
+function oneAtATime(alerts: Parameters<typeof held>[0]) {
+  const first = held(alerts);
+  return {
+    release: first.release,
+    routes: {
+      "PATCH /api/settings/notifications": [
+        first.reply,
+        {
+          body: body({
+            settings: settings({ alerts_per_hour: 7, digest_time: "07:30" }),
+          }),
+        },
+      ],
+    },
+  };
+}
+
+const TAKEN = { body: body({ settings: settings({ alerts_per_hour: 7 }) }) };
+
+function changeBoth() {
+  fill("Alerts an hour", "7");
+  fill("Digest time", "07:30");
+}
+
+function submitWithEnter(part: string) {
+  const button = screen
+    .getByRole("region", { name: part })
+    .querySelector('button[type="submit"]');
+  fireEvent.click(button as HTMLButtonElement);
+}
+
+// Long enough for a request that did not wait to have gone.
+async function aMoment() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
+test.each([
+  [
+    "the bar's Save",
+    () => {
+      press("Save");
+    },
+  ],
+  [
+    "Enter in each",
+    () => {
+      submitWithEnter("Alerts");
+      submitWithEnter("Digest");
+    },
+  ],
+])(
+  "with %s, the second form is sent only once the first is answered",
+  async (_, save) => {
+    const hub = oneAtATime(TAKEN);
+    const fetched = await openPage(body(), hub.routes);
+    changeBoth();
+    save();
+    const sent = () =>
+      fetched.to("PATCH /api/settings/notifications").map((call) => call.body);
+    await aMoment();
+    expect(sent()).toEqual([{ alerts_per_hour: 7 }]);
+    hub.release();
+    await waitFor(() => {
+      expect(saveSentence("Digest")).toBe("Saved.");
+    });
+    expect(saveSentence("Alerts")).toBe("Saved.");
+    expect(sent()).toEqual([{ alerts_per_hour: 7 }, { digest_time: "07:30" }]);
+    expect(screen.getByLabelText("Alerts an hour")).toHaveValue("7");
+    expect(screen.getByLabelText("Digest time")).toHaveValue("07:30");
+  },
+);
+
+test("a first form the hub refuses still lets the second be sent, after it", async () => {
+  const hub = oneAtATime(REFUSED);
+  const fetched = await openPage(body(), hub.routes);
+  changeBoth();
+  press("Save");
+  await aMoment();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+  hub.release();
+  expect(
+    await screen.findByText("Must be a whole number from 1 to 60."),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(2);
+  });
+});
+
+test("what another device changed in one form does not mark it changed when the other is saved", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": {
+      body: body({
+        settings: settings({ alerts_per_hour: 9, digest_time: "07:30" }),
+      }),
+    },
+  });
+  fill("Digest time", "07:30");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(saveSentence("Alerts")).toBe("");
+});
+
+test("Discard puts the digest's time, zone and tick box back", async () => {
+  const fetched = await openPage();
+  const time = screen.getByLabelText<HTMLInputElement>("Digest time");
+  const zone = screen.getByLabelText<HTMLSelectElement>("Time zone");
+  const box = screen.getByLabelText<HTMLInputElement>(
+    "Send a digest on a day with nothing to report",
   );
+  const was = [time.value, zone.value, box.checked];
+  const other = [...zone.options].find((one) => one.value !== zone.value);
+  fill("Digest time", "07:31");
+  fireEvent.change(zone, { target: { value: other?.value } });
+  fireEvent.click(box);
+  await waitFor(() => {
+    expect([time.value, zone.value, box.checked]).toEqual([
+      "07:31",
+      other?.value,
+      !was[2],
+    ]);
+  });
+  press("Discard");
+  expect([time.value, zone.value, box.checked]).toEqual(was);
+  expect(saveSentence("Digest")).toBe("");
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(0);
 });
 
 test("shows a refusal per field", async () => {
@@ -774,7 +946,7 @@ test("shows a refusal per field", async () => {
     },
   });
   fill("Alerts an hour", "99");
-  press("Save alert settings");
+  press("Save");
   expect(
     await screen.findByText("Must be a whole number from 1 to 60."),
   ).toBeInTheDocument();
@@ -928,4 +1100,222 @@ test("draws the channels this session last read while it reads again", async () 
   expect(
     await screen.findByRole("list", { name: "Channels" }),
   ).toBeInTheDocument();
+});
+
+// A hub that remembers its settings, and takes the first change only when it
+// is let go.
+function rememberingHub(hold = false) {
+  let row = settings();
+  const gate = held({});
+  let first = true;
+  const routes: Routes = {
+    "GET /api/settings/notifications": () => ({
+      body: body({ settings: row }),
+    }),
+    "PATCH /api/settings/notifications": (call) => {
+      const after = { ...row, ...(call.body as Record<string, unknown>) };
+      const reply = { body: body({ settings: after }) };
+      if (!hold || !first) {
+        row = after;
+        return reply;
+      }
+      first = false;
+      void gate.reply.after?.then(() => {
+        row = after;
+      });
+      return { ...reply, after: gate.reply.after };
+    },
+  };
+  return { routes, release: gate.release, row: () => row };
+}
+
+async function comeBack() {
+  cleanup();
+  render(<App />);
+  await screen.findByLabelText("Digest time");
+}
+
+test("a page left after a save and opened again has nothing unsaved, and sends only what is then changed", async () => {
+  const hub = rememberingHub();
+  const fetched = await openPage(body(), hub.routes);
+  fill("Alerts an hour", "8");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Alerts")).toBe("Saved.");
+  });
+  await comeBack();
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
+  await aMoment();
+  expect(saveSentence("Alerts")).toBe("");
+  fill("Digest time", "09:00");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(
+    fetched.to("PATCH /api/settings/notifications").map((call) => call.body),
+  ).toEqual([{ alerts_per_hour: 8 }, { digest_time: "09:00" }]);
+});
+
+test("a field nobody touched follows the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/notifications", body());
+  const late = held({
+    body: body({
+      settings: settings({ alerts_per_hour: 9, cool_down_minutes: 45 }),
+    }),
+  });
+  await openPage(body(), { "GET /api/settings/notifications": late.reply });
+  fill("Cool-down in minutes", "10");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByLabelText("Alerts an hour")).toHaveValue("9");
+  });
+  expect(screen.getByLabelText("Cool-down in minutes")).toHaveValue("10");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Discard");
+  expect(screen.getByLabelText("Cool-down in minutes")).toHaveValue("45");
+});
+
+test("a save after coming back is the last the hub is sent, over what was still waiting", async () => {
+  const hub = rememberingHub(true);
+  const fetched = await openPage(body(), hub.routes);
+  fill("Alerts an hour", "8");
+  fill("Digest time", "09:00");
+  press("Save");
+  await comeBack();
+  expect(screen.getByText("Saving an earlier change…")).toBeInTheDocument();
+  fill("Digest time", "10:00");
+  press("Save");
+  await aMoment();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+  hub.release();
+  await waitFor(() => {
+    expect(saveSentence("Digest")).toBe("Saved.");
+  });
+  expect(
+    fetched.to("PATCH /api/settings/notifications").map((call) => call.body),
+  ).toEqual([
+    { alerts_per_hour: 8 },
+    { digest_time: "09:00" },
+    { digest_time: "10:00" },
+  ]);
+  expect(hub.row()).toMatchObject({ alerts_per_hour: 8, digest_time: "10:00" });
+  // What the page before was saving is shown here too, though it was read
+  // before the hub had taken it.
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("8");
+  expect(screen.getByLabelText("Digest time")).toHaveValue("10:00");
+  expect(saveSentence("Alerts")).toBe("");
+});
+
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function sentTo(fetched: Awaited<ReturnType<typeof openPage>>) {
+  return fetched
+    .to("PATCH /api/settings/notifications")
+    .map((call) => call.body);
+}
+
+test("a save the hub never answers stops the saves after 30 seconds, and offers only a reload", async () => {
+  const fetched = await openPage(body(), {
+    "PATCH /api/settings/notifications": { hang: true },
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  fill("Digest time", "09:00");
+  press("Save");
+  await pass(29_999);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await pass(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  // The form's own words would say it twice.
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+  await pass(60_000);
+  expect(sentTo(fetched)).toEqual([{ alerts_per_hour: 8 }]);
+});
+
+test("a save given up after its page was left stops the page that is open", async () => {
+  const fetched = await openPage(body(), {
+    "PATCH /api/settings/notifications": { hang: true },
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  press("Save");
+  cleanup();
+  render(<App />);
+  await pass(1);
+  fill("Digest time", "09:00");
+  press("Save");
+  await pass(30_001);
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  expect(sentTo(fetched)).toEqual([{ alerts_per_hour: 8 }]);
+});
+
+test("a save answered at 29 seconds is saved", async () => {
+  const late = held({
+    body: body({ settings: settings({ alerts_per_hour: 8 }) }),
+  });
+  const fetched = await openPage(body(), {
+    "PATCH /api/settings/notifications": late.reply,
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  press("Save");
+  await pass(29_000);
+  late.release();
+  await pass(60_000);
+  expect(saveSentence("Alerts")).toBe("Saved.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(1);
+});
+
+test("a page the hub does not answer again behind an earlier change stops the saves", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  const fetched = await openPage([
+    { body: body() },
+    { hang: true },
+    { body: body() },
+  ]);
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(2);
+});
+
+test("a value typed back while its save is on its way is still to be saved", async () => {
+  const late = held({
+    body: body({ settings: settings({ alerts_per_hour: 8 }) }),
+  });
+  const was = body({ settings: settings({ alerts_per_hour: 5 }) });
+  const fetched = await openPage(was, {
+    "PATCH /api/settings/notifications": [late.reply, { body: was }],
+  });
+  vi.useFakeTimers();
+  fill("Alerts an hour", "8");
+  press("Save");
+  await pass(1);
+  fill("Alerts an hour", "5");
+  late.release();
+  await pass(1);
+  expect(screen.getByLabelText("Alerts an hour")).toHaveValue("5");
+  press("Save");
+  await pass(1);
+  expect(sentTo(fetched)).toEqual([
+    { alerts_per_hour: 8 },
+    { alerts_per_hour: 5 },
+  ]);
 });

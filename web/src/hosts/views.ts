@@ -126,3 +126,12 @@ export type Lane = {
   need: { reason: string; title: string; stream: string | null } | null;
   can_wait: number;
 };
+
+// Whether a host's services are shown before the owner has folded or unfolded
+// it: where something needs them, and where the pane is open on it.
+export function startsOpen(
+  host: { id: number; needs: boolean },
+  chosenHost: number | null,
+): boolean {
+  return host.needs || host.id === chosenHost;
+}

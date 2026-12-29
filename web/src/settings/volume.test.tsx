@@ -1,21 +1,24 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import {
   fill,
+  held,
   press,
   saveSentence,
   signedInRoutes,
   stubApi,
 } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 type Routes = Parameters<typeof stubApi>[0];
 
@@ -261,9 +264,9 @@ test("edits custom values through the pipeline route", async () => {
     ],
   });
   fill("Sample lines sent with each issue", "5");
-  press("Save values");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save values")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     triage_samples: 5,
@@ -278,15 +281,27 @@ test("the custom values' save bar says whether anything has changed", async () =
       body: { ...pipeline, values: { ...VALUES, triage_samples: 5 } },
     },
   });
-  expect(saveSentence("Save values")).toBe("Nothing has changed yet.");
+  expect(saveSentence()).toBe("");
   fill("Sample lines sent with each issue", "5");
-  expect(saveSentence("Save values")).toBe("You have unsaved changes.");
-  press("Save values");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save values")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   fill("Sample lines sent with each issue", "6");
-  expect(saveSentence("Save values")).toBe("You have unsaved changes.");
+  expect(saveSentence()).toBe("Changes are not saved yet");
+});
+
+test("Discard puts the custom values back", async () => {
+  await open();
+  const field = screen.getByLabelText<HTMLInputElement>(
+    "Sample lines sent with each issue",
+  );
+  const was = field.value;
+  fill("Sample lines sent with each issue", "19");
+  press("Discard");
+  expect(field.value).toBe(was);
+  expect(saveSentence()).toBe("");
 });
 
 test("a custom value that waits for a restart is announced", async () => {
@@ -303,7 +318,7 @@ test("a custom value that waits for a restart is announced", async () => {
     },
   });
   const form = screen
-    .getByRole("button", { name: "Save values" })
+    .getByLabelText("Sample lines sent with each issue")
     .closest("form") as HTMLElement;
   // The region is there before the note, so that a screen reader hears it.
   const note = within(form)
@@ -312,7 +327,7 @@ test("a custom value that waits for a restart is announced", async () => {
   expect(note).toBeDefined();
   expect(note?.textContent).toBe("");
   fill("Sample lines sent with each issue", "5");
-  press("Save values");
+  press("Save");
   await waitFor(() => {
     expect(note).toHaveTextContent(
       "The change to sample lines sent with each issue applies after the hub restarts.",
@@ -332,7 +347,7 @@ test("shows the hub's sentence under a custom field it refused", async () => {
     },
   });
   fill("Sample lines sent with each issue", "50");
-  press("Save values");
+  press("Save");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Some settings are not valid.",
   );
@@ -355,9 +370,9 @@ test("has a control for first sightings", async () => {
   });
   expect(box).not.toBeChecked();
   fireEvent.click(box);
-  press("Save values");
+  press("Save");
   await waitFor(() => {
-    expect(saveSentence("Save values")).toBe("Saved.");
+    expect(saveSentence()).toBe("Saved.");
   });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     triage_first_sightings: true,
@@ -503,4 +518,57 @@ test("draws the volume this session last read while it reads again", async () =>
     "GET /api/settings/volume/preview": { hang: true },
   });
   expect(screen.getByRole("radio", { name: /Balanced/ })).toBeChecked();
+});
+
+test("custom values nobody touched follow the hub's fresh answer, and one being edited is left", async () => {
+  keep("/api/settings/volume", { preset: "balanced" });
+  keep("/api/settings/pipeline", pipeline);
+  keep("/api/settings/model", { privacy: "standard" });
+  const late = held({
+    body: {
+      ...pipeline,
+      values: { ...VALUES, triage_samples: 9, triage_first_sightings: true },
+    },
+  });
+  await open({ "GET /api/settings/pipeline": late.reply });
+  const samples = "Sample lines sent with each issue";
+  fill(samples, "7");
+  late.release();
+  await waitFor(() => {
+    expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+  expect(screen.getByLabelText(samples)).toHaveValue(7);
+  expect(saveSentence()).toBe("Changes are not saved yet");
+  press("Discard");
+  expect(screen.getByLabelText(samples)).toHaveValue(9);
+});
+
+test("a preset lets go of the answers it made old", async () => {
+  await open({
+    "PUT /api/settings/volume": { body: { ...pipeline, preset: "frugal" } },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await screen.findByText(/^Frugal is set\./);
+  expect(kept("/api/settings/volume")).toBeUndefined();
+  expect(kept("/api/settings/pipeline")).toBeUndefined();
+});
+
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+test("a page the hub does not answer again behind an earlier change stops the saves", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  let silent = false;
+  await open({
+    "GET /api/settings/pipeline": () =>
+      silent ? { hang: true } : { body: pipeline },
+  });
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  silent = true;
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
 });

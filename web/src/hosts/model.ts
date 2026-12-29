@@ -406,7 +406,7 @@ export function serviceShown(
   if (read === "unread") return { kind: "needs", word: "Not read" };
   if (needs || read === "attention")
     return { kind: "needs", word: "Needs you" };
-  if (state.look === "silent") return { kind: "ongoing", word: state.word };
+  if (state.look === "silent") return { kind: "quiet", word: state.word };
   if (state.look === "new") return { kind: "ok", word: state.word };
   return { kind: null, word: state.word };
 }

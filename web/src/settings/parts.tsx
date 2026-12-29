@@ -8,8 +8,9 @@ import {
 } from "preact/hooks";
 
 import { Button, ErrorAlert, messageOf } from "../ui";
+import { useReadAfterChanges } from "../unsaved";
 
-// A part of a settings page under its own heading, with what the heading
+// A part of a settings page: a panel with its heading, and with what the heading
 // carries at its right: a state, or what a chart's figures are in.
 export function Section(props: {
   title: string;
@@ -18,7 +19,7 @@ export function Section(props: {
 }) {
   const id = useId();
   return (
-    <section class="set-section" aria-labelledby={id}>
+    <section class="panel set-section" aria-labelledby={id}>
       <header>
         <h2 id={id}>{props.title}</h2>
         {props.aside !== undefined && (
@@ -55,40 +56,55 @@ export function Waiting(props: {
 // A page's first read: made on arrival, and again when Try again asks. A
 // slower answer to an earlier try never replaces a later one. What this
 // session last read, `had`, is drawn before the first paint while the read
-// is made, and an answer the same as it is not taken again, so that a field
-// the owner has begun to change is left alone.
+// is made, and an answer the same as it is not taken again. A page opened
+// while changes are still waiting reads once more when they are made.
 export function useRead<T>(
-  read: () => Promise<T>,
+  // Given a signal only where the read must have an end.
+  read: (signal?: AbortSignal) => Promise<T>,
   take: (found: T) => void,
   had?: () => T | undefined,
 ): { error: string | null; again: () => void } {
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const drawn = useRef<string | null>(null);
+  const asked = useRef(0);
+  const shown = useRef(false);
+  function show(found: T) {
+    shown.current = true;
+    take(found);
+  }
   useLayoutEffect(() => {
     const found = had?.();
     if (found === undefined) return;
     drawn.current = JSON.stringify(found);
-    take(found);
+    show(found);
   }, []);
-  useEffect(() => {
-    let current = true;
+  function ask(signal?: AbortSignal): Promise<void> {
+    const mine = ++asked.current;
     setError(null);
-    read().then(
+    return read(signal).then(
       (found) => {
-        if (!current) return;
+        if (mine !== asked.current) return;
         const same = drawn.current === JSON.stringify(found);
         drawn.current = null;
-        if (!same) take(found);
+        if (!same) show(found);
       },
       (failed: unknown) => {
-        if (current) setError(messageOf(failed));
+        if (mine !== asked.current) return;
+        // Of one given up, the stop says it.
+        if (signal?.aborted !== true) setError(messageOf(failed));
+        // For what is waiting on this read to know that it failed.
+        if (signal !== undefined) throw failed;
       },
     );
+  }
+  useEffect(() => {
+    void ask();
     return () => {
-      current = false;
+      asked.current += 1;
     };
   }, [tries]);
+  useReadAfterChanges(ask, () => shown.current);
   return {
     error,
     again: () => {

@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -16,6 +17,7 @@ import {
   fill,
   healthy,
   press,
+  ruleFor,
   stubApi,
 } from "../test-helpers";
 
@@ -1515,12 +1517,12 @@ test("a refused channel stays on the step with the hub's sentence and no secret"
   ).toBeInTheDocument();
 });
 
-// A step is a ruled section in the page beside the steps, never a card: its
-// heading, what it asks, and what completes it at its foot.
-function expectRuledStep(name: string) {
+// A step is one panel under the bar of the steps: its heading, what it asks,
+// and what completes it at its foot.
+function expectPanelStep(name: string) {
   const heading = screen.getByRole("heading", { level: 2, name });
   const step = heading.closest(".wiz-step");
-  expect(step, name).not.toBeNull();
+  expect(step, name).toHaveClass("panel");
   expect(step?.parentElement).toBe(screen.getByRole("main"));
   expect(step?.parentElement).toHaveClass("wiz-main");
   expect(
@@ -1531,7 +1533,7 @@ function expectRuledStep(name: string) {
   expect(deletedClassesIn(), name).toEqual([]);
 }
 
-test("the steps stand in a column of their own beside the step, as the app's pages do", async () => {
+test("the steps stand in the bar along the top, where the app's pages do", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -1542,22 +1544,41 @@ test("the steps stand in a column of their own beside the step, as the app's pag
   render(<App />);
   await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
-  const side = screen.getByRole("banner");
-  expect(side).toHaveClass("wiz-side");
-  expect(side.parentElement).toHaveClass("gate", "wiz");
+  const bar = screen.getByRole("banner");
+  expect(bar).toHaveClass("masthead");
+  expect(bar.parentElement).toHaveClass("gate", "wiz");
+  const main = screen.getByRole("main");
   expect(
-    within(side).getByRole("heading", { level: 1, name: "Set up Panoptes" }),
+    within(main).getByRole("heading", { level: 1, name: "Set up Panoptes" }),
   ).toBeInTheDocument();
-  expect(side).toHaveTextContent(
+  expect(main).toHaveTextContent(
     "About five minutes. Panoptes only reads what it watches, and sends something only to the model and the channels you choose.",
   );
-  expect(side).toContainElement(screen.getByRole("list", { name: "Steps" }));
-  // The mark and the name, as the sidebar has them, with the disc in ink.
-  expect(side.querySelector("svg.gate-mark")).not.toHaveClass("needs");
-  expect(side.querySelector(".gate-name")).toHaveTextContent("Panoptes");
+  const steps = screen.getByRole("list", { name: "Steps" });
+  expect(bar).toContainElement(steps);
+  expect(ruleFor(".wiz-steps")).toMatch(/border-radius: 999px;/);
+  expect(ruleFor(".wiz-steps li.now")).toMatch(/background: var\(--ink\);/);
+  // Only the step now has the room for its words, so it says where the owner
+  // is, and the others give theirs to a pointer. None takes the keyboard: there
+  // is nothing to do on one, and each would be a stop before the form.
+  const items = within(steps).getAllByRole("listitem");
+  expect(items[3]).not.toHaveAttribute("data-tip");
+  expect(items[3]?.querySelector(".sr")).toBeNull();
+  expect(items[3]).toHaveTextContent(/^4Docker host$/);
+  expect(bar.querySelectorAll("[tabindex]")).toHaveLength(0);
+  expect(items[4]).toHaveAttribute("data-tip", "Home Assistant");
+  expect(items[4]?.querySelector(".sr")).toHaveTextContent("Home Assistant");
+  expect(document.querySelector(".tip")).toBeNull();
+  await act(() => {
+    fireEvent.mouseOver(items[4] as HTMLElement);
+  });
+  expect(document.querySelector(".tip")).toHaveTextContent(/^Home Assistant$/);
+  // The mark and the name, as the bar has them, with the disc in ink.
+  expect(bar.querySelector("svg.gate-mark")).not.toHaveClass("needs");
+  expect(bar.querySelector(".gate-name")).toHaveTextContent("Panoptes");
   // Nothing to navigate to until setup is finished.
   expect(screen.queryByRole("navigation")).toBeNull();
-  expect(within(side).queryByRole("link")).toBeNull();
+  expect(within(bar).queryByRole("link")).toBeNull();
   expect(document.title).toBe("Set up · Panoptes");
 });
 
@@ -1590,7 +1611,7 @@ test("a step done has a tick, the step now its number, and the phone's line says
   expect(bars?.children).toHaveLength(9);
 });
 
-test("every step is a ruled section in the narrow column, not a card", async () => {
+test("every step is one panel", async () => {
   await reachRecoveryCodes({
     "GET /api/setup/docker": { body: docker },
     "GET /api/sources": { body: { sources: [] } },
@@ -1602,29 +1623,29 @@ test("every step is a ruled section in the narrow column, not a card", async () 
     "GET /api/settings/volume/preview": { body: preview },
     [`GET ${NOTIFICATIONS}`]: { body: notifications() },
   });
-  expectRuledStep("Save your recovery codes");
+  expectPanelStep("Save your recovery codes");
   fireEvent.click(screen.getByLabelText("I have saved these codes"));
   press("Continue");
   await screen.findByRole("heading", { name: "How to set up" });
-  expectRuledStep("How to set up");
+  expectPanelStep("How to set up");
   press("Start from scratch");
   await screen.findByText("Reachable");
-  expectRuledStep("Confirm the Docker host");
+  expectPanelStep("Confirm the Docker host");
   press("Continue");
   await screen.findByRole("button", { name: "Skip for now" });
-  expectRuledStep("Add Home Assistant");
+  expectPanelStep("Add Home Assistant");
   press("Skip for now");
   await screen.findByRole("radio", { name: "Strict" });
-  expectRuledStep("Choose privacy");
+  expectPanelStep("Choose privacy");
   press("Continue");
   await screen.findByLabelText("Provider");
-  expectRuledStep("Choose a model provider");
+  expectPanelStep("Choose a model provider");
   press("Skip, run without a model");
   await screen.findByRole("radio", { name: "Frugal" });
-  expectRuledStep("Choose volume");
+  expectPanelStep("Choose volume");
   press("Continue");
   await screen.findByRole("form", { name: "Add a channel" });
-  expectRuledStep("Add a notification channel");
+  expectPanelStep("Add a notification channel");
 });
 
 test("the account step opens like sign-in: the brand head, one panel and no sidebar", async () => {
@@ -1646,7 +1667,7 @@ test("the account step opens like sign-in: the brand head, one panel and no side
   expect(brand?.querySelector(".gate-tag")).toHaveTextContent(
     "Watches your hosts and tells you only what needs you.",
   );
-  expect(card).toHaveClass("gate-panel");
+  expect(card).toHaveClass("panel", "gate-panel");
   expect(card).toContainElement(heading);
   expect(deletedClassesIn()).toEqual([]);
   expect(
@@ -1687,7 +1708,7 @@ test("a refusal on the account step is the same neutral notice", async () => {
   expect(notice).not.toHaveClass("error");
 });
 
-test("the first two steps are ruled sections too", async () => {
+test("the first two steps are panels too", async () => {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),
@@ -1701,7 +1722,7 @@ test("the first two steps are ruled sections too", async () => {
   fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   await screen.findByRole("heading", { name: "Add a second factor" });
-  expectRuledStep("Add a second factor");
+  expectPanelStep("Add a second factor");
 });
 
 test("the Docker host's reach is a state with its mark", async () => {
@@ -1784,4 +1805,125 @@ test("a key the provider refuses is said and does not hold the step", async () =
   expect(
     await screen.findByRole("heading", { name: "Choose volume" }),
   ).toBeInTheDocument();
+});
+
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+test.each([
+  ["key", "PUT /api/settings/model/keys/custom", 0],
+  ["settings", "PATCH /api/settings/model", 1],
+])(
+  "the model step stops when the hub does not answer for its %s",
+  async (_, silent, patches) => {
+    const fetched = await reachModel({
+      "PUT /api/settings/model/keys/custom": { body: { key_set: true } },
+      "POST /api/settings/model/keys/custom/test": { hang: true },
+      "PATCH /api/settings/model": { body: model() },
+      [silent]: { hang: true },
+    });
+    chooseProvider("custom");
+    fill("Address", "https://llm.example.org");
+    fill("Model", "custom-model");
+    fill("Key", KEY);
+    vi.useFakeTimers();
+    press("Continue");
+    await act(() => vi.advanceTimersByTimeAsync(29_999).then(() => undefined));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2).then(() => undefined));
+    expect(
+      screen.getAllByRole("alert").map((said) => said.textContent),
+    ).toEqual([STOPPED]);
+    press("Continue");
+    press("Skip, run without a model");
+    await act(() => vi.advanceTimersByTimeAsync(1).then(() => undefined));
+    expect(
+      screen.getByRole("heading", { name: "Choose a model provider" }),
+    ).toBeInTheDocument();
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(patches);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    press("Reload");
+    expect(reload).toHaveBeenCalledOnce();
+  },
+);
+
+test("the privacy step stops too when the hub does not answer", async () => {
+  await reachPrivacy({ "PATCH /api/settings/model": { hang: true } });
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("radio", { name: "Strict" }));
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  press("Continue");
+  expect(
+    screen.getByRole("heading", { name: "Choose privacy" }),
+  ).toBeInTheDocument();
+});
+
+const passes = (ms: number) =>
+  act(() => vi.advanceTimersByTimeAsync(ms).then(() => undefined));
+
+async function staysOnTheModelStep(fetched: { to: (s: string) => unknown[] }) {
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  press("Continue");
+  // Enter in a field submits without the button.
+  fireEvent.submit(next.closest("form") as HTMLFormElement);
+  await passes(1);
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+}
+
+test("a key's removal that is not answered keeps the model step", async () => {
+  const stored = job({ preset: "anthropic", key_set: true });
+  const fetched = await reachModel({
+    "GET /api/settings/model": {
+      body: model({ triage: stored, digest: stored }),
+    },
+    "DELETE /api/settings/model/keys/anthropic": { hang: true },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  vi.useFakeTimers();
+  press("Remove key");
+  press("Remove");
+  await passes(30_001);
+  await staysOnTheModelStep(fetched);
+});
+
+test("another provider does not get past a key's save that was not answered", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("custom");
+  fill("Key", KEY);
+  vi.useFakeTimers();
+  press("Save key");
+  await passes(30_001);
+  chooseProvider("none");
+  await staysOnTheModelStep(fetched);
+});
+
+test("a stop that comes after the model step was skipped keeps the volume step", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+  });
+  chooseProvider("custom");
+  fill("Key", KEY);
+  vi.useFakeTimers();
+  press("Save key");
+  press("Skip, run without a model");
+  await passes(30_001);
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  press("Continue");
+  await passes(1);
+  expect(
+    screen.getByRole("heading", { name: "Choose volume" }),
+  ).toBeInTheDocument();
+  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(0);
 });

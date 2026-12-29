@@ -3,8 +3,10 @@ import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { Link } from "../router";
 import { UNDO_SHOWN_MS, useToast } from "../toast";
-import { Button, ErrorAlert, messageOf, SelectField, TextField } from "../ui";
+import { SelectField, TextField } from "../fields";
+import { Button, ErrorAlert, messageOf } from "../ui";
 import { useLanded } from "../together";
+import { Part } from "./frame";
 import { reachFrame } from "./model";
 import {
   cadence,
@@ -243,11 +245,14 @@ export function Routines(props: {
     });
   }
   return (
-    <section>
-      <h3>
-        Routines it has learned{" "}
-        <span class="hs-aside">{weekWords(props.now)}</span>
-      </h3>
+    <Part
+      title={
+        <>
+          Routines it has learned{" "}
+          <span class="hs-aside">{weekWords(props.now)}</span>
+        </>
+      }
+    >
       {shown.kind === "failed" && (
         <p class="hs-note">The routines could not be read.</p>
       )}
@@ -289,6 +294,6 @@ export function Routines(props: {
           ))}
         </ul>
       )}
-    </section>
+    </Part>
   );
 }

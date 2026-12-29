@@ -100,11 +100,13 @@ export function Digests() {
       </header>
       {digests === null ? (
         error === null ? (
-          <p role="status" class="dg-wait">
-            Reading the digests.
-          </p>
+          <div class="panel dg-panel">
+            <p role="status" class="dg-wait">
+              Reading the digests.
+            </p>
+          </div>
         ) : (
-          <div class="dg-failed">
+          <div class="panel dg-panel dg-failed">
             <ErrorAlert message={error} />
             <Button
               onClick={() => {
@@ -116,9 +118,11 @@ export function Digests() {
           </div>
         )
       ) : digests.length === 0 ? (
-        <p class="dg-none">No digest has been made yet.</p>
+        <div class="panel dg-panel">
+          <p class="dg-wait">No digest has been made yet.</p>
+        </div>
       ) : (
-        <>
+        <div class="panel dg-list">
           <table class="dg-table dg-days">
             <thead>
               <tr>
@@ -158,7 +162,7 @@ export function Digests() {
               )}
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );

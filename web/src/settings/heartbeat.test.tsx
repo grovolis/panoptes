@@ -1,10 +1,18 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { keep } from "../kept";
+import { keep, kept } from "../kept";
 import { clock } from "../format";
-import { press, signedInRoutes, stubApi } from "../test-helpers";
+import { held, press, signedInRoutes, stubApi } from "../test-helpers";
+import { inTurn } from "../unsaved";
 
 const ADDRESS = "http://127.0.0.1:9/ping/test-heartbeat-not-real";
 const PINGED = Date.UTC(2026, 10, 19, 9, 30, 0);
@@ -37,7 +45,7 @@ test("saves the address and empties the field", async () => {
   });
   const input = await screen.findByLabelText("Heartbeat address");
   fireEvent.input(input, { target: { value: ADDRESS } });
-  press("Save address");
+  press("Save");
   await screen.findByText("Address set");
   const put = api.to("PUT /api/settings/heartbeat");
   expect(put).toHaveLength(1);
@@ -58,12 +66,25 @@ test("the field is empty as soon as the request goes, even when it is refused", 
   const input =
     await screen.findByLabelText<HTMLInputElement>("Heartbeat address");
   fireEvent.input(input, { target: { value: ADDRESS } });
-  press("Save address");
+  press("Save");
   expect(
     await screen.findByText("The address must be an http or https address."),
   ).toBeInTheDocument();
   expect(input.value).toBe("");
   expect(document.body.textContent).not.toContain("test-heartbeat-not-real");
+});
+
+test("Discard empties the field and sends nothing", async () => {
+  const api = await openPage({
+    "GET /api/settings/heartbeat": { body: stored({ url_set: false }) },
+  });
+  const input =
+    await screen.findByLabelText<HTMLInputElement>("Heartbeat address");
+  fireEvent.input(input, { target: { value: ADDRESS } });
+  press("Discard");
+  expect(input.value).toBe("");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(api.to("PUT /api/settings/heartbeat")).toHaveLength(0);
 });
 
 test("shows the refusal sentence", async () => {
@@ -77,7 +98,7 @@ test("shows the refusal sentence", async () => {
   fireEvent.input(await screen.findByLabelText("Heartbeat address"), {
     target: { value: "nonsense" },
   });
-  press("Save address");
+  press("Save");
   expect(
     await screen.findByText("That is not an address Panoptes can ping."),
   ).toBeInTheDocument();
@@ -118,7 +139,7 @@ test("replacing the address sends the new one", async () => {
   fireEvent.input(await screen.findByLabelText("Heartbeat address"), {
     target: { value: ADDRESS },
   });
-  press("Save address");
+  press("Save");
   await screen.findByText("Address set");
   expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
     url: ADDRESS,
@@ -266,4 +287,67 @@ test("draws the heartbeat this session last read while it reads again", async ()
   keep("/api/settings/heartbeat", stored());
   await openPage({ "GET /api/settings/heartbeat": { hang: true } });
   expect(await screen.findByText("Address set")).toBeInTheDocument();
+});
+
+test("an address being typed is kept when the hub's fresh answer has one stored", async () => {
+  keep("/api/settings/heartbeat", stored({ url_set: false }));
+  const late = held({ body: stored() });
+  const api = await openPage({
+    "GET /api/settings/heartbeat": late.reply,
+    "PUT /api/settings/heartbeat": { body: stored() },
+  });
+  fireEvent.input(screen.getByLabelText("Heartbeat address"), {
+    target: { value: ADDRESS },
+  });
+  late.release();
+  await screen.findByRole("button", { name: "Keep the current address" });
+  expect(screen.getByLabelText("Heartbeat address")).toHaveValue(ADDRESS);
+  press("Save");
+  await screen.findByText("Address set");
+  expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
+    url: ADDRESS,
+  });
+  expect(kept("/api/settings/heartbeat")).toBeUndefined();
+});
+
+test("an address waiting its turn is sent though its page is left", async () => {
+  const api = await openPage({
+    "GET /api/settings/heartbeat": { body: stored({ url_set: false }) },
+    "PUT /api/settings/heartbeat": { body: stored() },
+  });
+  const input = await screen.findByLabelText("Heartbeat address");
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  fireEvent.input(input, { target: { value: ADDRESS } });
+  press("Save");
+  cleanup();
+  before.release();
+  await waitFor(() => {
+    expect(api.to("PUT /api/settings/heartbeat")[0]?.body).toEqual({
+      url: ADDRESS,
+    });
+  });
+});
+
+const STOPPED =
+  "The hub did not answer, so a change may not be saved. Reload to see what the hub has.";
+
+test("a page the hub does not answer again behind an earlier change stops the saves", async () => {
+  const before = held({});
+  void inTurn(() => before.reply.after as Promise<unknown>);
+  const fetched = await openPage({
+    "GET /api/settings/heartbeat": [
+      { body: stored() },
+      { hang: true },
+      { body: stored() },
+    ],
+  });
+  await screen.findByText("Address set");
+  const words = () => document.querySelector(".unsaved-place")?.textContent;
+  expect(words()).toBe("Saving an earlier change…");
+  vi.useFakeTimers();
+  before.release();
+  await act(() => vi.advanceTimersByTimeAsync(30_001).then(() => undefined));
+  expect(screen.getByRole("alert")).toHaveTextContent(STOPPED);
+  expect(fetched.to("GET /api/settings/heartbeat")).toHaveLength(2);
 });

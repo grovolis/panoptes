@@ -2,8 +2,18 @@ import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock, count, lasting, plural } from "../format";
-import { messageOf } from "../ui";
-import { Act, daysAgo, Failed, type Named, on, Reading, Table } from "./parts";
+import { Chip, messageOf } from "../ui";
+import {
+  Act,
+  daysAgo,
+  Failed,
+  type Named,
+  on,
+  Head,
+  Panel,
+  Reading,
+  Table,
+} from "./parts";
 
 export type Entry = {
   kind: string;
@@ -228,64 +238,71 @@ export function Ledger() {
   const now = Date.now();
   return (
     <>
-      <div class="tu-bar">
-        <p>
-          Every rule, fact, pin, quiet hours and routine as it stands, yours and
-          what Panoptes made by itself, the newest first, with what each has
-          done since. They are changed on their own tabs.
-        </p>
-      </div>
-      {shown.kind === "loading" && <Reading>Reading the changes.</Reading>}
-      {shown.kind === "failed" && (
-        <Failed
-          message={shown.message}
-          onRetry={() => {
-            setAsked((was) => was + 1);
-          }}
-        />
-      )}
-      {shown.kind === "shown" && shown.entries.length === 0 && (
-        <p class="tu-note">
-          Nothing has been changed yet: no rule, fact, pin, quiet hours, routine
-          or watch.
-        </p>
-      )}
-      {shown.kind === "shown" && shown.entries.length > 0 && (
-        <>
-          <Table label="Changes">
-            <thead>
-              <tr>
-                <th scope="col">When</th>
-                <th scope="col">What</th>
-                <th scope="col">By</th>
-                <th scope="col">Since then</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.entries.map((entry, at) => (
-                <tr key={`${entry.kind}:${String(entry.at_ms)}:${String(at)}`}>
-                  <td class="tu-quiet tu-nowrap">{clock(entry.at_ms, now)}</td>
-                  <th scope="row" class="tu-wide">
-                    {whatWords(entry)}
-                  </th>
-                  <td class="tu-quiet">{byWords(entry.by)}</td>
-                  <td>{sinceWords(entry, now)}</td>
+      <Head
+        title="What has been changed"
+        note="Every rule, fact, pin, quiet hours and routine as it stands, yours and what Panoptes made by itself, the newest first, with what each has done since. They are changed on their own tabs."
+      />
+      <Panel>
+        {shown.kind === "loading" && <Reading>Reading the changes.</Reading>}
+        {shown.kind === "failed" && (
+          <Failed
+            message={shown.message}
+            onRetry={() => {
+              setAsked((was) => was + 1);
+            }}
+          />
+        )}
+        {shown.kind === "shown" && shown.entries.length === 0 && (
+          <p class="tu-note">
+            Nothing has been changed yet: no rule, fact, pin, quiet hours,
+            routine or watch.
+          </p>
+        )}
+        {shown.kind === "shown" && shown.entries.length > 0 && (
+          <>
+            <Table label="Changes">
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">What</th>
+                  <th scope="col">By</th>
+                  <th scope="col">Since then</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-          {shown.entries.length < shown.total && (
-            <div class="tu-acts">
-              <span class="tu-note">
-                {count(shown.entries.length)} of {count(shown.total)} shown.
-              </span>
-              <Act busy={more} onClick={showMore}>
-                Show more
-              </Act>
-            </div>
-          )}
-        </>
-      )}
+              </thead>
+              <tbody>
+                {shown.entries.map((entry, at) => (
+                  <tr
+                    key={`${entry.kind}:${String(entry.at_ms)}:${String(at)}`}
+                  >
+                    <td class="tu-quiet tu-nowrap">
+                      {clock(entry.at_ms, now)}
+                    </td>
+                    <th scope="row" class="tu-wide">
+                      {whatWords(entry)}
+                    </th>
+                    <td>
+                      {byWords(entry.by) !== "" && (
+                        <Chip>{byWords(entry.by)}</Chip>
+                      )}
+                    </td>
+                    <td>{sinceWords(entry, now)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {shown.entries.length < shown.total && (
+              <div class="tu-acts">
+                <span class="tu-note">
+                  {count(shown.entries.length)} of {count(shown.total)} shown.
+                </span>
+                <Act busy={more} onClick={showMore}>
+                  Show more
+                </Act>
+              </div>
+            )}
+          </>
+        )}
+      </Panel>
     </>
   );
 }

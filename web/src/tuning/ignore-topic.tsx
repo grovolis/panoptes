@@ -2,7 +2,9 @@ import { useState } from "preact/hooks";
 
 import { count, plural } from "../format";
 import { Pattern } from "../pattern";
-import type { Suggestion } from "./evidence";
+import { Chip } from "../ui";
+import { Card } from "./card";
+import { scope, type Suggestion } from "./evidence";
 import { Act } from "./parts";
 
 // A suggestion to ignore the noise of one topic on one host, gathered from
@@ -84,7 +86,7 @@ function Seen(props: { view: Suggestion }) {
 
 export function IgnoreTopicCard(props: {
   view: Suggestion;
-  tag: string;
+  from: string;
   busy: boolean;
   at: (el: HTMLButtonElement | null) => void;
   onAccept: (chosen: number[] | null) => void;
@@ -111,132 +113,135 @@ export function IgnoreTopicCard(props: {
   }
 
   return (
-    <li class={choosing ? "tu-sugg tu-whole" : "tu-sugg"}>
-      <div class="tu-txt">
-        <span class="tu-tag">{props.tag}</span>
-        <h2>{view.title}</h2>
-        <p>{view.why}</p>
-        {typeof reason === "string" && reason !== "" && (
-          <p>The model’s reason: “{reason}”</p>
-        )}
-        <p>
-          <strong>If you accept.</strong>{" "}
-          {`Panoptes stops recording ${choosing ? "the patterns you chose" : all === 1 ? "this pattern" : "these patterns"} on ${host} and resolves their issues. You can remove the rules under Ignore rules.`}
-        </p>
-        <p>
-          <strong>What you give up.</strong> If one of these lines starts to
-          mean something, Panoptes will not see it. A container that stops, runs
-          out of memory or fails its health check still alerts, since that is
-          not read from these lines.
-        </p>
-        {choosing && (
-          <fieldset class="tu-noise-pick">
-            <legend>{`The ${plural(all, "pattern")}. Untick any you want kept.`}</legend>
-            {patterns.map((p) => (
-              <label key={p.issue_id}>
-                <input
-                  type="checkbox"
-                  checked={!left.has(p.issue_id)}
-                  onChange={() => {
-                    flip(p.issue_id);
-                  }}
-                />
-                <Row pattern={p} />
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <div class="tu-acts">
-          {choosing ? (
-            <>
+    <Card
+      title={view.title}
+      from={props.from}
+      where={scope(view)}
+      at={view.created_ms}
+      acts={
+        choosing ? (
+          <>
+            <Act
+              primary
+              busy={props.busy || chosen.length === 0}
+              at={props.at}
+              onClick={() => {
+                props.onAccept(chosen.map((p) => p.issue_id));
+              }}
+            >
+              {`Ignore ${count(chosen.length)} chosen`}
+            </Act>
+            <Act
+              busy={props.busy}
+              onClick={() => {
+                setChoosing(false);
+                setLeft(new Set());
+              }}
+            >
+              Cancel
+            </Act>
+          </>
+        ) : (
+          <>
+            <Act
+              primary
+              label={`Ignore all of ${view.title}`}
+              busy={props.busy}
+              at={props.at}
+              onClick={() => {
+                props.onAccept(null);
+              }}
+            >
+              {all === 1 ? "Ignore it" : `Ignore all ${count(all)}`}
+            </Act>
+            {all > 1 && (
               <Act
-                primary
-                busy={props.busy || chosen.length === 0}
-                at={props.at}
-                onClick={() => {
-                  props.onAccept(chosen.map((p) => p.issue_id));
-                }}
-              >
-                {`Ignore ${count(chosen.length)} chosen`}
-              </Act>
-              <Act
+                label={`Choose among the patterns of ${view.title}`}
                 busy={props.busy}
+                expanded={false}
                 onClick={() => {
-                  setChoosing(false);
-                  setLeft(new Set());
+                  setChoosing(true);
                 }}
               >
-                Cancel
+                Choose…
               </Act>
-            </>
-          ) : (
-            <>
-              <Act
-                primary
-                label={`Ignore all of ${view.title}`}
-                busy={props.busy}
-                at={props.at}
-                onClick={() => {
-                  props.onAccept(null);
-                }}
-              >
-                {all === 1 ? "Ignore it" : `Ignore all ${count(all)}`}
-              </Act>
-              {all > 1 && (
-                <Act
-                  label={`Choose among the patterns of ${view.title}`}
-                  busy={props.busy}
-                  expanded={false}
-                  onClick={() => {
-                    setChoosing(true);
-                  }}
-                >
-                  Choose…
-                </Act>
+            )}
+            <Act
+              label={`Dismiss ${view.title}`}
+              busy={props.busy}
+              onClick={props.onDismiss}
+            >
+              Dismiss
+            </Act>
+          </>
+        )
+      }
+      evidence={
+        !choosing && (
+          <div class="well tu-ev">
+            <h3>What it would ignore</h3>
+            <ul class="tu-noise-list">
+              {patterns.slice(0, SAMPLE).map((p) => (
+                <li key={p.issue_id}>
+                  <Row pattern={p} />
+                </li>
+              ))}
+            </ul>
+            {all > SAMPLE && (
+              <p>{`and ${plural(all - SAMPLE, "more pattern")}.`}</p>
+            )}
+            <Seen view={view} />
+            <div class="tu-chips">
+              {perDay !== null && (
+                <Chip>
+                  Lines a day <b>{`about ${count(perDay)}`}</b>
+                </Chip>
               )}
-              <Act
-                label={`Dismiss ${view.title}`}
-                busy={props.busy}
-                onClick={props.onDismiss}
-              >
-                Dismiss
-              </Act>
-            </>
-          )}
-        </div>
-      </div>
-      {!choosing && (
-        <div class="tu-ev">
-          <h3>What it would ignore</h3>
-          <ul class="tu-noise-list">
-            {patterns.slice(0, SAMPLE).map((p) => (
-              <li key={p.issue_id}>
-                <Row pattern={p} />
-              </li>
-            ))}
-          </ul>
-          {all > SAMPLE && (
-            <p>{`and ${plural(all - SAMPLE, "more pattern")}.`}</p>
-          )}
-          <Seen view={view} />
-          <dl class="tu-kv">
-            {perDay !== null && (
-              <>
-                <dt>Lines a day</dt>
-                <dd>{`about ${count(perDay)}`}</dd>
-              </>
-            )}
-            <dt>Alerts</dt>
-            <dd>none</dd>
-            {looked !== null && (
-              <>
-                <dt>Assessed</dt>
-                <dd>{looked === 1 ? "once" : `${count(looked)} times`}</dd>
-              </>
-            )}
-          </dl>
-        </div>
+              <Chip>
+                Alerts <b>none</b>
+              </Chip>
+              {looked !== null && (
+                <Chip>
+                  Assessed{" "}
+                  <b>{looked === 1 ? "once" : `${count(looked)} times`}</b>
+                </Chip>
+              )}
+            </div>
+          </div>
+        )
+      }
+    >
+      <p>{view.why}</p>
+      {typeof reason === "string" && reason !== "" && (
+        <p class="tu-quiet">The model’s reason: “{reason}”</p>
       )}
-    </li>
+      <p>
+        <strong>If you accept.</strong>{" "}
+        {`Panoptes stops recording ${choosing ? "the patterns you chose" : all === 1 ? "this pattern" : "these patterns"} on ${host} and resolves their issues. You can remove the rules under Ignore rules.`}
+      </p>
+      <p>
+        <strong>What you give up.</strong> If one of these lines starts to mean
+        something, Panoptes will not see it. A container that stops, runs out of
+        memory or fails its health check still alerts, since that is not read
+        from these lines.
+      </p>
+      {choosing && (
+        <fieldset class="well tu-noise-pick">
+          <legend>{`The ${plural(all, "pattern")}. Untick any you want kept.`}</legend>
+          {patterns.map((p) => (
+            <label key={p.issue_id}>
+              <input
+                type="checkbox"
+                checked={!left.has(p.issue_id)}
+                onChange={() => {
+                  flip(p.issue_id);
+                }}
+              />
+              <Row pattern={p} />
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </Card>
   );
 }

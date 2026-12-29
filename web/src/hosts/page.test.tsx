@@ -13,6 +13,7 @@ import { forgetKept } from "../kept";
 import css from "../style.css?raw";
 import {
   deletedClassesIn,
+  focusMoves,
   selectsOutOfSystem,
   signedInRoutes,
   stubApi,
@@ -423,15 +424,15 @@ function matrix(): HTMLElement {
 }
 
 function row(name: string): HTMLElement {
-  const found = [
-    ...matrix().querySelectorAll<HTMLElement>("tr[data-row]"),
-  ].find((tr) => tr.querySelector(".hs-name")?.textContent === name);
+  const found = [...matrix().querySelectorAll<HTMLElement>("[data-row]")].find(
+    (of) => of.querySelector(".hs-name")?.textContent === name,
+  );
   if (found === undefined) throw new Error(`no row ${name}`);
   return found;
 }
 
 function names(): string[] {
-  return [...matrix().querySelectorAll("tr[data-row] .hs-name")].map(
+  return [...matrix().querySelectorAll("[data-row] .hs-name")].map(
     (a) => a.textContent,
   );
 }
@@ -453,6 +454,171 @@ async function settled() {
     expect(names()).toContain("postgres");
   });
 }
+
+function foldOf(name: string): HTMLElement {
+  return screen.getByRole("button", {
+    name: new RegExp(`^(Open|Fold) ${name}$`),
+  });
+}
+
+async function openHost(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+}
+
+test("a host that needs the owner starts open and the rest start folded", async () => {
+  await openAt("/hosts");
+  await settled();
+  expect(screen.getByRole("button", { name: "Fold db-1" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(screen.getByRole("button", { name: "Open web-1" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(screen.queryByRole("row", { name: /worker/ })).toBeNull();
+});
+
+test("an open host's services are a table with its columns named", async () => {
+  await openAt("/hosts");
+  await settled();
+  const table = screen.getByRole("table", { name: "Services of db-1" });
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent),
+  ).toEqual(["Service", "State", "Lines an hour", "Open", "Last 24 hours"]);
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  expect(within(table).getAllByRole("columnheader").at(-1)).toHaveTextContent(
+    "Last 7 days",
+  );
+});
+
+test("the host of the chosen service is open", async () => {
+  await openAt("/hosts/2/services/12");
+  expect(await screen.findByRole("row", { name: /worker/ })).toHaveClass(
+    "hs-sel",
+  );
+  // Closed, the pane leaves its host as it was, with the row to go back to.
+  fireEvent.click(within(pane()).getByRole("button", { name: "Close" }));
+  expect(foldOf("web-1")).toHaveAttribute("aria-expanded", "true");
+  expect(
+    within(row("worker")).getByRole("link", { name: "worker" }),
+  ).toHaveFocus();
+});
+
+test("a host with no services says so", async () => {
+  await openAt("/hosts");
+  await settled();
+  await openHost("files-1");
+  expect(
+    screen.getByText("Nothing is logging on files-1 yet."),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("table", { name: "Services of files-1" }),
+  ).toBeNull();
+});
+
+test("a fold is kept for the visit, whatever is chosen or read since", async () => {
+  await openAt("/hosts");
+  await settled();
+  fireEvent.click(foldOf("db-1"));
+  expect(names()).not.toContain("postgres");
+  // Its own line opens its pane, and leaves the fold as the owner put it.
+  fireEvent.click(row("db-1"));
+  expect(window.location.pathname).toBe("/hosts/1");
+  expect(foldOf("db-1")).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(within(pane()).getByRole("button", { name: "Close" }));
+  fireEvent.focus(window);
+  await openHost("web-1");
+  expect(names()).toEqual(["db-1", "web-1", "app", "worker", "files-1"]);
+  // Not beyond it: opened anew, the hosts are as they start.
+  cleanup();
+  await openAt("/hosts");
+  await settled();
+  expect(foldOf("web-1")).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a service opened from elsewhere on the page unfolds its host", async () => {
+  await openAt("/hosts?period=30d");
+  await settled();
+  fireEvent.click(foldOf("db-1"));
+  const lead = await screen.findByRole("region", { name: "Where it hurts" });
+  fireEvent.click(within(lead).getByRole("link", { name: "postgres on db-1" }));
+  await vi.waitFor(() => {
+    expect(row("postgres")).toHaveClass("hs-sel");
+  });
+  // It is still the owner's to fold, and closing the pane then goes to the
+  // host's own line, since the service's is out of sight.
+  fireEvent.click(foldOf("db-1"));
+  expect(names()).not.toContain("postgres");
+  fireEvent.click(within(pane()).getByRole("button", { name: "Close" }));
+  expect(within(row("db-1")).getByRole("link", { name: "db-1" })).toHaveFocus();
+});
+
+test("narrowed to what changed, a host shows what did, and says so when nothing has", async () => {
+  await openAt("/hosts");
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Changed or silent 4" }));
+  // A folded host would hide what the owner has just asked for.
+  expect(names()).toEqual([
+    "db-1",
+    "wal-archiver",
+    "exporter",
+    "runner",
+    "web-1",
+    "app",
+    "files-1",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "All 6" }));
+  expect(foldOf("web-1")).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a host none of whose services changed says so when narrowed to those", async () => {
+  await openAt("/hosts", {
+    "GET /api/dashboard": {
+      body: {
+        sources: [
+          view(1, "db-1", [stream(1, "postgres")]),
+          view(2, "web-1", [
+            stream(11, "app", { first_seen_ms: at(2, 9) }),
+            stream(12, "worker"),
+          ]),
+        ],
+      },
+    },
+  });
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Changed or silent 1" }));
+  expect(
+    screen.getByText("Nothing changed or went silent on db-1."),
+  ).toBeInTheDocument();
+});
+
+test("a host's services are not said to be none before they are read", async () => {
+  await openAt("/hosts", { "GET /api/dashboard": { hang: true } });
+  await vi.waitFor(() => {
+    expect(within(row("db-1")).getByText("Needs you")).toBeInTheDocument();
+  });
+  expect(screen.queryByText(/^Nothing is logging/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Open|Fold) / })).toBeNull();
+});
+
+test("a state is a chip where it says something, and plain words where a service just logs", async () => {
+  await openAt("/hosts");
+  await settled();
+  await openHost("web-1");
+  const chipOf = (name: string, words: string) =>
+    within(row(name)).getByText(words).closest(".chip");
+  expect(chipOf("postgres", "Needs you")).toHaveClass("amber");
+  expect(chipOf("exporter", "New since Monday")).toHaveClass("green");
+  expect(chipOf("runner", "Updated today")).toHaveClass("green");
+  const silent = chipOf("wal-archiver", "Silent for 6 days");
+  expect(silent).not.toHaveClass("amber");
+  expect(silent?.querySelector(".s-quiet > .mark")).not.toBeNull();
+  expect(chipOf("worker", "Logging")).toBeNull();
+  expect(chipOf("web-1", "Quiet, 3 can wait")).toBeInTheDocument();
+});
 
 test("opened again, the hosts are drawn from the last answer while they are read afresh", async () => {
   await openAt("/hosts");
@@ -521,35 +687,29 @@ test("the heading names a host that is out of reach, or not being read", async (
       name: "db-1 is out of reach.",
     }),
   ).toBeInTheDocument();
-  await settled();
-  expect(within(row("db-1")).getByText("Out of reach")).toHaveClass(
-    "state",
-    "s-serious",
-  );
+  await openHost("db-1");
+  expect(
+    within(row("db-1")).getByText("Out of reach").closest(".chip"),
+  ).toHaveClass("red");
   // What a host out of reach runs is not read, whatever it was doing.
   expect(within(row("postgres")).getByText("Not read")).toBeInTheDocument();
   expect(row("postgres").querySelector(".hs-num")).toHaveTextContent("");
 });
 
-test("the matrix has a row for each network, host and service, with its state and figures", async () => {
+test("each network has its hosts and each host its services, with their states and figures", async () => {
   await openAt("/hosts");
   await settled();
+  await openHost("web-1");
   expect(
     within(matrix())
-      .getAllByRole("columnheader")
-      .map((c) => c.textContent),
-  ).toEqual([
-    "Host and service",
-    "State",
-    "Lines an hour",
-    "Open issues",
-    expect.stringMatching(/^Trouble over the last 24 hours/),
-  ]);
-  expect(
-    [...matrix().querySelectorAll(".hs-network th")].map(
-      (th) => th.textContent,
-    ),
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent),
   ).toEqual(["Office", "Warehouse"]);
+  expect(
+    within(screen.getByRole("region", { name: "Office" }))
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent),
+  ).toEqual(["db-1", "web-1"]);
   // A host that needs the owner leads its network.
   expect(names().filter((n) => n.includes("-1"))).toEqual([
     "db-1",
@@ -557,17 +717,13 @@ test("the matrix has a row for each network, host and service, with its state an
     "files-1",
   ]);
   const db = row("db-1");
-  expect(within(db).getByText("Needs you")).toHaveClass("state", "s-needs");
   // The services counted are those that are there.
-  expect(db).toHaveTextContent("Docker, through an agent, 4 services");
-  expect(db.querySelector(".hs-num")).toHaveTextContent("2,446");
+  expect(within(db).getByText("4 services")).toBeInTheDocument();
+  expect(db).toHaveTextContent("2,446 lines an hour");
   expect(
     within(db).getByRole("link", { name: "13 open issues on db-1" }),
   ).toHaveAttribute("href", "/issues?source=1");
-  expect(within(row("web-1")).getByText("Quiet, 3 can wait")).toHaveClass(
-    "s-quiet",
-  );
-  expect(row("files-1")).toHaveTextContent("Docker, on the hub, 0 services");
+  expect(within(row("files-1")).getByText("0 services")).toBeInTheDocument();
 
   // What needs the owner first, then what changed or went silent.
   expect(names().slice(1, names().indexOf("web-1"))).toEqual([
@@ -579,16 +735,14 @@ test("the matrix has a row for each network, host and service, with its state an
   const states = names()
     .slice(1, 5)
     .map((name) => {
-      const cell = row(name).querySelectorAll("td")[1];
-      return [cell?.textContent, cell?.firstElementChild?.className];
+      return row(name).querySelectorAll("td")[1]?.textContent;
     });
   expect(states).toEqual([
-    ["Needs you", "state s-needs"],
-    ["Silent for 6 days", "state s-ongoing"],
-    ["New since Monday", "state s-ok"],
-    ["Updated today", "state s-ok"],
+    "Needs you",
+    "Silent for 6 days",
+    "New since Monday",
+    "Updated today",
   ]);
-  expect(within(row("worker")).getByText("Logging")).toHaveClass("hs-tag");
   const postgres = row("postgres");
   expect(postgres).toHaveTextContent("postgres:17.7");
   expect(postgres.querySelector(".hs-num")).toHaveTextContent("1,480");
@@ -622,10 +776,7 @@ test("a gone service is no row: those of the week fold into one line under their
   expect(gone).toHaveClass("hs-svc", "hs-gone");
   expect(gone.previousElementSibling).toBe(fold.closest("tr"));
   expect(gone).toHaveTextContent("pgadmin:1.0");
-  expect(within(gone).getByText("Gone since Tuesday")).toHaveClass(
-    "state",
-    "s-aside",
-  );
+  expect(within(gone).getByText("Gone since Tuesday")).toHaveClass("s-aside");
   // Its issues stay until they resolve, so they can still be reached.
   expect(
     within(gone).getByRole("link", { name: "1 open issue of pgadmin" }),
@@ -640,9 +791,7 @@ test("a gone service is no row: those of the week fold into one line under their
   fireEvent.click(fold);
   expect(names()).not.toContain("pgadmin");
   // The line folds away with its host's services.
-  fireEvent.click(
-    within(row("db-1")).getByRole("button", { name: "The services of db-1" }),
-  );
+  fireEvent.click(foldOf("db-1"));
   expect(lines()).toEqual([]);
   expect(deletedClassesIn()).toEqual([]);
 });
@@ -674,11 +823,11 @@ test("a host left with only what went this week still unfolds to it", async () =
       },
     },
   });
-  const fold = await screen.findByRole("button", { name: "2 gone this week" });
-  expect(row("db-1")).toHaveTextContent("Docker, through an agent, 0 services");
-  expect(
-    within(row("db-1")).getByRole("button", { name: "The services of db-1" }),
-  ).toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(foldOf("db-1")).toHaveAttribute("aria-expanded", "true");
+  });
+  const fold = screen.getByRole("button", { name: "2 gone this week" });
+  expect(row("db-1")).toHaveTextContent("0 services");
   expect(document.querySelector(".hs-lede")).toHaveTextContent(
     "3 hosts and 0 services on 2 networks. 2 services are gone; web-1 was",
   );
@@ -721,6 +870,7 @@ test("a row's strip shades its trouble, in amber where it needed the owner, and 
   );
   expect(strip(row("runner")).children[21]).toHaveClass("chg");
   // At its usual rate, a known problem stays faint.
+  await openHost("web-1");
   expect(strip(row("app")).children[18]).toHaveClass("v1");
   expect(strip(row("worker"))).toHaveAccessibleName(
     "worker: No trouble in the last 24 hours.",
@@ -741,9 +891,6 @@ test("the period is kept in the query: 7 days are a cell for six hours, with out
     expect(found).toHaveLength(28);
     return found;
   });
-  expect(
-    [...matrix().querySelectorAll(".hs-ax span")].map((s) => s.textContent),
-  ).toEqual(["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]);
   expect(cells[17]).toHaveClass("down");
   expect(cells[17]).toHaveAttribute(
     "data-tip",
@@ -818,7 +965,6 @@ test("the day's trouble says nothing of the 30 days while they are being read", 
     "GET /api/issues/trouble": (call) =>
       call.path.endsWith("=24") ? day : { hang: true },
   });
-  await settled();
   fireEvent.click(screen.getByRole("button", { name: "30 days" }));
   expect(
     await screen.findByText("Reading the last 30 days."),
@@ -845,10 +991,10 @@ test("a host the hub says needs the owner says so, whatever the trouble read hol
       },
     },
   });
-  await settled();
-  expect(await within(row("web-1")).findByText("Needs you")).toHaveClass(
-    "s-needs",
-  );
+  expect(
+    (await within(row("web-1")).findByText("Needs you")).closest(".chip"),
+  ).toHaveClass("amber");
+  expect(foldOf("web-1")).toHaveAttribute("aria-expanded", "true");
   expect(within(row("db-1")).getByText("Quiet")).toHaveClass("s-quiet");
 });
 
@@ -858,7 +1004,6 @@ test("the lead is left out of the shorter periods, and says so when nothing had 
       body: { ...TROUBLE.body, issues: [], services: 7 },
     },
   });
-  await settled();
   expect(screen.queryByRole("region", { name: "Where it hurts" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "30 days" }));
   const lead = await screen.findByRole("region", { name: "Where it hurts" });
@@ -903,9 +1048,6 @@ test("volume shades the lines read, from one read of each host's hours", async (
     "files-1: The lines read in the last 24 hours are not known.",
   );
   expect(
-    within(matrix()).getAllByRole("columnheader").at(-1),
-  ).toHaveTextContent(/^Lines read over the last 24 hours/);
-  expect(
     fetched.calls
       .filter((c) => c.path.startsWith("/api/sources/1/hours"))
       .map((c) => c.path),
@@ -935,7 +1077,7 @@ test("the services are sorted within their host, and narrowed to those that chan
     screen.getByRole("button", { name: "1 gone this week" }),
   ).toBeInTheDocument();
   fireEvent.click(all);
-  const byName = screen.getByRole("button", { name: "Host and service" });
+  const byName = screen.getByRole("button", { name: "Service" });
   fireEvent.click(byName);
   expect(byName.closest("th")).toHaveAttribute("aria-sort", "ascending");
   expect(own()).toEqual(["exporter", "postgres", "runner", "wal-archiver"]);
@@ -947,7 +1089,7 @@ test("the services are sorted within their host, and narrowed to those that chan
   expect(byRate.closest("th")).toHaveAttribute("aria-sort", "descending");
   expect(byName.closest("th")).not.toHaveAttribute("aria-sort");
   expect(own().slice(0, 2)).toEqual(["postgres", "exporter"]);
-  fireEvent.click(screen.getByRole("button", { name: "Open issues" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
   expect(own().slice(0, 2)).toEqual(["postgres", "wal-archiver"]);
   fireEvent.click(screen.getByRole("button", { name: "State" }));
   expect(own()[0]).toBe("postgres");
@@ -959,47 +1101,17 @@ test("the services are sorted within their host, and narrowed to those that chan
   ]);
 });
 
-test("a host's services fold away, and with many hosts they start folded", async () => {
+test("a host's services fold away and open again", async () => {
   await openAt("/hosts");
   await settled();
-  const fold = within(row("db-1")).getByRole("button", {
-    name: "The services of db-1",
-  });
-  expect(fold).toHaveAttribute("aria-expanded", "true");
-  fireEvent.click(fold);
-  expect(fold).toHaveAttribute("aria-expanded", "false");
+  await openHost("web-1");
+  fireEvent.click(foldOf("db-1"));
+  expect(foldOf("db-1")).toHaveAccessibleName("Open db-1");
+  expect(foldOf("db-1")).toHaveAttribute("aria-expanded", "false");
   expect(names()).not.toContain("postgres");
   expect(names()).toContain("worker");
-  fireEvent.click(fold);
+  fireEvent.click(foldOf("db-1"));
   expect(names()).toContain("postgres");
-  // A host with nothing under it has nothing to fold.
-  expect(within(row("files-1")).queryByRole("button")).toBeNull();
-});
-
-test("with more hosts than fit a screen, the services start folded", async () => {
-  const many = Array.from({ length: 9 }, (_, i) => i + 1);
-  await openAt("/hosts", {
-    "GET /api/sources": {
-      body: { sources: many.map((id) => source(id, `host-${String(id)}`)) },
-    },
-    "GET /api/dashboard": {
-      body: {
-        sources: many.map((id) =>
-          view(id, `host-${String(id)}`, [
-            stream(id * 10, `app-${String(id)}`),
-          ]),
-        ),
-      },
-    },
-  });
-  const fold = await screen.findByRole("button", {
-    name: "The services of host-3",
-  });
-  expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(names()).toHaveLength(9);
-  fireEvent.click(fold);
-  expect(names()).toContain("app-3");
-  expect(names()).toHaveLength(10);
 });
 
 test("J and K move through the rows, and a row opens its pane", async () => {
@@ -1038,6 +1150,7 @@ test("J and K move through the rows, and a row opens its pane", async () => {
   fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
   expect(window.location.pathname).toBe("/hosts/1");
   // A click on a row opens it too, and the pane closes with its button.
+  await openHost("web-1");
   fireEvent.click(row("worker").querySelectorAll("td")[1] as HTMLElement);
   expect(window.location.pathname).toBe("/hosts/2/services/12");
   scrolled.mockClear();
@@ -1079,11 +1192,14 @@ test("Enter on a row's name takes the keyboard into its pane, and Escape hands i
     expect(pane()).toHaveAccessibleName("The chosen host");
     expect(pane()).toHaveFocus();
   });
+  // Behind a pane that covers the page nothing takes the focus, so it moves
+  // with the draw that takes the pane away and not before.
+  const moves = focusMoves();
   fireEvent.keyDown(pane(), { key: "Escape" });
   expect(window.location.pathname).toBe("/hosts");
-  expect(
-    within(row("web-1")).getByRole("link", { name: "web-1" }),
-  ).toHaveFocus();
+  const back = within(row("web-1")).getByRole("link", { name: "web-1" });
+  expect(moves).toEqual([{ to: back, pane: null }]);
+  expect(back).toHaveFocus();
   // A pointer's click leaves the keyboard where it was.
   fireEvent.click(name, { detail: 1 });
   await vi.waitFor(() => {
@@ -1116,7 +1232,7 @@ test("a host's pane shows its state, where it is, its reach, its trouble and its
       "Docker, through an agent on the Office network. Docker 27.3, kernel 6.12.8.",
     ),
   ).toBeInTheDocument();
-  expect(shown.querySelector("header .state")).toHaveTextContent(
+  expect(shown.querySelector(".pane-lead .chip")).toHaveTextContent(
     "Quiet, 3 can wait",
   );
   const reach = await within(shown).findByRole("img", {
@@ -1188,8 +1304,10 @@ test("a host out of reach says since when, and one not read yet that its first r
     },
   });
   expect(
-    await within(pane()).findByText("Out of reach since 21:40"),
-  ).toHaveClass("state", "s-serious");
+    (await within(pane()).findByText("Out of reach since 21:40")).closest(
+      ".chip",
+    ),
+  ).toHaveClass("red");
   expect(within(pane()).getByText("No route.")).toHaveClass("hs-error", "down");
   expect(within(pane()).getByText("Out of reach now.")).toBeInTheDocument();
   fireEvent.click(within(row("web-1")).getByRole("link", { name: "web-1" }));
@@ -1487,10 +1605,12 @@ test("a service's pane shows its state, what runs, its lines, its trouble and it
     within(shown).getByRole("heading", { level: 2, name: "postgres" }),
   ).toBeInTheDocument();
   await vi.waitFor(() => {
-    expect(shown.querySelector("header .state")).toHaveTextContent("Needs you");
+    expect(shown.querySelector(".pane-lead .chip")).toHaveTextContent(
+      "Needs you",
+    );
   });
   const sub = shown.querySelector(".hs-sub");
-  expect(sub).toHaveTextContent("On db-1. postgres:17.7");
+  expect(sub).toHaveTextContent("On db-1, postgres:17.7");
   expect(within(shown).getByRole("link", { name: "db-1" })).toHaveAttribute(
     "href",
     "/hosts/1",
@@ -1543,11 +1663,11 @@ test("a gone service's pane still opens by its address, and says since when it i
   expect(
     within(shown).getByRole("heading", { level: 2, name: "pgadmin" }),
   ).toBeInTheDocument();
-  expect(shown.querySelector("header .state")).toHaveTextContent(
+  expect(shown.querySelector(".pane-lead .chip")).toHaveTextContent(
     "Gone since Tuesday",
   );
   expect(shown.querySelector(".hs-sub")).toHaveTextContent(
-    "On db-1. pgadmin:1.0",
+    "On db-1, pgadmin:1.0",
   );
   expect(
     within(shown).getByText(
@@ -1589,7 +1709,7 @@ test("a service gone before the week has a pane by its address, and no row", asy
     expect(found).toHaveAccessibleName("The chosen service");
     return found;
   });
-  expect(shown.querySelector("header .state")).toHaveTextContent(
+  expect(shown.querySelector(".pane-lead .chip")).toHaveTextContent(
     "Gone since 12 Nov",
   );
   expect(
@@ -1779,7 +1899,9 @@ test("a service nothing was said about says so, and one without a routine has no
   ).toHaveAttribute("href", "/tuning/facts");
   expect(await within(shown).findByText("None.")).toBeInTheDocument();
   expect(within(shown).queryByText("Its routine")).toBeNull();
-  expect(shown.querySelector("header .hs-tag")).toHaveTextContent("Logging");
+  expect(shown.querySelector(".pane-lead .hs-tag")).toHaveTextContent(
+    "Logging",
+  );
   expect(
     await within(shown).findByText("Its lines by the hour could not be read."),
   ).toBeInTheDocument();
@@ -1793,7 +1915,7 @@ test("an update is marked on the service's lines, with its time", async () => {
   expect(bars.querySelector(".mk-text")).toHaveTextContent(
     "runner updated 1 to 2, 20:14",
   );
-  expect(pane().querySelector("header .state")).toHaveTextContent(
+  expect(pane().querySelector(".pane-lead .chip")).toHaveTextContent(
     "Updated today",
   );
 });
@@ -1945,7 +2067,8 @@ test("the page stands without the services, the trouble or the reach, and says w
   expect(names()).toEqual(["db-1", "web-1", "files-1"]);
   expect(row("db-1")).toHaveTextContent("Docker, through an agent");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await settled();
+  await openHost("db-1");
+  expect(names()).toContain("postgres");
   expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
   expect(
     screen.queryByText("The services and their figures could not be read."),
@@ -2011,17 +2134,16 @@ test("on a phone a row is its name, a real state under it and its strip, read on
   phone();
   await openAt("/hosts");
   await settled();
+  await openHost("web-1");
+  const table = screen.getByRole("table", { name: "Services of db-1" });
   // The columns a phone leaves out go with their headings, and the two left
   // are still named for a screen reader.
   expect(
-    within(matrix())
+    within(table)
       .getAllByRole("columnheader")
       .map((c) => c.textContent),
-  ).toEqual([
-    "Host and service",
-    expect.stringMatching(/^Trouble over the last 24 hours/),
-  ]);
-  expect(matrix().querySelector("thead")).toHaveClass("hs-srhead");
+  ).toEqual(["Service", "Last 24 hours"]);
+  expect(table.querySelector("thead")).toHaveClass("hs-srhead");
   for (const tr of matrix().querySelectorAll("tbody tr")) {
     const spans = [...tr.children].reduce(
       (n, cell) => n + ((cell as HTMLTableCellElement).colSpan || 1),
@@ -2035,10 +2157,11 @@ test("on a phone a row is its name, a real state under it and its strip, read on
   const postgres = row("postgres");
   const [first, last] = [...postgres.querySelectorAll("td")];
   expect(first?.querySelector(".hs-name")).toHaveTextContent("postgres");
-  expect(within(first as HTMLElement).getByText("Needs you")).toHaveClass(
-    "state",
-    "s-needs",
-  );
+  expect(
+    within(first as HTMLElement)
+      .getByText("Needs you")
+      .closest(".chip"),
+  ).toHaveClass("amber");
   expect(last).toHaveClass("hs-strip");
   expect(strip(postgres)).toHaveAccessibleName(
     "postgres: Trouble in 3 of the last 24 hours, needs you.",
@@ -2050,8 +2173,6 @@ test("on a phone a row is its name, a real state under it and its strip, read on
   expect(issues).toHaveAttribute("href", "/issues?stream=1");
   expect(issues).toHaveTextContent("12 open");
   expect(under("postgres")).toBe("Needs you12 open");
-  expect(under("db-1")).toBe("Needs you13 open");
-  expect(under("web-1")).toBe("Quiet, 3 can wait");
   expect(under("wal-archiver")).toBe("Silent for 6 days1 open");
   expect(under("exporter")).toBe("New since Monday");
   expect(under("runner")).toBe("Updated today");
@@ -2087,10 +2208,7 @@ test("on a phone the networks, the folds and the week's gone still work, and a r
   phone();
   await openAt("/hosts");
   await settled();
-  const network =
-    matrix().querySelector<HTMLTableCellElement>(".hs-network th");
-  expect(network).toHaveTextContent("Office");
-  expect(network?.colSpan).toBe(2);
+  expect(screen.getByRole("region", { name: "Office" })).toBeInTheDocument();
   const went = screen.getByRole("button", { name: "1 gone this week" });
   expect(went.closest("td")?.colSpan).toBe(2);
   fireEvent.click(went);
@@ -2098,9 +2216,9 @@ test("on a phone the networks, the folds and the week's gone still work, and a r
   expect(under("pgadmin")).toBe("Gone since Tuesday1 open");
   expect(gone.querySelector(".cellstrip")).toBeNull();
   expect(gone.querySelectorAll("td")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "The services of db-1" }));
+  fireEvent.click(foldOf("db-1"));
   expect(names()).not.toContain("postgres");
-  fireEvent.click(screen.getByRole("button", { name: "The services of db-1" }));
+  fireEvent.click(foldOf("db-1"));
   fireEvent.click(row("exporter"));
   await vi.waitFor(() => {
     expect(window.location.pathname).toBe("/hosts/1/services/2");
@@ -2145,42 +2263,41 @@ test("in a wider window the services are sorted by their headings, with no list 
 test("the page keeps to the window: a phone's row keeps a strip of 120 px, and the pane's lists wrap", () => {
   const plain = css.replace(/\s+/g, " ");
   // The strip's column, with the cell's padding either side of it.
-  expect(plain).toMatch(/\.hs-matrix\.hs-phone \.hs-strip \{ width: 136px; \}/);
+  expect(plain).toMatch(/\.hs-table\.hs-phone \.hs-strip \{ width: 136px; \}/);
   // A phone's headings are there for a screen reader alone.
   expect(plain).toMatch(
-    /\.hs-matrix \.hs-srhead th \{ height: 0; padding: 0; border: 0; \}/,
+    /\.hs-table \.hs-srhead th \{ height: 0; padding: 0; border: 0; \}/,
   );
   // The columns are of fixed widths, so a long name ends in an ellipsis.
-  expect(plain).toMatch(/\.hs-matrix \{[^}]*table-layout: fixed;/);
-  // With nothing chosen the list is a plain page's column, centred.
+  expect(plain).toMatch(/\.hs-table \{[^}]*table-layout: fixed;/);
+  // With nothing chosen the list has the page's whole width.
   expect(plain).toMatch(
     /\.page\.split\.hs\.alone \{ grid-template-columns: minmax\(0, 1fr\); \}/,
-  );
-  expect(plain).toMatch(
-    /\.page\.split\.hs\.alone > \.list \{[^}]*max-width: 1320px;[^}]*margin: 0 auto;/,
   );
   expect(plain).toMatch(/\.hs-name \{[^}]*text-overflow: ellipsis;/);
   expect(plain).toMatch(
     /@media \(pointer: coarse\) \{ \.hs-sort, \.hs-wentfold, \.hs-routine \{ min-height: 44px; \}/,
   );
+  // A title that is a template stays one run of text.
   expect(plain).toMatch(
-    /\.hs-open \{ display: inline-block; padding: 12px 0; margin: -12px 0; \}/,
+    /\.hs-issues a, \.hs-usual a \{ display: inline-block;/,
+  );
+  // A host's fold and its count reach as far as a finger needs.
+  expect(plain).toMatch(/\.hs-host > \.round \{ width: 44px; height: 44px; \}/);
+  expect(plain).toMatch(/\.hs-count \{ padding: 8px 0; margin: -8px 0; \}/);
+  expect(plain).toMatch(
+    /\.hs-open \{ display: inline-block; padding: 13px 0; margin: -13px 0; \}/,
   );
 });
 
 test("a row's state is cut to one line, the whole of it in its title, so that a narrowed list keeps its rows' height", async () => {
   await openAt("/hosts");
   await settled();
-  for (const name of ["db-1", "postgres", "web-1"]) {
-    const state = row(name).querySelector(".state") as HTMLElement;
-    const cell = state.closest("td") as HTMLElement;
+  for (const name of ["postgres", "wal-archiver"]) {
+    const cell = row(name).querySelectorAll("td")[1] as HTMLElement;
     expect(cell, name).toHaveClass("hs-cut");
-    expect(cell, name).toHaveAttribute("title", state.textContent);
+    expect(cell, name).toHaveAttribute("title", cell.textContent);
   }
-  // The heading over the names keeps to one line too.
-  expect(
-    within(matrix()).getByRole("columnheader", { name: "Host and service" }),
-  ).toHaveClass("hs-col-name");
 });
 
 test("the lines an hour are one column the narrowed list can give up, and every row spans the same columns", async () => {

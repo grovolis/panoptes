@@ -1,8 +1,11 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
-import { ApiError, api } from "../api";
+import { ApiError } from "../api";
 import { kept, readKept } from "../kept";
+import { readWithin } from "../limit";
 import { approx, costText, count, plural, usd } from "../format";
+import { changeInTime, unsettledIn } from "./change";
+import { useDraft } from "./draft";
 import type { ModelSettings } from "./model";
 import {
   DECIMAL,
@@ -14,7 +17,10 @@ import {
   labelOf,
 } from "./labels";
 import { LevelField, type Pipeline } from "./watching";
-import { ErrorAlert, SaveBar, TextField, messageOf, useAction } from "../ui";
+import { SaveBar } from "../save-bar";
+import { TextField } from "../fields";
+import { ErrorAlert, messageOf, useAction } from "../ui";
+import { inTimeOrStop, inTurn, useReadAfterChanges } from "../unsaved";
 import { Section, Waiting } from "./parts";
 import { MODEL, PIPELINE, PREVIEW, VOLUME } from "./paths";
 
@@ -310,12 +316,17 @@ function CustomValues(props: {
   onSaved: (pipeline: Pipeline) => Promise<void>;
 }) {
   const { pipeline } = props;
-  const [form, setForm] = useState(() =>
-    asText(pipeline.values, PRESET_SETTINGS),
-  );
-  const [firstSightings, setFirstSightings] = useState(
-    pipeline.values[FIRST_SIGHTINGS] === true,
-  );
+  // A preset sets them all.
+  const unsettled = (name: string) => {
+    const names = unsettledIn(PIPELINE);
+    return names.has(name) || names.has("preset");
+  };
+  const draft = useDraft<Record<string, string>>(unsettled);
+  const loaded = asText(pipeline.values, PRESET_SETTINGS);
+  const form = draft.over(loaded);
+  const box = useDraft<{ checked: boolean }>(() => unsettled(FIRST_SIGHTINGS));
+  const stored = { checked: pipeline.values[FIRST_SIGHTINGS] === true };
+  const firstSightings = box.over(stored).checked;
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const [restart, setRestart] = useState("");
@@ -327,24 +338,23 @@ function CustomValues(props: {
     const value = asNumber(text);
     if (value !== pipeline.values[name]) changes[name] = value;
   }
-  if (firstSightings !== (pipeline.values[FIRST_SIGHTINGS] === true)) {
+  if (firstSightings !== stored.checked) {
     changes[FIRST_SIGHTINGS] = firstSightings;
   }
 
-  function submit(event: Event) {
-    event.preventDefault();
+  async function save() {
     setSaved(false);
     setRestart("");
     setFieldErrors({});
-    void run(async () => {
+    await run(async () => {
       try {
         const answer =
           Object.keys(changes).length === 0
             ? pipeline
-            : await api<Pipeline>("PATCH", "/api/settings/pipeline", changes);
+            : await changeInTime<Pipeline>("PATCH", PIPELINE, changes);
+        draft.settle(form);
+        box.settle({ checked: firstSightings });
         await props.onSaved(answer);
-        setForm(asText(answer.values, PRESET_SETTINGS));
-        setFirstSightings(answer.values[FIRST_SIGHTINGS] === true);
         setSaved(true);
         setRestart(restartNote(pipeline, answer).trim());
       } catch (refused) {
@@ -358,7 +368,7 @@ function CustomValues(props: {
 
   return (
     <Section title="Custom values">
-      <form class="set-form" onSubmit={submit} noValidate>
+      <form class="set-form" noValidate>
         <p class="set-words">
           Editing any of these makes the volume Custom. Each shows the range it
           accepts and its default.
@@ -374,7 +384,7 @@ function CustomValues(props: {
                 pipeline.after_restart,
               );
               const onChange = (value: string) => {
-                setForm({ ...form, [name]: value });
+                draft.edit({ [name]: value }, loaded);
               };
               return LEVEL_FIELDS.has(name) ? (
                 <LevelField
@@ -416,7 +426,7 @@ function CustomValues(props: {
                     : `${checkId}-error`
                 }
                 onChange={(event) => {
-                  setFirstSightings(event.currentTarget.checked);
+                  box.edit({ checked: event.currentTarget.checked }, stored);
                 }}
               />
               {labelOf(FIRST_SIGHTINGS)}
@@ -437,7 +447,15 @@ function CustomValues(props: {
           changed={Object.keys(changes).length > 0}
           busy={busy}
           saved={saved}
-          label="Save values"
+          onSave={save}
+          onDiscard={() => {
+            draft.discard();
+            box.discard();
+            setFieldErrors({});
+            setError(null);
+            setSaved(false);
+            setRestart("");
+          }}
         />
       </form>
     </Section>
@@ -483,12 +501,15 @@ export function useVolumePrivacy(fromKept = false) {
 
   const [tries, setTries] = useState(0);
 
-  useEffect(() => {
+  function read(signal?: AbortSignal): Promise<void> {
     setLoadError(null);
-    Promise.all([
-      readKept<VolumeBody>(VOLUME),
-      readKept<Pipeline>(PIPELINE),
-      readKept<ModelSettings>(MODEL),
+    readKept<PreviewBody>(PREVIEW).then(setPreview, (failed: unknown) => {
+      setPreviewError(messageOf(failed));
+    });
+    return Promise.all([
+      readWithin<VolumeBody>(VOLUME, signal),
+      readWithin<Pipeline>(PIPELINE, signal),
+      readWithin<ModelSettings>(MODEL, signal),
     ]).then(
       ([v, p, m]) => {
         setVolume(v.preset);
@@ -497,13 +518,21 @@ export function useVolumePrivacy(fromKept = false) {
         setCap(m.monthly_cap_usd);
       },
       (failed: unknown) => {
-        setLoadError(messageOf(failed));
+        // Of one given up, the stop says it.
+        if (signal?.aborted !== true) setLoadError(messageOf(failed));
+        // For what is waiting on this read to know that it failed.
+        if (signal !== undefined) throw failed;
       },
     );
-    readKept<PreviewBody>(PREVIEW).then(setPreview, (failed: unknown) => {
-      setPreviewError(messageOf(failed));
-    });
+  }
+
+  useEffect(() => {
+    void read();
   }, [tries]);
+  useReadAfterChanges(
+    read,
+    () => volume !== null && pipeline !== null && privacy !== null,
+  );
 
   // Asked for again, as Try again does when the first read failed.
   function again() {
@@ -516,10 +545,8 @@ export function useVolumePrivacy(fromKept = false) {
     const before = pipeline;
     setChosen(null);
     void choosing.run(async () => {
-      const answer = await api<Pipeline & VolumeBody>(
-        "PUT",
-        "/api/settings/volume",
-        { preset },
+      const answer = await inTurn(() =>
+        changeInTime<Pipeline & VolumeBody>("PUT", VOLUME, { preset }),
       );
       setPipeline(answer);
       setVolume(answer.preset);
@@ -532,9 +559,9 @@ export function useVolumePrivacy(fromKept = false) {
     if (protecting.busy) return;
     setPrivacySaved(null);
     void protecting.run(async () => {
-      const answer = await api<ModelSettings>("PATCH", "/api/settings/model", {
-        privacy: level,
-      });
+      const answer = await inTurn(() =>
+        changeInTime<ModelSettings>("PATCH", MODEL, { privacy: level }),
+      );
       setPrivacy(answer.privacy);
       setPrivacySaved(
         answer.privacy === "strict" ? "Strict is set." : "Standard is set.",
@@ -546,7 +573,9 @@ export function useVolumePrivacy(fromKept = false) {
     setPipeline(answer);
     setChosen(null);
     // The hub decides which preset the values now match, if any.
-    const read = await readKept<VolumeBody>(VOLUME);
+    const read = await inTimeOrStop((signal) =>
+      readWithin<VolumeBody>(VOLUME, signal),
+    );
     setVolume(read.preset);
   }
 

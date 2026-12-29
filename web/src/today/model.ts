@@ -715,6 +715,11 @@ function changeWords(change: Happening): string | null {
   }
 }
 
+// The first hour of the 24 in which the block needed the owner.
+export function neededFrom(block: NeedBlock, first: number): number {
+  return Math.min(23, Math.max(0, Math.floor((block.sinceMs - first) / H)));
+}
+
 // What happened in the block's 24 hours, on the hour it happened and with its
 // time: a change to the stream, the alert, and the run a routine missed.
 export function needMarks(
@@ -879,10 +884,10 @@ export function stagesOf(
   ];
 }
 
-export const SIEVE_WIDTH = 1200;
+export const SIEVE_WIDTH = 600;
 // A band across the page: the drawing's shape is the same most days, so it
 // takes little of it.
-export const SIEVE_HEIGHT = 44;
+export const SIEVE_HEIGHT = 34;
 
 // How tall a stage is drawn: on a cube-root scale, so that the alerts still
 // show beside a hundred thousand lines.
@@ -909,6 +914,7 @@ export function alertNames(
 
 export type HandledRow = {
   key: string;
+  about: "alert" | "container" | "change";
   at: number;
   time: string;
   title: string;
@@ -952,6 +958,11 @@ export function handledRows(body: HandledBody, now: number): HandledRow[] {
         : Math.min(...w.events.map((e) => e.at_ms));
     return {
       key: `window:${String(w.id)}`,
+      about:
+        w.events.length > 0 &&
+        w.events.every((e) => e.kind.startsWith("container_"))
+          ? "container"
+          : "change",
       at: w.start_ms,
       time: clock(at, now),
       title: w.words,
@@ -968,6 +979,7 @@ export function handledRows(body: HandledBody, now: number): HandledRow[] {
     const more = rest.length > 0 ? ` and ${count(rest.length)} more` : "";
     rows.push({
       key: `alert:${String(alert.id)}`,
+      about: "alert",
       at,
       time: clock(at, now),
       // No sent delivery means every one failed or was only logged.

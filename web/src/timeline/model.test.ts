@@ -6,7 +6,6 @@ import {
   eventRow,
   eventsPath,
   groupOf,
-  headingOf,
   ledeOf,
   type TimelineEvent,
 } from "./model";
@@ -173,8 +172,6 @@ test("rows are grouped by part of today, then by day", () => {
   expect(groupOf(at(3, 2), NOW)).toBe("In the night");
   expect(groupOf(at(2, 23), NOW)).toBe("Yesterday, Wednesday 2 December");
   expect(groupOf(at(30 - 30 + 1, 8), NOW)).toBe("Tuesday 1 December");
-  expect(headingOf("today", NOW)).toBe("Thursday so far");
-  expect(headingOf("7d", NOW)).toBe("The last 7 days");
 });
 
 test("the address holds the choice, and the read follows it", () => {

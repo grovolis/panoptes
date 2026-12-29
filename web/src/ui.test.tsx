@@ -9,18 +9,10 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { CheckIcon } from "./icons";
 import style from "./style.css?raw";
-import {
-  Button,
-  Held,
-  SaveBar,
-  Seg,
-  Select,
-  SelectField,
-  State,
-  Tabs,
-  TextField,
-} from "./ui";
-import { selectsOutOfSystem } from "./test-helpers";
+import { Tabs } from "./tabs";
+import { Select, SelectField, TextField } from "./fields";
+import { Button, Chip, Emblem, Held, RoundButton, Seg, State } from "./ui";
+import { ruleFor, rulesMatching, selectsOutOfSystem } from "./test-helpers";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -42,6 +34,20 @@ test("a field with an error is described by its message", () => {
   expect(
     field.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+test("a round button that is off stays focusable and ignores a press", () => {
+  const onClick = vi.fn();
+  render(
+    <RoundButton label="Later" disabled onClick={onClick}>
+      <svg aria-hidden="true" />
+    </RoundButton>,
+  );
+  const later = screen.getByRole("button", { name: "Later" });
+  expect(later).toHaveAttribute("aria-disabled", "true");
+  expect(later).not.toHaveAttribute("disabled");
+  fireEvent.click(later);
+  expect(onClick).not.toHaveBeenCalled();
 });
 
 test("a disabled button stays focusable and ignores a press", () => {
@@ -72,40 +78,6 @@ test("a disabled button stays focusable and ignores a press", () => {
   save.click();
   screen.getByRole("button", { name: "Other" }).click();
   expect(pressed).toBe(0);
-});
-
-test.each([
-  [false, false, "Nothing has changed yet."],
-  [true, false, "You have unsaved changes."],
-  [false, true, "Saved."],
-  [true, true, "You have unsaved changes."],
-])("a save bar changed %s and saved %s says %s", (changed, saved, sentence) => {
-  render(<SaveBar changed={changed} busy={false} saved={saved} />);
-  expect(screen.getByRole("status")).toHaveTextContent(sentence);
-  expect(screen.getByRole("button", { name: "Save changes" })).toHaveAttribute(
-    "type",
-    "submit",
-  );
-});
-
-test("a save bar takes its own label and is held while busy", () => {
-  render(<SaveBar changed busy saved={false} label="Save values" />);
-  expect(screen.getByRole("button", { name: "Save values" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-});
-
-test("a save bar's button is the one filled button of its form", () => {
-  const { container } = render(
-    <form>
-      <Button>Replace key</Button>
-      <SaveBar changed={false} busy={false} saved={false} />
-    </form>,
-  );
-  const filled = container.querySelectorAll("form .btn.primary");
-  expect(filled).toHaveLength(1);
-  expect(filled[0]).toHaveTextContent("Save changes");
 });
 
 test("a button with an icon shows it before its label", () => {
@@ -343,7 +315,7 @@ test("the segmented choice is a 44 px target on a touch screen and keeps its sta
     /@media \(pointer: coarse\) \{[^@]*\.seg button \{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
+    /@media \(forced-colors: active\) \{[^@]*\.seg button\[aria-pressed="true"\](,[^{]*)? \{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
   expect(css).toMatch(
     /\.seg button\[aria-pressed="true"\] \{ background: var\(--bg-raise\);/,
@@ -407,10 +379,10 @@ test("the tabs scroll within themselves and are touch-sized on a touch screen", 
   expect(css).toMatch(/\.tabs \{[^}]*overflow-x: auto;/);
   expect(css).toMatch(/\.tabs a \{[^}]*white-space: nowrap;/);
   expect(css).toMatch(
-    /@media \(pointer: coarse\) \{ \.nav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
+    /@media \(pointer: coarse\) \{ \.pillnav a,[^{]*\.tabs a,[^{]*\{ min-height: 44px; \}/,
   );
   expect(css).toMatch(
-    /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\] \{ border-color: Highlight; \}/,
+    /@media \(forced-colors: active\) \{[^@]*\.tabs a\[aria-current="page"\],[^{]*\{ forced-color-adjust: none; background: Highlight; color: HighlightText; \}/,
   );
 });
 
@@ -551,4 +523,227 @@ test("held shapes do not move, and a forced palette still draws them", () => {
   expect(style).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.held-shape \{[^}]*GrayText/,
   );
+});
+
+test("a chip is a link, a pressed button or plain words", () => {
+  const pressed: string[] = [];
+  const { container } = render(
+    <>
+      <Chip href="/issues">47 problems</Chip>
+      <Chip pressed onClick={() => pressed.push("fold")}>
+        Fold repeats
+      </Chip>
+      <Chip pressed={false} onClick={() => undefined}>
+        Errors only
+      </Chip>
+      <Chip onClick={() => undefined}>Clear</Chip>
+      <Chip tone="amber">Needs you</Chip>
+    </>,
+  );
+  const link = screen.getByRole("link", { name: "47 problems" });
+  expect(link).toHaveClass("chip");
+  expect(link).toHaveAttribute("href", "/issues");
+  const on = screen.getByRole("button", { name: "Fold repeats" });
+  expect(on).toHaveAttribute("aria-pressed", "true");
+  expect(on).toHaveClass("on");
+  expect(on).toHaveAttribute("type", "button");
+  fireEvent.click(on);
+  expect(pressed).toEqual(["fold"]);
+  const off = screen.getByRole("button", { name: "Errors only" });
+  expect(off).toHaveAttribute("aria-pressed", "false");
+  expect(off).not.toHaveClass("on");
+  expect(screen.getByRole("button", { name: "Clear" })).not.toHaveAttribute(
+    "aria-pressed",
+  );
+  expect(container.querySelector("span.chip.amber")).toHaveTextContent(
+    "Needs you",
+  );
+});
+
+test("a chip keeps its words together, apart from a mark or a figure", () => {
+  const { container } = render(
+    <Chip>
+      <CheckIcon />
+      {16} times since <b>20:05</b>
+    </Chip>,
+  );
+  const chip = container.querySelector(".chip");
+  expect([...(chip?.children ?? [])].map((c) => c.tagName)).toEqual([
+    "svg",
+    "SPAN",
+    "B",
+  ]);
+  expect(chip).toHaveTextContent("16 times since 20:05");
+});
+
+test("a chip cuts a name too long for its line and never widens it", () => {
+  const rule = ruleFor(".chip");
+  expect(rule).toMatch(/max-width:\s*100%/);
+  expect(rule).toMatch(/min-width:\s*0/);
+  expect(rule).toMatch(/overflow:\s*hidden/);
+  // Whatever holds the words is what is cut, and an icon or a mark is not.
+  const name = "a-service-with-a-name-far-too-long-for-its-line";
+  const { container } = render(
+    <Chip>
+      <CheckIcon />
+      <i class="mark" />
+      Seen on
+      <b>{name}</b>
+      <span class="mono">{name}</span>
+      <code>{name}</code>
+    </Chip>,
+  );
+  const cuts = rulesMatching(/^\.chip > /).filter((r) =>
+    /text-overflow:\s*ellipsis/.test(r.body),
+  );
+  expect(cuts).toHaveLength(1);
+  expect(cuts[0]?.body).toMatch(/min-width:\s*0/);
+  expect(cuts[0]?.body).toMatch(/overflow:\s*hidden/);
+  expect(cuts[0]?.body).toMatch(/white-space:\s*nowrap/);
+  const chip = container.querySelector(".chip");
+  expect(
+    [...(chip?.children ?? [])].map((child) => [
+      child.tagName.toLowerCase(),
+      child.matches(cuts[0]?.selectors.join(", ") ?? ""),
+    ]),
+  ).toEqual([
+    ["svg", false],
+    ["i", false],
+    ["span", true],
+    ["b", true],
+    ["span", true],
+    ["code", true],
+  ]);
+});
+
+test("a pressed or a coloured chip keeps its own edge under the pointer", () => {
+  const { container } = render(
+    <>
+      <Chip href="/issues">Plain</Chip>
+      <Chip href="/issues" tone="amber">
+        Needs you
+      </Chip>
+      <Chip onClick={() => undefined} tone="green">
+        Settled
+      </Chip>
+      <Chip pressed onClick={() => undefined}>
+        Fold repeats
+      </Chip>
+    </>,
+  );
+  const hover = rulesMatching(/\.chip.*:hover$/).filter((rule) =>
+    /border-color/.test(rule.body),
+  );
+  expect(hover).toHaveLength(1);
+  const resting = (hover[0]?.selectors ?? []).join(", ").replace(/:hover/g, "");
+  expect(
+    [...container.querySelectorAll(".chip")].map((c) => c.matches(resting)),
+  ).toEqual([true, false, false, false]);
+});
+
+test("a round button is named by its label, since it holds only an icon", () => {
+  const onClick = vi.fn();
+  render(
+    <>
+      <RoundButton label="Close" onClick={onClick}>
+        <svg aria-hidden="true" />
+      </RoundButton>
+      <RoundButton label="Later" glass>
+        <svg aria-hidden="true" />
+      </RoundButton>
+      <RoundButton label="Jump" dialogOpen={false}>
+        <svg aria-hidden="true" />
+      </RoundButton>
+    </>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(close).toHaveClass("round");
+  expect(close).not.toHaveClass("glass");
+  expect(close).toHaveAttribute("type", "button");
+  fireEvent.click(close);
+  expect(onClick).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Later" })).toHaveClass(
+    "round",
+    "glass",
+  );
+  // One that opens a dialog says so, and whether it is open.
+  expect(close).not.toHaveAttribute("aria-haspopup");
+  const jump = screen.getByRole("button", { name: "Jump" });
+  expect(jump).toHaveAttribute("aria-haspopup", "dialog");
+  expect(jump).toHaveAttribute("aria-expanded", "false");
+});
+
+test("an emblem is plain, amber for what needs the owner, red for what is serious, and small in a row", () => {
+  const { container } = render(
+    <>
+      <Emblem>
+        <CheckIcon />
+      </Emblem>
+      <Emblem tone="amber" small>
+        <CheckIcon />
+      </Emblem>
+      <Emblem tone="red">
+        <CheckIcon />
+      </Emblem>
+    </>,
+  );
+  expect(
+    [...container.querySelectorAll(".emblem")].map((e) => e.className),
+  ).toEqual(["emblem", "emblem amber small", "emblem red"]);
+  const red = ruleFor(".emblem.red");
+  expect(red).toMatch(/background: var\(--red-wash\);/);
+  expect(red).toMatch(
+    /box-shadow: 0 0 0 1px color-mix\(in srgb, var\(--red\) 30%, transparent\);/,
+  );
+});
+
+test("every control is a 44 px target on a touch screen, on a phone too", () => {
+  const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const coarse = css
+    .split("@media (pointer: coarse) {")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("} }") + 1))
+    .join(" ");
+  for (const selector of [".btn", ".input", ".select"]) {
+    expect(coarse, selector).toMatch(
+      new RegExp(`(^|[ ,}])\\${selector}[^{}]*\\{ min-height: 44px;`),
+    );
+  }
+  expect(coarse).toMatch(/\.round \{ width: 44px; height: 44px; \}/);
+  // A later rule for a narrow window would win over the touch screen's.
+  expect(css).not.toMatch(/[}{] \.btn \{ min-height: 40px; \}/);
+});
+
+test("a chip says that something is serious in red, and that it opens something", () => {
+  render(
+    <>
+      <Chip tone="red">Out of reach</Chip>
+      <Chip expanded controls="more" onClick={() => undefined}>
+        Watching
+      </Chip>
+      <Chip expanded={false} onClick={() => undefined}>
+        Judging
+      </Chip>
+    </>,
+  );
+  expect(screen.getByText("Out of reach").closest(".chip")).toHaveClass("red");
+  expect(ruleFor(".chip.red")).toMatch(/color: var\(--red\);/);
+  const open = screen.getByRole("button", { name: "Watching" });
+  expect(open).toHaveAttribute("aria-expanded", "true");
+  expect(open).toHaveAttribute("aria-controls", "more");
+  expect(screen.getByRole("button", { name: "Judging" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
+
+test("a round button that folds something says whether it is open", () => {
+  render(
+    <RoundButton label="Fold db-1" expanded>
+      <span />
+    </RoundButton>,
+  );
+  const fold = screen.getByRole("button", { name: "Fold db-1" });
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  expect(fold).not.toHaveAttribute("aria-haspopup");
 });

@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 
-import { api } from "../api";
-import { ErrorAlert, SaveBar, SelectField, TextField, useAction } from "../ui";
+import { SaveBar } from "../save-bar";
+import { SelectField, TextField } from "../fields";
+import { ErrorAlert, useAction } from "../ui";
 import {
   ChannelForm,
   ChannelList,
@@ -14,8 +15,10 @@ import {
   useChannels,
   whole,
 } from "./channels";
+import { changeInTime, unsettledIn } from "./change";
 import { Deliveries, useDeliveries } from "./deliveries";
 import { ThisDevice } from "./device";
+import { useDraft } from "./draft";
 import { Section, Waiting } from "./parts";
 
 function timezones(): string[] | null {
@@ -37,7 +40,7 @@ function changedOnly(
   );
 }
 
-// One panel's Save: it sends only the fields that differ from what the hub
+// One panel's save: it sends only the fields that differ from what the hub
 // last said, and shows the hub's sentence under each field it refused.
 function useSettingsSave(
   stored: NotificationSettings,
@@ -51,7 +54,7 @@ function useSettingsSave(
     return Object.keys(changedOnly(form, stored)).length > 0;
   }
 
-  function save(form: Record<string, unknown>) {
+  async function save(form: Record<string, unknown>) {
     if (action.busy) return;
     setErrors({});
     const changes = changedOnly(form, stored);
@@ -60,10 +63,14 @@ function useSettingsSave(
       return;
     }
     setSaved(false);
-    void action.run(async () => {
+    await action.run(async () => {
       let answer: NotificationsBody;
       try {
-        answer = await api<NotificationsBody>("PATCH", SETTINGS, changes);
+        answer = await changeInTime<NotificationsBody>(
+          "PATCH",
+          SETTINGS,
+          changes,
+        );
       } catch (caught) {
         const fields = refusedFields(caught);
         if (fields !== null) setErrors(fields);
@@ -73,7 +80,13 @@ function useSettingsSave(
       setSaved(true);
     });
   }
-  return { errors, saved, changed, save, ...action };
+
+  function discard() {
+    setErrors({});
+    action.setError(null);
+    setSaved(false);
+  }
+  return { errors, saved, changed, save, discard, ...action };
 }
 
 // Under a panel's fields: the hub's refusal.
@@ -90,19 +103,39 @@ function SaveStatus(props: {
   );
 }
 
+// The fields of the two forms by the hub's names.
+const ALERTS = {
+  perHour: "alerts_per_hour",
+  coolDown: "cool_down_minutes",
+  baseUrl: "base_url",
+};
+const DIGEST = {
+  time: "digest_time",
+  zone: "digest_timezone",
+  allClear: "all_clear",
+};
+
 function AlertSettings(props: {
   stored: NotificationSettings;
-  onSaved: (settings: NotificationSettings) => void;
+  onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
-  const [perHour, setPerHour] = useState(String(stored.alerts_per_hour));
-  const [coolDown, setCoolDown] = useState(String(stored.cool_down_minutes));
-  const [baseUrl, setBaseUrl] = useState(stored.base_url ?? "");
+  const draft = useDraft<{
+    perHour: string;
+    coolDown: string;
+    baseUrl: string;
+  }>((name) => unsettledIn(SETTINGS).has(ALERTS[name]));
+  const was = {
+    perHour: String(stored.alerts_per_hour),
+    coolDown: String(stored.cool_down_minutes),
+    baseUrl: stored.base_url ?? "",
+  };
+  const shown = draft.over(was);
+  const { perHour, coolDown, baseUrl } = shown;
   const saving = useSettingsSave(stored, (settings) => {
-    setPerHour(String(settings.alerts_per_hour));
-    setCoolDown(String(settings.cool_down_minutes));
-    setBaseUrl(settings.base_url ?? "");
-    props.onSaved(settings);
+    const { alerts_per_hour, cool_down_minutes, base_url } = settings;
+    draft.settle(shown);
+    props.onSaved({ alerts_per_hour, cool_down_minutes, base_url });
   });
   const { errors } = saving;
 
@@ -117,14 +150,7 @@ function AlertSettings(props: {
 
   return (
     <Section title="Alerts">
-      <form
-        class="set-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          saving.save(form());
-        }}
-      >
+      <form class="set-form" noValidate>
         <div class="set-fields">
           <TextField
             label="Alerts an hour"
@@ -132,7 +158,9 @@ function AlertSettings(props: {
             value={perHour}
             hint="From 1 to 60. Past it, the streams that would alert wait and go out together in one message."
             error={errors.alerts_per_hour}
-            onInput={setPerHour}
+            onInput={(perHour) => {
+              draft.edit({ perHour }, was);
+            }}
           />
           <TextField
             label="Cool-down in minutes"
@@ -140,17 +168,21 @@ function AlertSettings(props: {
             value={coolDown}
             hint="From 0 to 1440. After an alert, a stream does not alert again for this long."
             error={errors.cool_down_minutes}
-            onInput={setCoolDown}
+            onInput={(coolDown) => {
+              draft.edit({ coolDown }, was);
+            }}
+          />
+          <TextField
+            label="Hub address"
+            value={baseUrl}
+            placeholder="https://panoptes.example.org"
+            hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
+            error={errors.base_url}
+            onInput={(baseUrl) => {
+              draft.edit({ baseUrl }, was);
+            }}
           />
         </div>
-        <TextField
-          label="Hub address"
-          value={baseUrl}
-          placeholder="https://panoptes.example.org"
-          hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
-          error={errors.base_url}
-          onInput={setBaseUrl}
-        />
         <SaveStatus
           error={saving.error}
           errors={errors}
@@ -160,7 +192,11 @@ function AlertSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
-          label="Save alert settings"
+          onSave={() => saving.save(form())}
+          onDiscard={() => {
+            draft.discard();
+            saving.discard();
+          }}
         />
       </form>
     </Section>
@@ -169,18 +205,25 @@ function AlertSettings(props: {
 
 function DigestSettings(props: {
   stored: NotificationSettings;
-  onSaved: (settings: NotificationSettings) => void;
+  onSaved: (own: Partial<NotificationSettings>) => void;
 }) {
   const { stored } = props;
-  const [time, setTime] = useState(stored.digest_time);
-  const [zone, setZone] = useState(stored.digest_timezone);
-  const [allClear, setAllClear] = useState(stored.all_clear);
+  const draft = useDraft<{ time: string; zone: string; allClear: boolean }>(
+    (name) => unsettledIn(SETTINGS).has(DIGEST[name]),
+  );
+  const was = {
+    time: stored.digest_time,
+    zone: stored.digest_timezone,
+    allClear: stored.all_clear,
+  };
+  const shown = draft.over(was);
+  const { time, zone, allClear } = shown;
   const zones = timezones();
+
   const saving = useSettingsSave(stored, (settings) => {
-    setTime(settings.digest_time);
-    setZone(settings.digest_timezone);
-    setAllClear(settings.all_clear);
-    props.onSaved(settings);
+    const { digest_time, digest_timezone, all_clear } = settings;
+    draft.settle(shown);
+    props.onSaved({ digest_time, digest_timezone, all_clear });
   });
   const { errors } = saving;
 
@@ -201,21 +244,16 @@ function DigestSettings(props: {
 
   return (
     <Section title="Digest">
-      <form
-        class="set-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          saving.save(form());
-        }}
-      >
+      <form class="set-form" noValidate>
         <div class="set-fields">
           <TextField
             label="Digest time"
             type="time"
             value={time}
             error={errors.digest_time}
-            onInput={setTime}
+            onInput={(time) => {
+              draft.edit({ time }, was);
+            }}
           />
           {listed === null ? (
             <TextField
@@ -224,7 +262,9 @@ function DigestSettings(props: {
               placeholder="Europe/London"
               hint="A name such as Europe/London. Leave empty for the hub's own time zone."
               error={errors.digest_timezone}
-              onInput={setZone}
+              onInput={(zone) => {
+                draft.edit({ zone }, was);
+              }}
             />
           ) : (
             <SelectField
@@ -236,7 +276,9 @@ function DigestSettings(props: {
               ]}
               hint={zoneHint}
               error={errors.digest_timezone}
-              onChange={setZone}
+              onChange={(zone) => {
+                draft.edit({ zone }, was);
+              }}
             />
           )}
         </div>
@@ -245,7 +287,7 @@ function DigestSettings(props: {
             type="checkbox"
             checked={allClear}
             onChange={(event) => {
-              setAllClear(event.currentTarget.checked);
+              draft.edit({ allClear: event.currentTarget.checked }, was);
             }}
           />
           Send a digest on a day with nothing to report
@@ -262,7 +304,11 @@ function DigestSettings(props: {
           changed={saving.changed(form())}
           busy={saving.busy}
           saved={saving.saved}
-          label="Save digest settings"
+          onSave={() => saving.save(form())}
+          onDiscard={() => {
+            draft.discard();
+            saving.discard();
+          }}
         />
       </form>
     </Section>
@@ -286,6 +332,13 @@ export function Notifications() {
         />
       </Section>
     );
+  }
+
+  // Each form takes only its own settings from an answer, which holds them
+  // all: one changed meanwhile on another device would otherwise make the
+  // other form look changed here, where nobody touched it.
+  function onSaved(own: Partial<NotificationSettings>) {
+    channels.setSettings((was) => (was === null ? was : { ...was, ...own }));
   }
 
   async function onTest(id: number): Promise<TestOutcome> {
@@ -333,8 +386,8 @@ export function Notifications() {
           }}
         />
       </Section>
-      <AlertSettings stored={settings} onSaved={channels.setSettings} />
-      <DigestSettings stored={settings} onSaved={channels.setSettings} />
+      <AlertSettings stored={settings} onSaved={onSaved} />
+      <DigestSettings stored={settings} onSaved={onSaved} />
       <Deliveries deliveries={deliveries.deliveries} error={deliveries.error} />
     </>
   );
